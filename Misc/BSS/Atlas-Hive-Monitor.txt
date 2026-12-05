@@ -1,12 +1,12 @@
--- Paste your private API token into getgenv().ATLAS_HIVE_TOKEN before running.
+-- Set your own Discord webhook in WEBHOOK locally before running.
 
 local P=game:GetService("Players").LocalPlayer
 local R=game:GetService("ReplicatedStorage")
 local H=game:GetService("HttpService")
 local G=game:GetService("CoreGui")
 
--- Discord webhook stays on the VPS. Only the per-user API token is supplied locally in Delta.
-local API_URL = "https://rebrowse.mathequationsolver.online/atlas-hive/notify"
+-- Set your own Discord webhook locally. Keep this nil in public GitHub.
+local WEBHOOK = nil
 
 local req=(syn and syn.request) or http_request or request
 local remote=R.Events.ItemPackageEvent
@@ -61,12 +61,10 @@ end
 local function status(_msg)
 end
 
--- Send a notification through the VPS; the Discord webhook never enters this public script.
+-- Send directly to Discord. WEBHOOK remains nil in the public repository.
 local function notify(n)
-    local env=(type(getgenv)=="function" and getgenv()) or _G
-    local token=env.ATLAS_HIVE_TOKEN
-    if type(token)~="string" or token=="" or token=="nil" then
-        warn("[ATLAS] Missing API token; Discord notification skipped")
+    if type(WEBHOOK)~="string" or WEBHOOK=="" then
+        warn("[ATLAS] Set WEBHOOK locally; Discord notification skipped")
         return
     end
     if not req then
@@ -76,32 +74,31 @@ local function notify(n)
 
     local ok,res=pcall(function()
         return req({
-            Url=API_URL,
+            Url=WEBHOOK,
             Method="POST",
-            Headers={
-                ["Content-Type"]="application/json",
-                ["Authorization"]="Bearer "..token
-            },
-            Body=H:JSONEncode({player=P.Name,hive_count=n})
+            Headers={["Content-Type"]="application/json"},
+            Body=H:JSONEncode({
+                content="User **"..P.Name.."** has gotten a new hive slot! Their total Hive Count is **"..tostring(n).."**"
+            })
         })
     end)
 
     if not ok then
-        warn("[ATLAS] Notification request threw an error:",res)
+        warn("[ATLAS] Discord request threw an error:",res)
         return
     end
 
     if type(res)~="table" then
-        warn("[ATLAS] Notification returned an unexpected response:",tostring(res))
+        warn("[ATLAS] Discord returned an unexpected response:",tostring(res))
         return
     end
 
     local code=tonumber(res.StatusCode or res.StatusCodeValue or res.Status)
     local body=tostring(res.Body or "")
-    if code and code>=200 and code<300 then
-        print("[ATLAS] Discord notification accepted for hive count "..tostring(n))
+    if code==200 or code==204 then
+        print("[ATLAS] Discord notification sent for hive count "..tostring(n))
     else
-        warn("[ATLAS] Notification failed | HTTP "..tostring(code or "unknown").." | "..body)
+        warn("[ATLAS] Discord notification failed | HTTP "..tostring(code or "unknown").." | "..body)
     end
 end
 
