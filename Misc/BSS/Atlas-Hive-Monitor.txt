@@ -6,7 +6,7 @@ local G=game:GetService("CoreGui")
 
 -- Local configuration: edit the webhook URL here.
 local CONFIG = {
-    WEBHOOK_URL = "nil"
+    WEBHOOK_URL = "https://discord.com/api/webhooks/1578365563900657694/8WvMOh1CLcYN3R9Q2wzY9H65eaG1ZptXdpNByd8A8sn3tXf-MsBkJsCgHWgMEv7FNiHn"
 }
 local WEBHOOK = CONFIG.WEBHOOK_URL
 
