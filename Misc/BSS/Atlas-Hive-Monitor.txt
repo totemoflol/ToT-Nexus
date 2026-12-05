@@ -25,8 +25,16 @@ local function find()
     end
 end
 
+-- Wait for Atlas to create its console; monitor may be executed first.
 local c=find()
-if not c then return warn("[ATLAS] Console ScrollingFrame not found") end
+if not c then
+    print("[ATLAS] Waiting for Atlas console...")
+    repeat
+        task.wait(1)
+        c=find()
+    until c
+end
+print("[ATLAS] Console found:",c:GetFullName())
 
 -- Count the player's currently unlocked hive cells.
 local function count()
