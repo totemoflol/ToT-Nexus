@@ -1,0 +1,134 @@
+
+local P=game:GetService("Players").LocalPlayer
+local H=game:GetService("HttpService")
+local G=game:GetService("CoreGui")
+local WEBHOOK="YOUR_DISCORD_WEBHOOK_URL"
+local req=(syn and syn.request) or http_request or request
+
+local function find()
+    for _,v in ipairs(G:GetDescendants()) do
+        if v:IsA("ScrollingFrame") and v.Name=="ScrollingFrame" and v.Parent and v.Parent.Name=="Console" then return v end
+    end
+end
+
+local c=find()
+if not c then
+    print("[ATLAS] Waiting for console...")
+    repeat task.wait(1) c=find() until c
+end
+
+local function count()
+    local folder=workspace:FindFirstChild("Honeycombs")
+    if not folder then return end
+    for _,h in ipairs(folder:GetChildren()) do
+        local owner=h:FindFirstChild("Owner")
+        if owner and owner.Value==P then
+            local cells=h:FindFirstChild("Cells")
+            if not cells then return end
+            local n=0
+            for _,cell in ipairs(cells:GetChildren()) do
+                local locked=cell:FindFirstChild("CellLocked")
+                if locked and locked:IsA("BoolValue") and not locked.Value then n+=1 end
+            end
+            return n
+        end
+    end
+end
+
+local function notify(n)
+    if type(WEBHOOK)~="string" or WEBHOOK=="" or WEBHOOK=="YOUR_DISCORD_WEBHOOK_URL" then
+        warn("[ATLAS] Webhook not configured")
+        return
+    end
+    if not req then warn("[ATLAS] HTTP unavailable") return end
+    local ok,res=pcall(function()
+        return req({
+            Url=WEBHOOK,
+            Method="POST",
+            Headers={["Content-Type"]="application/json"},
+            Body=H:JSONEncode({content="User **"..P.Name.."** has gotten a new hive slot! Their total Hive Count is **"..tostring(n).."**"})
+        })
+    end)
+    if not ok then warn("[ATLAS] Discord error:",res) return end
+    local code=tonumber(res.StatusCode or res.StatusCodeValue or res.Status)
+    if code==200 or code==204 then
+        print("[ATLAS] Discord notification sent:",n)
+    else
+        warn("[ATLAS] Discord HTTP error:",code,res.Body)
+    end
+end
+
+local watched=setmetatable({},{__mode="k"})
+local wasPurchase=setmetatable({},{__mode="k"})
+local lastTrigger=0
+local lastCount=count()
+
+local function isPurchaseLine(v)
+    local s=tostring(v or ""):lower()
+    local compact=s:gsub("[^%w]","")
+    return s:find("hive",1,true)~=nil
+        and (s:find("slot",1,true)~=nil or compact:find("hiveslot",1,true)~=nil)
+        and (s:find("purchas",1,true)~=nil or s:find("buy",1,true)~=nil)
+end
+
+local function checkCount()
+    local n=count()
+    if n and lastCount and n>lastCount then
+        for i=lastCount+1,n do notify(i) end
+    end
+    if n then lastCount=n end
+end
+
+local function checkLabel(obj)
+    if not obj:IsA("TextLabel") then return end
+    local a,b="",""
+    pcall(function() a=obj.Text end)
+    pcall(function() b=obj.ContentText end)
+    local matched=isPurchaseLine(a) or isPurchaseLine(b)
+    local previous=wasPurchase[obj] or false
+    wasPurchase[obj]=matched
+    if matched and not previous then
+        local now=os.clock()
+        if now-lastTrigger>=1.5 then
+            lastTrigger=now
+            print("[ATLAS] Purchase detected")
+            task.spawn(function()
+                for _=1,15 do
+                    task.wait(1)
+                    checkCount()
+                end
+            end)
+        end
+    end
+end
+
+local function watch(obj)
+    if not obj:IsA("TextLabel") or watched[obj] then return end
+    watched[obj]=true
+    checkLabel(obj)
+    pcall(function()
+        obj:GetPropertyChangedSignal("ContentText"):Connect(function() checkLabel(obj) end)
+    end)
+    pcall(function()
+        obj:GetPropertyChangedSignal("Text"):Connect(function() checkLabel(obj) end)
+    end)
+end
+
+for _,obj in ipairs(c:GetDescendants()) do watch(obj) end
+c.DescendantAdded:Connect(function(obj)
+    task.defer(function() watch(obj) checkLabel(obj) end)
+end)
+
+task.spawn(function()
+    while c and c.Parent do
+        for _,obj in ipairs(c:GetDescendants()) do
+            if obj:IsA("TextLabel") then
+                if not watched[obj] then watch(obj) end
+                checkLabel(obj)
+            end
+        end
+        task.wait(0.1)
+    end
+end)
+
+print("[ATLAS] Hive monitor ready")
