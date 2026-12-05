@@ -3,51 +3,69 @@ local P=game:GetService("Players").LocalPlayer
 local R=game:GetService("ReplicatedStorage")
 local H=game:GetService("HttpService")
 local G=game:GetService("CoreGui")
-local WEBHOOK="https://discord.com/api/webhooks/1578365563900657694/8WvMOh1CLcYN3R9Q2wzY9H65eaG1ZptXdpNByd8A8sn3tXf-MsBkJsCgHWgMEv7FNiHn"
+
+-- Set this once in your executor before running this script:
+-- getgenv().ATLAS_HIVE_WEBHOOK = "your rotated Discord webhook URL"
+local WEBHOOK=""
+if type(getgenv)=="function" then
+    local env=getgenv()
+    WEBHOOK=env.ATLAS_HIVE_WEBHOOK or ""
+end
+
 local req=(syn and syn.request) or http_request or request
 local remote=R.Events.ItemPackageEvent
 
--- Find Atlas console
+-- Find Atlas's Console > ScrollingFrame.
 local function find()
-    for _,r in ipairs(G:GetChildren()) do
-        local s=r:FindFirstChild("ScreenGui")
-        local c=s and s:FindFirstChild("Console")
-        local f=c and c:FindFirstChild("ScrollingFrame")
-        if f and f:IsA("ScrollingFrame") then return f end
+    for _,v in ipairs(G:GetDescendants()) do
+        if v:IsA("ScrollingFrame")
+            and v.Name=="ScrollingFrame"
+            and v.Parent
+            and v.Parent.Name=="Console" then
+            return v
+        end
     end
 end
 
 local c=find()
-if not c then return warn("[ATLAS] Console not found") end
+if not c then return warn("[ATLAS] Console ScrollingFrame not found") end
 
--- Find player's hive and count unlocked cells
+-- Count the player's currently unlocked hive cells.
 local function count()
     local folder=workspace:FindFirstChild("Honeycombs")
     if not folder then return end
+
     for _,h in ipairs(folder:GetChildren()) do
-        local o=h:FindFirstChild("Owner")
-        if o and o.Value==P then
+        local owner=h:FindFirstChild("Owner")
+        if owner and owner.Value==P then
             local cells=h:FindFirstChild("Cells")
             if not cells then return end
+
             local n=0
-            for _,v in ipairs(cells:GetChildren()) do
-                local l=v:FindFirstChild("CellLocked")
-                if l and l:IsA("BoolValue") and not l.Value then n+=1 end
+            for _,cell in ipairs(cells:GetChildren()) do
+                local locked=cell:FindFirstChild("CellLocked")
+                if locked and locked:IsA("BoolValue") and not locked.Value then
+                    n+=1
+                end
             end
             return n
         end
     end
 end
 
--- Add status directly to Atlas console
+-- Add status messages to Atlas's console.
 local template
 for _,v in ipairs(c:GetChildren()) do
-    if v:IsA("TextLabel") then template=v break end
+    if v:IsA("TextLabel") and not v.Name:match("^ATLAS_Status_") then
+        template=v
+        break
+    end
 end
 
 local statusId=0
 local function status(msg)
     statusId+=1
+
     local label=template and template:Clone() or Instance.new("TextLabel")
     label.Name="ATLAS_Status_"..statusId
     label.Text="[ATLAS] "..msg
@@ -66,16 +84,20 @@ local function status(msg)
     if not layout then
         for _,v in ipairs(c:GetChildren()) do
             if v:IsA("GuiObject") then
-                bottom=math.max(bottom,
-                    v.AbsolutePosition.Y-c.AbsolutePosition.Y+
-                    c.CanvasPosition.Y+v.AbsoluteSize.Y)
+                bottom=math.max(
+                    bottom,
+                    v.AbsolutePosition.Y-c.AbsolutePosition.Y
+                        +c.CanvasPosition.Y+v.AbsoluteSize.Y
+                )
             end
         end
+
         label.AnchorPoint=Vector2.zero
         label.Position=UDim2.new(
             template and template.Position.X.Scale or 0,
             template and template.Position.X.Offset or 0,
-            0,bottom
+            0,
+            bottom
         )
     end
 
@@ -84,115 +106,174 @@ local function status(msg)
     task.defer(function()
         task.wait()
         if not c.Parent then return end
+
         if c.AutomaticCanvasSize==Enum.AutomaticSize.None then
             local old=c.CanvasSize
             local y=layout and layout.AbsoluteContentSize.Y
                 or bottom+math.max(label.AbsoluteSize.Y,18)+4
+
             c.CanvasSize=UDim2.new(
                 old.X.Scale,old.X.Offset,
                 old.Y.Scale,math.max(old.Y.Offset,y)
             )
         end
+
         c.CanvasPosition=Vector2.new(
-            0,math.max(0,c.AbsoluteCanvasSize.Y-c.AbsoluteWindowSize.Y)
+            0,
+            math.max(0,c.AbsoluteCanvasSize.Y-c.AbsoluteWindowSize.Y)
         )
     end)
 end
 
--- Discord notification
+-- Send a Discord message only after the hive count actually increases.
 local function notify(n)
-    if not req then return warn("[ATLAS] HTTP unavailable") end
+    if WEBHOOK=="" then
+        warn("[ATLAS] Webhook not configured. Set getgenv().ATLAS_HIVE_WEBHOOK before execution.")
+        return
+    end
+    if not req then
+        warn("[ATLAS] HTTP request function unavailable")
+        return
+    end
+
     local ok,res=pcall(function()
         return req({
             Url=WEBHOOK,
             Method="POST",
             Headers={["Content-Type"]="application/json"},
             Body=H:JSONEncode({
-                content=("User **%s** has gotten a new hive slot! Their total Hive Count is **%d**"):format(P.Name,n)
+                content=("User **%s** has gotten a new hive slot! Their total Hive Count is **%d**")
+                    :format(P.Name,n)
             })
         })
     end)
-    if not ok then warn("[ATLAS] Webhook failed:",res)
-    elseif res and res.StatusCode and res.StatusCode>=300 then
-        warn("[ATLAS] Discord HTTP error:",res.StatusCode)
+
+    if not ok then
+        warn("[ATLAS] Webhook failed:",res)
+    elseif type(res)=="table" then
+        local code=res.StatusCode or res.Status
+        if code and tonumber(code) and tonumber(code)>=300 then
+            warn("[ATLAS] Discord HTTP error:",code)
+        end
     end
 end
 
--- Purchase monitor
+-- Start one purchase-monitor cycle at a time.
 local active=false
 
-local function watch(v)
-    if not v:IsA("TextLabel") or v.Name:match("^ATLAS_Status_") then return end
+local function startPurchaseMonitor()
+    if active then return end
+    active=true
 
-    local function check()
-        if active or not v.Text:lower():find("purchasing hive slot",1,true) then return end
-        active=true
+    task.spawn(function()
+        local last=count()
+        if not last then
+            status("Hive count unavailable")
+            active=false
+            return
+        end
+
+        status("Hive Purchase Active (0/60s)")
+        local finished=false
 
         task.spawn(function()
-            local last=count()
-            if not last then
-                status("Hive count unavailable")
-                active=false
-                return
+            for t=10,50,10 do
+                task.wait(10)
+                if finished then return end
+                status(("Hive Purchase Active (%d/60s)"):format(t))
+            end
+        end)
+
+        local start=os.clock()
+
+        while os.clock()-start<60 do
+            if last>=50 then
+                status("Maximum hive slots reached")
+                break
             end
 
-            status("Hive Purchase Active (0/60s)")
-
-            local finished=false
-
-            -- Status every 10 seconds
-            task.spawn(function()
-                for t=10,50,10 do
-                    task.wait(10)
-                    if finished then return end
-                    status(("Hive Purchase Active (%d/60s)"):format(t))
-                end
+            local ok,err=pcall(function()
+                remote:InvokeServer("Purchase",{
+                    Type="Hive Slot",
+                    Category="HiveSlot",
+                    Amount=1
+                })
             end)
 
-            local start=os.clock()
-
-            while os.clock()-start<60 do
-                if last>=50 then
-                    status("Maximum hive slots reached")
-                    break
-                end
-
-                local ok,err=pcall(function()
-                    remote:InvokeServer("Purchase",{
-                        Type="Hive Slot",
-                        Category="HiveSlot",
-                        Amount=1
-                    })
-                end)
-
-                if not ok then
-                    warn("[ATLAS] Purchase failed:",err)
-                    break
-                end
-
-                task.wait(1)
-
-                local now=count()
-                if now then
-                    if now>last then
-                        for n=last+1,now do notify(n) end
-                    end
-                    last=now
-                end
+            if not ok then
+                warn("[ATLAS] Purchase request failed:",err)
+                break
             end
 
-            finished=true
-            status("Hive Purchase Finished | "..tostring(count() or last).." slots")
-            active=false
+            task.wait(1)
+
+            local now=count()
+            if now and now>last then
+                for n=last+1,now do
+                    notify(n)
+                end
+                last=now
+            end
+        end
+
+        finished=true
+        status("Hive Purchase Finished | "..tostring(count() or last).." slots")
+        active=false
+    end)
+end
+
+-- Read TextLabel.ContentText, which contains Atlas's displayed log line.
+-- Listen to ContentText and Text changes so updates are caught even if the
+-- executor/UI updates the underlying Text property first.
+local watched=setmetatable({}, {__mode="k"})
+
+local function watch(obj)
+    if not obj:IsA("TextLabel")
+        or obj.Name:match("^ATLAS_Status_")
+        or watched[obj] then
+        return
+    end
+
+    watched[obj]=true
+    local triggered=false
+
+    local function check()
+        if triggered then return end
+
+        local ok,content=pcall(function()
+            return obj.ContentText
         end)
+
+        if not ok or type(content)~="string" then return end
+
+        if content:lower():find("purchasing hive slot",1,true) then
+            triggered=true
+            print("[ATLAS] Hive slot purchase message detected:",content)
+            startPurchaseMonitor()
+        end
     end
 
     check()
-    v:GetPropertyChangedSignal("Text"):Connect(check)
+
+    pcall(function()
+        obj:GetPropertyChangedSignal("ContentText"):Connect(check)
+    end)
+
+    pcall(function()
+        obj:GetPropertyChangedSignal("Text"):Connect(check)
+    end)
 end
 
-for _,v in ipairs(c:GetChildren()) do watch(v) end
-c.ChildAdded:Connect(watch)
+-- Scan current labels and then monitor all future descendants.
+for _,obj in ipairs(c:GetDescendants()) do
+    watch(obj)
+end
+
+c.DescendantAdded:Connect(function(obj)
+    task.defer(function()
+        watch(obj)
+    end)
+end)
 
 status("Monitor Ready | Hive Slots: "..tostring(count() or "?"))
-print("[ATLAS] Monitor ready")
+print("[ATLAS] Hive slot monitor ready")
