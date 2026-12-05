@@ -179,7 +179,7 @@ local function startPurchaseMonitor()
             return
         end
 
-        status("Hive Purchase Active (0/60s)")
+        status("Auto Purchase Started! 1/6")
         local finished=false
 
         task.spawn(function()
@@ -254,7 +254,8 @@ local function watch(obj)
 
         if content:lower():find("purchasing hive slot",1,true) then
             triggered=true
-            print("[ATLAS] Hive slot purchase message detected:",content)
+            print("[ATLAS] Purchasing hive slot detected:",content)
+            status("Purchasing hive slot detected")
             startPurchaseMonitor()
         end
     end
