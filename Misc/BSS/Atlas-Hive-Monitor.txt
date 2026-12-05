@@ -1,3 +1,6 @@
+-- Set your private VPS API token here before running the monitor.
+getgenv().ATLAS_HIVE_TOKEN = "nil"
+
 
 local P=game:GetService("Players").LocalPlayer
 local R=game:GetService("ReplicatedStorage")
