@@ -1,6 +1,4 @@
--- Set your private VPS API token here before running the monitor.
-getgenv().ATLAS_HIVE_TOKEN = "BjqkSwgV7f-jHzF1bqmb1f6w1-uHWI-6XlRivlFrrdg"
-
+-- Paste your private API token into getgenv().ATLAS_HIVE_TOKEN before running.
 
 local P=game:GetService("Players").LocalPlayer
 local R=game:GetService("ReplicatedStorage")
@@ -233,58 +231,67 @@ local function startPurchaseMonitor()
     end)
 end
 
--- Read TextLabel.ContentText, which contains Atlas's displayed log line.
--- Listen to ContentText and Text changes so updates are caught even if the
--- executor/UI updates the underlying Text property first.
-local watched=setmetatable({}, {__mode="k"})
+-- Rapid polling catches reused labels and short-lived console updates.
+-- Timestamps and other surrounding text are ignored.
+local function readLabel(obj)
+    local pieces={}
+    pcall(function() table.insert(pieces,obj.Text) end)
+    pcall(function() table.insert(pieces,obj.ContentText) end)
+    return table.concat(pieces," ")
+end
 
-local function watch(obj)
-    if not obj:IsA("TextLabel")
-        or obj.Name:match("^ATLAS_Status_")
-        or watched[obj] then
-        return
-    end
+local function isPurchaseLog(value)
+    local lower=tostring(value):lower()
+    return lower:find("hive slot",1,true) ~= nil
+        and lower:find("purchas",1,true) ~= nil
+end
 
-    watched[obj]=true
-    local triggered=false
+local seen=setmetatable({}, {__mode="k"})
+local lastTrigger=0
 
-    local function check()
-        if triggered then return end
-
-        local ok,content=pcall(function()
-            return obj.ContentText
-        end)
-
-        if not ok or type(content)~="string" then return end
-
-        if content:lower():find("purchasing hive slot",1,true) then
-            triggered=true
-            print("[ATLAS] Purchasing hive slot detected:",content)
-            status("Purchasing hive slot detected")
-            startPurchaseMonitor()
+local function scanConsole()
+    for _,obj in ipairs(c:GetDescendants()) do
+        if obj:IsA("TextLabel") and not obj.Name:match("^ATLAS_Status_") then
+            local content=readLabel(obj)
+            if isPurchaseLog(content) and seen[obj]~=content then
+                seen[obj]=content
+                local now=os.clock()
+                if now-lastTrigger>2 then
+                    lastTrigger=now
+                    print("[ATLAS] Purchase log detected:",content)
+                    status("Purchasing hive slot detected")
+                    startPurchaseMonitor()
+                end
+            end
         end
     end
+end
 
-    check()
-
+-- Event listeners provide immediate detection; polling is the fallback for rapid
+-- updates and labels whose text is replaced/reused by Atlas.
+local function watch(obj)
+    if not obj:IsA("TextLabel") or obj.Name:match("^ATLAS_Status_") then return end
     pcall(function()
-        obj:GetPropertyChangedSignal("ContentText"):Connect(check)
+        obj:GetPropertyChangedSignal("Text"):Connect(scanConsole)
     end)
-
     pcall(function()
-        obj:GetPropertyChangedSignal("Text"):Connect(check)
+        obj:GetPropertyChangedSignal("ContentText"):Connect(scanConsole)
     end)
 end
 
--- Scan current labels and then monitor all future descendants.
-for _,obj in ipairs(c:GetDescendants()) do
-    watch(obj)
-end
-
+for _,obj in ipairs(c:GetDescendants()) do watch(obj) end
 c.DescendantAdded:Connect(function(obj)
     task.defer(function()
         watch(obj)
+        scanConsole()
     end)
+end)
+
+task.spawn(function()
+    while c and c.Parent do
+        scanConsole()
+        task.wait(0.1)
+    end
 end)
 
 status("Monitor Ready | Hive Slots: "..tostring(count() or "?"))
