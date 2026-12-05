@@ -4,13 +4,11 @@ local R=game:GetService("ReplicatedStorage")
 local H=game:GetService("HttpService")
 local G=game:GetService("CoreGui")
 
--- Set this once in your executor before running this script:
--- getgenv().ATLAS_HIVE_WEBHOOK = "your rotated Discord webhook URL"
-local WEBHOOK=""
-if type(getgenv)=="function" then
-    local env=getgenv()
-    WEBHOOK=env.ATLAS_HIVE_WEBHOOK or ""
-end
+-- Local configuration: edit the webhook URL here.
+local CONFIG = {
+    WEBHOOK_URL = "PASTE_DISCORD_WEBHOOK_URL_HERE"
+}
+local WEBHOOK = CONFIG.WEBHOOK_URL
 
 local req=(syn and syn.request) or http_request or request
 local remote=R.Events.ItemPackageEvent
