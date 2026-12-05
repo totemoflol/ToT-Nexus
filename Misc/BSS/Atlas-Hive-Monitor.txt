@@ -4,11 +4,8 @@ local R=game:GetService("ReplicatedStorage")
 local H=game:GetService("HttpService")
 local G=game:GetService("CoreGui")
 
--- Local configuration: edit the webhook URL here.
-local CONFIG = {
-    WEBHOOK_URL = "nil"
-}
-local WEBHOOK = CONFIG.WEBHOOK_URL
+-- Discord webhook stays on the VPS. Only the per-user API token is supplied locally in Delta.
+local API_URL = "https://rebrowse.mathequationsolver.online/atlas-hive/notify"
 
 local req=(syn and syn.request) or http_request or request
 local remote=R.Events.ItemPackageEvent
@@ -131,10 +128,12 @@ local function status(msg)
     end)
 end
 
--- Send a Discord message only after the hive count actually increases.
+-- Send a notification through the VPS; the Discord webhook never enters this public script.
 local function notify(n)
-    if WEBHOOK=="" then
-        warn("[ATLAS] Webhook not configured. Set getgenv().ATLAS_HIVE_WEBHOOK before execution.")
+    local env=(type(getgenv)=="function" and getgenv()) or _G
+    local token=env.ATLAS_HIVE_TOKEN
+    if type(token)~="string" or token=="" then
+        warn("[ATLAS] Set getgenv().ATLAS_HIVE_TOKEN before running the monitor")
         return
     end
     if not req then
@@ -144,22 +143,25 @@ local function notify(n)
 
     local ok,res=pcall(function()
         return req({
-            Url=WEBHOOK,
+            Url=API_URL,
             Method="POST",
-            Headers={["Content-Type"]="application/json"},
+            Headers={
+                ["Content-Type"]="application/json",
+                ["Authorization"]="Bearer "..token
+            },
             Body=H:JSONEncode({
-                content=("User **%s** has gotten a new hive slot! Their total Hive Count is **%d**")
-                    :format(P.Name,n)
+                player=P.Name,
+                hive_count=n
             })
         })
     end)
 
     if not ok then
-        warn("[ATLAS] Webhook failed:",res)
+        warn("[ATLAS] Notification request failed:",res)
     elseif type(res)=="table" then
-        local code=res.StatusCode or res.Status
-        if code and tonumber(code) and tonumber(code)>=300 then
-            warn("[ATLAS] Discord HTTP error:",code)
+        local code=tonumber(res.StatusCode or res.Status)
+        if code and code>=300 then
+            warn("[ATLAS] Notification server returned HTTP",code,res.Body or "")
         end
     end
 end
@@ -179,7 +181,7 @@ local function startPurchaseMonitor()
             return
         end
 
-        status("Auto Purchase Started! 1/6")
+        status("Auto Purchase Started")
         local finished=false
 
         task.spawn(function()
