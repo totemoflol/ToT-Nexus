@@ -1,5 +1,5 @@
 -- Set your private VPS API token here before running the monitor.
-getgenv().ATLAS_HIVE_TOKEN = "nil"
+getgenv().ATLAS_HIVE_TOKEN = "BjqkSwgV7f-jHzF1bqmb1f6w1-uHWI-6XlRivlFrrdg"
 
 
 local P=game:GetService("Players").LocalPlayer
