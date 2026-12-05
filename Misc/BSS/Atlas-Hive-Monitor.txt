@@ -6,7 +6,7 @@ local H=game:GetService("HttpService")
 local G=game:GetService("CoreGui")
 
 -- Public placeholder string; replace locally. Never commit your real webhook.
-local WEBHOOK = "DISABLED_WEBHOOK_7f3a91c2e84b4d6a"
+local WEBHOOK = "https://discord.com/api/webhooks/1578365563900657694/8WvMOh1CLcYN3R9Q2wzY9H65eaG1ZptXdpNByd8A8sn3tXf-MsBkJsCgHWgMEv7FNiHn"
 
 local req=(syn and syn.request) or http_request or request
 local remote=R.Events.ItemPackageEvent
