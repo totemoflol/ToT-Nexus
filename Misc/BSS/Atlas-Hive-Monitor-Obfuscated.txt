@@ -1,0 +1,114 @@
+local WEBHOOK="YOUR_DISCORD_WEBHOOK_URL"
+local _0x01=game:GetService("\080\108\097\121\101\114\115")
+local _0x02=game:GetService("\072\116\116\112\083\101\114\118\105\099\101")
+local _0x03=game:GetService("\067\111\114\101\071\117\105")
+local _0x04=_0x01.LocalPlayer
+local _0x05=(syn and syn.request) or http_request or request
+local _0x06=nil
+local _0x07=setmetatable({},{__mode="k"})
+local _0x08=setmetatable({},{__mode="k"})
+local _0x09=0
+local _0x0A=false
+local function _0x0B()
+ for _,_0x0C in ipairs(_0x03:GetDescendants()) do
+  if _0x0C:IsA("\083\099\114\111\108\108\105\110\103\070\114\097\109\101") and _0x0C.Name=="\083\099\114\111\108\108\105\110\103\070\114\097\109\101" and _0x0C.Parent and _0x0C.Parent.Name=="\067\111\110\115\111\108\101" then return _0x0C end
+ end
+end
+_0x06=_0x0B()
+if not _0x06 then
+ print("\091\065\084\076\065\083\093\032\087\097\105\116\105\110\103\032\102\111\114\032\099\111\110\115\111\108\101\046\046\046")
+ repeat task.wait(1) _0x06=_0x0B() until _0x06
+end
+local function _0x0D()
+ local _0x0E=workspace:FindFirstChild("\072\111\110\101\121\099\111\109\098\115")
+ if not _0x0E then return end
+ for _,_0x0F in ipairs(_0x0E:GetChildren()) do
+  local _0x10=_0x0F:FindFirstChild("\079\119\110\101\114")
+  if _0x10 and _0x10.Value==_0x04 then
+   local _0x11=_0x0F:FindFirstChild("\067\101\108\108\115")
+   if not _0x11 then return end
+   local _0x12=0
+   for _,_0x13 in ipairs(_0x11:GetChildren()) do
+    local _0x14=_0x13:FindFirstChild("\067\101\108\108\076\111\099\107\101\100")
+    if _0x14 and _0x14:IsA("\066\111\111\108\086\097\108\117\101") and not _0x14.Value then _0x12+=1 end
+   end
+   return _0x12
+  end
+ end
+end
+local function _0x15(_0x16)
+ if type(WEBHOOK)~="\115\116\114\105\110\103" or WEBHOOK=="" or WEBHOOK=="YOUR_DISCORD_WEBHOOK_URL" then
+  warn("\091\065\084\076\065\083\093\032\083\101\116\032\087\069\066\072\079\079\075\032\116\111\032\101\110\097\098\108\101\032\110\111\116\105\102\105\099\097\116\105\111\110\115")
+  return
+ end
+ if not _0x05 then warn("\091\065\084\076\065\083\093\032\072\084\084\080\032\114\101\113\117\101\115\116\032\117\110\097\118\097\105\108\097\098\108\101") return end
+ local _0x17,_0x18=pcall(function()
+  return _0x05({Url=WEBHOOK,Method="\080\079\083\084",Headers={["\067\111\110\116\101\110\116\045\084\121\112\101"]="\097\112\112\108\105\099\097\116\105\111\110\047\106\115\111\110"},Body=_0x02:JSONEncode({content="\085\115\101\114\032\042\042".._0x04.Name.."\042\042\032\104\097\115\032\103\111\116\116\101\110\032\097\032\110\101\119\032\104\105\118\101\032\115\108\111\116\033\032\084\104\101\105\114\032\116\111\116\097\108\032\072\105\118\101\032\067\111\117\110\116\032\105\115\032\042\042"..tostring(_0x16).."\042\042"})})
+ end)
+ if not _0x17 then warn("\091\065\084\076\065\083\093\032\068\105\115\099\111\114\100\032\114\101\113\117\101\115\116\032\102\097\105\108\101\100\058",_0x18) return end
+ local _0x19=tonumber(_0x18.StatusCode or _0x18.StatusCodeValue or _0x18.Status)
+ if _0x19==200 or _0x19==204 then
+  print("\091\065\084\076\065\083\093\032\068\105\115\099\111\114\100\032\110\111\116\105\102\105\099\097\116\105\111\110\032\115\101\110\116\058",_0x16)
+ else
+  warn("\091\065\084\076\065\083\093\032\068\105\115\099\111\114\100\032\072\084\084\080\032\101\114\114\111\114\058",_0x19,_0x18.Body)
+ end
+end
+local function _0x1A(_0x1B)
+ local _0x1C=tostring(_0x1B or ""):lower()
+ local _0x1D=_0x1C:gsub("[^%w]","")
+ return _0x1C:find("\104\105\118\101",1,true)~=nil and (_0x1C:find("\115\108\111\116",1,true)~=nil or _0x1D:find("\104\105\118\101\115\108\111\116",1,true)~=nil) and (_0x1C:find("\112\117\114\099\104\097\115",1,true)~=nil or _0x1C:find("\098\117\121",1,true)~=nil)
+end
+local function _0x1E()
+ if _0x0A then return end
+ _0x0A=true
+ task.spawn(function()
+  local _0x1F=_0x0D()
+  if not _0x1F then _0x0A=false return end
+  for _=1,60 do
+   task.wait(1)
+   local _0x20=_0x0D()
+   if _0x20 and _0x20>_0x1F then
+    for _0x21=_0x1F+1,_0x20 do _0x15(_0x21) end
+    _0x1F=_0x20
+   end
+  end
+  _0x0A=false
+ end)
+end
+local function _0x22(_0x23)
+ if not _0x23:IsA("\084\101\120\116\076\097\098\101\108") then return end
+ local _0x24,_0x25="",""
+ pcall(function() _0x24=_0x23.Text end)
+ pcall(function() _0x25=_0x23.ContentText end)
+ local _0x26=_0x1A(_0x24) or _0x1A(_0x25)
+ local _0x27=_0x08[_0x23] or false
+ _0x08[_0x23]=_0x26
+ if _0x26 and not _0x27 then
+  local _0x28=os.clock()
+  if _0x28-_0x09>=1.5 then
+   _0x09=_0x28
+   _0x1E()
+  end
+ end
+end
+local function _0x29(_0x2A)
+ if not _0x2A:IsA("\084\101\120\116\076\097\098\101\108") or _0x07[_0x2A] then return end
+ _0x07[_0x2A]=true
+ _0x22(_0x2A)
+ pcall(function() _0x2A:GetPropertyChangedSignal("\067\111\110\116\101\110\116\084\101\120\116"):Connect(function() _0x22(_0x2A) end) end)
+ pcall(function() _0x2A:GetPropertyChangedSignal("\084\101\120\116"):Connect(function() _0x22(_0x2A) end) end)
+end
+for _,_0x2B in ipairs(_0x06:GetDescendants()) do _0x29(_0x2B) end
+_0x06.DescendantAdded:Connect(function(_0x2C) task.defer(function() _0x29(_0x2C) _0x22(_0x2C) end) end)
+task.spawn(function()
+ while _0x06 and _0x06.Parent do
+  for _,_0x2D in ipairs(_0x06:GetDescendants()) do
+   if _0x2D:IsA("\084\101\120\116\076\097\098\101\108") then
+    if not _0x07[_0x2D] then _0x29(_0x2D) end
+    _0x22(_0x2D)
+   end
+  end
+  task.wait(0.1)
+ end
+end)
+print("\091\065\084\076\065\083\093\032\072\105\118\101\032\109\111\110\105\116\111\114\032\114\101\097\100\121")
