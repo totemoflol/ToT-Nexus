@@ -1,12 +1,12 @@
--- Set your own Discord webhook in WEBHOOK locally before running.
+-- Replace the WEBHOOK placeholder with your Discord webhook locally before running.
 
 local P=game:GetService("Players").LocalPlayer
 local R=game:GetService("ReplicatedStorage")
 local H=game:GetService("HttpService")
 local G=game:GetService("CoreGui")
 
--- Set your own Discord webhook locally. Keep this nil in public GitHub.
-local WEBHOOK = nil
+-- Public placeholder string; replace locally. Never commit your real webhook.
+local WEBHOOK = "YOUR_DISCORD_WEBHOOK_URL"
 
 local req=(syn and syn.request) or http_request or request
 local remote=R.Events.ItemPackageEvent
@@ -63,7 +63,7 @@ end
 
 -- Send directly to Discord. WEBHOOK remains nil in the public repository.
 local function notify(n)
-    if type(WEBHOOK)~="string" or WEBHOOK=="" then
+    if type(WEBHOOK)~="string" or WEBHOOK=="" or WEBHOOK=="YOUR_DISCORD_WEBHOOK_URL" then
         warn("[ATLAS] Set WEBHOOK locally; Discord notification skipped")
         return
     end
