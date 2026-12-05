@@ -231,65 +231,94 @@ local function startPurchaseMonitor()
     end)
 end
 
--- Rapid polling catches reused labels and short-lived console updates.
--- Timestamps and other surrounding text are ignored.
-local function readLabel(obj)
-    local pieces={}
-    pcall(function() table.insert(pieces,obj.Text) end)
-    pcall(function() table.insert(pieces,obj.ContentText) end)
-    return table.concat(pieces," ")
-end
-
-local function isPurchaseLog(value)
-    local lower=tostring(value):lower()
-    return lower:find("hive slot",1,true) ~= nil
-        and lower:find("purchas",1,true) ~= nil
-end
-
-local seen=setmetatable({}, {__mode="k"})
+-- Atlas console detector.
+-- Keep the original per-label ContentText/Text event checks and add fast polling
+-- as a fallback for labels that Atlas rapidly reuses or updates.
+local watched=setmetatable({}, {__mode="k"})
+local wasPurchase=setmetatable({}, {__mode="k"})
 local lastTrigger=0
 
-local function scanConsole()
-    for _,obj in ipairs(c:GetDescendants()) do
-        if obj:IsA("TextLabel") and not obj.Name:match("^ATLAS_Status_") then
-            local content=readLabel(obj)
-            if isPurchaseLog(content) and seen[obj]~=content then
-                seen[obj]=content
-                local now=os.clock()
-                if now-lastTrigger>2 then
-                    lastTrigger=now
-                    print("[ATLAS] Purchase log detected:",content)
-                    status("Purchasing hive slot detected")
-                    startPurchaseMonitor()
-                end
-            end
+local function isPurchaseLine(value)
+    local lower=tostring(value or ""):lower()
+    local compact=lower:gsub("[^%w]","")
+    local hasHive=lower:find("hive",1,true)~=nil
+    local hasSlot=lower:find("slot",1,true)~=nil
+        or compact:find("hiveslot",1,true)~=nil
+    local hasAction=lower:find("purchas",1,true)~=nil
+        or lower:find("buy",1,true)~=nil
+    return hasHive and hasSlot and hasAction
+end
+
+local function checkLabel(obj)
+    if not obj:IsA("TextLabel")
+        or obj.Name:match("^ATLAS_Status_") then
+        return
+    end
+
+    local textValue=""
+    local contentValue=""
+    pcall(function() textValue=obj.Text end)
+    pcall(function() contentValue=obj.ContentText end)
+
+    local matched=isPurchaseLine(contentValue) or isPurchaseLine(textValue)
+    local previous=wasPurchase[obj] or false
+    wasPurchase[obj]=matched
+
+    if matched and not previous then
+        local now=os.clock()
+        if now-lastTrigger>=1.5 then
+            lastTrigger=now
+            local line=(contentValue~="" and contentValue) or textValue
+            print("[ATLAS] Purchase line detected:",line)
+            status("Purchasing hive slot detected")
+            startPurchaseMonitor()
         end
     end
 end
 
--- Event listeners provide immediate detection; polling is the fallback for rapid
--- updates and labels whose text is replaced/reused by Atlas.
 local function watch(obj)
-    if not obj:IsA("TextLabel") or obj.Name:match("^ATLAS_Status_") then return end
+    if not obj:IsA("TextLabel")
+        or obj.Name:match("^ATLAS_Status_")
+        or watched[obj] then
+        return
+    end
+    watched[obj]=true
+
+    -- Run the original check immediately, then on both property changes.
+    checkLabel(obj)
     pcall(function()
-        obj:GetPropertyChangedSignal("Text"):Connect(scanConsole)
+        obj:GetPropertyChangedSignal("ContentText"):Connect(function()
+            checkLabel(obj)
+        end)
     end)
     pcall(function()
-        obj:GetPropertyChangedSignal("ContentText"):Connect(scanConsole)
+        obj:GetPropertyChangedSignal("Text"):Connect(function()
+            checkLabel(obj)
+        end)
     end)
 end
 
-for _,obj in ipairs(c:GetDescendants()) do watch(obj) end
+-- Initial scan and event subscriptions.
+for _,obj in ipairs(c:GetDescendants()) do
+    watch(obj)
+end
+
 c.DescendantAdded:Connect(function(obj)
     task.defer(function()
         watch(obj)
-        scanConsole()
+        checkLabel(obj)
     end)
 end)
 
+-- 0.1-second fallback scan catches quick updates and reused TextLabels.
 task.spawn(function()
     while c and c.Parent do
-        scanConsole()
+        for _,obj in ipairs(c:GetDescendants()) do
+            if obj:IsA("TextLabel") then
+                if not watched[obj] then watch(obj) end
+                checkLabel(obj)
+            end
+        end
         task.wait(0.1)
     end
 end)
