@@ -68,6 +68,7 @@ end
 
 local statusId=0
 local function status(msg)
+    print("[ATLAS] "..tostring(msg))
     statusId+=1
 
     local label=template and template:Clone() or Instance.new("TextLabel")
@@ -321,6 +322,54 @@ task.spawn(function()
         end
         task.wait(0.1)
     end
+end)
+
+-- Periodic diagnostics: confirms the scanner is alive and shows what it can see.
+local function diagnosticSnapshot()
+    local labelCount=0
+    local keywordCount=0
+    local samples={}
+    for _,obj in ipairs(c:GetDescendants()) do
+        if obj:IsA("TextLabel") and not obj.Name:match("^ATLAS_Status_") then
+            labelCount+=1
+            local tv,cv="",""
+            pcall(function() tv=obj.Text end)
+            pcall(function() cv=obj.ContentText end)
+            local combined=tostring(tv).." "..tostring(cv)
+            local lower=combined:lower()
+            if lower:find("hive",1,true)
+                or lower:find("slot",1,true)
+                or lower:find("purchas",1,true)
+                or lower:find("autobuy",1,true)
+                or lower:find("auto buy",1,true) then
+                keywordCount+=1
+                if #samples<3 then
+                    local clean=combined:gsub("[%c]"," ")
+                    if #clean>150 then clean=clean:sub(1,150).."..." end
+                    table.insert(samples,clean)
+                end
+            end
+        end
+    end
+    return labelCount,keywordCount,samples
+end
+
+task.spawn(function()
+    local tick=0
+    while c and c.Parent do
+        task.wait(5)
+        tick+=5
+        local labels,keywords,samples=diagnosticSnapshot()
+        local slots=count()
+        print(("[ATLAS][HEARTBEAT] alive %ds | labels=%d | keyword-lines=%d | hive-slots=%s | purchase-monitor=%s")
+            :format(tick,labels,keywords,tostring(slots or "?"),tostring(active)))
+        if #samples>0 then
+            for i,line in ipairs(samples) do
+                print(("[ATLAS][LOG SAMPLE %d] %s"):format(i,line))
+            end
+        end
+    end
+    print("[ATLAS][HEARTBEAT] console disappeared; monitor stopped scanning")
 end)
 
 status("Monitor Ready | Hive Slots: "..tostring(count() or "?"))
