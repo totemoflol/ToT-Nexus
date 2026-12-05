@@ -58,40 +58,78 @@ local function notify(n)
     end
 end
 
-local watched=setmetatable({},{__mode="k"})
-local wasPurchase=setmetatable({},{__mode="k"})
+-- Atlas console detector.
+-- Detect new purchase text even when Atlas reuses a text object, appends log text,
+-- or recreates its Console ScrollingFrame.
+local watched=setmetatable({}, {__mode="k"})
+local wasPurchase=setmetatable({}, {__mode="k"})
+local previousText=setmetatable({}, {__mode="k"})
+local previousContent=setmetatable({}, {__mode="k"})
+local watchedFrames=setmetatable({}, {__mode="k"})
 local lastTrigger=0
-local lastCount=count()
 
-local function isPurchaseLine(v)
-    local s=tostring(v or ""):lower()
-    local compact=s:gsub("[^%w]","")
-    return s:find("hive",1,true)~=nil
-        and (s:find("slot",1,true)~=nil or compact:find("hiveslot",1,true)~=nil)
-        and (s:find("purchas",1,true)~=nil or s:find("buy",1,true)~=nil)
+local function isTextObject(obj)
+    return obj:IsA("TextLabel")
+        or obj:IsA("TextButton")
+        or obj:IsA("TextBox")
 end
 
-local function checkCount()
-    local n=count()
-    if n and lastCount and n>lastCount then
-        for i=lastCount+1,n do notify(i) end
+local function isPurchaseLine(value)
+    local lower=tostring(value or ""):lower()
+    local compact=lower:gsub("[^%w]","")
+    local hasHive=lower:find("hive",1,true)~=nil
+    local hasSlot=lower:find("slot",1,true)~=nil
+        or compact:find("hiveslot",1,true)~=nil
+    local hasAction=lower:find("purchas",1,true)~=nil
+        or lower:find("buy",1,true)~=nil
+    return hasHive and hasSlot and hasAction
+end
+
+-- If Atlas appends to a label, only inspect the newly added portion.
+-- If it replaces the label's text, inspect the replacement in full.
+local function getNewText(current,previous)
+    if previous==nil then return current end
+    if current==previous then return "" end
+    if #current>#previous and current:sub(1,#previous)==previous then
+        return current:sub(#previous+1)
     end
-    if n then lastCount=n end
+    return current
 end
 
-local function checkLabel(obj)
-    if not obj:IsA("TextLabel") then return end
-    local a,b="",""
-    pcall(function() a=obj.Text end)
-    pcall(function() b=obj.ContentText end)
-    local matched=isPurchaseLine(a) or isPurchaseLine(b)
+local function checkLabel(obj,allowInitialMatch)
+    if not isTextObject(obj)
+        or obj.Name:match("^ATLAS_Status_") then
+        return
+    end
+
+    local textValue=""
+    local contentValue=""
+    pcall(function() textValue=obj.Text end)
+    pcall(function() contentValue=obj.ContentText end)
+
+    local oldText=previousText[obj]
+    local oldContent=previousContent[obj]
+    local firstRead=oldText==nil and oldContent==nil
+    local newText=getNewText(textValue,oldText)
+    local newContent=getNewText(contentValue,oldContent)
+
+    previousText[obj]=textValue
+    previousContent[obj]=contentValue
+
+    local matched=isPurchaseLine(contentValue) or isPurchaseLine(textValue)
     local previous=wasPurchase[obj] or false
     wasPurchase[obj]=matched
-    if matched and not previous then
+
+    local newMatch=isPurchaseLine(newContent) or isPurchaseLine(newText)
+    local shouldTrigger=(firstRead and allowInitialMatch and matched)
+        or (not firstRead and (newMatch or (matched and not previous)))
+
+    if shouldTrigger then
         local now=os.clock()
         if now-lastTrigger>=1.5 then
             lastTrigger=now
-            print("[ATLAS] Purchase detected")
+            local line=(contentValue~="" and contentValue) or textValue
+            print("[ATLAS] Purchase line detected:",line)
             task.spawn(function()
                 for _=1,15 do
                     task.wait(1)
@@ -102,32 +140,88 @@ local function checkLabel(obj)
     end
 end
 
-local function watch(obj)
-    if not obj:IsA("TextLabel") or watched[obj] then return end
+local function watch(obj,allowInitialMatch)
+    if not isTextObject(obj)
+        or obj.Name:match("^ATLAS_Status_")
+        or watched[obj] then
+        return
+    end
     watched[obj]=true
-    checkLabel(obj)
+
+    checkLabel(obj,allowInitialMatch)
     pcall(function()
-        obj:GetPropertyChangedSignal("ContentText"):Connect(function() checkLabel(obj) end)
+        obj:GetPropertyChangedSignal("ContentText"):Connect(function()
+            checkLabel(obj,false)
+        end)
     end)
     pcall(function()
-        obj:GetPropertyChangedSignal("Text"):Connect(function() checkLabel(obj) end)
+        obj:GetPropertyChangedSignal("Text"):Connect(function()
+            checkLabel(obj,false)
+        end)
     end)
 end
 
-for _,obj in ipairs(c:GetDescendants()) do watch(obj) end
-c.DescendantAdded:Connect(function(obj)
-    task.defer(function() watch(obj) checkLabel(obj) end)
-end)
+local function isAtlasConsoleFrame(obj)
+    return obj:IsA("ScrollingFrame")
+        and obj.Name=="ScrollingFrame"
+        and obj.Parent
+        and obj.Parent.Name=="Console"
+end
 
+local function attachConsole(frame)
+    if watchedFrames[frame] then return end
+    watchedFrames[frame]=true
+    print("[ATLAS] Monitoring console:",frame:GetFullName())
+
+    for _,obj in ipairs(frame:GetDescendants()) do
+        watch(obj,true)
+    end
+
+    frame.DescendantAdded:Connect(function(obj)
+        task.defer(function()
+            watch(obj,true)
+        end)
+    end)
+end
+
+-- Attach to every matching Atlas console, not just the first one found.
+attachConsole(c)
+local function scanConsoles()
+    for _,obj in ipairs(G:GetDescendants()) do
+        if isAtlasConsoleFrame(obj) then
+            attachConsole(obj)
+        end
+    end
+end
+scanConsoles()
+
+-- Re-scan for replaced/recreated consoles and poll current text as a fallback
+-- for labels that are reused or updated too quickly for property signals.
 task.spawn(function()
-    while c and c.Parent do
-        for _,obj in ipairs(c:GetDescendants()) do
-            if obj:IsA("TextLabel") then
-                if not watched[obj] then watch(obj) end
-                checkLabel(obj)
+    while true do
+        for frame in pairs(watchedFrames) do
+            if frame and frame.Parent then
+                for _,obj in ipairs(frame:GetDescendants()) do
+                    if isTextObject(obj) then
+                        if not watched[obj] then
+                            watch(obj,true)
+                        else
+                            checkLabel(obj,false)
+                        end
+                    end
+                end
+            else
+                watchedFrames[frame]=nil
             end
         end
         task.wait(0.1)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        scanConsoles()
+        task.wait(1)
     end
 end)
 
