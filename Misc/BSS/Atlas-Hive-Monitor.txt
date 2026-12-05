@@ -275,7 +275,6 @@ end
 local function attachConsole(frame)
     if watchedFrames[frame] then return end
     watchedFrames[frame]=true
-    print("[ATLAS] Monitoring console:",frame:GetFullName())
 
     for _,obj in ipairs(frame:GetDescendants()) do
         watch(obj,true)
