@@ -1,0 +1,387 @@
+--=============================================================================
+-- Atlas client loader v3 - guarded restoration candidate
+--
+-- This executes the captured original Luraph runtime, not the readable
+-- pass-5 reconstruction. The latter is analysis output and still lacks the
+-- U/__vm/__closure/upvalue runtime scaffold required to run independently.
+--
+-- Execution chain:
+--   fetch captured VM source + matching buffer
+--   -> compile VM source as "Luraph"
+--   -> call compiled chunk with the decoded VM buffer
+--   -> call the returned entry function with the loader's varargs
+--
+-- The repository's later research notes record a Delta boot, but the capture
+-- README still describes the capture as untested. This copy is not being
+-- represented as independently tested in this session; it needs a Delta run.
+--
+-- Payloads are hosted in:
+--   totemoflol/ToT-Nexus, branch atlas-glm-inputs
+--   Misc/BSS/atlas/recovery/
+--=============================================================================
+
+local SRC_URL = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/atlas-glm-inputs/Misc/BSS/atlas/recovery/atlas-recovered-vm.lua"
+local BUF_URL = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/atlas-glm-inputs/Misc/BSS/atlas/recovery/atlas-vm-buffer.bin.b64"
+
+local EXPECTED_SOURCE_FILE_BYTES = 232792
+local EXPECTED_VM_SOURCE_BYTES = 232646
+local EXPECTED_BUFFER_BYTES = 1859437
+local EXPECTED_BUFFER_B64_BYTES = 2479252
+
+-- Values published in Misc/BSS/atlas/recovery/README.md.
+local EXPECTED_SOURCE_SHA256 = "1a013cb2f740d0fa545a7699b1f88f36535e8e937329b00f9713f20aa358fcc1"
+local EXPECTED_BUFFER_SHA256 = "d0d5ef978112ed5a1cf9c8fe397e29076b86e6c5503d682184eab39ef32a9a28"
+
+-- Keep the duplicate-load guard, but do not set it until the executor check
+-- passes. Pre-entry failures clear it; post-entry failures keep it set.
+if _G.loading then
+    return
+end
+
+local identityFn = getthreadidentity
+local identityOk, identity = false, nil
+if type(identityFn) == "function" then
+    identityOk, identity = pcall(identityFn)
+end
+
+if not identityOk or type(identity) ~= "number" or identity < 8 then
+    local function notifyUnsupported()
+        local ok, starterGui = pcall(function()
+            return game:GetService("StarterGui")
+        end)
+        if not ok or not starterGui then
+            return
+        end
+
+        if type(cloneref) == "function" then
+            local cloneOk, clone = pcall(cloneref, starterGui)
+            if cloneOk and clone then
+                starterGui = clone
+            end
+        end
+
+        pcall(function()
+            starterGui:SetCore("SendNotification", {
+                Title = "Warning",
+                Text = "Your executor is not supported.",
+                Duration = 10,
+            })
+        end)
+    end
+
+    notifyUnsupported()
+    return
+end
+
+_G.loading = true
+
+-- Once Atlas's entry function is entered, a failure may have left partial UI
+-- or hooks behind. In that case keep the guard set to avoid duplicate startup.
+-- Failures before entry are safe to retry, so those clear the guard.
+local atlasEntryStarted = false
+
+local function pack(...)
+    return { n = select("#", ...), ... }
+end
+
+local unpackValues = table.unpack or unpack
+
+local function getCryptoApi()
+    if type(getgenv) == "function" then
+        local ok, environment = pcall(getgenv)
+        if ok and type(environment) == "table" and environment.crypt then
+            return environment.crypt
+        end
+    end
+    return crypt
+end
+
+local function verifySha256(data, expected, label)
+    -- SHA-256 checking is enabled only when the executor exposes crypt.hash.
+    -- Size and format checks remain active when this optional API is absent.
+    local crypto = getCryptoApi()
+    local hashFn = crypto and crypto.hash
+    if type(hashFn) ~= "function" then
+        return false
+    end
+
+    local ok, digest = pcall(hashFn, data, "sha256")
+    if not ok or type(digest) ~= "string" then
+        return false
+    end
+
+    digest = string.lower(digest)
+    if digest ~= expected then
+        error("Atlas loader: SHA-256 mismatch for " .. label, 0)
+    end
+
+    return true
+end
+
+local function executeAtlas(...)
+    local env = _G
+    if type(getgenv) == "function" then
+        local envOk, candidateEnv = pcall(getgenv)
+        if envOk and type(candidateEnv) == "table" then
+            env = candidateEnv
+        end
+    end
+
+    -- Expose the common request alias expected by some executor payloads.
+    local requestAlias = env.request or request
+    if env.http_request == nil and type(requestAlias) == "function" then
+        env.http_request = requestAlias
+    end
+
+    local function fetch(url)
+        local failures = {}
+
+        local function attempt(name, callback)
+            local ok, result = pcall(callback)
+            if not ok then
+                failures[#failures + 1] = name .. ": " .. tostring(result)
+                return nil
+            end
+
+            if type(result) == "string" and #result > 0 then
+                return result
+            end
+
+            if type(result) == "table" then
+                local status = result.StatusCode or result.Status
+                if result.Success == false or
+                    (type(status) == "number" and (status < 200 or status >= 300)) then
+                    failures[#failures + 1] = name .. ": HTTP status " .. tostring(status)
+                    return nil
+                end
+
+                local body = result.Body or result.body
+                if type(body) == "string" and #body > 0 then
+                    return body
+                end
+            end
+
+            failures[#failures + 1] = name .. ": empty or unsupported response"
+            return nil
+        end
+
+        -- Try Roblox/executor HttpGet first.
+        local gameHttpGet
+        local gotMethod, method = pcall(function()
+            return game and game.HttpGet
+        end)
+        if gotMethod and type(method) == "function" then
+            gameHttpGet = function()
+                return game:HttpGet(url)
+            end
+        end
+        if gameHttpGet then
+            local body = attempt("game:HttpGet", gameHttpGet)
+            if body then
+                return body
+            end
+        end
+
+        -- Some executors expose a lowercase httpget function.
+        local httpGetFn = env.httpget or httpget
+        if type(httpGetFn) == "function" then
+            local body = attempt("httpget", function()
+                return httpGetFn(url)
+            end)
+            if body then
+                return body
+            end
+        end
+
+        -- Most executor request APIs return a response table with Body.
+        local requestFn = env.http_request or env.request or http_request or request
+        if type(requestFn) == "function" then
+            local body = attempt("request", function()
+                return requestFn({ Url = url, Method = "GET" })
+            end)
+            if body then
+                return body
+            end
+        end
+
+        error(
+            "Atlas loader: unable to fetch payload. Tried available HTTP APIs. " ..
+            table.concat(failures, " | "),
+            0
+        )
+    end
+
+    -- Ensure the Roblox buffer library has the operations this loader needs.
+    if type(buffer) ~= "table" or
+        type(buffer.create) ~= "function" or
+        type(buffer.writeu8) ~= "function" or
+        type(buffer.fromstring) ~= "function" then
+        error("Atlas loader: required buffer library functions are unavailable", 0)
+    end
+
+    -- Payload 1: recovered VM source.
+    local sourceFile = fetch(SRC_URL)
+    if #sourceFile ~= EXPECTED_SOURCE_FILE_BYTES then
+        error(
+            "Atlas loader: source payload size mismatch (got " .. #sourceFile ..
+            ", expected " .. EXPECTED_SOURCE_FILE_BYTES .. ")",
+            0
+        )
+    end
+    verifySha256(sourceFile, EXPECTED_SOURCE_SHA256, "recovered VM source")
+
+    -- Strip the two-line capture header. The first executable byte must begin
+    -- at the exact marker recorded by the recovery process.
+    local marker = "\nreturn setmetatable"
+    local markerPos = sourceFile:find(marker, 1, true)
+    if not markerPos then
+        error("Atlas loader: VM source payload has an unexpected header or format", 0)
+    end
+
+    local vmSource = sourceFile:sub(markerPos + 1)
+    if #vmSource ~= EXPECTED_VM_SOURCE_BYTES then
+        error(
+            "Atlas loader: VM source body size mismatch (got " .. #vmSource ..
+            ", expected " .. EXPECTED_VM_SOURCE_BYTES .. ")",
+            0
+        )
+    end
+
+    -- Payload 2: base64-encoded VM buffer.
+    local encoded = fetch(BUF_URL):gsub("%s", "")
+    if #encoded ~= EXPECTED_BUFFER_B64_BYTES then
+        error(
+            "Atlas loader: encoded buffer size mismatch (got " .. #encoded ..
+            ", expected " .. EXPECTED_BUFFER_B64_BYTES .. ")",
+            0
+        )
+    end
+
+    if #encoded % 4 ~= 0 or encoded:find("[^A-Za-z0-9+/=]") then
+        error("Atlas loader: VM buffer payload is not valid base64 text", 0)
+    end
+
+    local padding = 0
+    if encoded:sub(-2) == "==" then
+        padding = 2
+    elseif encoded:sub(-1) == "=" then
+        padding = 1
+    end
+
+    local nonPaddingLength = #encoded - padding
+    if encoded:sub(1, nonPaddingLength):find("=", 1, true) then
+        error("Atlas loader: base64 padding appears before the end of the payload", 0)
+    end
+    if (#encoded / 4) * 3 - padding ~= EXPECTED_BUFFER_BYTES then
+        error("Atlas loader: base64 decoded-size calculation does not match expected buffer size", 0)
+    end
+
+    local vmBuffer
+    local crypto = getCryptoApi()
+    if crypto and type(crypto.base64decode) == "function" then
+        local decodeOk, decoded = pcall(crypto.base64decode, encoded)
+        if decodeOk and type(decoded) == "string" and #decoded == EXPECTED_BUFFER_BYTES then
+            verifySha256(decoded, EXPECTED_BUFFER_SHA256, "decoded VM buffer")
+            vmBuffer = buffer.fromstring(decoded)
+        end
+    end
+
+    -- Low-memory fallback: decode directly into a Roblox buffer instead of
+    -- creating millions of one-byte Lua strings/tables.
+    if not vmBuffer then
+        local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        local lookup = {}
+        for i = 1, #alphabet do
+            lookup[alphabet:sub(i, i)] = i - 1
+        end
+
+        local output = buffer.create(EXPECTED_BUFFER_BYTES)
+        local outputIndex = 0
+
+        for i = 1, #encoded, 4 do
+            local c1 = encoded:sub(i, i)
+            local c2 = encoded:sub(i + 1, i + 1)
+            local c3 = encoded:sub(i + 2, i + 2)
+            local c4 = encoded:sub(i + 3, i + 3)
+
+            local a = lookup[c1]
+            local b = lookup[c2]
+            local c = c3 == "=" and 0 or lookup[c3]
+            local d = c4 == "=" and 0 or lookup[c4]
+
+            if a == nil or b == nil or c == nil or d == nil then
+                error("Atlas loader: invalid base64 character in VM buffer", 0)
+            end
+            if c3 == "=" and c4 ~= "=" then
+                error("Atlas loader: invalid base64 padding in VM buffer", 0)
+            end
+            if (c3 == "=" or c4 == "=") and i + 3 ~= #encoded then
+                error("Atlas loader: base64 padding found before final block", 0)
+            end
+
+            local value = a * 262144 + b * 4096 + c * 64 + d
+            buffer.writeu8(output, outputIndex, math.floor(value / 65536) % 256)
+            outputIndex = outputIndex + 1
+
+            if c3 ~= "=" then
+                buffer.writeu8(output, outputIndex, math.floor(value / 256) % 256)
+                outputIndex = outputIndex + 1
+            end
+            if c4 ~= "=" then
+                buffer.writeu8(output, outputIndex, value % 256)
+                outputIndex = outputIndex + 1
+            end
+        end
+
+        if outputIndex ~= EXPECTED_BUFFER_BYTES then
+            error(
+                "Atlas loader: decoded buffer size mismatch (got " .. outputIndex ..
+                ", expected " .. EXPECTED_BUFFER_BYTES .. ")",
+                0
+            )
+        end
+
+        vmBuffer = output
+    end
+
+    -- Recovered execution tail. Check both stages before invoking them.
+    if type(loadstring) ~= "function" then
+        error("Atlas loader: this executor does not expose loadstring", 0)
+    end
+
+    local compiled, compileError = loadstring(vmSource, "Luraph")
+    if type(compiled) ~= "function" then
+        error(
+            "Luraph compilation failed: " .. tostring(compileError or compiled),
+            0
+        )
+    end
+
+    local entry = compiled(vmBuffer)
+    if type(entry) ~= "function" then
+        error(
+            "Atlas loader: recovered VM returned " .. type(entry) ..
+            " instead of the expected entry function",
+            0
+        )
+    end
+
+    atlasEntryStarted = true
+    return entry(...)
+end
+
+-- Preserve multiple return values. A pre-entry error clears the guard; an
+-- error after Atlas starts keeps it set to prevent duplicate partial startup.
+local args = pack(...)
+local results = pack(pcall(function()
+    return executeAtlas(unpackValues(args, 1, args.n))
+end))
+
+if not results[1] then
+    if not atlasEntryStarted then
+        _G.loading = nil
+    end
+    error(results[2], 0)
+end
+
+return unpackValues(results, 2, results.n)
