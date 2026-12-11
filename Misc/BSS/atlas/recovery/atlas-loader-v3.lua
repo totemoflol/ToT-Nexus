@@ -531,7 +531,8 @@ local function executeAtlas(...)
     vmSource = nil
     yieldFrame()
 
-    local entry = compiled(vmBuffer)
+    local vmChunk = compiled
+    local entry = vmChunk(vmBuffer)
     compiled = nil
     if type(entry) ~= "function" then
         error(
@@ -545,7 +546,7 @@ local function executeAtlas(...)
     -- This is non-invasive: the Atlas entry and its arguments are not changed.
     local recoveryReportOk, recoveryReport = pcall(
         buildRecoveryReport,
-        compiled,
+        vmChunk,
         entry,
         env
     )
