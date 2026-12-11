@@ -84,6 +84,8 @@ _G.loading = true
 -- or hooks behind. In that case keep the guard set to avoid duplicate startup.
 -- Failures before entry are safe to retry, so those clear the guard.
 local atlasEntryStarted = false
+local atlasPacingEnabled = false
+local atlasPreviousPacingFlag
 
 local function pack(...)
     return { n = select("#", ...), ... }
@@ -409,29 +411,15 @@ local function executeAtlas(...)
     yieldFrame()
 
     -- Enable cooperative VM pacing only while the Atlas entry is starting.
-    -- The paced VM yields once per 1200 dispatch steps, then this flag is
-    -- restored whether the entry succeeds or raises an error.
-    local previousGlobalPacing = _G.__ATLAS_BOOT_PACING
-    local previousEnvPacing = env.__ATLAS_BOOT_PACING
-    local enableVmPacing = type(taskWait) == "function"
-    if enableVmPacing then
+    -- The outer protected call restores this flag even if the entry errors.
+    if type(taskWait) == "function" then
+        atlasPreviousPacingFlag = _G.__ATLAS_BOOT_PACING
         _G.__ATLAS_BOOT_PACING = true
-        env.__ATLAS_BOOT_PACING = true
+        atlasPacingEnabled = true
     end
 
     atlasEntryStarted = true
-    local entryResults = pack(pcall(entry, ...))
-
-    if enableVmPacing then
-        _G.__ATLAS_BOOT_PACING = previousGlobalPacing
-        env.__ATLAS_BOOT_PACING = previousEnvPacing
-    end
-
-    if not entryResults[1] then
-        error(entryResults[2], 0)
-    end
-
-    return unpackValues(entryResults, 2, entryResults.n)
+    return entry(...)
 end
 
 -- Preserve multiple return values. A pre-entry error clears the guard; an
@@ -440,6 +428,12 @@ local args = pack(...)
 local results = pack(pcall(function()
     return executeAtlas(unpackValues(args, 1, args.n))
 end))
+
+-- Restore the shared VM pacing flag after Atlas entry returns or errors.
+if atlasPacingEnabled then
+    _G.__ATLAS_BOOT_PACING = atlasPreviousPacingFlag
+    atlasPacingEnabled = false
+end
 
 if not results[1] then
     if not atlasEntryStarted then
