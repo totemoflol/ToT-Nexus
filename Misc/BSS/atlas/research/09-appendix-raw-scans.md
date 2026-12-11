@@ -400,7 +400,7 @@ Source: `phase2-supp.txt`
     b'e)\n            u3.Notify("Auto Rejoin", "If you join a vip from a link you will rejoin a\\npublic server.\\nAre you sure you want to enable it?")\n        end\n    end\nend\n\nv1068[20] ='
   -- writefile (2 shown) --
     b'            local v1171 = table.pack(u2:JSONEncode(JSONDecode))\n                writefile(v1170, unpack(v1171, 1, v1171.n))\n                u1.Notify("Config", "Imported config as '
-    b'l v1178 = 2 + v1176.n - 1\n        local v1179 = v1176.n\n            writefile(v1174, unpack(v1177, 1, v1177.n))\n        else\n            local v1180 = "'
+    b'l v1178 = 2 + v1176.n - 1\n                local v1179 = v1176.n\n                writefile(v1174, unpack(v1177, 1, v1177.n))\n            end\n        else\n            local v1180 = "'
   -- request (2 shown) --
     b'ostring(u12.UserId), logs = v4171})\n                                        httprequest(v4203, "Failed to send logs to dashboard:")\n                                    end\n\n       '
     b' = tostring(u12.UserId), logs = v4171})\n                                    httprequest(v4233, "Failed to send logs to dashboard:")\n                                end\n\n           '
