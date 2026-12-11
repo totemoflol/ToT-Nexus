@@ -1,0 +1,127 @@
+Atlas pass 4 readability manifest
+=================================
+
+pass4-cleaned.lua.txt is derived from pass3-cleaned.lua.txt (commit 4838773,
+"Add files via upload"). Pass 4 is a PURE READABILITY pass:
+
+  * no statement was added, removed, moved or reordered (except 201 one-line
+    purpose comments above handler definitions and a new header block),
+  * all 3,677 obfuscator vNNN identifier names were replaced (52,623
+    references + 3,677 binding sites = 56,540 replacement sites),
+  * every vNNN identifier had EXACTLY ONE binding in the file (verified by
+    Luau AST analysis), so names could be swapped position-safely,
+  * replacements were applied by exact AST (line, byte-column) positions,
+    so string literals, comments and table keys were never touched,
+  * renamed names reuse the same base name only in mutually disjoint
+    scopes (sibling handler functions), verified by scope-chain prefix
+    analysis: no reference of one binding sits inside another same-named
+    binding's scope, so every reference still resolves to its own binding,
+  * the output parses cleanly with the Luau compiler (luau-compile
+    --only-parse) and its statement counts are byte-identical to pass 3.
+
+Rename rules and counts
+-----------------------
+
+scratch (2428): honest multi-purpose scratch registers -> "handlerInput<N>" (varargs), "scratchNum/Text/Flag/Table/Fn/Val<N>" numbered per handler; one register legitimately holds different values in different branches, so a semantic name would lie
+
+fnval (411): called function values -> "printFn", "notifyFn", "warnFn", "logFn", "stringFindFn", "stringMatchFn", "tableInsertFn", "taskWaitFn", "mathFloorFn", "waitFn", ...
+
+forvar (203): for-loop variables -> "loopIndex" (numeric) / "loopKey" (pairs/ipairs)
+
+packedArgs (152): table.pack(select(1, ...)) results -> "packedArgs"
+
+copyOf (108): register copies of an already-named variable -> "<name>Copy"
+
+propRole (92): usage-pattern roles: "vectorValue" (magnitude/unit), "raycastParams" (FilterDescendantsInstances), "tweenService" (Create), "actionLibrary" (Add), "playersService" (GetPlayers/PlayerAdded), "instanceRef" (.Name reads), "containerInstance" (FindFirstChild), "taskRegistryObj" (list+methods), "windRecord" (amount/field/wind), "sizedElement" (Size writes), "cacheService" (CacheSet/Cache), "movingActor" (MoveTo)
+
+fieldDerived (81): single-purpose field-path sources -> "spawnPosition" (SpawnPos), "heartbeatSignal" (Heartbeat), "coreStats" (CoreStats), "enabledFlag" (enabled), "bees", "hive", "sprouts", "planters", "convert", ...
+
+timer (72): os.clock() captures -> "startTime" (when later subtracted) / "elapsedClock"
+
+manual (62): hand-read variables (UI/tab factories, config toggles, balloon buff tracker, modal button, world touch triggers, slider targets, feature toggle validation)
+
+state (44): VM state-machine dispatch counters (local x = 1; if x == 1 ... elseif x == 2 ...) -> "state"
+
+instanceNew (16): Instance.new("Class") results -> "new<Class>" / "newInstance"
+
+color (5): Color3.new constants next to Error/Warn/Debug/Info log tags -> "errorColor"/"warnColor"/"debugColor"/"infoColor"
+
+param (2): unnamed function parameters -> "param1"...
+
+service (1): game:GetService("X") results -> "xService"
+
+
+Deferred optimization (not done in this pass, per request): lazy tab loading
+============================================================================
+The script currently builds EVERY tab (Home ... Debug) fully during the initial
+UI construction: each tab is created by atlasVmHandlers[236] (button + full
+ScrollingFrame content + optional split second pane) and all controls of all
+tabs are constructed up-front, which is the "loads everything at once" startup
+behaviour. Pass 4 only fixed readability; when you want the optimization,
+the plan is:
+
+  1. Add a deferred-content registry: tabName -> builder function.
+  2. In atlasVmHandlers[236], keep creating the tab button and an empty
+     content ScrollingFrame immediately, but receive/store the tab's content
+     builder instead of running it inline.
+  3. atlasSwitchSelectedTab (the returned closure of the top-level function
+     of the same name) already knows the clicked tab; on FIRST activation of
+     a tab, run its stored builder inside task.spawn with a small
+     task.wait budget so the window paints between tabs.
+  4. Keep "Home" eager so the first paint still shows something; make the
+     low-priority tabs (e.g. Debug) fully lazy.
+  5. Risk to check first: several handlers capture references to controls
+     built inside a tab (u1[tabName] frames and control instances); those
+     captures must move inside the builder, or read lazily after build.
+
+Known-ugly leftovers (kept honest on purpose)
+--------------------------------------------
+* Multi-purpose VM scratch registers keep systematic names
+  (scratchNum/Text/Flag/Table/Fn/Val<N>, handlerInput<N>): the obfuscator
+  reuses one register for different values in different branches, so a
+  single semantic name would be a lie. If you want them hand-named next,
+  each needs to be traced through its live ranges (pass 5 candidate).
+* Obfuscator numeric dispatch constants (e.g. state = 340487230) are left
+  as-is; they are opaque VM constants, not data.
+* u1..u53 shared upvalue-pool globals keep their names (see pass 3 notes).
+
+Verification
+------------
+- luau-compile --only-parse: OK (statement counts identical to pass 3).
+- Residual vNNN identifier scan on the AST of the result: 0 bindings, 0 uses.
+- Scope-chain pairwise validation of all 653 distinct new names: 0 conflicts.
+- Every replacement site was byte-verified to contain the expected old
+  identifier before splicing (0 span mismatches).
+- Static analysis only; this file has not been runtime-tested.
+
+Full rename manifest
+---------------------
+The complete 3,677-entry manifest (old -> new, grouped by rule) ships with the
+pass 4 delivery (pass4-notes.txt in the chat download) rather than in-repo to
+keep this file reviewable. The renamed file itself is the ground truth.
+
+Hand-read renames worth knowing (function-level):
+  v841  -> atlasDisableWorldTouchTriggers (disables CanTouch on world triggers)
+  v1039 -> atlasTrackFieldCorruptionBalloonBuff (Field Corruption buff % +
+           hive balloon pollen tracking, keys into buff_values2)
+  atlasSwitchSelectedTab params v89..v98 -> currentTabContent,
+    selectedTabButton, clickedTabButton, selectedSecondPane, tabTweenService,
+    clickedTabContent, tabContentContainer, splitViewMode, clickedHasSecondPane,
+    clickedSecondPane (readable tab-switch logic)
+  atlasCreateValidatedFeatureToggle params v188..v199 -> featureEnabled,
+    featureRequirements, runtimeFlags, notifyLibrary, notifyTitle,
+    playerForGroupCheck, toggleCheckmark, hasConfigSlot, configTable,
+    configKey, refreshConfig, onChangeCallback
+  atlasAddModalButton registers v79..v87 -> modalParamB, modalButtonClone,
+    modalParamA, modalParamC, buttonLabelCopy, modalButtonWidth,
+    clonedModalButton (+ two unused slots)
+  atlasCreateOptionFlagToggle registers v576..v581 -> optionEnabled,
+    optionCheckmark, optionRecord, optionName, optionsTable, refreshOptions
+  atlasTrackInstanceByDisplayName / atlasUntrackInstanceByDisplayName pairs ->
+    nameToCategoryMap, trackedByCategory, instanceAndCategory, trackedInstance
+  atlasRegisterSliderTarget v946/v947 -> dragTargetState, sliderControl
+  atlasCreateDestroyCallback v583 -> instanceToDestroy
+  atlasCancelMoveToFinishedTask v916 -> unusedTaskId
+  v1039's inner registers v1040..v1047 -> findBuffFn, balloonSource,
+    buffValuesTable, buffKey, balloonSpawnHolder, fieldCorruptionBuff,
+    fieldCorruptionValues, buffValue
