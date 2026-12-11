@@ -7,6 +7,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local BugRun = require("Features/Combat/BugRun")
+local Fields = require("Game/Fields")
 
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Icon = "C", Split = true })
@@ -34,6 +35,16 @@ return function(window)
             window:Notify("Bug Run", "Bug run queued (needs Bug Run enabled)")
         end,
     })
+
+    local puffs = tab:AddSection("Puffshrooms", true)
+    puffs:AddSwitch({ Text = "Enabled", Flag = "puffshrooms.enabled", Tooltip = "Find puffshrooms and farm them down" })
+    puffs:AddModal({ Text = "Rarities", Flag = "puffshrooms.rarities", Options = Data.PuffshroomRarities })
+    puffs:AddSlider({ Text = "Min level", Flag = "puffshrooms.minlevel", Min = 1, Max = 50 })
+    puffs:AddSlider({ Text = "Max level", Flag = "puffshrooms.maxlevel", Min = 1, Max = 50 })
+    puffs:AddSwitch({ Text = "Highest level first", Flag = "puffshrooms.highlvlpriority" })
+    puffs:AddDropdown({ Text = "Priority field", Flag = "puffshrooms.priorityfield", Options = Fields.namesWithNone })
+    puffs:AddModal({ Text = "Ignore fields", Flag = "puffshrooms.blacklist", Options = Data.Fields })
+    puffs:AddSlider({ Text = "Give up after", Flag = "puffshrooms.maxtime", Min = 1, Max = 20, Suffix = "m" })
 
     return tab
 end

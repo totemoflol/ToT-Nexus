@@ -58,7 +58,8 @@ src/Configuration/       Info, Defaults (every setting + default), ConfigManager
 src/Loading/             Bootstrap (start / unload / reload), Pacer (spreads UI work over frames)
 src/UI/                  Theme, Library (window, tabs, sections), Controls/*, Console, Notify
 src/Game/                BSS knowledge: Data (fields, toys, bees...), Remotes, Hive, Fields,
-                         Movement, Tokens, Monsters, Toys, Input, Player
+                         Movement, Tokens, Monsters, Toys, Input, Player,
+                         GameModules (the game's own ReplicatedStorage modules), QuestData
 src/Features/            one file per feature, plus Runner (job priorities) and Binder
 src/Tabs/                one file per tab; Order.lua sets the sidebar order
 tools/build.py           regenerates Manifest.lua and dist/AtlasX.lua
@@ -73,13 +74,17 @@ tests/                   mock Roblox world + offline tests (tests/run.sh)
 - **Behaviour:** `src/Features/<Area>/<Feature>.lua`. Features that move the
   character register a job with `Features/Runner.lua`. The job with the
   highest priority that is ready gets the character: claim hive 200,
-  convert 100, toys 90, wind shrine 85, planters 80, hunter 70, bug run 60,
-  autofarm 10. Background loops go through `Binder.toggle(flag, start, stop)`
+  convert 100, Robo Bear Challenge 95, toys 90, Memory Match 88, wind shrine
+  85, planters 80, hunter 70, puffshrooms 65, bug run 60, autofarm 10.
+  Quest farming and Auto Progression don't move the character themselves:
+  they choose Autofarm's field through `Features/Farming/FarmState.lua`. Background loops go through `Binder.toggle(flag, start, stop)`
   so they start and stop with their switch.
 - **Add a feature:** create the module with `init(app)`, add it to
   `src/Features/Registry.lua`, add its settings to `Defaults.lua` and its
   controls to a tab.
-- **Game data** (fields, toy cooldowns, planters, bees): `src/Game/Data.lua`.
+- **Game data** (fields, toy cooldowns, planters, bees, field colours and
+  bee gates, Memory Match games, RBC mobs, the default progression route):
+  `src/Game/Data.lua`.
 - After editing, run `python3 tools/build.py` to regenerate the bundle and
   manifest, then `tests/run.sh`.
 
@@ -107,10 +112,11 @@ the GUI.
 | --- | --- |
 | Home | Live status (task, field, honey, honey gained, honey/hour, pollen, conversions, uptime), quick switches, Stop Everything, Convert Now, Reset Session Stats |
 | Farming | Autofarm with 8 built-in patterns (Snake, Circle, Square, Diamond, CornerXSnake, Spiral, Random, Stationary) plus imported custom patterns; pattern size; auto dig; field rotation over 3 fields; token, bubble, flame and cloud collection with a radius; auto sprinkler placement; convert at a % of capacity, wait / stay timers, hive balloon converting, instant converters, Honey Mask while converting |
-| Combat | Mob avoidance (jump), Vicious Bee and Windy Bee hunting with level limits, Stinger on Vicious, Demon Mask while fighting, timed bug runs over chosen fields |
-| Quests | Turns in quests from chosen quest givers on a timer, or once on demand |
+| Combat | Mob avoidance (jump), Vicious Bee and Windy Bee hunting with level limits, Stinger on Vicious, Demon Mask while fighting, timed bug runs over chosen fields; Puffshrooms (rarity filter, level range, highest level first, priority field, ignored fields, give-up timer, skips Coconut Field while the Coconut Crab is alive) |
+| RBC | Robo Bear Challenge: fight Gold Cogmowers, Cogmowers, Cogturrets, Mega Mechsquitos and Mechsquitos (switch each), collect tokens between waves, auto start via Robo Bear, Auto RBC Mask and Auto RBC Tool, Auto Buy Upgrades and Auto Use Materials from a priority list |
+| Quests | Turns in quests from chosen quest givers on a timer, or once on demand; Quest Farming (pollen, goo, defeat monsters, tokens, Memory Match and Puffshroom tasks, with a field choice per flower colour); Auto Progression (buys collectors, bags and hive slots in route order, equips them, keeps a honey reserve, farms the best field for your bee count, route import/export as JSON) |
 | Planters | 3 planter slots (planter, field, hours), planting, harvesting, timers kept between sessions |
-| Toys | Dispensers and toys with cooldown tracking (kept between sessions), field boosters, Sticker Stacker, Wind Shrine donations, timed use of items (Gumdrops, Glue, Jelly Beans...) |
+| Toys | Dispensers and toys with cooldown tracking (kept between sessions), Memory Match / Mega / Night / Extreme / Winter Memory Match with a solver, field boosters, Sticker Stacker, Wind Shrine donations, timed use of items (Gumdrops, Glue, Jelly Beans...) |
 | Hive | Auto claim hive, buy hive slots (logs `Purchasing hive slot` for the Atlas Hive Monitor), hatch eggs into empty cells, Royal Jelly roller with bee / rarity targets, gifted requirement and a use limit, Gifted Basic mode |
 | Misc | Tween or walk travel with speed, walk speed and jump power, anti-AFK, auto rejoin, disable dangerous touch triggers, disable pollen pop-ups, hide particles, code redeeming, Discord webhook reports with a test button |
 | Config | Profiles (load, save, create, delete, autoload per player), import and export via clipboard, reset to defaults, theme accents, toggle key, UI scale, AX button, notifications, debug log, Reload, Unload |
@@ -125,15 +131,36 @@ used by walking to the platform and pressing E first; the remote is only a
 fallback. If a remote is missing, the feature logs a warning instead of
 failing. `src/Game/Remotes.lua` marks which names are confirmed.
 
+The newer features also depend on details of the game that come from the
+recovered Atlas data but have not been checked in a live server:
+
+- **Quest Farming and Auto Progression** read the game's own modules in
+  ReplicatedStorage (`ClientStatCache`, `Quests`, `ItemPackages`), as Atlas
+  did. If the game changes them, quest farming logs a warning and does
+  nothing, and Auto Progression falls back to the honey amounts in the route.
+  The default route's item names and honey amounts are from general game
+  knowledge. Steps that cannot be bought with honey are skipped after 3
+  tries.
+- **Memory Match** looks for the board (a `GuiGrid` with `MemoryMatchGuiSlot`
+  tiles and a `ChancesFrame.CountLabel`) and clicks tiles with `firesignal` /
+  `getconnections` when the executor has them, or a mouse click otherwise.
+  It reads what each tile shows from the tile's images and text.
+- **Puffshrooms** are looked for in `workspace.Happenings.Puffshrooms`, with
+  rarity and level read from the label text (`Epic Puffshroom`, `Lvl 12`).
+- **RBC** uses the `RoundLabel` text to tell that a challenge is running and
+  clicks through Robo Bear's dialog and start prompt. Upgrade and material
+  names are typed in on the RBC tab, because the recovered data doesn't have
+  the lists.
+
 ### Not included
 
 Atlas had these, but the recovered material doesn't hold enough working
 logic to rebuild them faithfully, so Atlas X leaves them out rather than
-show controls that don't work: Auto Progression, Memory Match, Blender,
-Robo Bear Challenge, Auto Mutations, Star / Moon amulets, Beesmas events,
-Puffshrooms, Sprouts, Stick Bug, Commando Chick / Mondo Chick / boss
-specifics, quest-directed farming (farming the field a quest asks for) and
-the online dashboard.
+show controls that don't work: Blender, Auto Mutations, Star / Moon
+amulets, Beesmas events (including Robo Party and Auto Progression's present
+delivery), Sprouts, Stick Bug, Commando Chick / Mondo Chick / boss specifics,
+Ant Challenge, and the online dashboard. Quest Farming skips quest tasks it
+has no handler for (for example Wind Shrine donations, feeding and crafting).
 
 ## Where the behaviour comes from
 
@@ -159,14 +186,17 @@ The script runs 4 steps:
 1. Checks the bundle is up to date.
 2. Compiles every file with `luau-compile` (syntax check).
 3. Lints the bundle with `luau-analyze`.
-4. Runs 24 offline tests. They load the real `dist/AtlasX.lua` (or `Main.lua`)
+4. Runs 32 offline tests. They load the real `dist/AtlasX.lua` (or `Main.lua`)
    into a mock Roblox world with simulated time.
 
 The tests cover progressive loading, claiming a hive, farming and converting,
 switches, dropdowns and modals, config autosave and restore, fallback to the
 backup when the config file is damaged, duplicate and concurrent runs,
 unload, reload, toy cooldowns, the bee roller, the egg hatcher, buying hive
-slots, Stop Everything, the webhook, the Vicious Bee hunter, planters, and
-all three `Main.lua` modes. The mock is a simulation, not Roblox. Passing
+slots, Stop Everything, the webhook, the Vicious Bee hunter, planters, quest
+farming (field tasks, colour tasks, Match Pairs), the Memory Match solver and
+its cooldown, puffshroom filtering and farming, Auto Progression (buying in
+order, equipping, best field, route import/export, skipping), the Robo Bear
+Challenge (start, fight, upgrade pick, mask), and all three `Main.lua` modes. The mock is a simulation, not Roblox. Passing
 tests mean the code paths run as designed, not that every game remote
 behaves as assumed.

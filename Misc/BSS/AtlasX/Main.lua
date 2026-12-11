@@ -168,11 +168,17 @@ end
     Creates a fresh `require` with its own module cache. A new cache per
     launch means Reload really reloads every module.
 ]]
+local robloxRequire = require -- the game's own require, for ModuleScripts
+
 local function createRequire(reader)
     local loaded = {}
     local loading = {}
 
     local function require(name)
+        if type(name) ~= "string" then
+            -- A ModuleScript from the game (Game/GameModules.lua).
+            return robloxRequire(name)
+        end
         local cached = loaded[name]
         if cached ~= nil then
             return cached

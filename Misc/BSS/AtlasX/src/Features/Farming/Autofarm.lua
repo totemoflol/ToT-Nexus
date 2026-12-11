@@ -26,6 +26,7 @@ local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Tokens = require("Game/Tokens")
 local Remotes = require("Game/Remotes")
+local FarmState = require("Features/Farming/FarmState")
 
 local Autofarm = {}
 
@@ -48,6 +49,10 @@ function Autofarm.fieldSlots()
 end
 
 function Autofarm.currentField()
+    local override = FarmState.override()
+    if override and Fields.zone(override) then
+        return override
+    end
     local slots = Autofarm.fieldSlots()
     if #slots == 0 then
         return nil
@@ -62,7 +67,7 @@ end
 
 -- Swings the collector while farming (Atlas autodig).
 local function startDigging()
-    if not Config.get("autofarm.autodig") then
+    if not Config.get("autofarm.autodig") or TaskManager:Has("autofarm.dig") then
         return
     end
     TaskManager:Loop("autofarm.dig", 0.12, function()
@@ -80,6 +85,8 @@ end
 local function stopDigging()
     TaskManager:Cancel("autofarm.dig")
 end
+Autofarm.startDigging = startDigging
+Autofarm.stopDigging = stopDigging
 
 local function targetKinds()
     local kinds = {}
@@ -99,12 +106,13 @@ local function targetKinds()
 end
 
 -- Collects nearby targets in the field. Returns false if the job must stop.
-local function collectTargets(job, field)
+-- Also used by Puffshrooms and Robo Bear Challenge (radius override).
+local function collectTargets(job, field, radiusOverride)
     local kinds = targetKinds()
     if #kinds == 0 then
         return true
     end
-    local radius = Config.get("autofarm.tokenradius")
+    local radius = radiusOverride or Config.get("autofarm.tokenradius")
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
@@ -129,6 +137,8 @@ local function collectTargets(job, field)
     end
     return true
 end
+
+Autofarm.collectTargets = collectTargets
 
 local function patternTargets(field)
     local size = Fields.size(field)
@@ -205,7 +215,7 @@ function Autofarm.init()
         Priority = 10,
         Flag = "autofarm.enabled",
         Ready = function()
-            return Config.get("autofarm.enabled") == true
+            return FarmState.farming()
         end,
         Run = Autofarm.run,
     })
@@ -218,7 +228,7 @@ function Autofarm.init()
         end)
     end
     Config.onChanged("autofarm.enabled", function(enabled)
-        if not enabled then
+        if not enabled and not FarmState.override() then
             stopDigging()
             local current = Runner.current()
             if current and (current.Name == "Autofarm" or current.Name == "Converting") then

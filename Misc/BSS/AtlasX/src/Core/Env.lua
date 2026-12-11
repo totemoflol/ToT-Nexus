@@ -45,6 +45,9 @@ Env.request = firstFunction(
 Env.setclipboard = firstFunction(setclipboard, toclipboard, (type(Clipboard) == "table" and Clipboard.set) or nil)
 Env.queueOnTeleport = firstFunction(queue_on_teleport, (type(syn) == "table" and syn.queue_on_teleport) or nil)
 Env.identifyExecutor = firstFunction(identifyexecutor, getexecutorname)
+-- Fire a GUI button's click handlers directly (optional; Input.clickGui falls back to a mouse click).
+Env.firesignal = firstFunction(firesignal)
+Env.getconnections = firstFunction(getconnections, get_signal_cons)
 
 -- File system (all optional).
 Env.readfile = firstFunction(readfile)

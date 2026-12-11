@@ -6,8 +6,8 @@
     recovered Atlas remote hook) and GiveQuestFromPool (standard BSS name,
     not present in the recovered material - unverified). Turning in an
     unfinished quest is rejected by the server, so the loop is safe to run
-    continuously. Quest-directed farming (going to the field a quest asks
-    for) is not implemented.
+    continuously. Farming what a quest asks for is Quest Farming
+    (Features/Quests/QuestFarming.lua).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)

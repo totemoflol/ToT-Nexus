@@ -147,6 +147,18 @@ function Hive.emptyCells()
     return empty
 end
 
+-- Number of bees in the hive (unlocked, non-empty cells). Fields and
+-- gates in Bee Swarm unlock at 5/10/15/25/35 bees.
+function Hive.beeCount()
+    local count = 0
+    for _, cell in ipairs(Hive.cells()) do
+        if not cell.locked and not isEmptyType(cell.type) then
+            count += 1
+        end
+    end
+    return count
+end
+
 -- Pollen stored in the player's hive balloon (0 when there is none).
 function Hive.balloonPollen()
     local balloons = workspace:FindFirstChild("Balloons")

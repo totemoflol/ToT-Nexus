@@ -225,6 +225,112 @@ Data.Monsters = {
     Windy = "Windy Bee",
 }
 
+-- Main flower colour of each field and the bees needed to enter it
+-- (Bee Swarm's 5/10/15/25/35 bee gates). Used by quest farming and Auto
+-- Progression to pick a field. Edit freely.
+Data.FieldInfo = {
+    ["Sunflower Field"] = { color = "White", bees = 0 },
+    ["Dandelion Field"] = { color = "White", bees = 0 },
+    ["Mushroom Field"] = { color = "Red", bees = 0 },
+    ["Blue Flower Field"] = { color = "Blue", bees = 0 },
+    ["Clover Field"] = { color = "Mixed", bees = 0 },
+    ["Strawberry Field"] = { color = "Red", bees = 5 },
+    ["Spider Field"] = { color = "White", bees = 5 },
+    ["Bamboo Field"] = { color = "Blue", bees = 5 },
+    ["Pineapple Patch"] = { color = "White", bees = 10 },
+    ["Stump Field"] = { color = "Mixed", bees = 10 },
+    ["Cactus Field"] = { color = "Mixed", bees = 15 },
+    ["Pumpkin Patch"] = { color = "White", bees = 15 },
+    ["Pine Tree Forest"] = { color = "Blue", bees = 15 },
+    ["Rose Field"] = { color = "Red", bees = 15 },
+    ["Mountain Top Field"] = { color = "Mixed", bees = 25 },
+    ["Coconut Field"] = { color = "White", bees = 35 },
+    ["Pepper Patch"] = { color = "Red", bees = 35 },
+}
+
+-- Best field of a colour ("White", "Red", "Blue", or nil for any) that the
+-- player can enter with `bees` bees.
+function Data.bestField(color, bees)
+    local best, bestBees = nil, -1
+    for _, field in ipairs(Data.Fields) do
+        local info = Data.FieldInfo[field]
+        if info and info.bees <= (bees or 0) and (color == nil or info.color == color) then
+            if info.bees > bestBees then
+                best, bestBees = field, info.bees
+            end
+        end
+    end
+    return best
+end
+
+-- Where each quest monster spawns (first field is used).
+Data.MonsterFields = {
+    ["Ladybug"] = { "Mushroom Field", "Strawberry Field", "Clover Field" },
+    ["Rhino Beetle"] = { "Blue Flower Field", "Bamboo Field", "Clover Field" },
+    ["Spider"] = { "Spider Field" },
+    ["Mantis"] = { "Pineapple Patch", "Pine Tree Forest" },
+    ["Scorpion"] = { "Rose Field" },
+    ["Werewolf"] = { "Pumpkin Patch", "Cactus Field" },
+}
+
+-- Memory Match toys (workspace.Toys) and how long to wait after playing.
+Data.MemoryMatchGames = {
+    { name = "Memory Match", flag = "basic", cooldown = 7200 },
+    { name = "Mega Memory Match", flag = "mega", cooldown = 14400 },
+    { name = "Night Memory Match", flag = "night", cooldown = 28800 },
+    { name = "Extreme Memory Match", flag = "extreme", cooldown = 28800 },
+    { name = "Winter Memory Match", flag = "winter", cooldown = 14400 },
+}
+
+-- Robo Bear Challenge mobs (recovered Atlas mob lists "rbcmobs").
+-- key = config flag, value = monster name prefix in workspace.Monsters.
+Data.RoboMobs = {
+    { flag = "goldcogs", name = "Gold Cogmower" },
+    { flag = "cogs", name = "Cogmower" },
+    { flag = "cogturrets", name = "Cogturret" },
+    { flag = "megamech", name = "Mega Mechsquito" },
+    { flag = "mech", name = "Mechsquito" },
+}
+
+--[[
+    Default Auto Progression route: what to buy, in order. Each step is
+      { Type = item name, Category = "Collector" | "Accessory", Honey = cost hint }
+    or
+      { Type = "Hive Slot", Category = "HiveSlot", Until = number of slots }
+    Honey is only a hint for when the game's ItemPackages module cannot be
+    read; the real cost comes from the game. Items that need more than honey
+    are skipped after a few failed attempts. Export the route from the Quests
+    tab, edit it as JSON and import it back to change it.
+]]
+Data.DefaultRoute = {
+    { Type = "Jar", Category = "Accessory", Honey = 650 },
+    { Type = "Rake", Category = "Collector", Honey = 800 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 10 },
+    { Type = "Clippers", Category = "Collector", Honey = 2200 },
+    { Type = "Basic Boots", Category = "Accessory", Honey = 4400 },
+    { Type = "Backpack", Category = "Accessory", Honey = 5500 },
+    { Type = "Magnet", Category = "Collector", Honey = 5500 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 15 },
+    { Type = "Vacuum", Category = "Collector", Honey = 14000 },
+    { Type = "Belt Pocket", Category = "Accessory", Honey = 14000 },
+    { Type = "Canister", Category = "Accessory", Honey = 22000 },
+    { Type = "Super-Scooper", Category = "Collector", Honey = 40000 },
+    { Type = "Mega-Jug", Category = "Accessory", Honey = 50000 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 20 },
+    { Type = "Pulsar", Category = "Collector", Honey = 125000 },
+    { Type = "Compressor", Category = "Accessory", Honey = 160000 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 25 },
+    { Type = "Electro-Magnet", Category = "Collector", Honey = 300000 },
+    { Type = "Elite Barrel", Category = "Accessory", Honey = 650000 },
+    { Type = "Scissors", Category = "Collector", Honey = 850000 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 30 },
+    { Type = "Port-O-Hive", Category = "Accessory", Honey = 1250000 },
+    { Type = "Honey Dipper", Category = "Collector", Honey = 1500000 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 35 },
+}
+
+Data.PuffshroomRarities = { "Common", "Rare", "Epic", "Legendary", "Mythic" }
+
 -- Promo codes are entered by the user (Misc tab); none are bundled.
 
 return Data

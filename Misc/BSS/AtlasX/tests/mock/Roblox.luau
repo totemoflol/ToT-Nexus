@@ -375,6 +375,7 @@ local classParents = {
     Player = "Instance",
     Tween = "Instance",
     Camera = "Instance",
+    ModuleScript = "Instance",
 }
 
 local function classIsA(className, target)
@@ -745,6 +746,7 @@ function Mock.install(options)
         eggs = 3,
         rollSequence = { "BomberBee", "CoolBee", "RageBee", "LionBee" },
         rollIndex = 0,
+        fieldsVisited = {},
     }
     Mock.Sim = Sim
 
@@ -1053,13 +1055,17 @@ function Mock.install(options)
     local toyPositions = {
         ["Wealth Clock"] = v3(60, 0, -60),
         ["Honey Dispenser"] = v3(-60, 0, -60),
+        ["Memory Match"] = v3(-60, 0, 60),
     }
     for name, position in pairs(toyPositions) do
         local toy = Instance.new("Model", toys)
         toy.Name = name
         part("Platform", toy, position)
     end
-    folder("NPCs", workspaceService)
+    local npcs = folder("NPCs", workspaceService)
+    local roboBear = Instance.new("Model", npcs)
+    roboBear.Name = "Robo Bear"
+    local roboPlatform = part("Platform", roboBear, v3(-120, 0, 0))
     local decorations = folder("Decorations", workspaceService)
     local hall = folder("Diamond Mask Hall", decorations)
     local door = part("Door", hall, v3(500, 0, 500))
@@ -1085,6 +1091,9 @@ function Mock.install(options)
 
     function Sim.onToolActivate()
         Sim.toolActivations = (Sim.toolActivations or 0) + 1
+        if Sim.onDig then
+            Sim.onDig()
+        end
         if Sim.inField() then
             pollen.Value = math.min(pollen.Value + 40, capacity.Value)
         end
@@ -1118,6 +1127,11 @@ function Mock.install(options)
             local toy = nearToy()
             if toy then
                 Sim.toyUses[toy] = (Sim.toyUses[toy] or 0) + 1
+                if toy == "Memory Match" and Sim.openMemoryMatch then
+                    Sim.openMemoryMatch()
+                end
+            elseif flatDistance(root.Position, roboPlatform.Position) < 8 and Sim.talkToRoboBear then
+                Sim.talkToRoboBear()
             end
         end
     end
@@ -1136,6 +1150,23 @@ function Mock.install(options)
     remote("PlanterModelCollect", "RemoteEvent")
     remote("ClaimHive", "RemoteEvent")
     remote("ItemPackageEvent", "RemoteFunction", function(action, data)
+        if action == "Equip" then
+            Sim.equipped[data.Category] = data.Type
+            return true
+        end
+        if action == "Purchase" and data.Type ~= "Hive Slot" then
+            local cost = Sim.costs[data.Type]
+            if not cost or honey.Value < cost then
+                return false
+            end
+            honey.Value -= cost
+            local owned = Sim.stats[data.Category .. "s"]
+            if owned then
+                owned[data.Type] = true
+            end
+            table.insert(Sim.purchases, data.Type)
+            return true
+        end
         if action == "Purchase" and data.Type == "Hive Slot" then
             if honey.Value >= 1000 then
                 honey.Value -= 1000
@@ -1207,6 +1238,8 @@ function Mock.install(options)
             end
         elseif nearToy() then
             text = "Use " .. nearToy()
+        elseif flatDistance(root.Position, roboPlatform.Position) < 8 then
+            text = "Talk to Robo Bear"
         end
         if text then
             activateButton.Position = UDim2.new(0, 0, 0, 10)
@@ -1226,6 +1259,14 @@ function Mock.install(options)
                     Sim.converting = false
                 end
             end
+        end
+
+        if Sim.onFrame then
+            Sim.onFrame(dt)
+        end
+        local currentField = Sim.inField()
+        if currentField then
+            Sim.fieldsVisited[currentField] = (Sim.fieldsVisited[currentField] or 0) + dt
         end
 
         for _, token in ipairs(collectibles:GetChildren()) do
@@ -1314,6 +1355,244 @@ function Mock.install(options)
     end
     Sim.env = G
     Sim.load = G.loadstring
+
+    -- Game ModuleScripts in ReplicatedStorage (Game/GameModules.lua) ---------
+    Sim.stats = { Quests = { Active = {} }, Accessories = {}, Collectors = {} }
+    Sim.questDefs = {}
+    Sim.questProgress = {}
+    Sim.costs = { ["Hive Slot"] = 1000, Jar = 650, Rake = 800, Clippers = 2200, ["Basic Boots"] = 4400 }
+    Sim.purchases = {}
+    Sim.equipped = {}
+    local moduleValues = {}
+    local function moduleScript(name, value)
+        local module = Instance.new("ModuleScript", replicated)
+        module.Name = name
+        moduleValues[module] = value
+    end
+    moduleScript("ClientStatCache", {
+        Get = function()
+            return Sim.stats
+        end,
+    })
+    moduleScript("Quests", {
+        Get = function(self, name)
+            return Sim.questDefs[name]
+        end,
+        Progress = function(self, name)
+            return Sim.questProgress[name] or {}
+        end,
+    })
+    moduleScript("ItemPackages", {
+        GetCost = function(package)
+            local cost = Sim.costs[package.Type]
+            return cost and { Type = "Honey", Amount = cost } or nil
+        end,
+    })
+    G.require = function(target)
+        local value = moduleValues[target]
+        if value == nil then
+            error("mock require: unknown module " .. tostring(target))
+        end
+        return value
+    end
+    G.firesignal = function(signal, ...)
+        signal:Fire(...)
+    end
+
+    function Sim.addQuest(name, npc, tasks)
+        Sim.questDefs[name] = { Name = name, NPC = npc, Tasks = tasks }
+        local progress = {}
+        for index in ipairs(tasks) do
+            progress[index] = { 0 }
+        end
+        Sim.questProgress[name] = progress
+        table.insert(Sim.stats.Quests.Active, { Name = name })
+    end
+
+    -- Puffshrooms ----------------------------------------------------------------
+    local happenings = folder("Happenings", workspaceService)
+    local puffFolder = folder("Puffshrooms", happenings)
+    Sim.puffshrooms = puffFolder
+    function Sim.spawnPuffshroom(field, rarity, level, health)
+        local model = Instance.new("Model", puffFolder)
+        model.Name = "PuffModel"
+        local center = fieldPositions[field]
+        part("Puffball Stem", model, v3(center.X + 5, 2, center.Z + 5))
+        local top = part("Puffball Top", model, v3(center.X + 5, 6, center.Z + 5))
+        local gui = folder("Gui", folder("Attachment", top))
+        local name = Instance.new("TextLabel", gui)
+        name.Name = "NameRow"
+        name.Text = rarity == "Common" and "Puffshroom" or (rarity .. " Puffshroom")
+        local lvl = Instance.new("TextLabel", gui)
+        lvl.Name = "NumberLabel"
+        lvl.Text = "Lvl " .. level
+        rawset(model, "_health", health or 30)
+        return model
+    end
+    function Sim.onDig()
+        for _, model in ipairs(puffFolder:GetChildren()) do
+            local stem = model:FindFirstChild("Puffball Stem")
+            if stem and flatDistance(stem.Position, root.Position) < 14 then
+                rawset(model, "_health", rawget(model, "_health") - 1)
+                if rawget(model, "_health") <= 0 then
+                    model:Destroy()
+                    Sim.puffshroomsCleared = (Sim.puffshroomsCleared or 0) + 1
+                end
+            end
+        end
+    end
+
+    -- Memory Match board -------------------------------------------------------------
+    Sim.memoryPairs = 4
+    Sim.memoryChances = 6
+    function Sim.openMemoryMatch()
+        local board = Instance.new("Frame", screenGui)
+        board.Name = "MemoryMatch"
+        board.Position = UDim2.new(0.5, 0, 0.5, 0)
+        local grid = Instance.new("Frame", board)
+        grid.Name = "GuiGrid"
+        local chancesFrame = Instance.new("Frame", board)
+        chancesFrame.Name = "ChancesFrame"
+        local countLabel = Instance.new("TextLabel", chancesFrame)
+        countLabel.Name = "CountLabel"
+        local chances = Sim.memoryChances
+        countLabel.Text = tostring(chances)
+        -- pairs laid out so partners are far apart: 1,2,3,4,1,2,3,4 shuffled
+        local layout = {}
+        for index = 1, Sim.memoryPairs do
+            table.insert(layout, index)
+        end
+        for index = Sim.memoryPairs, 1, -1 do
+            table.insert(layout, index)
+        end
+        local buttons, up, matched = {}, {}, 0
+        Sim.memoryMatched = 0
+        Sim.memoryFlips = 0
+        local function close()
+            board.Position = UDim2.new(0.5, 0, 1, 0)
+            task.delay(1, function()
+                board:Destroy()
+            end)
+        end
+        for index, pairId in ipairs(layout) do
+            local tile = Instance.new("Frame", grid)
+            tile.Name = "Tile" .. index
+            tile.LayoutOrder = index
+            local slot = Instance.new("Frame", tile)
+            slot.Name = "MemoryMatchGuiSlot"
+            local button = Instance.new("ImageButton", slot)
+            button.Name = "Button"
+            button.Image = "rbxassetid://cover"
+            buttons[index] = button
+            button.MouseButton1Click:Connect(function()
+                if button.Image ~= "rbxassetid://cover" or #up >= 2 or chances <= 0 then
+                    return
+                end
+                Sim.memoryFlips += 1
+                button.Image = "rbxassetid://item" .. pairId
+                table.insert(up, { button = button, pair = pairId })
+                if #up == 2 then
+                    local a, b = up[1], up[2]
+                    if a.pair == b.pair then
+                        up = {}
+                        matched += 1
+                        Sim.memoryMatched = matched
+                        if matched == Sim.memoryPairs then
+                            close()
+                        end
+                    else
+                        chances -= 1
+                        countLabel.Text = tostring(chances)
+                        task.delay(1, function()
+                            a.button.Image = "rbxassetid://cover"
+                            b.button.Image = "rbxassetid://cover"
+                            up = {}
+                            if chances <= 0 then
+                                close()
+                            end
+                        end)
+                    end
+                end
+            end)
+        end
+    end
+
+    -- Robo Bear Challenge -----------------------------------------------------------
+    local dialog = Instance.new("Frame", screenGui)
+    dialog.Name = "Dialog"
+    dialog.Visible = false
+    local overlay = Instance.new("TextButton", dialog)
+    overlay.Name = "ButtonOverlay"
+    overlay.Text = ""
+    local roboPrompt = Instance.new("Frame", screenGui)
+    roboPrompt.Name = "RoboBearPrompt"
+    roboPrompt.Visible = false
+    local startButton = Instance.new("TextButton", roboPrompt)
+    startButton.Name = "StartButton"
+    startButton.Text = "Start"
+    local roundLabel = Instance.new("TextLabel", screenGui)
+    roundLabel.Name = "RoundLabel"
+    roundLabel.Text = ""
+    roundLabel.Visible = false
+    local upgradeFrame = Instance.new("Frame", screenGui)
+    upgradeFrame.Name = "RoboUpgrades"
+    upgradeFrame.Visible = false
+    for _, name in ipairs({ "Bee Attack Boost", "Pollen Boost" }) do
+        local button = Instance.new("TextButton", upgradeFrame)
+        button.Name = "Upgrade"
+        button.Text = name
+        button.MouseButton1Click:Connect(function()
+            Sim.rbcUpgrade = name
+            upgradeFrame.Visible = false
+            roundLabel.Visible = false
+            roundLabel.Text = ""
+            Sim.rbcFinished = true
+        end)
+    end
+    Sim.rbcMobs = {}
+    function Sim.talkToRoboBear()
+        dialog.Visible = true
+    end
+    overlay.MouseButton1Click:Connect(function()
+        dialog.Visible = false
+        roboPrompt.Visible = true
+    end)
+    startButton.MouseButton1Click:Connect(function()
+        roboPrompt.Visible = false
+        roundLabel.Visible = true
+        roundLabel.Text = "Round 1"
+        Sim.rbcStarted = true
+        for index, name in ipairs({ "Cogmower (Lvl 1)", "Gold Cogmower (Lvl 1)" }) do
+            local mob = Instance.new("Model", workspaceService.Monsters)
+            mob.Name = name
+            local mobRoot = part("HumanoidRootPart", mob, v3(index * 12, 3, 10))
+            mobRoot.Name = "HumanoidRootPart"
+            Instance.new("Humanoid", mob)
+            table.insert(Sim.rbcMobs, mob)
+        end
+    end)
+    Sim.roboPlatform = roboPlatform
+
+    -- RBC mobs lose health while the player stands next to them.
+    function Sim.onFrame(dt)
+        local alive = 0
+        for _, mob in ipairs(Sim.rbcMobs) do
+            local humanoidMob = mob:FindFirstChildOfClass("Humanoid")
+            if mob.Parent and humanoidMob and humanoidMob.Health > 0 then
+                alive += 1
+                if flatDistance(mob.HumanoidRootPart.Position, root.Position) < 15 then
+                    humanoidMob.Health -= 40 * dt
+                    if humanoidMob.Health <= 0 then
+                        Sim.rbcKills = (Sim.rbcKills or 0) + 1
+                        mob:Destroy()
+                    end
+                end
+            end
+        end
+        if Sim.rbcStarted and alive == 0 and #Sim.rbcMobs > 0 and not Sim.rbcFinished then
+            upgradeFrame.Visible = true
+        end
+    end
 
     Sim.player = player
     Sim.character = character

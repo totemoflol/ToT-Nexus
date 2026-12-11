@@ -20,6 +20,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
+local FarmState = require("Features/Farming/FarmState")
 local Stats = require("Features/Home/Stats")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
@@ -116,7 +117,7 @@ function Convert.run(job)
         local deadline = os.clock() + MAX_CONVERT_SECONDS
         local lastPress = 0
         while Player.pollen() > 0 and os.clock() < deadline do
-            if not Player.alive() or not Config.get("autofarm.enabled") then
+            if not Player.alive() or not FarmState.wantsConvert() then
                 return
             end
             -- Re-check the button every few seconds (honey making can stop
@@ -140,7 +141,7 @@ function Convert.run(job)
             local balloon = Hive.balloonPollen()
             if balloon > threshold then
                 while balloon > 0 and os.clock() < balloonDeadline do
-                    if not Player.alive() or not Config.get("autofarm.enabled") then
+                    if not Player.alive() or not FarmState.wantsConvert() then
                         return
                     end
                     startHoneyMaking()
@@ -169,7 +170,7 @@ function Convert.init()
         Name = "Converting",
         Priority = 100,
         Ready = function()
-            return Config.get("autofarm.enabled") and (converting or bagIsFull())
+            return FarmState.wantsConvert() and (converting or bagIsFull())
         end,
         Run = Convert.run,
     })

@@ -1,0 +1,72 @@
+--[[
+    Game/QuestData.lua
+    The player's active quests and how far each task is done.
+
+    Same source as Atlas's quest farming (recovered handler 101):
+        stats.Quests.Active          list of { Name = questName, ... }
+        Quests:Get(questName)        { Name, NPC, Tasks = { { Type, Zone, Color, MonsterType, Tag, Amount } } }
+        Quests:Progress(name, stats) { [taskIndex] = { fraction, ... } }
+    Task types Atlas handled: "Collect Pollen", "Collect Goo",
+    "Defeat Monsters", "Collect Tokens", "Match Pairs", "... Puffshrooms",
+    "Donate To Wind Shrine".
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local GameModules = require("Game/GameModules")
+
+local QuestData = {}
+
+local function fraction(entry)
+    if type(entry) == "number" then
+        return entry
+    end
+    if type(entry) == "table" and type(entry[1]) == "number" then
+        return entry[1]
+    end
+    return 0
+end
+
+-- Returns a list of active quests, or nil and a reason when the game data
+-- cannot be read. Each quest: { Name, NPC, Tasks = { { Type, Zone, Color,
+-- MonsterType, Tag, Amount, Index, Progress (0-1), Done } } }
+function QuestData.active()
+    local module = GameModules.get("Quests")
+    if not module then
+        return nil, "Quests module unavailable"
+    end
+    local stats = GameModules.stats()
+    local questStats = stats and stats.Quests
+    if type(questStats) ~= "table" or type(questStats.Active) ~= "table" then
+        return nil, "quest stats unavailable"
+    end
+
+    local quests = {}
+    for _, active in ipairs(questStats.Active) do
+        local name = type(active) == "table" and active.Name or active
+        local okQuest, quest = GameModules.call(module, "Get", name)
+        if okQuest and type(quest) == "table" and not quest.Hidden then
+            local _, progress = GameModules.call(module, "Progress", name, stats)
+            progress = type(progress) == "table" and progress or {}
+            local tasks = {}
+            for index, questTask in ipairs(quest.Tasks or {}) do
+                local done = fraction(progress[index])
+                table.insert(tasks, {
+                    Index = index,
+                    Type = questTask.Type,
+                    Zone = questTask.Zone,
+                    Color = questTask.Color,
+                    MonsterType = questTask.MonsterType,
+                    Tag = questTask.Tag,
+                    Amount = questTask.Amount,
+                    Progress = done,
+                    Done = done >= 1,
+                })
+            end
+            table.insert(quests, { Name = quest.Name or name, NPC = quest.NPC, Tasks = tasks })
+        end
+    end
+    return quests
+end
+
+return QuestData

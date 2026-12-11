@@ -110,7 +110,7 @@ end
 
 local function hasLog(handle, pattern)
     for _, entry in ipairs(handle.Logger.history()) do
-        if string.find(entry.message, pattern) then
+        if string.find(entry.message, pattern, 1, true) then
             return true
         end
     end
@@ -161,8 +161,8 @@ test("boots and builds every tab progressively", function(Sim)
             tabs += 1
         end
     end
-    check(tabs == 10, "expected 10 tabs, got " .. tabs)
-    for _, name in ipairs({ "Home", "Farming", "Combat", "Quests", "Planters", "Toys", "Hive", "Misc", "Config", "Console" }) do
+    check(tabs == 11, "expected 11 tabs, got " .. tabs)
+    for _, name in ipairs({ "Home", "Farming", "Combat", "RBC", "Quests", "Planters", "Toys", "Hive", "Misc", "Config", "Console" }) do
         local frame = tabFrame(Sim, name)
         check(frame and #frame:GetDescendants() > 5, "tab " .. name .. " is empty")
     end
@@ -370,13 +370,17 @@ end)
 
 test("Stop Everything button switches automation off", function(Sim)
     local handle = boot(Sim)
-    for _, flag in ipairs({ "autofarm.enabled", "toys.enabled", "autoquest.enabled", "items.autouse", "combat.bugrun", "planters.enabled" }) do
+    local flags = {
+        "autofarm.enabled", "toys.enabled", "autoquest.enabled", "items.autouse", "combat.bugrun", "planters.enabled",
+        "autoquest.farm", "progression.enabled", "puffshrooms.enabled", "memorymatch.enabled", "rbc.enabled",
+    }
+    for _, flag in ipairs(flags) do
         handle.Config.set(flag, true)
     end
     Sim.advance(2)
     click(findControl(Sim, "Home", "Button", "Stop Everything"))
     Sim.advance(1)
-    for _, flag in ipairs({ "autofarm.enabled", "toys.enabled", "autoquest.enabled", "items.autouse", "combat.bugrun", "planters.enabled" }) do
+    for _, flag in ipairs(flags) do
         check(handle.Config.get(flag) == false, flag .. " still on")
     end
     check(handle.Config.get("misc.antiafk") == true, "anti-AFK should not be touched")
@@ -490,9 +494,184 @@ test("unit: helpers", function(Sim)
     local Webhook = require("Features/Webhook/Webhook")
     check(Webhook.validUrl("https://discord.com/api/webhooks/1/abc"), "valid url")
     check(not Webhook.validUrl("https://example.com/hook"), "invalid url accepted")
+    local Data = require("Game/Data")
+    check(Data.bestField("Red", 0) == "Mushroom Field", "best red field at 0 bees")
+    check(Data.bestField("Red", 5) == "Strawberry Field", "best red field at 5 bees")
+    check(Data.bestField(nil, 40) ~= nil, "best field at 40 bees")
+    local RoboChallenge = require("Features/Combat/RoboChallenge")
+    local names = RoboChallenge.parseList(" Bee Attack , Pollen\nX ")
+    check(#names == 3 and names[1] == "bee attack" and names[3] == "x", "rbc list parse")
     local Config = require("Configuration/ConfigManager")
     check(not Config.validateName("bad/name"), "bad name accepted")
     check(select(2, Config.validateName(string.rep("a", 40))) == "Config name too long", "long name")
+end)
+
+
+local function textboxByPlaceholder(Sim, tabName, placeholder)
+    for _, instance in ipairs(tabFrame(Sim, tabName):GetDescendants()) do
+        if instance:IsA("TextBox") and instance.PlaceholderText == placeholder then
+            return instance
+        end
+    end
+    error("textbox not found: " .. placeholder, 2)
+end
+
+local function typeInto(box, text)
+    box.Text = text
+    box.FocusLost:Fire(true)
+end
+
+local function notified(Sim, pattern)
+    for _, note in ipairs(Sim.notifications) do
+        if string.find(note.data.Text or "", pattern, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Atlas X's own toasts (Notify.lua) are GUI frames, not SetCore notifications.
+local function toast(Sim, text)
+    for _, instance in ipairs(guis(Sim)[1]:GetDescendants()) do
+        if instance:IsA("TextLabel") and string.find(instance.Text, text, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+test("quest farming follows the active quest tasks", function(Sim)
+    Sim.owner.Value = Sim.player
+    local handle = boot(Sim)
+    Sim.addQuest("Bear Quest", "Black Bear", {
+        { Type = "Collect Pollen", Zone = "Dandelion Field", Amount = 1000 },
+        { Type = "Collect Pollen", Color = "Red", Amount = 1000 },
+    })
+    handle.Config.set("autoquest.farm", true)
+    Sim.advance(60)
+    check((Sim.fieldsVisited["Dandelion Field"] or 0) > 5, "did not farm Dandelion Field")
+    check(hasLog(handle, "Quest farming: Bear Quest"), "no quest farming log")
+    check(Sim.honey.Value > 5000, "did not convert while quest farming")
+    Sim.questProgress["Bear Quest"][1] = { 1 }
+    Sim.advance(60)
+    -- 5 bees in the mock hive: best red field is Strawberry Field (5 bee zone)
+    check((Sim.fieldsVisited["Strawberry Field"] or 0) > 5, "did not move on to the red field")
+    handle.Config.set("autoquest.farm", false)
+    Sim.advance(5)
+    local position = Sim.root.Position
+    Sim.advance(20)
+    check((Sim.root.Position - position).Magnitude < 1, "kept farming after quest farming was switched off")
+end)
+
+test("quest farming plays Memory Match for a Match Pairs task", function(Sim)
+    Sim.owner.Value = Sim.player
+    local handle = boot(Sim)
+    Sim.addQuest("Match Quest", "Black Bear", { { Type = "Match Pairs", Amount = 2 } })
+    handle.Config.set("autoquest.farm", true)
+    Sim.advance(90)
+    check(Sim.toyUses["Memory Match"] == 1, "Memory Match uses: " .. tostring(Sim.toyUses["Memory Match"]))
+    check(Sim.memoryMatched == 4, "pairs matched: " .. tostring(Sim.memoryMatched))
+    -- 4 pairs: an optimal player needs at most 4 + 2 * (4 - 1) = 10 flips... allow some slack
+    check(Sim.memoryFlips <= 14, "too many flips: " .. tostring(Sim.memoryFlips))
+    check(hasLog(handle, "Memory Match: Memory Match: 4 pairs"), "no result log")
+end)
+
+test("memory match respects its cooldown", function(Sim)
+    Sim.owner.Value = Sim.player
+    local handle = boot(Sim)
+    handle.Config.set("memorymatch.mega", false)
+    handle.Config.set("memorymatch.enabled", true)
+    Sim.advance(90)
+    check(Sim.toyUses["Memory Match"] == 1, "not played once")
+    check(Sim.files["AtlasX/cache/memorymatch-TestPlayer.json"] ~= nil, "cooldown not saved")
+    Sim.advance(600)
+    check(Sim.toyUses["Memory Match"] == 1, "played again during the cooldown")
+end)
+
+test("puffshrooms are filtered, found and farmed down", function(Sim)
+    Sim.owner.Value = Sim.player
+    local handle = boot(Sim)
+    local common = Sim.spawnPuffshroom("Sunflower Field", "Common", 2, 20)
+    Sim.spawnPuffshroom("Rose Field", "Epic", 5, 40)
+    handle.Config.set("puffshrooms.rarities", { Epic = true, Legendary = true })
+    handle.Config.set("puffshrooms.enabled", true)
+    Sim.advance(90)
+    check(hasLog(handle, "Epic Puffshroom (lvl: 5): Found in Rose Field"), "no found log")
+    check(Sim.puffshroomsCleared == 1, "cleared: " .. tostring(Sim.puffshroomsCleared))
+    check(common.Parent ~= nil, "filtered Common puffshroom was farmed")
+    check(hasLog(handle, "cleared"), "no cleared log")
+end)
+
+test("auto progression buys the route in order and equips", function(Sim)
+    Sim.owner.Value = Sim.player
+    local handle = boot(Sim)
+    handle.Config.set("progression.bestfield", true)
+    handle.Config.set("progression.enabled", true)
+    Sim.advance(30)
+    local bought = table.concat(Sim.purchases, ",")
+    check(bought == "Jar,Rake,Clippers", "purchases: " .. bought)
+    check(Sim.equipped.Collector == "Clippers" and Sim.equipped.Accessory == "Jar", "not equipped")
+    check(hasLog(handle, "Saving for Basic Boots"), "not waiting for Basic Boots")
+    check(Sim.files["AtlasX/cache/progression-TestPlayer.json"] ~= nil, "progress not saved")
+    -- farm best field for 5 bees while saving up
+    Sim.advance(30)
+    check((Sim.fieldsVisited["Strawberry Field"] or 0) > 3, "did not farm the best field")
+    Sim.honey.Value += 5000
+    Sim.advance(40)
+    check(table.find(Sim.purchases, "Basic Boots") ~= nil, "Basic Boots not bought")
+end)
+
+test("progression route import, export and skipping", function(Sim)
+    Sim.owner.Value = Sim.player
+    local handle = boot(Sim)
+    local box = textboxByPlaceholder(Sim, "Quests", "Paste route JSON here")
+    typeInto(box, "not a route")
+    click(findControl(Sim, "Quests", "Button", "Import"))
+    Sim.advance(0.5)
+    check(toast(Sim, "Invalid route data"), "invalid route accepted")
+    typeInto(box, '[{"Type":"Rake","Category":"Collector"},{"Type":"Mystery","Category":"Collector","Honey":10},{"Type":"Jar","Category":"Accessory"}]')
+    click(findControl(Sim, "Quests", "Button", "Import"))
+    Sim.advance(0.5)
+    check(toast(Sim, "Route imported"), "route not imported")
+    check(#handle.Config.get("progression.route") == 3, "route not stored")
+    click(findControl(Sim, "Quests", "Button", "Export"))
+    Sim.advance(0.5)
+    check(Sim.clipboard and string.find(Sim.clipboard, "Mystery", 1, true), "export missing")
+    handle.Config.set("progression.interval", 5)
+    handle.Config.set("progression.enabled", true)
+    Sim.advance(40)
+    check(hasLog(handle, "skipped Mystery"), "Mystery not skipped")
+    check(table.concat(Sim.purchases, ",") == "Rake,Jar", "purchases: " .. table.concat(Sim.purchases, ","))
+end)
+
+test("robo bear challenge: start, fight, upgrade", function(Sim)
+    Sim.owner.Value = Sim.player
+    local handle = boot(Sim)
+    handle.Config.set("rbc.upgrades", "Bee Attack, Pollen")
+    handle.Config.set("rbc.upgradesenabled", true)
+    handle.Config.set("rbc.usemask", true)
+    handle.Config.set("rbc.autostart", true)
+    handle.Config.set("rbc.enabled", true)
+    Sim.advance(90)
+    check(Sim.rbcStarted, "challenge not started")
+    check(Sim.rbcKills == 2, "kills: " .. tostring(Sim.rbcKills))
+    check(Sim.rbcUpgrade == "Bee Attack Boost", "upgrade: " .. tostring(Sim.rbcUpgrade))
+    check(hasLog(handle, "Robo Bear Challenge started"), "no start log")
+    check(hasLog(handle, "Robo Bear Challenge ended"), "no end log")
+    local maskEquipped = false
+    for _, call in ipairs(remoteCalls(Sim, "ItemPackageEvent")) do
+        if call.args[1] == "Equip" and call.args[2].Type == "Demon Mask" then
+            maskEquipped = true
+        end
+    end
+    check(maskEquipped, "challenge mask not equipped")
+end)
+
+test("rbc warns when upgrades are enabled with an empty list", function(Sim)
+    local handle = boot(Sim)
+    handle.Config.set("rbc.upgradesenabled", true)
+    Sim.advance(0.5)
+    check(toast(Sim, "No upgrades selected"), "no warning")
 end)
 
 print(("\n%d passed, %d failed"):format(passed, failed))

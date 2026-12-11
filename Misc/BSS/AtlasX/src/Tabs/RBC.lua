@@ -1,0 +1,62 @@
+--[[
+    Tabs/RBC.lua
+    Robo Bear Challenge (Atlas "RBC" settings).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local TaskManager = require("Core/TaskManager")
+local Data = require("Game/Data")
+local RoboChallenge = require("Features/Combat/RoboChallenge")
+
+return function(window)
+    local tab = window:AddTab({ Name = "RBC", Icon = "R", Split = true })
+
+    local challenge = tab:AddSection("Robo Bear Challenge")
+    challenge:AddSwitch({ Text = "Enabled", Flag = "rbc.enabled", Tooltip = "Fight the challenge mobs while a Robo Bear Challenge runs" })
+    challenge:AddSwitch({ Text = "Auto start", Flag = "rbc.autostart", Tooltip = "Talk to Robo Bear to start a challenge (needs a Robo Pass)" })
+    challenge:AddSlider({ Text = "Start attempt every", Flag = "rbc.startinterval", Min = 1, Max = 60, Suffix = "m" })
+    challenge:AddSwitch({ Text = "Collect when no mobs", Flag = "rbc.farmidle" })
+    local status = challenge:AddLabel({ Text = RoboChallenge.status(), Sub = true })
+    TaskManager:Loop("ui.rbc", 2, function()
+        status:Set(RoboChallenge.status())
+    end)
+
+    local mobs = tab:AddSection("Targets")
+    mobs:AddSwitch({ Text = "Gold Cogmowers", Flag = "rbc.goldcogs" })
+    mobs:AddSwitch({ Text = "Cogmowers", Flag = "rbc.cogs" })
+    mobs:AddSwitch({ Text = "Cogturrets", Flag = "rbc.cogturrets" })
+    mobs:AddSwitch({ Text = "Mega Mechsquitos", Flag = "rbc.megamech" })
+    mobs:AddSwitch({ Text = "Mechsquitos", Flag = "rbc.mech" })
+
+    local gear = tab:AddSection("Gear", true)
+    gear:AddSwitch({ Text = "Auto RBC Mask", Flag = "rbc.usemask", Tooltip = "Wear this mask during the challenge (Convert > Default mask afterwards)" })
+    gear:AddDropdown({ Text = "Mask", Flag = "rbc.mask", Options = Data.Masks })
+    gear:AddSwitch({ Text = "Auto RBC Tool", Flag = "rbc.usetool" })
+    gear:AddTextbox({ Text = "Collector", Flag = "rbc.tool", Placeholder = "e.g. Porcelain Dipper" })
+
+    local shop = tab:AddSection("Upgrades & Materials", true)
+    shop:AddSwitch({ Text = "Auto Buy Upgrades", Flag = "rbc.upgradesenabled" })
+    shop:AddTextbox({ Text = "Upgrades", Flag = "rbc.upgrades", Placeholder = "names, comma separated, best first" })
+    shop:AddSwitch({ Text = "Auto Use Materials", Flag = "rbc.materialsenabled" })
+    shop:AddTextbox({ Text = "Materials", Flag = "rbc.materials", Placeholder = "names, comma separated, best first" })
+    shop:AddLabel({
+        Text = "Type the names exactly as the game shows them on the upgrade and material buttons. The first name found on screen is picked.",
+        Sub = true,
+    })
+
+    -- Atlas warned when a list switch was turned on with nothing selected.
+    Config.onChanged("rbc.upgradesenabled", function(enabled)
+        if enabled and #RoboChallenge.parseList(Config.get("rbc.upgrades")) == 0 then
+            window:Notify("Auto Buy Upgrades", "No upgrades selected")
+        end
+    end)
+    Config.onChanged("rbc.materialsenabled", function(enabled)
+        if enabled and #RoboChallenge.parseList(Config.get("rbc.materials")) == 0 then
+            window:Notify("Auto Use Materials", "No materials selected")
+        end
+    end)
+
+    return tab
+end

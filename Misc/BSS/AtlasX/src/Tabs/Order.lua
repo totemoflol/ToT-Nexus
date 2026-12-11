@@ -11,6 +11,7 @@ return {
     "Tabs/Home",
     "Tabs/Farming",
     "Tabs/Combat",
+    "Tabs/RBC",
     "Tabs/Quests",
     "Tabs/Planters",
     "Tabs/Toys",

@@ -78,6 +78,67 @@ return {
             ["Polar Bear"] = true,
         },
         interval = 15, -- seconds between quest claim/turn-in attempts
+        -- Quest farming (Atlas autoquest.pollen/goo/mobs/... task switches)
+        farm = false, -- farm what the active quests ask for
+        pollen = true, -- "Collect Pollen" tasks
+        goo = true, -- "Collect Goo" tasks
+        mobs = true, -- "Defeat Monsters" tasks (farm the field they spawn in)
+        tokens = true, -- "Collect Tokens" tasks with a field
+        memorymatch = true, -- "Match Pairs" tasks
+        puffshrooms = true, -- Puffshroom tasks
+        whitefield = "Auto", -- field for white pollen tasks ("Auto" = best for bee count)
+        redfield = "Auto",
+        bluefield = "Auto",
+    },
+
+    progression = {
+        enabled = false, -- Auto Progression: buy the route in order
+        route = {}, -- custom route (empty = Data.DefaultRoute); import/export in the Quests tab
+        equip = true, -- equip collectors and bags right after buying them
+        keephoney = 0, -- never spend below this much honey
+        bestfield = false, -- farm the best field the bee count allows
+        fieldcolor = "Any", -- colour preference for bestfield
+        interval = 20, -- seconds between purchase checks
+    },
+
+    puffshrooms = {
+        enabled = false,
+        rarities = { Common = true, Rare = true, Epic = true, Legendary = true, Mythic = true },
+        minlevel = 1,
+        maxlevel = 50,
+        highlvlpriority = true, -- go for the highest level first
+        priorityfield = "None", -- prefer puffshrooms in this field
+        blacklist = {}, -- fields to ignore
+        maxtime = 5, -- minutes per puffshroom
+    },
+
+    memorymatch = {
+        enabled = false,
+        basic = true,
+        mega = true,
+        night = false,
+        extreme = false,
+        winter = false,
+    },
+
+    rbc = {
+        enabled = false, -- fight during a Robo Bear Challenge
+        autostart = false, -- talk to Robo Bear to start one (needs a Robo Pass)
+        startinterval = 10, -- minutes between start attempts
+        goldcogs = true,
+        cogs = true,
+        cogturrets = true,
+        megamech = true,
+        mech = true,
+        farmidle = true, -- collect tokens when no target mob is alive
+        usemask = false,
+        mask = "Demon Mask",
+        usetool = false,
+        tool = "",
+        upgradesenabled = false,
+        upgrades = "", -- names, comma separated, in priority order
+        materialsenabled = false,
+        materials = "",
     },
 
     planters = {

@@ -456,6 +456,67 @@ return {
             ["Polar Bear"] = true,
         },
         interval = 15, -- seconds between quest claim/turn-in attempts
+        -- Quest farming (Atlas autoquest.pollen/goo/mobs/... task switches)
+        farm = false, -- farm what the active quests ask for
+        pollen = true, -- "Collect Pollen" tasks
+        goo = true, -- "Collect Goo" tasks
+        mobs = true, -- "Defeat Monsters" tasks (farm the field they spawn in)
+        tokens = true, -- "Collect Tokens" tasks with a field
+        memorymatch = true, -- "Match Pairs" tasks
+        puffshrooms = true, -- Puffshroom tasks
+        whitefield = "Auto", -- field for white pollen tasks ("Auto" = best for bee count)
+        redfield = "Auto",
+        bluefield = "Auto",
+    },
+
+    progression = {
+        enabled = false, -- Auto Progression: buy the route in order
+        route = {}, -- custom route (empty = Data.DefaultRoute); import/export in the Quests tab
+        equip = true, -- equip collectors and bags right after buying them
+        keephoney = 0, -- never spend below this much honey
+        bestfield = false, -- farm the best field the bee count allows
+        fieldcolor = "Any", -- colour preference for bestfield
+        interval = 20, -- seconds between purchase checks
+    },
+
+    puffshrooms = {
+        enabled = false,
+        rarities = { Common = true, Rare = true, Epic = true, Legendary = true, Mythic = true },
+        minlevel = 1,
+        maxlevel = 50,
+        highlvlpriority = true, -- go for the highest level first
+        priorityfield = "None", -- prefer puffshrooms in this field
+        blacklist = {}, -- fields to ignore
+        maxtime = 5, -- minutes per puffshroom
+    },
+
+    memorymatch = {
+        enabled = false,
+        basic = true,
+        mega = true,
+        night = false,
+        extreme = false,
+        winter = false,
+    },
+
+    rbc = {
+        enabled = false, -- fight during a Robo Bear Challenge
+        autostart = false, -- talk to Robo Bear to start one (needs a Robo Pass)
+        startinterval = 10, -- minutes between start attempts
+        goldcogs = true,
+        cogs = true,
+        cogturrets = true,
+        megamech = true,
+        mech = true,
+        farmidle = true, -- collect tokens when no target mob is alive
+        usemask = false,
+        mask = "Demon Mask",
+        usetool = false,
+        tool = "",
+        upgradesenabled = false,
+        upgrades = "", -- names, comma separated, in priority order
+        materialsenabled = false,
+        materials = "",
     },
 
     planters = {
@@ -607,6 +668,9 @@ Env.request = firstFunction(
 Env.setclipboard = firstFunction(setclipboard, toclipboard, (type(Clipboard) == "table" and Clipboard.set) or nil)
 Env.queueOnTeleport = firstFunction(queue_on_teleport, (type(syn) == "table" and syn.queue_on_teleport) or nil)
 Env.identifyExecutor = firstFunction(identifyexecutor, getexecutorname)
+-- Fire a GUI button's click handlers directly (optional; Input.clickGui falls back to a mouse click).
+Env.firesignal = firstFunction(firesignal)
+Env.getconnections = firstFunction(getconnections, get_signal_cons)
 
 -- File system (all optional).
 Env.readfile = firstFunction(readfile)
@@ -1738,6 +1802,579 @@ end
 
 return MobAvoidance
 end
+BUNDLED_MODULES["Features/Combat/Puffshrooms"] = function(...)
+--[[
+    Features/Combat/Puffshrooms.lua
+    Finds puffshrooms and farms them down (Atlas "Puffshroom hunting").
+
+    From the recovered Atlas handlers 115/116:
+      * puffshrooms are models with a "Puffball Stem" part; their field is
+        the flower zone under the stem;
+      * the label above the top reads "<Rarity> Puffshroom" and "Lvl N"
+        (patterns "(%a*)%s+Puffshroom" and "Lvl (%d+)");
+      * filters: rarity list, level range, high-level priority, a priority
+        field, blacklisted fields;
+      * Coconut Field is skipped while the Coconut Crab is alive;
+      * log line "Puffshroom (lvl: N): Found in <field>".
+    Farming here means standing at the stem, swinging the collector and
+    collecting the tokens around it until the puffshroom is gone.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Runner = require("Features/Runner")
+local Autofarm = require("Features/Farming/Autofarm")
+local QuestFarming = require("Features/Quests/QuestFarming")
+local Fields = require("Game/Fields")
+local Monsters = require("Game/Monsters")
+local Movement = require("Game/Movement")
+local Player = require("Game/Player")
+
+local Puffshrooms = {}
+
+local CIRCLE_RADIUS = 7
+local TOKEN_RADIUS = 28
+local SCAN_CACHE_SECONDS = 2
+
+local reported = setmetatable({}, { __mode = "k" }) -- model -> true once logged
+local abandoned = setmetatable({}, { __mode = "k" }) -- model -> true after a timeout
+local scanCache, scanTime = nil, -1
+
+local function folders()
+    local list = {}
+    local happenings = workspace:FindFirstChild("Happenings")
+    local puffs = happenings and happenings:FindFirstChild("Puffshrooms")
+    if puffs then
+        table.insert(list, puffs)
+    elseif happenings then
+        table.insert(list, happenings)
+    end
+    return list
+end
+
+-- Reads rarity and level from the label above the puffshroom.
+function Puffshrooms.describe(model)
+    local stem = model:FindFirstChild("Puffball Stem", true)
+    if not stem or not stem:IsA("BasePart") then
+        return nil
+    end
+    local rarity, level = nil, nil
+    for _, object in ipairs(model:GetDescendants()) do
+        if object:IsA("TextLabel") then
+            local text = object.Text
+            local prefix = string.match(text, "(%a*)%s*Puffshroom")
+            if prefix ~= nil and rarity == nil then
+                rarity = prefix ~= "" and prefix or "Common"
+            end
+            local lvl = string.match(text, "Lvl%.?%s*(%d+)")
+            if lvl and level == nil then
+                level = tonumber(lvl)
+            end
+        end
+    end
+    return {
+        model = model,
+        stem = stem,
+        position = stem.Position,
+        rarity = rarity or "Common",
+        level = level or 1,
+        field = Fields.at(stem.Position),
+    }
+end
+
+local function coconutCrabAlive()
+    for _, monster in ipairs(Monsters.all()) do
+        if string.find(monster.Name, "Coconut Crab", 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function allowed(info)
+    if not info.field then
+        return false
+    end
+    if not Config.isMember("puffshrooms.rarities", info.rarity) then
+        return false
+    end
+    if info.level < Config.get("puffshrooms.minlevel") or info.level > Config.get("puffshrooms.maxlevel") then
+        return false
+    end
+    if Config.isMember("puffshrooms.blacklist", info.field) then
+        return false
+    end
+    if info.field == "Coconut Field" and coconutCrabAlive() then
+        if not reported[info.model] then
+            reported[info.model] = true
+            Logger.info("Puffshroom: Cannot farm in Coconut Field: Coconut Crab is alive")
+        end
+        return false
+    end
+    return true
+end
+
+-- All puffshrooms that pass the filters, best first.
+function Puffshrooms.targets()
+    if scanCache and os.clock() - scanTime < SCAN_CACHE_SECONDS then
+        local alive = {}
+        for _, info in ipairs(scanCache) do
+            if info.model.Parent and not abandoned[info.model] then
+                table.insert(alive, info)
+            end
+        end
+        return alive
+    end
+    local found = {}
+    for _, folder in ipairs(folders()) do
+        for _, model in ipairs(folder:GetChildren()) do
+            if not abandoned[model] then
+                local info = Puffshrooms.describe(model)
+                if info and allowed(info) then
+                    table.insert(found, info)
+                end
+            end
+        end
+    end
+    local priorityField = Config.get("puffshrooms.priorityfield")
+    local highFirst = Config.get("puffshrooms.highlvlpriority")
+    table.sort(found, function(a, b)
+        local aPriority = a.field == priorityField
+        local bPriority = b.field == priorityField
+        if aPriority ~= bPriority then
+            return aPriority
+        end
+        if a.level ~= b.level then
+            if highFirst then
+                return a.level > b.level
+            end
+            return a.level < b.level
+        end
+        return Movement.distanceTo(a.position) < Movement.distanceTo(b.position)
+    end)
+    scanCache, scanTime = found, os.clock()
+    return found
+end
+
+local function active()
+    return Config.get("puffshrooms.enabled") == true or QuestFarming.wants("puffshrooms")
+end
+
+function Puffshrooms.run(job)
+    local info = Puffshrooms.targets()[1]
+    if not info then
+        return
+    end
+    local model = info.model
+    if not reported[model] then
+        reported[model] = true
+        Logger.info(("%s Puffshroom (lvl: %d): Found in %s"):format(info.rarity, info.level, info.field))
+    end
+    Runner.setStatus(("Puffshroom (lvl %d) in %s"):format(info.level, info.field))
+
+    local continue = function()
+        return Runner.shouldContinue(job) and model.Parent ~= nil
+    end
+    if not Movement.to(info.position + Vector3.new(0, 3, 0), { tolerance = 6, shouldContinue = continue }) then
+        return
+    end
+
+    Autofarm.startDigging()
+    local started = os.clock()
+    local maxSeconds = math.max(Config.get("puffshrooms.maxtime"), 1) * 60
+    local angle = 0
+    local ok, err = pcall(function()
+        while continue() and os.clock() - started < maxSeconds do
+            if not Autofarm.collectTargets(job, info.field, TOKEN_RADIUS) then
+                return
+            end
+            angle += math.pi / 2
+            local target = info.position + Vector3.new(math.cos(angle) * CIRCLE_RADIUS, 3, math.sin(angle) * CIRCLE_RADIUS)
+            Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 3, shouldContinue = continue })
+            task.wait(0.2)
+        end
+    end)
+    if not Config.get("autofarm.enabled") then
+        Autofarm.stopDigging()
+    end
+    if not ok then
+        error(err, 0)
+    end
+
+    if model.Parent == nil then
+        Logger.success(("Puffshroom (lvl %d) in %s cleared"):format(info.level, info.field))
+    elseif os.clock() - started >= maxSeconds then
+        abandoned[model] = true
+        Logger.warn(("Puffshroom (lvl %d) in %s: gave up after %d minutes"):format(info.level, info.field, maxSeconds / 60))
+    end
+    scanCache = nil
+end
+
+function Puffshrooms.init()
+    Runner.register({
+        Name = "Puffshrooms",
+        Priority = 65,
+        Flag = "puffshrooms.enabled",
+        Ready = function()
+            return active() and Player.alive() and Puffshrooms.targets()[1] ~= nil
+        end,
+        Run = Puffshrooms.run,
+    })
+end
+
+return Puffshrooms
+end
+BUNDLED_MODULES["Features/Combat/RoboChallenge"] = function(...)
+--[[
+    Features/Combat/RoboChallenge.lua
+    Robo Bear Challenge (Atlas "RBC" tab).
+
+    From the recovered Atlas handlers (RBC mob lists, mask/tool, "Auto Buy
+    Upgrades / Auto Use Materials", gold cogmower killer):
+      * challenge mobs: Gold Cogmower, Cogmower, Cogturret, Mechsquito,
+        Mega Mechsquito, each with its own switch;
+      * the challenge is running while the round label (a TextLabel named
+        "RoundLabel" in PlayerGui) is on screen;
+      * optional mask and collector for the challenge ("Auto RBC Mask",
+        "Auto RBC Tool"), put back afterwards;
+      * upgrades and materials picked from the game's buttons by name
+        ("No upgrades selected" / "No materials selected" when the list is
+        empty).
+    Upgrade and material names are typed in by the user (comma separated,
+    in priority order), because the recovered material does not include
+    the lists.
+
+    Starting a challenge: walk to Robo Bear, press E and click through its
+    dialog and the start prompt. This needs a Robo Pass.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Runner = require("Features/Runner")
+local Autofarm = require("Features/Farming/Autofarm")
+local Data = require("Game/Data")
+local Fields = require("Game/Fields")
+local Input = require("Game/Input")
+local Monsters = require("Game/Monsters")
+local Movement = require("Game/Movement")
+local Player = require("Game/Player")
+local Remotes = require("Game/Remotes")
+
+local RoboChallenge = {}
+
+local FIGHT_RADIUS = 8
+local START_WORDS = { "Start", "Begin", "Yes", "Start Challenge", "Okay", "OK" }
+
+local nextStartAttempt = 0
+local inChallengeBefore = false
+local roundText = nil
+local pickedButtons = setmetatable({}, { __mode = "k" })
+
+-- Challenge state ---------------------------------------------------------------
+
+local function roundLabel()
+    local playerGui = Player.get():FindFirstChild("PlayerGui")
+    if not playerGui then
+        return nil
+    end
+    for _, object in ipairs(playerGui:GetDescendants()) do
+        if object.Name == "RoundLabel" and object:IsA("TextLabel") and object.Text ~= "" and Input.isShown(object) then
+            return object
+        end
+    end
+    return nil
+end
+
+-- Cached for a moment: Runner asks often and PlayerGui is large.
+local stateCache, stateTime = false, -1
+function RoboChallenge.inChallenge()
+    if os.clock() - stateTime < 0.5 then
+        return stateCache
+    end
+    local label = roundLabel()
+    roundText = label and label.Text or nil
+    stateCache, stateTime = label ~= nil, os.clock()
+    return stateCache
+end
+
+-- Living challenge mobs the user wants to fight, nearest first.
+function RoboChallenge.targets()
+    local position = Player.position()
+    local found = {}
+    for _, monster in ipairs(Monsters.all()) do
+        for _, mob in ipairs(Data.RoboMobs) do
+            if string.find(monster.Name, mob.name, 1, true) then
+                -- "Gold Cogmower" also contains "Cogmower": first entry wins.
+                if Config.get("rbc." .. mob.flag) then
+                    table.insert(found, monster)
+                end
+                break
+            end
+        end
+    end
+    if position then
+        table.sort(found, function(a, b)
+            local pa, pb = Monsters.position(a), Monsters.position(b)
+            if not (pa and pb) then
+                return pa ~= nil
+            end
+            return (pa - position).Magnitude < (pb - position).Magnitude
+        end)
+    end
+    return found
+end
+
+-- Upgrades and materials -----------------------------------------------------------
+
+function RoboChallenge.parseList(text)
+    local list = {}
+    for name in string.gmatch(text or "", "[^,\n]+") do
+        name = string.lower(string.match(name, "^%s*(.-)%s*$") or "")
+        if name ~= "" then
+            table.insert(list, name)
+        end
+    end
+    return list
+end
+
+-- Clicks the shown button for the first wanted name. Returns the name or nil.
+local function pickFromScreen(names)
+    local playerGui = Player.get():FindFirstChild("PlayerGui")
+    if not playerGui or #names == 0 then
+        return nil
+    end
+    local candidates = {}
+    for _, object in ipairs(playerGui:GetDescendants()) do
+        if object:IsA("GuiButton") and not pickedButtons[object] and Input.isShown(object) then
+            local texts = {}
+            if object:IsA("TextButton") then
+                table.insert(texts, object.Text)
+            end
+            for _, child in ipairs(object:GetDescendants()) do
+                if child:IsA("TextLabel") then
+                    table.insert(texts, child.Text)
+                end
+            end
+            table.insert(candidates, { button = object, text = string.lower(table.concat(texts, " ")) })
+        end
+    end
+    for _, name in ipairs(names) do
+        for _, candidate in ipairs(candidates) do
+            if string.find(candidate.text, name, 1, true) then
+                pickedButtons[candidate.button] = true
+                Input.clickGui(candidate.button)
+                return name
+            end
+        end
+    end
+    return nil
+end
+
+local function shopStep()
+    if Config.get("rbc.upgradesenabled") then
+        local picked = pickFromScreen(RoboChallenge.parseList(Config.get("rbc.upgrades")))
+        if picked then
+            Logger.info("Robo Bear Challenge: picked upgrade " .. picked)
+        end
+    end
+    if Config.get("rbc.materialsenabled") then
+        local picked = pickFromScreen(RoboChallenge.parseList(Config.get("rbc.materials")))
+        if picked then
+            Logger.info("Robo Bear Challenge: used material " .. picked)
+        end
+    end
+end
+
+-- Gear -------------------------------------------------------------------------------
+
+local function equipChallengeGear()
+    if Config.get("rbc.usemask") and Config.get("rbc.mask") ~= "None" then
+        Remotes.equip(Config.get("rbc.mask"), "Accessory")
+    end
+    local tool = Config.get("rbc.tool")
+    if Config.get("rbc.usetool") and tool ~= "" then
+        Remotes.equip(tool, "Collector")
+    end
+end
+
+local function restoreGear()
+    local mask = Config.get("convert.defaultMask")
+    if Config.get("rbc.usemask") and mask and mask ~= "None" then
+        Remotes.equip(mask, "Accessory")
+    end
+end
+
+-- Watches for the challenge starting and ending (gear, shop picks, logs).
+local function watch()
+    local now = RoboChallenge.inChallenge()
+    if now and not inChallengeBefore then
+        Logger.info("Robo Bear Challenge started" .. (roundText and (" (" .. roundText .. ")") or ""))
+        equipChallengeGear()
+    elseif not now and inChallengeBefore then
+        Logger.info("Robo Bear Challenge ended")
+        restoreGear()
+        nextStartAttempt = os.clock() + math.max(Config.get("rbc.startinterval"), 1) * 60
+    end
+    inChallengeBefore = now
+    if now then
+        shopStep()
+    end
+end
+
+-- Job ----------------------------------------------------------------------------------
+
+local starting = false
+
+local function startDue()
+    return Config.get("rbc.autostart") == true and (starting or os.clock() >= nextStartAttempt)
+end
+
+local function attemptStart(job)
+    local npcs = workspace:FindFirstChild("NPCs")
+    local bear = npcs and npcs:FindFirstChild("Robo Bear")
+    local platform = bear and (bear:FindFirstChild("Platform") or bear:FindFirstChildWhichIsA("BasePart", true))
+    if not platform then
+        Logger.warn("Robo Bear Challenge: Robo Bear not found")
+        return
+    end
+    Runner.setStatus("Starting Robo Bear Challenge")
+    local arrived = Movement.to(platform.Position + Vector3.new(0, 3, 0), {
+        tolerance = 6,
+        shouldContinue = function()
+            return Runner.shouldContinue(job)
+        end,
+    })
+    if not arrived then
+        return
+    end
+    task.wait(0.3)
+    if not Input.pressActivateButton(2) then
+        Logger.warn("Robo Bear Challenge: could not talk to Robo Bear")
+        return
+    end
+    task.wait(0.6)
+    for _ = 1, 15 do
+        if RoboChallenge.inChallenge() then
+            return
+        end
+        local button = Input.findButton(START_WORDS)
+        if button then
+            Input.clickGui(button)
+        elseif Input.dialog() then
+            Input.advanceDialog(1)
+        end
+        task.wait(0.5)
+    end
+    if not RoboChallenge.inChallenge() then
+        Logger.warn("Robo Bear Challenge: did not start (no Robo Pass?). Trying again in "
+            .. Config.get("rbc.startinterval") .. " min")
+    end
+end
+
+-- One start attempt. The job stays ready while it runs (`starting`); the
+-- next attempt is scheduled afterwards, whatever the outcome.
+local function startChallenge(job)
+    starting = true
+    local ok, err = pcall(attemptStart, job)
+    starting = false
+    nextStartAttempt = os.clock() + math.max(Config.get("rbc.startinterval"), 1) * 60
+    if not ok then
+        error(err, 0)
+    end
+end
+
+local function fight(job, monster)
+    local continue = function()
+        return Runner.shouldContinue(job) and Monsters.alive(monster) and RoboChallenge.inChallenge()
+    end
+    Runner.setStatus("RBC: fighting " .. monster.Name)
+    local angle = 0
+    local started = os.clock()
+    while continue() and os.clock() - started < 60 do
+        local center = Monsters.position(monster)
+        if not center then
+            break
+        end
+        angle += math.pi / 3
+        local target = center + Vector3.new(math.cos(angle) * FIGHT_RADIUS, 0, math.sin(angle) * FIGHT_RADIUS)
+        if Movement.distanceTo(center) > 40 then
+            Movement.to(target, { tolerance = 6, shouldContinue = continue })
+        else
+            Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 2, shouldContinue = continue })
+        end
+        Input.jump()
+        task.wait(0.2)
+    end
+    if not Monsters.alive(monster) then
+        Logger.info("RBC: defeated " .. monster.Name)
+    end
+end
+
+function RoboChallenge.run(job)
+    if not RoboChallenge.inChallenge() then
+        if startDue() then
+            startChallenge(job)
+        end
+        return
+    end
+    local target = RoboChallenge.targets()[1]
+    if target then
+        fight(job, target)
+        return
+    end
+    -- No target alive: collect tokens in the field we are standing in.
+    local field = Fields.at(Player.position())
+    if field and Config.get("rbc.farmidle") then
+        Runner.setStatus("RBC: collecting in " .. field)
+        Autofarm.startDigging()
+        Autofarm.collectTargets(job, field, 40)
+        task.wait(0.3)
+    else
+        Runner.setStatus("RBC: waiting for mobs" .. (roundText and (" (" .. roundText .. ")") or ""))
+        task.wait(1)
+    end
+end
+
+function RoboChallenge.status()
+    if not Config.get("rbc.enabled") then
+        return "Off"
+    end
+    if RoboChallenge.inChallenge() then
+        return "In challenge" .. (roundText and (": " .. roundText) or "") .. " - " .. #RoboChallenge.targets() .. " target(s)"
+    end
+    if Config.get("rbc.autostart") then
+        local wait = math.max(nextStartAttempt - os.clock(), 0)
+        return wait > 0 and ("Next start attempt in " .. math.ceil(wait / 60) .. " min") or "Starting soon"
+    end
+    return "Waiting for a challenge (auto start is off)"
+end
+
+function RoboChallenge.init()
+    Runner.register({
+        Name = "Robo Bear Challenge",
+        Priority = 95,
+        Flag = "rbc.enabled",
+        Ready = function()
+            return Config.get("rbc.enabled") == true and (RoboChallenge.inChallenge() or startDue())
+        end,
+        Run = RoboChallenge.run,
+    })
+    TaskManager:Loop("rbc.watch", 1, function()
+        if Config.get("rbc.enabled") then
+            watch()
+        elseif inChallengeBefore then
+            inChallengeBefore = false
+        end
+    end)
+end
+
+return RoboChallenge
+end
 BUNDLED_MODULES["Features/Farming/Autofarm"] = function(...)
 --[[
     Features/Farming/Autofarm.lua
@@ -1767,6 +2404,7 @@ local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Tokens = require("Game/Tokens")
 local Remotes = require("Game/Remotes")
+local FarmState = require("Features/Farming/FarmState")
 
 local Autofarm = {}
 
@@ -1789,6 +2427,10 @@ function Autofarm.fieldSlots()
 end
 
 function Autofarm.currentField()
+    local override = FarmState.override()
+    if override and Fields.zone(override) then
+        return override
+    end
     local slots = Autofarm.fieldSlots()
     if #slots == 0 then
         return nil
@@ -1803,7 +2445,7 @@ end
 
 -- Swings the collector while farming (Atlas autodig).
 local function startDigging()
-    if not Config.get("autofarm.autodig") then
+    if not Config.get("autofarm.autodig") or TaskManager:Has("autofarm.dig") then
         return
     end
     TaskManager:Loop("autofarm.dig", 0.12, function()
@@ -1821,6 +2463,8 @@ end
 local function stopDigging()
     TaskManager:Cancel("autofarm.dig")
 end
+Autofarm.startDigging = startDigging
+Autofarm.stopDigging = stopDigging
 
 local function targetKinds()
     local kinds = {}
@@ -1840,12 +2484,13 @@ local function targetKinds()
 end
 
 -- Collects nearby targets in the field. Returns false if the job must stop.
-local function collectTargets(job, field)
+-- Also used by Puffshrooms and Robo Bear Challenge (radius override).
+local function collectTargets(job, field, radiusOverride)
     local kinds = targetKinds()
     if #kinds == 0 then
         return true
     end
-    local radius = Config.get("autofarm.tokenradius")
+    local radius = radiusOverride or Config.get("autofarm.tokenradius")
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
@@ -1870,6 +2515,8 @@ local function collectTargets(job, field)
     end
     return true
 end
+
+Autofarm.collectTargets = collectTargets
 
 local function patternTargets(field)
     local size = Fields.size(field)
@@ -1946,7 +2593,7 @@ function Autofarm.init()
         Priority = 10,
         Flag = "autofarm.enabled",
         Ready = function()
-            return Config.get("autofarm.enabled") == true
+            return FarmState.farming()
         end,
         Run = Autofarm.run,
     })
@@ -1959,7 +2606,7 @@ function Autofarm.init()
         end)
     end
     Config.onChanged("autofarm.enabled", function(enabled)
-        if not enabled then
+        if not enabled and not FarmState.override() then
             stopDigging()
             local current = Runner.current()
             if current and (current.Name == "Autofarm" or current.Name == "Converting") then
@@ -1994,6 +2641,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
+local FarmState = require("Features/Farming/FarmState")
 local Stats = require("Features/Home/Stats")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
@@ -2090,7 +2738,7 @@ function Convert.run(job)
         local deadline = os.clock() + MAX_CONVERT_SECONDS
         local lastPress = 0
         while Player.pollen() > 0 and os.clock() < deadline do
-            if not Player.alive() or not Config.get("autofarm.enabled") then
+            if not Player.alive() or not FarmState.wantsConvert() then
                 return
             end
             -- Re-check the button every few seconds (honey making can stop
@@ -2114,7 +2762,7 @@ function Convert.run(job)
             local balloon = Hive.balloonPollen()
             if balloon > threshold then
                 while balloon > 0 and os.clock() < balloonDeadline do
-                    if not Player.alive() or not Config.get("autofarm.enabled") then
+                    if not Player.alive() or not FarmState.wantsConvert() then
                         return
                     end
                     startHoneyMaking()
@@ -2143,7 +2791,7 @@ function Convert.init()
         Name = "Converting",
         Priority = 100,
         Ready = function()
-            return Config.get("autofarm.enabled") and (converting or bagIsFull())
+            return FarmState.wantsConvert() and (converting or bagIsFull())
         end,
         Run = Convert.run,
     })
@@ -2161,6 +2809,64 @@ function Convert.convertNow()
 end
 
 return Convert
+end
+BUNDLED_MODULES["Features/Farming/FarmState"] = function(...)
+--[[
+    Features/Farming/FarmState.lua
+    Lets other features steer Autofarm.
+
+    Quest farming and Auto Progression call FarmState.setOverride(source,
+    field, priority, reason) to send Autofarm to another field. The override
+    with the highest priority wins. Clearing it hands the field choice back to
+    the Farming tab. While any override is set, Autofarm and converting run
+    even if the Autofarm switch itself is off.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+
+local FarmState = {}
+
+local overrides = {} -- source -> { field, priority, reason }
+
+function FarmState.setOverride(source, field, priority, reason)
+    overrides[source] = { field = field, priority = priority or 0, reason = reason }
+end
+
+function FarmState.clearOverride(source)
+    overrides[source] = nil
+end
+
+-- Returns field, source, reason of the strongest override (or nil).
+function FarmState.override()
+    local best, bestSource
+    for source, entry in pairs(overrides) do
+        if not best or entry.priority > best.priority then
+            best, bestSource = entry, source
+        end
+    end
+    if best then
+        return best.field, bestSource, best.reason
+    end
+    return nil
+end
+
+function FarmState.clearAll()
+    overrides = {}
+end
+
+-- True when something wants pollen farmed (and therefore converted).
+function FarmState.farming()
+    return Config.get("autofarm.enabled") == true or FarmState.override() ~= nil
+end
+
+-- True when the bag should be converted when it fills up.
+function FarmState.wantsConvert()
+    return FarmState.farming() or Config.get("puffshrooms.enabled") == true
+end
+
+return FarmState
 end
 BUNDLED_MODULES["Features/Farming/Patterns"] = function(...)
 --[=[
@@ -3405,6 +4111,369 @@ end
 
 return AutoPlanters
 end
+BUNDLED_MODULES["Features/Progression/AutoProgression"] = function(...)
+--[[
+    Features/Progression/AutoProgression.lua
+    Buys collectors, bags and hive slots in route order (Atlas "Auto
+    Progression").
+
+    Recovered Atlas behaviour kept here:
+      * a route (list of purchases) that can be exported to the clipboard
+        and imported back as JSON, with the same messages ("Exported route
+        to clipboard", "Route imported", "Invalid route data", "Failed to
+        import route");
+      * costs read from the game's ItemPackages.GetCost and the player's
+        stats from ClientStatCache (Game/GameModules.lua);
+      * the farm field chosen from the bee count ("progfield").
+    Atlas's Beesmas present delivery and blender crafting for missing
+    materials are not included; a step that needs more than honey is skipped
+    after a few failed attempts.
+
+    Route step formats (see Data.DefaultRoute):
+      { Type = "Rake", Category = "Collector", Honey = 800 }
+      { Type = "Hive Slot", Category = "HiveSlot", Until = 25 }
+    Finished steps are remembered in AtlasX/cache/progression-<player>.json.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Info = require("Configuration/Info")
+local Logger = require("Core/Logger")
+local Util = require("Core/Util")
+local FileSystem = require("Core/FileSystem")
+local TaskManager = require("Core/TaskManager")
+local Binder = require("Features/Binder")
+local FarmState = require("Features/Farming/FarmState")
+local Data = require("Game/Data")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+local Player = require("Game/Player")
+local Remotes = require("Game/Remotes")
+
+local AutoProgression = {}
+
+local MAX_ATTEMPTS = 3
+local FIELD_PRIORITY = 10 -- below quest farming
+
+local progress = { done = {}, skipped = {}, attempts = {} }
+local statusText = "Off"
+local lastWaitingFor = nil
+
+-- Route helpers ----------------------------------------------------------
+
+function AutoProgression.route()
+    local custom = Config.get("progression.route")
+    if type(custom) == "table" and #custom > 0 then
+        return custom
+    end
+    return Data.DefaultRoute
+end
+
+local function stepKey(index, step)
+    if step.Category == "HiveSlot" then
+        return ("%d:HiveSlot:%s"):format(index, tostring(step.Until))
+    end
+    return tostring(step.Category) .. ":" .. tostring(step.Type)
+end
+
+local function stepLabel(step)
+    if step.Category == "HiveSlot" then
+        return "Hive slots to " .. tostring(step.Until)
+    end
+    return tostring(step.Type)
+end
+
+-- Checks one route step. Returns nil when fine, or an error message.
+function AutoProgression.validateStep(step)
+    if type(step) ~= "table" then
+        return "step is not an object"
+    end
+    if type(step.Type) ~= "string" or step.Type == "" then
+        return "step has no Type"
+    end
+    if type(step.Category) ~= "string" or step.Category == "" then
+        return "step " .. step.Type .. " has no Category"
+    end
+    if step.Category == "HiveSlot" and type(step.Until) ~= "number" then
+        return "hive slot step needs Until (number of slots)"
+    end
+    if step.Honey ~= nil and type(step.Honey) ~= "number" then
+        return "Honey must be a number"
+    end
+    return nil
+end
+
+-- Atlas handler 61: validate and import a route from JSON text.
+-- Returns ok, message.
+function AutoProgression.importRoute(text)
+    text = Util.trim(text or "")
+    if text == "" or not string.find(text, "[%[{]") or not string.find(text, "[%]}]") then
+        return false, "Invalid route data"
+    end
+    local decoded = Util.jsonDecode(text)
+    if type(decoded) ~= "table" then
+        return false, "Failed to import route"
+    end
+    if decoded.route ~= nil then
+        decoded = decoded.route -- accept { "route": [ ... ] }
+    end
+    if type(decoded) ~= "table" or #decoded == 0 then
+        return false, "Invalid route data"
+    end
+    for index, step in ipairs(decoded) do
+        local problem = AutoProgression.validateStep(step)
+        if problem then
+            return false, ("Invalid route data (step %d: %s)"):format(index, problem)
+        end
+    end
+    Config.set("progression.route", decoded)
+    Logger.info("Auto Progression: route imported (" .. #decoded .. " steps)")
+    return true, "Route imported"
+end
+
+-- Atlas handler 60: route as JSON (for the clipboard).
+function AutoProgression.exportRoute()
+    return Util.jsonEncode(AutoProgression.route())
+end
+
+function AutoProgression.resetRoute()
+    Config.set("progression.route", {})
+end
+
+-- Saved progress -------------------------------------------------------------
+
+local function progressPath()
+    return Info.Folder .. "/cache/progression-" .. Player.get().Name .. ".json"
+end
+
+local function saveProgress()
+    local json = Util.jsonEncode(progress)
+    if json then
+        FileSystem.write(progressPath(), json, false)
+    end
+end
+
+local function loadProgress()
+    local ok, content = FileSystem.read(progressPath())
+    local decoded = ok and Util.jsonDecode(content) or nil
+    progress = { done = {}, skipped = {}, attempts = {} }
+    if type(decoded) == "table" then
+        for key in pairs(progress) do
+            if type(decoded[key]) == "table" then
+                progress[key] = decoded[key]
+            end
+        end
+    end
+end
+
+function AutoProgression.resetProgress()
+    progress = { done = {}, skipped = {}, attempts = {} }
+    saveProgress()
+    Logger.info("Auto Progression: progress reset")
+end
+
+-- Ownership --------------------------------------------------------------
+
+-- True when the stats say the player owns the item. Unknown -> nil.
+local function ownsFromStats(stats, step)
+    if type(stats) ~= "table" then
+        return nil
+    end
+    local lists = { stats[step.Category .. "s"], stats.Accessories, stats.Collectors }
+    for _, list in ipairs(lists) do
+        if type(list) == "table" then
+            if list[step.Type] then
+                return true
+            end
+            for _, value in pairs(list) do
+                if value == step.Type or (type(value) == "table" and value.Type == step.Type) then
+                    return true
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Steps ----------------------------------------------------------------------
+
+local function honeyBudget()
+    return Player.honey() - math.max(Config.get("progression.keephoney") or 0, 0)
+end
+
+local function setStatus(text)
+    statusText = text
+end
+
+-- Buys one hive slot. Returns "done" (route target reached), "bought",
+-- "wait" (not enough honey) or "failed".
+local function hiveSlotStep(step)
+    local owned = Hive.unlockedCount()
+    if owned >= step.Until then
+        return "done"
+    end
+    local cost = GameModules.cost("Hive Slot", "HiveSlot")
+    if cost and honeyBudget() < cost then
+        setStatus(("Saving for hive slot %d (%s honey)"):format(owned + 1, Util.formatNumber(cost)))
+        return "wait"
+    end
+    Logger.info("Purchasing hive slot (" .. owned .. " owned)")
+    Remotes.purchase("Hive Slot", "HiveSlot", 1)
+    task.wait(1.5)
+    if Hive.unlockedCount() > owned then
+        Logger.success("Auto Progression: bought hive slot " .. (owned + 1))
+        return Hive.unlockedCount() >= step.Until and "done" or "bought"
+    end
+    if not cost then
+        setStatus("Waiting for honey for hive slot " .. (owned + 1))
+        return "wait"
+    end
+    return "failed"
+end
+
+-- Buys a collector or accessory. Returns "done", "wait" or "failed".
+local function itemStep(step)
+    local stats = GameModules.stats()
+    if ownsFromStats(stats, step) then
+        return "done"
+    end
+    local cost, otherCost = GameModules.cost(step.Type, step.Category)
+    cost = cost or step.Honey
+    if otherCost then
+        Logger.debug("Auto Progression: " .. step.Type .. " costs more than honey")
+    end
+    local honey = Player.honey()
+    if cost and honeyBudget() < cost then
+        setStatus(("Saving for %s (%s / %s honey)"):format(step.Type, Util.formatNumber(honey), Util.formatNumber(cost)))
+        return "wait"
+    end
+
+    Logger.info("Auto Progression: buying " .. step.Type)
+    local ok, err = Remotes.purchase(step.Type, step.Category, 1)
+    if not ok then
+        Logger.warn("Auto Progression: purchase of " .. step.Type .. " failed: " .. tostring(err))
+        return "failed"
+    end
+    task.wait(1.5)
+    local spent = honey - Player.honey()
+    local bought = ownsFromStats(GameModules.stats(), step) or (spent > 0 and (not cost or spent >= cost * 0.5))
+    if not bought then
+        return "failed"
+    end
+    Logger.success("Auto Progression: bought " .. step.Type)
+    if Config.get("progression.equip") and (step.Category == "Collector" or step.Category == "Accessory") then
+        Remotes.equip(step.Type, step.Category)
+    end
+    return "done"
+end
+
+-- Index and step of the next unfinished route step (nil when finished).
+function AutoProgression.nextStep()
+    for index, step in ipairs(AutoProgression.route()) do
+        local key = stepKey(index, step)
+        if not progress.done[key] and not progress.skipped[key] then
+            return index, step, key
+        end
+    end
+    return nil
+end
+
+-- Works on the route: finished steps are skipped straight away, so one
+-- call can complete several steps. Stops at the first step that has to wait.
+function AutoProgression.cycle()
+    for _ = 1, 10 do
+        local index, step, key = AutoProgression.nextStep()
+        if not index then
+            setStatus("Route complete")
+            return
+        end
+        local result
+        if step.Category == "HiveSlot" then
+            result = hiveSlotStep(step)
+        else
+            result = itemStep(step)
+        end
+
+        if result == "done" then
+            progress.done[key] = true
+            progress.attempts[key] = nil
+            saveProgress()
+            lastWaitingFor = nil
+            setStatus("Finished " .. stepLabel(step))
+        elseif result == "bought" then
+            setStatus("Buying " .. stepLabel(step))
+        else
+            if result == "wait" then
+                if lastWaitingFor ~= key then
+                    lastWaitingFor = key
+                    Logger.info("Auto Progression: " .. statusText)
+                end
+            elseif result == "failed" then
+                local attempts = (progress.attempts[key] or 0) + 1
+                progress.attempts[key] = attempts
+                if attempts >= MAX_ATTEMPTS then
+                    progress.skipped[key] = true
+                    Logger.warn(("Auto Progression: skipped %s after %d failed purchases (needs more than honey, or the name is wrong)"):format(stepLabel(step), attempts))
+                else
+                    setStatus(("Purchase of %s failed (%d/%d)"):format(stepLabel(step), attempts, MAX_ATTEMPTS))
+                end
+                saveProgress()
+            end
+            return -- "wait" or "failed": try again next cycle
+        end
+    end
+end
+
+-- Farm field from the bee count ----------------------------------------------
+
+local function updateField()
+    if not (Config.get("progression.enabled") and Config.get("progression.bestfield")) then
+        FarmState.clearOverride("progression")
+        return
+    end
+    local color = Config.get("progression.fieldcolor")
+    local bees = Hive.beeCount()
+    local field = Data.bestField(color ~= "Any" and color or nil, bees) or Data.bestField(nil, bees)
+    if field then
+        FarmState.setOverride("progression", field, FIELD_PRIORITY, ("best field for %d bees"):format(bees))
+    end
+end
+
+function AutoProgression.status()
+    if not Config.get("progression.enabled") then
+        return "Off"
+    end
+    local index, step = AutoProgression.nextStep()
+    local route = AutoProgression.route()
+    local position = index and ("Step %d/%d: %s"):format(index, #route, stepLabel(step)) or "Route complete"
+    return position .. "\n" .. statusText
+end
+
+function AutoProgression.init()
+    loadProgress()
+    Binder.toggle("progression.enabled", function()
+        Logger.info("Auto Progression started")
+        TaskManager:Loop("progression", function()
+            return math.max(Config.get("progression.interval"), 5)
+        end, function()
+            updateField()
+            AutoProgression.cycle()
+        end)
+    end, function()
+        TaskManager:Cancel("progression")
+        FarmState.clearOverride("progression")
+        setStatus("Off")
+    end)
+    Config.onChanged("progression.bestfield", updateField)
+    Config.onChanged("progression.fieldcolor", updateField)
+    Config.onChanged("progression.route", function()
+        lastWaitingFor = nil
+    end)
+end
+
+return AutoProgression
+end
 BUNDLED_MODULES["Features/Quests/AutoQuest"] = function(...)
 --[[
     Features/Quests/AutoQuest.lua
@@ -3414,8 +4483,8 @@ BUNDLED_MODULES["Features/Quests/AutoQuest"] = function(...)
     recovered Atlas remote hook) and GiveQuestFromPool (standard BSS name,
     not present in the recovered material - unverified). Turning in an
     unfinished quest is rejected by the server, so the loop is safe to run
-    continuously. Quest-directed farming (going to the field a quest asks
-    for) is not implemented.
+    continuously. Farming what a quest asks for is Quest Farming
+    (Features/Quests/QuestFarming.lua).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -3455,6 +4524,180 @@ end
 
 return AutoQuest
 end
+BUNDLED_MODULES["Features/Quests/QuestFarming"] = function(...)
+--[[
+    Features/Quests/QuestFarming.lua
+    Farms what the active quests ask for (Atlas quest-directed autofarm).
+
+    Every few seconds it reads the active quests (Game/QuestData.lua) from
+    the selected quest givers and picks the first unfinished task this
+    feature handles:
+        Collect Pollen / Collect Goo   farm the task's field, or the best
+                                       field of the task's colour
+        Defeat Monsters                farm the field where that monster spawns
+        Collect Tokens (with a field)  farm that field
+        Match Pairs                    play a Memory Match (Toys/MemoryMatch)
+        ... Puffshrooms                hunt puffshrooms (Combat/Puffshrooms)
+    Fields are sent to Autofarm through FarmState, so converting, sprinklers
+    and token collection work as usual. Turning quests in is Auto Quest's
+    job (Quests tab, same quest givers).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Binder = require("Features/Binder")
+local FarmState = require("Features/Farming/FarmState")
+local Data = require("Game/Data")
+local Fields = require("Game/Fields")
+local Hive = require("Game/Hive")
+local QuestData = require("Game/QuestData")
+
+local QuestFarming = {}
+
+local OVERRIDE_PRIORITY = 20
+local current = nil -- { quest, task, action, field, label }
+local wants = { memorymatch = false, puffshrooms = false }
+local lastProblem = nil
+
+local function colorField(color, bees)
+    local key = color == "White" and "whitefield" or color == "Red" and "redfield" or color == "Blue" and "bluefield"
+    local chosen = key and Config.get("autoquest." .. key)
+    if chosen and chosen ~= "Auto" and Fields.zone(chosen) then
+        return chosen
+    end
+    return Data.bestField(color, bees) or Data.bestField(nil, bees)
+end
+
+local function validField(name)
+    return type(name) == "string" and Fields.zone(name) ~= nil and name or nil
+end
+
+-- What to do for one task, or nil when this feature does not handle it.
+function QuestFarming.actionFor(questTask, bees)
+    local taskType = tostring(questTask.Type or "")
+    if (taskType == "Collect Pollen" and Config.get("autoquest.pollen"))
+        or (taskType == "Collect Goo" and Config.get("autoquest.goo")) then
+        local field = validField(questTask.Zone) or colorField(questTask.Color, bees)
+        if field then
+            return { action = "field", field = field }
+        end
+    elseif taskType == "Defeat Monsters" and Config.get("autoquest.mobs") then
+        local monster = tostring(questTask.MonsterType or "")
+        for prefix, fields in pairs(Data.MonsterFields) do
+            if string.find(monster, prefix, 1, true) then
+                for _, field in ipairs(fields) do
+                    local info = Data.FieldInfo[field]
+                    if Fields.zone(field) and (not info or info.bees <= bees) then
+                        return { action = "field", field = field }
+                    end
+                end
+            end
+        end
+    elseif taskType == "Collect Tokens" and Config.get("autoquest.tokens") then
+        local field = validField(questTask.Zone)
+        if field then
+            return { action = "field", field = field }
+        end
+    elseif taskType == "Match Pairs" and Config.get("autoquest.memorymatch") then
+        return { action = "memorymatch" }
+    elseif string.find(taskType, "Puffshroom", 1, true) and Config.get("autoquest.puffshrooms") then
+        return { action = "puffshrooms" }
+    end
+    return nil
+end
+
+local function describe(quest, questTask)
+    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or ""
+    local percent = math.floor((questTask.Progress or 0) * 100)
+    return ("%s: %s %s (%d%%)"):format(quest.Name, tostring(questTask.Type), tostring(detail), percent)
+end
+
+-- Picks the first unfinished task we can work on.
+function QuestFarming.pick()
+    local quests, problem = QuestData.active()
+    if not quests then
+        return nil, problem
+    end
+    local givers = Config.get("autoquest.npcs")
+    local bees = Hive.beeCount()
+    for _, quest in ipairs(quests) do
+        if quest.NPC == nil or givers[quest.NPC] then
+            for _, questTask in ipairs(quest.Tasks) do
+                if not questTask.Done then
+                    local plan = QuestFarming.actionFor(questTask, bees)
+                    if plan then
+                        plan.label = describe(quest, questTask)
+                        plan.quest = quest.Name
+                        return plan
+                    end
+                end
+            end
+        end
+    end
+    return nil, "no quest task to farm"
+end
+
+local function apply(plan)
+    wants.memorymatch = plan ~= nil and plan.action == "memorymatch"
+    wants.puffshrooms = plan ~= nil and plan.action == "puffshrooms"
+    if plan and plan.action == "field" then
+        FarmState.setOverride("quest", plan.field, OVERRIDE_PRIORITY, plan.label)
+    else
+        FarmState.clearOverride("quest")
+    end
+    local changed = (plan and plan.label) ~= (current and current.label)
+    current = plan
+    if changed and plan then
+        Logger.info("Quest farming: " .. plan.label .. (plan.field and (" -> " .. plan.field) or ""))
+    end
+end
+
+function QuestFarming.update()
+    local plan, problem = QuestFarming.pick()
+    apply(plan)
+    if not plan and problem ~= lastProblem then
+        lastProblem = problem
+        if problem == "Quests module unavailable" or problem == "quest stats unavailable" then
+            Logger.warn("Quest farming: " .. problem .. " (the game's quest data could not be read)")
+        else
+            Logger.debug("Quest farming: " .. tostring(problem))
+        end
+    elseif plan then
+        lastProblem = nil
+    end
+end
+
+-- Used by Memory Match and Puffshrooms to see whether a quest needs them.
+function QuestFarming.wants(kind)
+    return Config.get("autoquest.farm") == true and wants[kind] == true
+end
+
+-- Text for the Quests tab.
+function QuestFarming.status()
+    if not Config.get("autoquest.farm") then
+        return "Quest farming is off"
+    end
+    if current then
+        return current.label
+    end
+    return "Nothing to farm (" .. tostring(lastProblem or "waiting") .. ")"
+end
+
+function QuestFarming.init()
+    Binder.toggle("autoquest.farm", function()
+        Logger.info("Quest farming started")
+        TaskManager:Loop("questfarming", 5, QuestFarming.update)
+    end, function()
+        TaskManager:Cancel("questfarming")
+        apply(nil)
+    end)
+end
+
+return QuestFarming
+end
 BUNDLED_MODULES["Features/Registry"] = function(...)
 --[[
     Features/Registry.lua
@@ -3476,8 +4719,13 @@ return {
     "Features/Planters/AutoPlanters",
     "Features/Combat/Hunter",
     "Features/Combat/BugRun",
+    "Features/Combat/RoboChallenge",
+    "Features/Combat/Puffshrooms",
+    "Features/Toys/MemoryMatch",
     "Features/Combat/MobAvoidance",
     "Features/Quests/AutoQuest",
+    "Features/Quests/QuestFarming",
+    "Features/Progression/AutoProgression",
     "Features/Misc/AutoItems",
     "Features/Hive/HiveSlots",
     "Features/Hive/EggHatcher",
@@ -3810,6 +5058,388 @@ function Dispensers.init()
 end
 
 return Dispensers
+end
+BUNDLED_MODULES["Features/Toys/MemoryMatch"] = function(...)
+--[[
+    Features/Toys/MemoryMatch.lua
+    Plays Memory Match, Mega, Night, Extreme and Winter Memory Match.
+
+    From the recovered Atlas handlers (memorymatch.basic/mega/extreme,
+    MemoryMatchGuiSlot solver):
+      * the game board is a frame in PlayerGui with a "GuiGrid" child; the
+        board is open while its Position.Y.Scale is not 1;
+      * tiles are the GuiGrid children that hold a "MemoryMatchGuiSlot";
+      * "ChancesFrame.CountLabel" shows the attempts left ("0" = finished).
+
+    Atlas X's solver: flip an unknown tile, remember what it shows; if its
+    partner has already been seen, flip the partner, otherwise flip another
+    unknown tile. Known pairs are always played first, so no attempt is
+    wasted on a tile seen before. What a tile shows is read from its images
+    and texts, so it does not depend on item names.
+
+    Starting a game: walk to the toy and press E (like the other toys).
+    Next-play times are kept in AtlasX/cache/memorymatch-<player>.json.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Info = require("Configuration/Info")
+local Logger = require("Core/Logger")
+local Util = require("Core/Util")
+local FileSystem = require("Core/FileSystem")
+local Runner = require("Features/Runner")
+local QuestFarming = require("Features/Quests/QuestFarming")
+local Data = require("Game/Data")
+local Input = require("Game/Input")
+local Player = require("Game/Player")
+local Toys = require("Game/Toys")
+
+local MemoryMatch = {}
+
+local NOT_READY_RETRY = 10 * 60
+local MISSING_RETRY = 30 * 60
+local OPEN_TIMEOUT = 6
+local GAME_TIMEOUT = 180
+local REVEAL_TIMEOUT = 2
+local START_WORDS = { "Yes", "Play", "Start", "Confirm", "Okay", "OK" }
+
+local nextPlay = {}
+local lastResult = "Not played yet"
+
+-- Cooldown cache ---------------------------------------------------------------
+
+local function cachePath()
+    return Info.Folder .. "/cache/memorymatch-" .. Player.get().Name .. ".json"
+end
+
+local function save()
+    local json = Util.jsonEncode(nextPlay)
+    if json then
+        FileSystem.write(cachePath(), json, false)
+    end
+end
+
+local function load()
+    local ok, content = FileSystem.read(cachePath())
+    local decoded = ok and Util.jsonDecode(content) or nil
+    nextPlay = type(decoded) == "table" and decoded or {}
+end
+
+function MemoryMatch.resetTimers()
+    nextPlay = {}
+    save()
+end
+
+local function selectedGames()
+    local list = {}
+    local forQuest = QuestFarming.wants("memorymatch")
+    if not Config.get("memorymatch.enabled") and not forQuest then
+        return list
+    end
+    for _, entry in ipairs(Data.MemoryMatchGames) do
+        if Config.get("memorymatch." .. entry.flag) or (forQuest and entry.flag == "basic") then
+            table.insert(list, entry)
+        end
+    end
+    return list
+end
+
+local function nextDueGame()
+    local now = os.time()
+    for _, entry in ipairs(selectedGames()) do
+        if (nextPlay[entry.name] or 0) <= now then
+            return entry
+        end
+    end
+    return nil
+end
+
+-- Board reading ------------------------------------------------------------------
+
+-- The open board frame and its GuiGrid, or nil.
+function MemoryMatch.findBoard()
+    local playerGui = Player.get():FindFirstChild("PlayerGui")
+    if not playerGui then
+        return nil
+    end
+    for _, object in ipairs(playerGui:GetDescendants()) do
+        if object.Name == "GuiGrid" then
+            local board = object.Parent
+            if board and board:IsA("GuiObject") and board.Position.Y.Scale ~= 1 and Input.isShown(board) then
+                return board, object
+            end
+        end
+    end
+    return nil
+end
+
+function MemoryMatch.chancesLeft(board)
+    local chances = board:FindFirstChild("ChancesFrame")
+    local label = chances and chances:FindFirstChild("CountLabel")
+    if not label then
+        return nil
+    end
+    return tonumber(string.match(label.Text, "%d+"))
+end
+
+function MemoryMatch.tiles(grid)
+    local tiles = {}
+    for _, child in ipairs(grid:GetChildren()) do
+        if child:FindFirstChild("MemoryMatchGuiSlot") then
+            table.insert(tiles, child)
+        end
+    end
+    table.sort(tiles, function(a, b)
+        if a.LayoutOrder ~= b.LayoutOrder then
+            return a.LayoutOrder < b.LayoutOrder
+        end
+        return a.Name < b.Name
+    end)
+    return tiles
+end
+
+-- What a tile currently shows: its visible images and texts.
+function MemoryMatch.face(tile)
+    local parts = {}
+    for _, object in ipairs(tile:GetDescendants()) do
+        if object:IsA("GuiObject") and Input.isShown(object) then
+            if (object:IsA("ImageLabel") or object:IsA("ImageButton")) and object.Image ~= "" then
+                table.insert(parts, "i:" .. object.Image)
+            elseif (object:IsA("TextLabel") or object:IsA("TextButton")) and object.Text ~= "" then
+                table.insert(parts, "t:" .. object.Text)
+            end
+        end
+    end
+    table.sort(parts)
+    return table.concat(parts, "|")
+end
+
+-- Solver ----------------------------------------------------------------------------
+
+local function mostCommon(values)
+    local counts, best, bestCount = {}, nil, 0
+    for _, value in ipairs(values) do
+        counts[value] = (counts[value] or 0) + 1
+        if counts[value] > bestCount then
+            best, bestCount = value, counts[value]
+        end
+    end
+    return best
+end
+
+--[[
+    Plays the open board. Returns pairs found and a reason it stopped.
+    `continue()` aborts when it returns false.
+]]
+function MemoryMatch.solve(board, grid, continue)
+    local tiles = MemoryMatch.tiles(grid)
+    if #tiles < 2 then
+        return 0, "no tiles"
+    end
+    local faces = {}
+    for index, tile in ipairs(tiles) do
+        faces[index] = MemoryMatch.face(tile)
+    end
+    local hidden = mostCommon(faces) -- every tile starts face down
+    local seen = {} -- index -> face
+    local matched = {}
+    local pairsFound = 0
+    local started = os.clock()
+
+    local function open()
+        return board.Parent ~= nil and Input.isShown(board) and board.Position.Y.Scale ~= 1
+    end
+
+    -- Flips a tile and waits until it shows its face. Returns the face or nil.
+    local function flip(index)
+        Input.clickGui(tiles[index])
+        local deadline = os.clock() + REVEAL_TIMEOUT
+        repeat
+            task.wait(0.1)
+            local face = MemoryMatch.face(tiles[index])
+            if face ~= hidden then
+                seen[index] = face
+                return face
+            end
+        until os.clock() > deadline or not open()
+        return nil
+    end
+
+    local function partnerOf(index, face)
+        for other, otherFace in pairs(seen) do
+            if other ~= index and not matched[other] and otherFace == face then
+                return other
+            end
+        end
+        return nil
+    end
+
+    local function nextUnknown(except)
+        for index = 1, #tiles do
+            if not seen[index] and not matched[index] and index ~= except then
+                return index
+            end
+        end
+        return nil
+    end
+
+    local function knownPair()
+        for index, face in pairs(seen) do
+            if not matched[index] then
+                local partner = partnerOf(index, face)
+                if partner then
+                    return index, partner
+                end
+            end
+        end
+        return nil
+    end
+
+    local function settle()
+        -- wait for an unmatched pair to turn face down again
+        local deadline = os.clock() + 2.5
+        task.wait(0.4)
+        while os.clock() < deadline and open() do
+            local anyUp = false
+            for index, tile in ipairs(tiles) do
+                if not matched[index] and MemoryMatch.face(tile) ~= hidden then
+                    anyUp = true
+                    break
+                end
+            end
+            if not anyUp then
+                return
+            end
+            task.wait(0.15)
+        end
+    end
+
+    while continue() and open() and os.clock() - started < GAME_TIMEOUT do
+        local chances = MemoryMatch.chancesLeft(board)
+        if chances == 0 then
+            return pairsFound, "no chances left"
+        end
+        local first, second = knownPair()
+        local firstFace, secondFace
+        if first then
+            firstFace, secondFace = flip(first), flip(second)
+        else
+            first = nextUnknown()
+            if not first then
+                return pairsFound, "board finished"
+            end
+            firstFace = flip(first)
+            if not firstFace then
+                return pairsFound, "tile did not turn over"
+            end
+            second = partnerOf(first, firstFace) or nextUnknown(first)
+            if not second then
+                return pairsFound, "board finished"
+            end
+            secondFace = flip(second)
+        end
+        if firstFace and firstFace == secondFace then
+            matched[first], matched[second] = true, true
+            pairsFound += 1
+            task.wait(0.3)
+        else
+            settle()
+        end
+    end
+    return pairsFound, open() and "stopped" or "board closed"
+end
+
+-- Job ----------------------------------------------------------------------------------
+
+local function waitForBoard(continue)
+    local deadline = os.clock() + OPEN_TIMEOUT
+    while os.clock() < deadline and continue() do
+        local board, grid = MemoryMatch.findBoard()
+        if board then
+            return board, grid
+        end
+        -- Confirmation prompt ("Play?") or an NPC-style dialog in front of the board.
+        local button = Input.findButton(START_WORDS)
+        if button then
+            Input.clickGui(button)
+        elseif Input.dialog() then
+            Input.advanceDialog(3)
+        end
+        task.wait(0.3)
+    end
+    return nil
+end
+
+function MemoryMatch.run(job)
+    local entry = nextDueGame()
+    if not entry then
+        return
+    end
+    local continue = function()
+        return Runner.shouldContinue(job)
+    end
+    Runner.setStatus("Playing " .. entry.name)
+    local ok, reason = Toys.activate(entry.name, continue)
+    local now = os.time()
+    if not ok then
+        if reason == "not found" then
+            nextPlay[entry.name] = now + MISSING_RETRY
+            Logger.debug(entry.name .. " is not in this server")
+        elseif reason == "not ready" then
+            nextPlay[entry.name] = now + NOT_READY_RETRY
+            Logger.debug(entry.name .. " is not ready")
+        else
+            return -- interrupted
+        end
+        save()
+        return
+    end
+
+    local board, grid = waitForBoard(function()
+        return true
+    end)
+    if not board then
+        nextPlay[entry.name] = now + NOT_READY_RETRY
+        save()
+        Logger.warn(entry.name .. ": the board did not open (no tickets, or on cooldown)")
+        return
+    end
+
+    -- The board is open: finish it even if another job becomes ready.
+    local found, stopReason = MemoryMatch.solve(board, grid, function()
+        return Player.alive()
+    end)
+    nextPlay[entry.name] = os.time() + entry.cooldown
+    save()
+    lastResult = ("%s: %d pairs (%s)"):format(entry.name, found, stopReason)
+    Logger.success("Memory Match: " .. lastResult)
+end
+
+function MemoryMatch.status()
+    local lines = { "Last game: " .. lastResult }
+    local now = os.time()
+    for _, entry in ipairs(selectedGames()) do
+        local remaining = (nextPlay[entry.name] or 0) - now
+        table.insert(lines, entry.name .. ": " .. (remaining > 0 and Util.formatDuration(remaining) or "ready"))
+    end
+    return table.concat(lines, "\n")
+end
+
+function MemoryMatch.init()
+    load()
+    Runner.register({
+        Name = "Memory Match",
+        Priority = 88,
+        Flag = "memorymatch.enabled",
+        Ready = function()
+            return nextDueGame() ~= nil
+        end,
+        Run = MemoryMatch.run,
+    })
+end
+
+return MemoryMatch
 end
 BUNDLED_MODULES["Features/Toys/StickerStacker"] = function(...)
 --[[
@@ -4260,6 +5890,112 @@ Data.Monsters = {
     Windy = "Windy Bee",
 }
 
+-- Main flower colour of each field and the bees needed to enter it
+-- (Bee Swarm's 5/10/15/25/35 bee gates). Used by quest farming and Auto
+-- Progression to pick a field. Edit freely.
+Data.FieldInfo = {
+    ["Sunflower Field"] = { color = "White", bees = 0 },
+    ["Dandelion Field"] = { color = "White", bees = 0 },
+    ["Mushroom Field"] = { color = "Red", bees = 0 },
+    ["Blue Flower Field"] = { color = "Blue", bees = 0 },
+    ["Clover Field"] = { color = "Mixed", bees = 0 },
+    ["Strawberry Field"] = { color = "Red", bees = 5 },
+    ["Spider Field"] = { color = "White", bees = 5 },
+    ["Bamboo Field"] = { color = "Blue", bees = 5 },
+    ["Pineapple Patch"] = { color = "White", bees = 10 },
+    ["Stump Field"] = { color = "Mixed", bees = 10 },
+    ["Cactus Field"] = { color = "Mixed", bees = 15 },
+    ["Pumpkin Patch"] = { color = "White", bees = 15 },
+    ["Pine Tree Forest"] = { color = "Blue", bees = 15 },
+    ["Rose Field"] = { color = "Red", bees = 15 },
+    ["Mountain Top Field"] = { color = "Mixed", bees = 25 },
+    ["Coconut Field"] = { color = "White", bees = 35 },
+    ["Pepper Patch"] = { color = "Red", bees = 35 },
+}
+
+-- Best field of a colour ("White", "Red", "Blue", or nil for any) that the
+-- player can enter with `bees` bees.
+function Data.bestField(color, bees)
+    local best, bestBees = nil, -1
+    for _, field in ipairs(Data.Fields) do
+        local info = Data.FieldInfo[field]
+        if info and info.bees <= (bees or 0) and (color == nil or info.color == color) then
+            if info.bees > bestBees then
+                best, bestBees = field, info.bees
+            end
+        end
+    end
+    return best
+end
+
+-- Where each quest monster spawns (first field is used).
+Data.MonsterFields = {
+    ["Ladybug"] = { "Mushroom Field", "Strawberry Field", "Clover Field" },
+    ["Rhino Beetle"] = { "Blue Flower Field", "Bamboo Field", "Clover Field" },
+    ["Spider"] = { "Spider Field" },
+    ["Mantis"] = { "Pineapple Patch", "Pine Tree Forest" },
+    ["Scorpion"] = { "Rose Field" },
+    ["Werewolf"] = { "Pumpkin Patch", "Cactus Field" },
+}
+
+-- Memory Match toys (workspace.Toys) and how long to wait after playing.
+Data.MemoryMatchGames = {
+    { name = "Memory Match", flag = "basic", cooldown = 7200 },
+    { name = "Mega Memory Match", flag = "mega", cooldown = 14400 },
+    { name = "Night Memory Match", flag = "night", cooldown = 28800 },
+    { name = "Extreme Memory Match", flag = "extreme", cooldown = 28800 },
+    { name = "Winter Memory Match", flag = "winter", cooldown = 14400 },
+}
+
+-- Robo Bear Challenge mobs (recovered Atlas mob lists "rbcmobs").
+-- key = config flag, value = monster name prefix in workspace.Monsters.
+Data.RoboMobs = {
+    { flag = "goldcogs", name = "Gold Cogmower" },
+    { flag = "cogs", name = "Cogmower" },
+    { flag = "cogturrets", name = "Cogturret" },
+    { flag = "megamech", name = "Mega Mechsquito" },
+    { flag = "mech", name = "Mechsquito" },
+}
+
+--[[
+    Default Auto Progression route: what to buy, in order. Each step is
+      { Type = item name, Category = "Collector" | "Accessory", Honey = cost hint }
+    or
+      { Type = "Hive Slot", Category = "HiveSlot", Until = number of slots }
+    Honey is only a hint for when the game's ItemPackages module cannot be
+    read; the real cost comes from the game. Items that need more than honey
+    are skipped after a few failed attempts. Export the route from the Quests
+    tab, edit it as JSON and import it back to change it.
+]]
+Data.DefaultRoute = {
+    { Type = "Jar", Category = "Accessory", Honey = 650 },
+    { Type = "Rake", Category = "Collector", Honey = 800 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 10 },
+    { Type = "Clippers", Category = "Collector", Honey = 2200 },
+    { Type = "Basic Boots", Category = "Accessory", Honey = 4400 },
+    { Type = "Backpack", Category = "Accessory", Honey = 5500 },
+    { Type = "Magnet", Category = "Collector", Honey = 5500 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 15 },
+    { Type = "Vacuum", Category = "Collector", Honey = 14000 },
+    { Type = "Belt Pocket", Category = "Accessory", Honey = 14000 },
+    { Type = "Canister", Category = "Accessory", Honey = 22000 },
+    { Type = "Super-Scooper", Category = "Collector", Honey = 40000 },
+    { Type = "Mega-Jug", Category = "Accessory", Honey = 50000 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 20 },
+    { Type = "Pulsar", Category = "Collector", Honey = 125000 },
+    { Type = "Compressor", Category = "Accessory", Honey = 160000 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 25 },
+    { Type = "Electro-Magnet", Category = "Collector", Honey = 300000 },
+    { Type = "Elite Barrel", Category = "Accessory", Honey = 650000 },
+    { Type = "Scissors", Category = "Collector", Honey = 850000 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 30 },
+    { Type = "Port-O-Hive", Category = "Accessory", Honey = 1250000 },
+    { Type = "Honey Dipper", Category = "Collector", Honey = 1500000 },
+    { Type = "Hive Slot", Category = "HiveSlot", Until = 35 },
+}
+
+Data.PuffshroomRarities = { "Common", "Rare", "Epic", "Legendary", "Mythic" }
+
 -- Promo codes are entered by the user (Misc tab); none are bundled.
 
 return Data
@@ -4364,6 +6100,120 @@ function Fields.randomPoint(name, margin)
 end
 
 return Fields
+end
+BUNDLED_MODULES["Game/GameModules"] = function(...)
+--[[
+    Game/GameModules.lua
+    Reads Bee Swarm's own client modules in ReplicatedStorage.
+
+    Atlas loaded these same modules at startup (recovered handler 269):
+        ClientStatCache   :Get()  -> the player's stats (honey, eggs, quests ...)
+        Quests            :Get(name), :Progress(name, stats)
+        ItemPackages      .GetCost(package, stats)
+        Gui/MemoryMatch, Gui/RoboBearGui, ...
+    Every call here is wrapped in pcall. When the game changes a module, the
+    feature that needs it gets nil back and logs a warning instead of
+    breaking.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Services = require("Core/Services")
+local Logger = require("Core/Logger")
+
+local GameModules = {}
+
+local cache = {} -- path -> module table, or false when it failed to load
+local warned = {}
+
+local function warnOnce(key, message)
+    if not warned[key] then
+        warned[key] = true
+        Logger.warn(message)
+    end
+end
+
+-- Loads ReplicatedStorage/<path> ("ClientStatCache", "Gui/MemoryMatch" ...).
+function GameModules.get(path)
+    local cached = cache[path]
+    if cached ~= nil then
+        return cached or nil
+    end
+    local node = Services.ReplicatedStorage
+    for part in string.gmatch(path, "[^/]+") do
+        node = node and node:FindFirstChild(part)
+    end
+    if not node or not node:IsA("ModuleScript") then
+        cache[path] = false
+        Logger.debug("Game module not found: " .. path)
+        return nil
+    end
+    local ok, result = pcall(require, node)
+    if not ok or type(result) ~= "table" then
+        cache[path] = false
+        warnOnce(path, "Could not load game module " .. path .. ": " .. tostring(result))
+        return nil
+    end
+    cache[path] = result
+    return result
+end
+
+-- Calls module[method], first as a method (module:method(...)) and then,
+-- if that fails, as a plain function. Returns (ok, result).
+function GameModules.call(module, method, ...)
+    local fn = module and module[method]
+    if type(fn) ~= "function" then
+        return false, "missing function " .. tostring(method)
+    end
+    local ok, result = pcall(fn, module, ...)
+    if ok and result ~= nil then
+        return true, result
+    end
+    local okPlain, plainResult = pcall(fn, ...)
+    if okPlain then
+        return true, plainResult
+    end
+    return false, ok and "no result" or result
+end
+
+-- The player's stat table from ClientStatCache, or nil.
+function GameModules.stats()
+    local module = GameModules.get("ClientStatCache")
+    if not module then
+        return nil
+    end
+    local ok, stats = GameModules.call(module, "Get")
+    if ok and type(stats) == "table" then
+        return stats
+    end
+    warnOnce("stats", "ClientStatCache:Get() did not return the player's stats")
+    return nil
+end
+
+-- Honey cost of a shop item from ItemPackages.GetCost, or nil.
+function GameModules.cost(itemType, category)
+    local module = GameModules.get("ItemPackages")
+    if not module or type(module.GetCost) ~= "function" then
+        return nil
+    end
+    local package = { Type = itemType, Category = category, Amount = 1 }
+    local ok, result = pcall(module.GetCost, package, GameModules.stats())
+    if ok and type(result) == "table" and type(result.Amount) == "number" then
+        if result.Type == nil or result.Type == "Honey" then
+            return result.Amount
+        end
+        return nil, result -- costs something other than honey
+    end
+    return nil
+end
+
+-- Clears the cache (Atlas X reload).
+function GameModules.reset()
+    cache = {}
+    warned = {}
+end
+
+return GameModules
 end
 BUNDLED_MODULES["Game/Hive"] = function(...)
 --[[
@@ -4515,6 +6365,18 @@ function Hive.emptyCells()
     return empty
 end
 
+-- Number of bees in the hive (unlocked, non-empty cells). Fields and
+-- gates in Bee Swarm unlock at 5/10/15/25/35 bees.
+function Hive.beeCount()
+    local count = 0
+    for _, cell in ipairs(Hive.cells()) do
+        if not cell.locked and not isEmptyType(cell.type) then
+            count += 1
+        end
+    end
+    return count
+end
+
 -- Pollen stored in the player's hive balloon (0 when there is none).
 function Hive.balloonPollen()
     local balloons = workspace:FindFirstChild("Balloons")
@@ -4557,6 +6419,7 @@ BUNDLED_MODULES["Game/Input"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Env = require("Core/Env")
 local Player = require("Game/Player")
 
 local Input = {}
@@ -4647,6 +6510,129 @@ function Input.pressActivateButton(timeout)
         return false
     end
     return Input.pressKey(Enum.KeyCode.E)
+end
+
+-- True when a GUI object and all its parents are visible.
+function Input.isShown(object)
+    local current = object
+    while current and current:IsA("GuiObject") do
+        if not current.Visible then
+            return false
+        end
+        current = current.Parent
+    end
+    if current and current:IsA("ScreenGui") then
+        return current.Enabled ~= false
+    end
+    return current ~= nil
+end
+
+--[[
+    Clicks a GUI button (or the first button inside `object`).
+    1. firesignal / getconnections when the executor has them: runs the
+       button's click handlers directly (what Atlas did for dialogs).
+    2. Otherwise a real mouse click at the button's centre through
+       VirtualInputManager.
+]]
+function Input.clickGui(object)
+    if not object then
+        return false
+    end
+    local button = object:IsA("GuiButton") and object or object:FindFirstChildWhichIsA("GuiButton", true)
+    if not button then
+        return false
+    end
+    if Env.firesignal then
+        local ok = pcall(Env.firesignal, button.MouseButton1Click)
+        if ok then
+            return true
+        end
+    end
+    if Env.getconnections then
+        local ok, connections = pcall(Env.getconnections, button.MouseButton1Click)
+        if ok and type(connections) == "table" and #connections > 0 then
+            for _, connection in ipairs(connections) do
+                local fn = type(connection) == "table" and connection.Function or nil
+                if type(fn) == "function" then
+                    task.spawn(fn)
+                elseif type(connection) == "table" and type(connection.Fire) == "function" then
+                    pcall(connection.Fire, connection)
+                end
+            end
+            return true
+        end
+    end
+    local manager = virtualInput()
+    if not manager then
+        return false
+    end
+    local inset = Vector2.new(0, 0)
+    pcall(function()
+        inset = Services.GuiService:GetGuiInset()
+    end)
+    local center = button.AbsolutePosition + button.AbsoluteSize / 2 + inset
+    local ok = pcall(function()
+        manager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
+        Services.RunService.Heartbeat:Wait()
+        manager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
+    end)
+    return ok
+end
+
+-- The game's NPC dialog box (PlayerGui.ScreenGui.Dialog), or nil when closed.
+function Input.dialog()
+    local playerGui = Player.get():FindFirstChild("PlayerGui")
+    local screenGui = playerGui and playerGui:FindFirstChild("ScreenGui")
+    local dialog = screenGui and screenGui:FindFirstChild("Dialog")
+    if dialog and Input.isShown(dialog) then
+        return dialog
+    end
+    return nil
+end
+
+-- Clicks through an open NPC dialog (Dialog.ButtonOverlay, as Atlas did)
+-- until it closes or `maxClicks` is reached. Returns the number of clicks.
+function Input.advanceDialog(maxClicks)
+    local clicks = 0
+    while clicks < (maxClicks or 20) do
+        local dialog = Input.dialog()
+        if not dialog then
+            break
+        end
+        local overlay = dialog:FindFirstChild("ButtonOverlay") or dialog
+        if not Input.clickGui(overlay) then
+            break
+        end
+        clicks += 1
+        task.wait(0.35)
+    end
+    return clicks
+end
+
+-- Finds a shown button in the player's GUI whose text matches one of
+-- `words` (case-insensitive, whole text). Atlas X's own GUI is not searched.
+function Input.findButton(words)
+    local playerGui = Player.get():FindFirstChild("PlayerGui")
+    if not playerGui then
+        return nil
+    end
+    local wanted = {}
+    for _, word in ipairs(words) do
+        wanted[string.lower(word)] = true
+    end
+    for _, object in ipairs(playerGui:GetDescendants()) do
+        if object:IsA("GuiButton") and Input.isShown(object) then
+            local text = object:IsA("TextButton") and object.Text or ""
+            if text == "" then
+                local label = object:FindFirstChildWhichIsA("TextLabel", true)
+                text = label and label.Text or ""
+            end
+            if wanted[string.lower(text)] then
+                return object
+            end
+        end
+    end
+    return nil
 end
 
 return Input
@@ -5039,6 +7025,80 @@ function Player.tool()
 end
 
 return Player
+end
+BUNDLED_MODULES["Game/QuestData"] = function(...)
+--[[
+    Game/QuestData.lua
+    The player's active quests and how far each task is done.
+
+    Same source as Atlas's quest farming (recovered handler 101):
+        stats.Quests.Active          list of { Name = questName, ... }
+        Quests:Get(questName)        { Name, NPC, Tasks = { { Type, Zone, Color, MonsterType, Tag, Amount } } }
+        Quests:Progress(name, stats) { [taskIndex] = { fraction, ... } }
+    Task types Atlas handled: "Collect Pollen", "Collect Goo",
+    "Defeat Monsters", "Collect Tokens", "Match Pairs", "... Puffshrooms",
+    "Donate To Wind Shrine".
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local GameModules = require("Game/GameModules")
+
+local QuestData = {}
+
+local function fraction(entry)
+    if type(entry) == "number" then
+        return entry
+    end
+    if type(entry) == "table" and type(entry[1]) == "number" then
+        return entry[1]
+    end
+    return 0
+end
+
+-- Returns a list of active quests, or nil and a reason when the game data
+-- cannot be read. Each quest: { Name, NPC, Tasks = { { Type, Zone, Color,
+-- MonsterType, Tag, Amount, Index, Progress (0-1), Done } } }
+function QuestData.active()
+    local module = GameModules.get("Quests")
+    if not module then
+        return nil, "Quests module unavailable"
+    end
+    local stats = GameModules.stats()
+    local questStats = stats and stats.Quests
+    if type(questStats) ~= "table" or type(questStats.Active) ~= "table" then
+        return nil, "quest stats unavailable"
+    end
+
+    local quests = {}
+    for _, active in ipairs(questStats.Active) do
+        local name = type(active) == "table" and active.Name or active
+        local okQuest, quest = GameModules.call(module, "Get", name)
+        if okQuest and type(quest) == "table" and not quest.Hidden then
+            local _, progress = GameModules.call(module, "Progress", name, stats)
+            progress = type(progress) == "table" and progress or {}
+            local tasks = {}
+            for index, questTask in ipairs(quest.Tasks or {}) do
+                local done = fraction(progress[index])
+                table.insert(tasks, {
+                    Index = index,
+                    Type = questTask.Type,
+                    Zone = questTask.Zone,
+                    Color = questTask.Color,
+                    MonsterType = questTask.MonsterType,
+                    Tag = questTask.Tag,
+                    Amount = questTask.Amount,
+                    Progress = done,
+                    Done = done >= 1,
+                })
+            end
+            table.insert(quests, { Name = quest.Name or name, NPC = quest.NPC, Tasks = tasks })
+        end
+    end
+    return quests
+end
+
+return QuestData
 end
 BUNDLED_MODULES["Game/Remotes"] = function(...)
 --[[
@@ -5600,6 +7660,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local BugRun = require("Features/Combat/BugRun")
+local Fields = require("Game/Fields")
 
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Icon = "C", Split = true })
@@ -5627,6 +7688,16 @@ return function(window)
             window:Notify("Bug Run", "Bug run queued (needs Bug Run enabled)")
         end,
     })
+
+    local puffs = tab:AddSection("Puffshrooms", true)
+    puffs:AddSwitch({ Text = "Enabled", Flag = "puffshrooms.enabled", Tooltip = "Find puffshrooms and farm them down" })
+    puffs:AddModal({ Text = "Rarities", Flag = "puffshrooms.rarities", Options = Data.PuffshroomRarities })
+    puffs:AddSlider({ Text = "Min level", Flag = "puffshrooms.minlevel", Min = 1, Max = 50 })
+    puffs:AddSlider({ Text = "Max level", Flag = "puffshrooms.maxlevel", Min = 1, Max = 50 })
+    puffs:AddSwitch({ Text = "Highest level first", Flag = "puffshrooms.highlvlpriority" })
+    puffs:AddDropdown({ Text = "Priority field", Flag = "puffshrooms.priorityfield", Options = Fields.namesWithNone })
+    puffs:AddModal({ Text = "Ignore fields", Flag = "puffshrooms.blacklist", Options = Data.Fields })
+    puffs:AddSlider({ Text = "Give up after", Flag = "puffshrooms.maxtime", Min = 1, Max = 20, Suffix = "m" })
 
     return tab
 end
@@ -6166,6 +8237,7 @@ return {
     "Tabs/Home",
     "Tabs/Farming",
     "Tabs/Combat",
+    "Tabs/RBC",
     "Tabs/Quests",
     "Tabs/Planters",
     "Tabs/Toys",
@@ -6221,17 +8293,36 @@ end
 BUNDLED_MODULES["Tabs/Quests"] = function(...)
 --[[
     Tabs/Quests.lua
-    Auto Quest settings.
+    Auto Quest (turn-ins), Quest Farming and Auto Progression.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
+local TaskManager = require("Core/TaskManager")
 local Data = require("Game/Data")
+local Fields = require("Game/Fields")
 local AutoQuest = require("Features/Quests/AutoQuest")
+local QuestFarming = require("Features/Quests/QuestFarming")
+local AutoProgression = require("Features/Progression/AutoProgression")
+
+local function colorFieldOptions(color)
+    return function()
+        local options = { "Auto" }
+        for _, field in ipairs(Fields.names()) do
+            local info = Data.FieldInfo[field]
+            if info and info.color == color then
+                table.insert(options, field)
+            end
+        end
+        return options
+    end
+end
 
 return function(window)
-    local tab = window:AddTab({ Name = "Quests", Icon = "Q" })
+    local tab = window:AddTab({ Name = "Quests", Icon = "Q", Split = true })
 
+    -- Turn-ins ------------------------------------------------------------------
     local quests = tab:AddSection("Auto Quest")
     quests:AddSwitch({ Text = "Enabled", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
     quests:AddModal({ Text = "Quest givers", Flag = "autoquest.npcs", Options = Data.QuestGivers })
@@ -6243,10 +8334,151 @@ return function(window)
             window:Notify("Auto Quest", "Checked the selected quest givers")
         end,
     })
-    quests:AddLabel({
-        Text = "Quests are turned in through the quest-pool remotes. Farming the field a quest asks for is not automated; pick Autofarm fields to match your quests.",
+
+    -- Quest farming -------------------------------------------------------------
+    local farming = tab:AddSection("Quest Farming")
+    farming:AddSwitch({
+        Text = "Farm quests",
+        Flag = "autoquest.farm",
+        Tooltip = "Farm the field, mobs or minigame the active quests from the selected quest givers ask for",
+    })
+    farming:AddSwitch({ Text = "Pollen", Flag = "autoquest.pollen" })
+    farming:AddSwitch({ Text = "Goo", Flag = "autoquest.goo" })
+    farming:AddSwitch({ Text = "Defeat monsters", Flag = "autoquest.mobs" })
+    farming:AddSwitch({ Text = "Tokens", Flag = "autoquest.tokens" })
+    farming:AddSwitch({ Text = "Memory Match", Flag = "autoquest.memorymatch" })
+    farming:AddSwitch({ Text = "Puffshrooms", Flag = "autoquest.puffshrooms" })
+    farming:AddDropdown({ Text = "White field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White") })
+    farming:AddDropdown({ Text = "Red field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red") })
+    farming:AddDropdown({ Text = "Blue field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue") })
+    local questStatus = farming:AddLabel({ Text = QuestFarming.status(), Sub = true })
+
+    -- Auto Progression ------------------------------------------------------------
+    local progression = tab:AddSection("Auto Progression", true)
+    progression:AddSwitch({
+        Text = "Auto Progression",
+        Flag = "progression.enabled",
+        Tooltip = "Buy collectors, bags and hive slots in route order when you have the honey",
+    })
+    progression:AddSwitch({ Text = "Equip after buying", Flag = "progression.equip" })
+    progression:AddTextbox({ Text = "Keep honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
+    progression:AddSwitch({
+        Text = "Farm best field",
+        Flag = "progression.bestfield",
+        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
+    })
+    progression:AddDropdown({ Text = "Field colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
+    progression:AddSlider({ Text = "Check every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
+    local progressionStatus = progression:AddLabel({ Text = AutoProgression.status(), Sub = true })
+
+    local routeSection = tab:AddSection("Progression Route", true)
+    local routeBox = routeSection:AddTextbox({ Placeholder = "Paste route JSON here" })
+    local routeRow = routeSection:AddRow()
+    routeRow:AddButton({
+        Text = "Import",
+        Callback = function()
+            local _, message = AutoProgression.importRoute(routeBox:Get())
+            window:Notify("Auto Progression", message)
+        end,
+    })
+    routeRow:AddButton({
+        Text = "Export",
+        Callback = function()
+            local json = AutoProgression.exportRoute()
+            if Env.setclipboard and json then
+                Env.setclipboard(json)
+                window:Notify("Auto Progression", "Exported route to clipboard")
+            else
+                routeBox:Set(json or "")
+                window:Notify("Auto Progression", "Clipboard unavailable; route placed in the box")
+            end
+        end,
+    })
+    local resetRow = routeSection:AddRow()
+    resetRow:AddButton({
+        Text = "Default Route",
+        Callback = function()
+            AutoProgression.resetRoute()
+            window:Notify("Auto Progression", "Using the default route")
+        end,
+    })
+    resetRow:AddButton({
+        Text = "Reset Progress",
+        Danger = true,
+        Callback = function()
+            AutoProgression.resetProgress()
+            window:Notify("Auto Progression", "Route progress reset")
+        end,
+    })
+
+    TaskManager:Loop("ui.quests", 2, function()
+        questStatus:Set(QuestFarming.status())
+        progressionStatus:Set(AutoProgression.status())
+    end)
+
+    return tab
+end
+end
+BUNDLED_MODULES["Tabs/RBC"] = function(...)
+--[[
+    Tabs/RBC.lua
+    Robo Bear Challenge (Atlas "RBC" settings).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local TaskManager = require("Core/TaskManager")
+local Data = require("Game/Data")
+local RoboChallenge = require("Features/Combat/RoboChallenge")
+
+return function(window)
+    local tab = window:AddTab({ Name = "RBC", Icon = "R", Split = true })
+
+    local challenge = tab:AddSection("Robo Bear Challenge")
+    challenge:AddSwitch({ Text = "Enabled", Flag = "rbc.enabled", Tooltip = "Fight the challenge mobs while a Robo Bear Challenge runs" })
+    challenge:AddSwitch({ Text = "Auto start", Flag = "rbc.autostart", Tooltip = "Talk to Robo Bear to start a challenge (needs a Robo Pass)" })
+    challenge:AddSlider({ Text = "Start attempt every", Flag = "rbc.startinterval", Min = 1, Max = 60, Suffix = "m" })
+    challenge:AddSwitch({ Text = "Collect when no mobs", Flag = "rbc.farmidle" })
+    local status = challenge:AddLabel({ Text = RoboChallenge.status(), Sub = true })
+    TaskManager:Loop("ui.rbc", 2, function()
+        status:Set(RoboChallenge.status())
+    end)
+
+    local mobs = tab:AddSection("Targets")
+    mobs:AddSwitch({ Text = "Gold Cogmowers", Flag = "rbc.goldcogs" })
+    mobs:AddSwitch({ Text = "Cogmowers", Flag = "rbc.cogs" })
+    mobs:AddSwitch({ Text = "Cogturrets", Flag = "rbc.cogturrets" })
+    mobs:AddSwitch({ Text = "Mega Mechsquitos", Flag = "rbc.megamech" })
+    mobs:AddSwitch({ Text = "Mechsquitos", Flag = "rbc.mech" })
+
+    local gear = tab:AddSection("Gear", true)
+    gear:AddSwitch({ Text = "Auto RBC Mask", Flag = "rbc.usemask", Tooltip = "Wear this mask during the challenge (Convert > Default mask afterwards)" })
+    gear:AddDropdown({ Text = "Mask", Flag = "rbc.mask", Options = Data.Masks })
+    gear:AddSwitch({ Text = "Auto RBC Tool", Flag = "rbc.usetool" })
+    gear:AddTextbox({ Text = "Collector", Flag = "rbc.tool", Placeholder = "e.g. Porcelain Dipper" })
+
+    local shop = tab:AddSection("Upgrades & Materials", true)
+    shop:AddSwitch({ Text = "Auto Buy Upgrades", Flag = "rbc.upgradesenabled" })
+    shop:AddTextbox({ Text = "Upgrades", Flag = "rbc.upgrades", Placeholder = "names, comma separated, best first" })
+    shop:AddSwitch({ Text = "Auto Use Materials", Flag = "rbc.materialsenabled" })
+    shop:AddTextbox({ Text = "Materials", Flag = "rbc.materials", Placeholder = "names, comma separated, best first" })
+    shop:AddLabel({
+        Text = "Type the names exactly as the game shows them on the upgrade and material buttons. The first name found on screen is picked.",
         Sub = true,
     })
+
+    -- Atlas warned when a list switch was turned on with nothing selected.
+    Config.onChanged("rbc.upgradesenabled", function(enabled)
+        if enabled and #RoboChallenge.parseList(Config.get("rbc.upgrades")) == 0 then
+            window:Notify("Auto Buy Upgrades", "No upgrades selected")
+        end
+    end)
+    Config.onChanged("rbc.materialsenabled", function(enabled)
+        if enabled and #RoboChallenge.parseList(Config.get("rbc.materials")) == 0 then
+            window:Notify("Auto Use Materials", "No materials selected")
+        end
+    end)
 
     return tab
 end
@@ -6261,6 +8493,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local TaskManager = require("Core/TaskManager")
+local MemoryMatch = require("Features/Toys/MemoryMatch")
 local Dispensers = require("Features/Toys/Dispensers")
 local StickerStacker = require("Features/Toys/StickerStacker")
 local WindShrine = require("Features/Toys/WindShrine")
@@ -6276,6 +8509,19 @@ return function(window)
         timers:Set(Dispensers.describe())
     end)
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
+
+    local memory = tab:AddSection("Memory Match")
+    memory:AddSwitch({ Text = "Enabled", Flag = "memorymatch.enabled", Tooltip = "Play the selected Memory Match games when they are ready" })
+    memory:AddSwitch({ Text = "Memory Match", Flag = "memorymatch.basic" })
+    memory:AddSwitch({ Text = "Mega Memory Match", Flag = "memorymatch.mega" })
+    memory:AddSwitch({ Text = "Night Memory Match", Flag = "memorymatch.night" })
+    memory:AddSwitch({ Text = "Extreme Memory Match", Flag = "memorymatch.extreme" })
+    memory:AddSwitch({ Text = "Winter Memory Match", Flag = "memorymatch.winter" })
+    local memoryStatus = memory:AddLabel({ Text = MemoryMatch.status(), Sub = true })
+    TaskManager:Loop("ui.memorymatch", 2, function()
+        memoryStatus:Set(MemoryMatch.status())
+    end)
+    memory:AddButton({ Text = "Reset Memory Match Timers", Callback = MemoryMatch.resetTimers })
 
     local boosters = tab:AddSection("Field Boosters")
     boosters:AddSwitch({ Text = "Use boosters", Flag = "toys.usebooster" })
@@ -8660,11 +10906,17 @@ end
     Creates a fresh `require` with its own module cache. A new cache per
     launch means Reload really reloads every module.
 ]]
+local robloxRequire = require -- the game's own require, for ModuleScripts
+
 local function createRequire(reader)
     local loaded = {}
     local loading = {}
 
     local function require(name)
+        if type(name) ~= "string" then
+            -- A ModuleScript from the game (Game/GameModules.lua).
+            return robloxRequire(name)
+        end
         local cached = loaded[name]
         if cached ~= nil then
             return cached
