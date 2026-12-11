@@ -542,30 +542,41 @@ local function executeAtlas(...)
         )
     end
 
-    -- Save the returned function handle and inspect only closure metadata.
-    -- This is non-invasive: the Atlas entry and its arguments are not changed.
-    local recoveryReportOk, recoveryReport = pcall(
-        buildRecoveryReport,
-        vmChunk,
-        entry,
-        env
-    )
+    -- Save only closure metadata. The delayed pass samples the entry again
+    -- after startup has had time to populate its runtime state.
+    local function saveRecoveryReport()
+        local recoveryReportOk, recoveryReport = pcall(
+            buildRecoveryReport,
+            vmChunk,
+            entry,
+            env
+        )
 
-    if recoveryReportOk and type(recoveryReport) == "string" then
-        local reportSaved = false
+        if recoveryReportOk and type(recoveryReport) == "string" then
+            local reportSaved = false
 
-        if type(writefile) == "function" then
-            reportSaved = pcall(writefile, "atlas-recovery-probe.txt", recoveryReport)
-        end
+            if type(writefile) == "function" then
+                reportSaved = pcall(writefile, "atlas-recovery-probe.txt", recoveryReport)
+            end
 
-        if type(warn) == "function" then
-            if reportSaved then
-                warn("[Atlas] Runtime metadata saved to atlas-recovery-probe.txt")
-            else
-                warn("[Atlas] Runtime metadata collected, but writefile is unavailable.")
-                warn(recoveryReport)
+            if type(warn) == "function" then
+                if reportSaved then
+                    warn("[Atlas] Runtime metadata saved to atlas-recovery-probe.txt")
+                else
+                    warn("[Atlas] Runtime metadata collected, but writefile is unavailable.")
+                    warn(recoveryReport)
+                end
             end
         end
+    end
+
+    pcall(saveRecoveryReport)
+
+    local taskDelay = type(taskApi) == "table" and taskApi.delay or nil
+    if type(taskDelay) == "function" then
+        pcall(taskDelay, 5, function()
+            pcall(saveRecoveryReport)
+        end)
     end
 
     -- Give Roblox one scheduler frame between VM initialisation and Atlas UI
