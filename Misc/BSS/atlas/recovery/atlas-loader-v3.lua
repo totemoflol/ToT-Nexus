@@ -12,20 +12,20 @@
 --   -> call the returned entry function with the loader's varargs
 --
 -- Runtime status: user-confirmed on Delta; the UI and feature interactions work.
--- Startup pacing below spreads loader-side decoding and boot stages across
--- frames. UI tab/control construction itself is inside the VM buffer and is
--- deliberately left untouched until that payload can be patched and tested.
+-- Startup pacing spreads the VM's central instruction-dispatch loop across
+-- scheduler frames while the Atlas entry starts. The encoded Atlas buffer is
+-- unchanged; the original VM source remains preserved beside this paced copy.
 --
 -- Payloads are hosted in:
 --   totemoflol/ToT-Nexus, branch atlas-glm-inputs
 --   Misc/BSS/atlas/recovery/
 --=============================================================================
 
-local SRC_URL = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/atlas-glm-inputs/Misc/BSS/atlas/recovery/atlas-recovered-vm.lua"
+local SRC_URL = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/atlas-glm-inputs/Misc/BSS/atlas/recovery/atlas-recovered-vm-paced.lua"
 local BUF_URL = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/atlas-glm-inputs/Misc/BSS/atlas/recovery/atlas-vm-buffer.bin.b64"
 
-local EXPECTED_SOURCE_FILE_BYTES = 232792
-local EXPECTED_VM_SOURCE_BYTES = 232646
+local EXPECTED_SOURCE_FILE_BYTES = 232954
+local EXPECTED_VM_SOURCE_BYTES = 232808
 local EXPECTED_BUFFER_BYTES = 1859437
 local EXPECTED_BUFFER_B64_BYTES = 2479252
 
@@ -34,7 +34,7 @@ local EXPECTED_BUFFER_B64_BYTES = 2479252
 local BASE64_BLOCKS_PER_FRAME = 4096
 
 -- Values published in Misc/BSS/atlas/recovery/README.md.
-local EXPECTED_SOURCE_SHA256 = "1a013cb2f740d0fa545a7699b1f88f36535e8e937329b00f9713f20aa358fcc1"
+local EXPECTED_SOURCE_SHA256 = "463d2c444210a62d0d3fe4eea68eef6bc15bd9f2c9e5d37fbaf6b3efc1cf0cab"
 local EXPECTED_BUFFER_SHA256 = "d0d5ef978112ed5a1cf9c8fe397e29076b86e6c5503d682184eab39ef32a9a28"
 
 -- Keep the duplicate-load guard, but do not set it until the executor check
@@ -408,8 +408,30 @@ local function executeAtlas(...)
     -- startup. The Atlas entry itself remains unchanged.
     yieldFrame()
 
+    -- Enable cooperative VM pacing only while the Atlas entry is starting.
+    -- The paced VM yields once per 1200 dispatch steps, then this flag is
+    -- restored whether the entry succeeds or raises an error.
+    local previousGlobalPacing = _G.__ATLAS_BOOT_PACING
+    local previousEnvPacing = env.__ATLAS_BOOT_PACING
+    local enableVmPacing = type(taskWait) == "function"
+    if enableVmPacing then
+        _G.__ATLAS_BOOT_PACING = true
+        env.__ATLAS_BOOT_PACING = true
+    end
+
     atlasEntryStarted = true
-    return entry(...)
+    local entryResults = pack(pcall(entry, ...))
+
+    if enableVmPacing then
+        _G.__ATLAS_BOOT_PACING = previousGlobalPacing
+        env.__ATLAS_BOOT_PACING = previousEnvPacing
+    end
+
+    if not entryResults[1] then
+        error(entryResults[2], 0)
+    end
+
+    return unpackValues(entryResults, 2, entryResults.n)
 end
 
 -- Preserve multiple return values. A pre-entry error clears the guard; an
