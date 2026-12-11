@@ -554,6 +554,9 @@ local function executeAtlas(...)
 
         if recoveryReportOk and type(recoveryReport) == "string" then
             local reportSaved = false
+            pcall(function()
+                environment.__ATLAS_RECOVERY_REPORT = recoveryReport
+            end)
 
             if type(writefile) == "function" then
                 reportSaved = pcall(writefile, "atlas-recovery-probe.txt", recoveryReport)
@@ -563,8 +566,7 @@ local function executeAtlas(...)
                 if reportSaved then
                     warn("[Atlas] Runtime metadata saved to atlas-recovery-probe.txt")
                 else
-                    warn("[Atlas] Runtime metadata collected, but writefile is unavailable.")
-                    warn(recoveryReport)
+                    warn("[Atlas] Runtime metadata is available at getgenv().__ATLAS_RECOVERY_REPORT")
                 end
             end
         end
