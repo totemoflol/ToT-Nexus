@@ -555,7 +555,7 @@ local function executeAtlas(...)
         if recoveryReportOk and type(recoveryReport) == "string" then
             local reportSaved = false
             pcall(function()
-                environment.__ATLAS_RECOVERY_REPORT = recoveryReport
+                env.__ATLAS_RECOVERY_REPORT = recoveryReport
             end)
 
             if type(writefile) == "function" then
