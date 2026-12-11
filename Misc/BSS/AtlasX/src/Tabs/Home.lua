@@ -1,0 +1,76 @@
+--[[
+    Tabs/Home.lua
+    Status overview, session stats and quick actions.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Info = require("Configuration/Info")
+local TaskManager = require("Core/TaskManager")
+local Runner = require("Features/Runner")
+local Stats = require("Features/Home/Stats")
+local Convert = require("Features/Farming/Convert")
+local Autofarm = require("Features/Farming/Autofarm")
+
+return function(window)
+    local tab = window:AddTab({ Name = "Home", Icon = "H", Split = true })
+
+    local status = tab:AddSection("Status")
+    local taskLabel = status:AddLabel("Task: Idle")
+    local fieldLabel = status:AddLabel({ Text = "Field: -", Sub = true })
+    local statLabels = {}
+    for _, line in ipairs(Stats.summary()) do
+        statLabels[line[1]] = status:AddLabel({ Text = line[1] .. ": " .. line[2], Sub = true })
+    end
+
+    local function refresh()
+        taskLabel:Set("Task: " .. Runner.status())
+        fieldLabel:Set("Field: " .. tostring(Autofarm.currentField() or "-"))
+        for _, line in ipairs(Stats.summary()) do
+            local label = statLabels[line[1]]
+            if label then
+                label:Set(line[1] .. ": " .. line[2])
+            end
+        end
+    end
+    TaskManager:Loop("ui.home", 1, refresh)
+
+    local quick = tab:AddSection("Quick Actions", true)
+    quick:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Same switch as Farming > Autofarm" })
+    quick:AddSwitch({ Text = "Toys & Dispensers", Flag = "toys.enabled" })
+    quick:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled" })
+    quick:AddButton({
+        Text = "Stop Everything",
+        Danger = true,
+        Tooltip = "Switches every automation off and stops moving",
+        Callback = Runner.stopEverything,
+    })
+    quick:AddButton({
+        Text = "Convert Now",
+        Tooltip = "Go to the hive and start making honey",
+        Callback = function()
+            local ok, err = Convert.convertNow()
+            window:Notify("Convert", ok and "Converting" or ("Failed: " .. tostring(err)))
+        end,
+    })
+    quick:AddButton({
+        Text = "Reset Session Stats",
+        Callback = function()
+            Stats.reset()
+            refresh()
+        end,
+    })
+
+    local about = tab:AddSection("About", true)
+    about:AddLabel({
+        Text = ("%s v%s - readable, modular rebuild of Atlas for Bee Swarm Simulator. Press %s or the AX button to hide/show."):format(
+            Info.Name,
+            Info.Version,
+            tostring(Config.get("ui.togglekey"))
+        ),
+        Sub = true,
+    })
+
+    return tab
+end

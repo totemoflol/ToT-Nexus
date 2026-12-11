@@ -1,0 +1,89 @@
+--[[
+    Game/Remotes.lua
+    Calls Bee Swarm remotes in ReplicatedStorage.Events.
+
+    Remotes.event(name, ...) is the readable port of Atlas's remote helper
+    (handler 265): it looks the remote up by name and uses FireServer for a
+    RemoteEvent or InvokeServer for a RemoteFunction.
+
+    Remote names and argument shapes used by Atlas X:
+      seen in the recovered Atlas source
+        ItemPackageEvent      ("Purchase", { Type, Category, Amount }) / ("Equip", {...})
+        PlayerActivesCommand  ({ Name = itemName })
+        ConstructHiveCellFromEgg (x, y, itemType, amount, false)
+        PlayerSettingsEvent   (settingName, value)
+        PlanterModelCollect   (actorId)
+        WindShrineDonation    (item, amount)
+        StickerStackActivate  (itemName)
+        PromoCodeEvent        (code)
+        CompleteQuestFromPool (npcName)
+      not seen in the recovered source (standard BSS names, unverified)
+        GiveQuestFromPool     (npcName)
+        ClaimHive             (hiveId)
+        ToyEvent              (toyName)         -- fallback only
+        PlayerHiveCommand     ("ToggleHoneyMaking") -- fallback only
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Services = require("Core/Services")
+local Logger = require("Core/Logger")
+
+local Remotes = {}
+
+function Remotes.find(name)
+    local events = Services.ReplicatedStorage:FindFirstChild("Events")
+    return events and events:FindFirstChild(name)
+end
+
+function Remotes.exists(name)
+    return Remotes.find(name) ~= nil
+end
+
+-- Returns (ok, result). Never throws.
+function Remotes.event(name, ...)
+    local remote = Remotes.find(name)
+    if not remote then
+        Logger.debug("Remote not found: " .. tostring(name))
+        return false, "remote not found: " .. tostring(name)
+    end
+    local args = table.pack(...)
+    if remote:IsA("RemoteEvent") then
+        local ok, err = pcall(function()
+            remote:FireServer(table.unpack(args, 1, args.n))
+        end)
+        return ok, err
+    end
+    return pcall(function()
+        return remote:InvokeServer(table.unpack(args, 1, args.n))
+    end)
+end
+
+-- Uses an inventory item ("Gumdrops", "Sprinkler Builder", "Micro-Converter" ...).
+function Remotes.useItem(itemName)
+    return Remotes.event("PlayerActivesCommand", { Name = itemName })
+end
+
+-- Buys from a shop through ItemPackageEvent.
+function Remotes.purchase(itemType, category, amount)
+    return Remotes.event("ItemPackageEvent", "Purchase", {
+        Type = itemType,
+        Category = category,
+        Amount = amount or 1,
+    })
+end
+
+-- Equips an accessory (mask) or collector.
+function Remotes.equip(itemType, category)
+    return Remotes.event("ItemPackageEvent", "Equip", {
+        Mute = true,
+        Type = itemType,
+        Category = category or "Accessory",
+    })
+end
+
+function Remotes.setPlayerSetting(name, value)
+    return Remotes.event("PlayerSettingsEvent", name, value)
+end
+
+return Remotes

@@ -1,0 +1,185 @@
+--[[
+    Features/Runner.lua
+    Priority job runner: Atlas X's version of the Atlas "master autofarm
+    dispatcher".
+
+    Features that need to MOVE the character (farming, converting, toys,
+    planters, combat) register a job. The runner always runs the
+    highest-priority job that is ready, so only one feature controls the
+    character at a time. A running job calls `Runner.shouldContinue(job)`
+    between steps and returns when a higher-priority job becomes ready
+    (for example Autofarm yields to Convert when the bag is full).
+
+    Job fields:
+        Name      shown in the status bar
+        Priority  higher runs first
+        Flag      optional setting that enables the job (used by Stop Everything)
+        Ready()   returns true when the job wants to run
+        Run(job)  does the work; may yield; should return reasonably often
+
+    Features that do NOT move the character (item use, hive rolling,
+    webhook ...) run as TaskManager loops instead.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local TaskManager = require("Core/TaskManager")
+local Logger = require("Core/Logger")
+local Config = require("Configuration/ConfigManager")
+local Movement = require("Game/Movement")
+local Player = require("Game/Player")
+
+local Runner = {}
+
+local jobs = {}
+local running = false
+local currentJob = nil
+local statusText = "Idle"
+local statusListeners = {}
+local automationFlags = {}
+
+-- Extra flags switched off by Stop Everything (features without a job).
+function Runner.registerAutomationFlag(flag)
+    if not table.find(automationFlags, flag) then
+        table.insert(automationFlags, flag)
+    end
+end
+
+function Runner.register(job)
+    assert(type(job.Name) == "string", "job needs a Name")
+    assert(type(job.Ready) == "function" and type(job.Run) == "function", "job needs Ready and Run")
+    job.Priority = job.Priority or 0
+    table.insert(jobs, job)
+    table.sort(jobs, function(a, b)
+        return a.Priority > b.Priority
+    end)
+    if job.Flag then
+        Runner.registerAutomationFlag(job.Flag)
+    end
+    return job
+end
+
+function Runner.jobs()
+    return jobs
+end
+
+local function isReady(job)
+    local ok, result = pcall(job.Ready)
+    if not ok then
+        Logger.debug("Ready() failed for " .. job.Name .. ": " .. tostring(result))
+        return false
+    end
+    return result == true
+end
+
+local function pickJob()
+    for _, job in ipairs(jobs) do
+        if isReady(job) then
+            return job
+        end
+    end
+    return nil
+end
+
+-- Status text (Home tab, top bar).
+function Runner.setStatus(text)
+    statusText = tostring(text)
+    for _, listener in ipairs(statusListeners) do
+        task.spawn(listener, statusText)
+    end
+end
+
+function Runner.status()
+    return statusText
+end
+
+function Runner.onStatus(listener)
+    table.insert(statusListeners, listener)
+    return function()
+        local index = table.find(statusListeners, listener)
+        if index then
+            table.remove(statusListeners, index)
+        end
+    end
+end
+
+function Runner.current()
+    return currentJob
+end
+
+-- Called by running jobs between steps.
+function Runner.shouldContinue(job)
+    if not running or currentJob ~= job then
+        return false
+    end
+    if not Player.alive() then
+        return false
+    end
+    for _, other in ipairs(jobs) do
+        if other == job then
+            return isReady(job)
+        end
+        if isReady(other) then
+            return false -- a higher-priority job wants the character
+        end
+    end
+    return true
+end
+
+local function loop()
+    while running do
+        if not Player.alive() then
+            Runner.setStatus("Waiting for character")
+            Player.waitForCharacter(30)
+            task.wait(1)
+        end
+        local job = pickJob()
+        if job then
+            currentJob = job
+            Runner.setStatus(job.Name)
+            local started = os.clock()
+            local ok, err = xpcall(job.Run, debug.traceback, job)
+            currentJob = nil
+            if not ok then
+                Logger.error(job.Name .. " failed: " .. tostring(err))
+                task.wait(2)
+            elseif os.clock() - started < 0.2 then
+                task.wait(0.5) -- job returned instantly; avoid a busy loop
+            end
+        else
+            if statusText ~= "Idle" then
+                Runner.setStatus("Idle")
+            end
+            task.wait(0.5)
+        end
+        task.wait()
+    end
+end
+
+function Runner.start()
+    if running then
+        return
+    end
+    running = true
+    TaskManager:Spawn("runner", loop)
+end
+
+function Runner.stop()
+    running = false
+    currentJob = nil
+    TaskManager:Cancel("runner")
+    Movement.stop()
+    Runner.setStatus("Stopped")
+end
+
+-- Atlas "Stop Everything": switches every automation off and stops moving.
+function Runner.stopEverything()
+    for _, flag in ipairs(automationFlags) do
+        Config.set(flag, false)
+    end
+    Movement.stop()
+    Runner.setStatus("Idle")
+    Logger.warn("Stopped everything")
+end
+
+return Runner

@@ -1,0 +1,171 @@
+--[[
+    Game/Hive.lua
+    The player's hive: ownership, cells and the hive balloon.
+
+    * Owned hive: workspace.Honeycombs child whose Owner.Value is the local
+      player (same lookup as the Atlas Hive Monitor in this repository).
+    * Cells: hive.Cells children with CellX/CellY/CellType values and a
+      CellLocked BoolValue (unlocked cells have CellLocked.Value == false).
+    * Hive balloon: workspace.Balloons.HiveBalloons child whose BalloonRoot X
+      matches SpawnPos (port of Atlas atlasReadHiveBalloonHoneyAmount).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Player = require("Game/Player")
+
+local Hive = {}
+
+function Hive.owned()
+    local honeycombs = workspace:FindFirstChild("Honeycombs")
+    if not honeycombs then
+        return nil
+    end
+    local localPlayer = Player.get()
+    for _, hive in ipairs(honeycombs:GetChildren()) do
+        local owner = hive:FindFirstChild("Owner")
+        if owner and owner.Value == localPlayer then
+            return hive
+        end
+    end
+    return nil
+end
+
+-- First hive without an owner.
+function Hive.firstFree()
+    local honeycombs = workspace:FindFirstChild("Honeycombs")
+    if not honeycombs then
+        return nil
+    end
+    for _, hive in ipairs(honeycombs:GetChildren()) do
+        local owner = hive:FindFirstChild("Owner")
+        if owner and owner.Value == nil then
+            return hive
+        end
+    end
+    return nil
+end
+
+-- Position to stand on to interact with `hive`.
+function Hive.platformPosition(hive)
+    local platform = hive and hive:FindFirstChild("Platform")
+    if platform and platform:IsA("ObjectValue") then
+        platform = platform.Value
+    end
+    if platform and platform:IsA("BasePart") then
+        return platform.Position + Vector3.new(0, 3, 0)
+    end
+    local spawnPos = hive and hive:FindFirstChild("SpawnPos")
+    if spawnPos and typeof(spawnPos.Value) == "CFrame" then
+        return spawnPos.Value.Position
+    end
+    return nil
+end
+
+local function readValue(cell, name)
+    local value = cell:FindFirstChild(name)
+    return value and value.Value
+end
+
+-- Returns { instance, x, y, type, locked, gifted } for a cell.
+function Hive.describeCell(cell)
+    local x = readValue(cell, "CellX")
+    local y = readValue(cell, "CellY")
+    if not (x and y) then
+        -- Fallback: names like "C3,5".
+        local nameX, nameY = string.match(cell.Name, "(%d+)%D+(%d+)")
+        x, y = tonumber(nameX), tonumber(nameY)
+    end
+    local cellType = readValue(cell, "CellType")
+    local locked = readValue(cell, "CellLocked")
+    local gifted = cell:FindFirstChild("GiftedCell")
+    local isGifted = false
+    if gifted then
+        isGifted = not gifted:IsA("BoolValue") or gifted.Value == true
+    end
+    return {
+        instance = cell,
+        x = x,
+        y = y,
+        type = cellType ~= nil and tostring(cellType) or "",
+        locked = locked == true,
+        gifted = isGifted,
+    }
+end
+
+function Hive.cells()
+    local hive = Hive.owned()
+    local cellsFolder = hive and hive:FindFirstChild("Cells")
+    if not cellsFolder then
+        return {}
+    end
+    local cells = {}
+    for _, cell in ipairs(cellsFolder:GetChildren()) do
+        table.insert(cells, Hive.describeCell(cell))
+    end
+    return cells
+end
+
+function Hive.cellAt(x, y)
+    for _, cell in ipairs(Hive.cells()) do
+        if cell.x == x and cell.y == y then
+            return cell
+        end
+    end
+    return nil
+end
+
+-- Number of unlocked cells (Hive Monitor count()).
+function Hive.unlockedCount()
+    local count = 0
+    for _, cell in ipairs(Hive.cells()) do
+        if not cell.locked then
+            count += 1
+        end
+    end
+    return count
+end
+
+local function isEmptyType(cellType)
+    return cellType == "" or cellType == "Empty" or cellType == "None"
+end
+Hive.isEmptyType = isEmptyType
+
+function Hive.emptyCells()
+    local empty = {}
+    for _, cell in ipairs(Hive.cells()) do
+        if not cell.locked and isEmptyType(cell.type) then
+            table.insert(empty, cell)
+        end
+    end
+    table.sort(empty, function(a, b)
+        if a.y == b.y then
+            return (a.x or 0) < (b.x or 0)
+        end
+        return (a.y or 0) < (b.y or 0)
+    end)
+    return empty
+end
+
+-- Pollen stored in the player's hive balloon (0 when there is none).
+function Hive.balloonPollen()
+    local balloons = workspace:FindFirstChild("Balloons")
+    local hiveBalloons = balloons and balloons:FindFirstChild("HiveBalloons")
+    local spawnPosition = Player.hivePosition()
+    if not hiveBalloons or not spawnPosition then
+        return 0
+    end
+    for _, balloon in ipairs(hiveBalloons:GetChildren()) do
+        local root = balloon:FindFirstChild("BalloonRoot")
+        if root and math.abs(root.Position.X - spawnPosition.X) < 0.5 then
+            local ok, amount = pcall(function()
+                local text = balloon.BalloonBody.GuiAttach.Gui.Bar.TextLabel.Text
+                return tonumber((string.gsub(text, ",", ""))) or 0
+            end)
+            return ok and amount or 0
+        end
+    end
+    return 0
+end
+
+return Hive

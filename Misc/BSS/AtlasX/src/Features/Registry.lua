@@ -1,0 +1,33 @@
+--[[
+    Features/Registry.lua
+    Every feature module, in start order. Each module exposes init(), which
+    registers its Runner job or config bindings.
+
+    To add a feature: create Features/<Category>/<Name>.lua with an init()
+    function, add its path here, and add its controls to a tab in Tabs/.
+    To remove a feature: delete its line here and its controls.
+]]
+
+return {
+    "Features/Hive/ClaimHive",
+    "Features/Farming/Convert",
+    "Features/Farming/Autofarm",
+    "Features/Toys/Dispensers",
+    "Features/Toys/WindShrine",
+    "Features/Toys/StickerStacker",
+    "Features/Planters/AutoPlanters",
+    "Features/Combat/Hunter",
+    "Features/Combat/BugRun",
+    "Features/Combat/MobAvoidance",
+    "Features/Quests/AutoQuest",
+    "Features/Misc/AutoItems",
+    "Features/Hive/HiveSlots",
+    "Features/Hive/EggHatcher",
+    "Features/Hive/BeeRoller",
+    "Features/Misc/AntiAfk",
+    "Features/Misc/PlayerMods",
+    "Features/Misc/Performance",
+    "Features/Misc/SafeTriggers",
+    "Features/Misc/AutoRejoin",
+    "Features/Webhook/Webhook",
+}

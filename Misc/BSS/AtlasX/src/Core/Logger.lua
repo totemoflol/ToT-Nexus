@@ -1,0 +1,101 @@
+--[[
+    Core/Logger.lua
+    Central log. Every message goes to the developer console (print/warn) and
+    to any subscribed sink (the Console tab subscribes on load).
+
+    Levels follow the Atlas console tags: Info, Warn, Error, Debug, plus
+    Success for completed actions.
+]]
+
+local Logger = {}
+
+local MAX_HISTORY = 300
+local history = {}
+local sinks = {}
+
+Logger.debugEnabled = false
+Logger.prefix = "[Atlas X]"
+
+-- Atlas console colours (recovered console handlers: Error red, Warn yellow,
+-- Debug/Info white); Success is new in Atlas X.
+Logger.Colors = {
+    Info = Color3.fromRGB(225, 225, 230),
+    Success = Color3.fromRGB(110, 220, 130),
+    Warn = Color3.fromRGB(255, 205, 80),
+    Error = Color3.fromRGB(255, 95, 95),
+    Debug = Color3.fromRGB(150, 150, 160),
+}
+
+local function timestamp()
+    local ok, result = pcall(os.date, "%H:%M:%S")
+    return ok and result or string.format("%.1f", os.clock())
+end
+
+local function emit(level, message)
+    if level == "Debug" and not Logger.debugEnabled then
+        return
+    end
+
+    local entry = {
+        level = level,
+        message = tostring(message),
+        time = timestamp(),
+    }
+
+    table.insert(history, entry)
+    if #history > MAX_HISTORY then
+        table.remove(history, 1)
+    end
+
+    local line = ("%s [%s] %s"):format(Logger.prefix, level, entry.message)
+    if level == "Warn" or level == "Error" then
+        warn(line)
+    else
+        print(line)
+    end
+
+    for _, sink in ipairs(sinks) do
+        pcall(sink, entry)
+    end
+end
+
+function Logger.info(message)
+    emit("Info", message)
+end
+
+function Logger.success(message)
+    emit("Success", message)
+end
+
+function Logger.warn(message)
+    emit("Warn", message)
+end
+
+function Logger.error(message)
+    emit("Error", message)
+end
+
+function Logger.debug(message)
+    emit("Debug", message)
+end
+
+-- Subscribes a function(entry) to new log entries. Returns an unsubscribe function.
+function Logger.subscribe(sink)
+    table.insert(sinks, sink)
+    return function()
+        local index = table.find(sinks, sink)
+        if index then
+            table.remove(sinks, index)
+        end
+    end
+end
+
+function Logger.history()
+    return history
+end
+
+function Logger.clear()
+    table.clear(history)
+end
+
+return Logger
