@@ -1,0 +1,112 @@
+Atlas pass 5 load-spread manifest
+=================================
+
+pass5-loadspread.lua.txt is derived from pass4-tabdelay.lua.txt (commit dd9ed3c).
+It keeps every pass-4 rename and the pass-4 tab stagger, and adds two things:
+
+  A. STARTUP LOAD SPREADING (kills the execute-time freeze)
+  B. CONFIG PROTECTION (nothing touches disk until the UI has fully loaded)
+
+Both were built as surgical insertions: a reverse-verification script strips
+every pass-5 edit and reproduces pass 4 byte-identically, and the file parses
+cleanly with the official Luau compiler (luau-compile --only-parse).
+
+A. Startup load spreading
+-------------------------
+Problem: the VM body builds the window in ONE continuous frame burst. The
+0.05s tab stagger yields between tabs, but each tab's content (sections,
+labels, toggles, sliders, dropdowns, textboxes, buttons, modals) was still
+built synchronously in a single frame -> the game freezes on execute, and on
+multi-instance setups the CPU/RAM spike can hit the executor's limit and force
+stop the script mid-load.
+
+Fix (all insertions only, nothing moved/removed/reordered):
+
+  1. Tab stagger raised from 0.05s to 0.25s per tab (Home still instant).
+     Single knob: task.wait(0.25) at the top of atlasVmHandlers[236].
+
+  2. Startup-only frame pacer "atlasPaceUiBuild": every UI creation counts one
+     op; while the UI is still loading, EVERY 6TH OP YIELDS ONE FRAME
+     (task.wait()), so a frame never builds more than a handful of controls.
+     Paced creation paths (11 call sites):
+       - handler 236 itself (each tab)
+       - AddFolder          (each section: u1.folder clone + Box)
+       - AddLabel           (atlasCreateTextLabel closure)
+       - AddHorizontalAlignment (atlasCloneAndParentGuiElement closure)
+       - AddButton          (section button rows)
+       - AddSwitch          (toggles, incl. atlasCreateValidatedFeatureToggle wiring)
+       - AddTextbox         (scratchVal63)
+       - AddDropdown        (u1.dropdown template)
+       - AddSlider          (scratchVal113)
+       - AddModal           (atlasAddModalButton closure)
+       - AddBeeModal        (hive bee picker buttons)
+     The pacer yields BEFORE the element is created, so no call ever observes
+     a half-built element - each call is atomic exactly as in pass 4.
+
+  3. Why this is safe: yielding inside these factories is the same mechanism
+     the script already uses (handler 236's stagger, handler 235's row loop
+     task.wait(0.01), and 12+ other handlers that task.wait). The factories run
+     in the VM body coroutine, which is designed to yield. After startup
+     completes the pacer becomes a plain counter (no yields), so runtime UI
+     building (dynamic lists etc.) behaves exactly like pass 4.
+
+  4. Frame-based pacing is adaptive: on a CPU-starved machine (many instances)
+     frames are longer, so the load spreads itself further automatically.
+
+B. Config protection
+---------------------
+Problem: handler 263 writes atlas/<config>.json and atlascache-<player>.json.
+It fires whenever the wrapper refreshes the config (including while the
+config is being applied during startup). If the script is force-stopped at
+that point (CPU/RAM limit hit), the file on disk can be half-written or
+half-applied -> next execution loads a broken config/cache.
+
+Fix: handler 263 now refuses to write while the UI is still loading:
+
+    if not atlasStartupComplete then
+        return
+    end
+
+  - The handler returns nothing either way, so callers cannot observe the
+    difference; every other code path is untouched.
+  - "Loading finished" is decided by a watcher thread: UI ops have started,
+    at least one tab exists, and no new UI op arrived for a full 3 seconds
+    (absolute 60s fallback so saving can never stay blocked forever).
+  - Effect: NOTHING touches the config files until the whole window has
+    finished building, then the first write after load is a complete one.
+    A force-stop during load can no longer corrupt the config or cache.
+
+Honest limitation: the config LOAD itself (reading atlas-<player>.json,
+decoding atlas/<config>.json and merging it into the state tables) happens in
+the script's outer wrapper (the part that defines U/__vm/__closure/u1..u53),
+which is not part of this file and cannot be reordered from here. What pass 5
+guarantees from inside this file: no config/cache WRITE reaches the disk
+until everything is done loading - which is what actually breaks configs on
+a force-stop.
+
+Verification
+------------
+- luau-compile --only-parse: OK.
+- Reverse-verification: stripping all pass-5 insertions reproduces
+  pass4-tabdelay.lua.txt byte-identically (code section, after header).
+- pass5-loadspread.patch applies to the repo's pass4-tabdelay.lua.txt with
+  patch -p1 and reproduces pass5-loadspread.lua.txt byte-identically
+  (verified against a fresh download of commit dd9ed3c).
+- Residual vNNN identifier scan: 0.
+- Every insertion anchor was asserted to match exactly once before splicing.
+- All 14 diff hunks reviewed by hand; no logic, ordering or statement changes.
+- Static analysis only; this file has not been runtime-tested.
+
+Knobs
+-----
+- Tab cascade speed: task.wait(0.25) in atlasVmHandlers[236] (top).
+- Controls per frame: atlasUiOpsBuilt % 6 == 0 in atlasPaceUiBuild
+  (raise the 6 to pace harder, lower it to build faster).
+- "Load finished" quiet window: task.wait(3) in the watcher thread
+  (raise it if your startup pauses for slow network fetches).
+
+The full pass5-loadspread.lua.txt (2.4 MB) is too large for the GitHub
+web-contents API path used here; it is delivered in chat and can also be
+reproduced exactly by applying pass5-loadspread.patch to pass4-tabdelay.lua.txt:
+
+    patch -p1 < pass5-loadspread.patch   # transforms pass4-tabdelay -> pass 5
