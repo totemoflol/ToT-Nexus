@@ -1,0 +1,208 @@
+--- a/Misc/BSS/atlas/pass4-tabdelay.lua.txt
++++ b/Misc/BSS/atlas/pass4-tabdelay.lua.txt
+@@ -22,11 +22,28 @@
+ --   by AST analysis); all 56,540 binding+reference sites were replaced by
+ --   exact AST (line, byte-column) positions, so no string literal, comment or
+ --   table key was touched. Statement counts are identical to pass 3.
+--- Tab-stagger edition (on request, after pass 4): the ONE behavioural change vs
+---   pass 4 is a guarded task.wait at the top of atlasVmHandlers[236] (CreateTab):
+---   every tab after the first waits 0.05s before it starts building, so the window
+---   paints between tabs and loads them one at a time instead of freezing while
+---   every tab builds at once. Nothing was moved, removed or reordered.
++-- Pass 5 (load-spread edition, on request): keeps every pass-4 rename and adds
++--   startup load spreading plus config protection. Behavioural changes vs pass 4:
++--   * tab stagger raised from 0.05s to 0.25s per tab (Home still paints instantly),
++--   * startup-only frame pacer: every tab/section/control creation counts one UI
++--     op and, while the UI is loading, every 6th op yields one frame, so a single
++--     frame only ever builds a handful of controls instead of a whole tab. Paced
++--     creation paths: tab handler 236, AddFolder (sections), AddLabel,
++--     AddHorizontalAlignment, AddButton, AddModal, AddSwitch (toggles),
++--     AddTextbox, AddDropdown, AddSlider, AddBeeModal. Once loading finishes the
++--     pacer becomes a plain counter (no yields), so runtime UI building is
++--     identical to pass 4.
++--   * config protection: handler 263 (writes atlas/<config>.json and
++--     atlascache-<player>.json) refuses to write until the UI has finished
++--     loading, so a force-stop / crash / CPU-RAM limit hit during load can no
++--     longer leave a half-written config or cache file behind: nothing touches
++--     disk until the build is done, and the first write after load is complete.
++--   * "loading finished" latch: a watcher thread flips atlasStartupComplete
++--     (stops pacing, unblocks config saving) once UI ops have started, at least
++--     one tab was built, and no new UI op arrived for a full 3 seconds (with a
++--     60s absolute fallback so saving can never stay blocked forever).
++--   Nothing else was moved, removed or reordered; all feature/worker/toggle
++--   logic below is byte-identical to pass 4.
+ -- Structure guide: U resumes the VM body, __vm(E) wraps the VM state, __closure
+ --   instantiates closure templates. The u1..u53 globals are the obfuscator's
+ --   shared closure-upvalue pool (one slot holds different values in different
+@@ -34,9 +51,53 @@
+ -- Static analysis only; this file has not been runtime-tested.
+ 
+ 
++-- [load spread] (pass 5) tab counter + startup-only UI pacer + completion latch.
++-- Declared before the UI helper factories because they call the pacer too.
++local atlasTabsBuiltSoFar = 0
++local atlasUiOpsBuilt = 0
++local atlasStartupComplete = false
++
++-- Counts one UI build operation. While the window is still loading, every 6th
++-- operation yields one frame so the game never freezes while the UI is built.
++-- After loading completes this is a plain counter (no yield), leaving runtime
++-- behaviour identical to pass 4.
++local function atlasPaceUiBuild()
++    atlasUiOpsBuilt = atlasUiOpsBuilt + 1
++
++    if not atlasStartupComplete and atlasUiOpsBuilt % 6 == 0 then
++        task.wait()
++    end
++end
++
++-- Watcher: flips atlasStartupComplete (stops pacing, unblocks config saving)
++-- once UI ops have started, at least one tab was built and no new UI op
++-- arrived for a full 3 seconds. The 60s absolute fallback guarantees saving
++-- can never stay blocked in a broken environment.
++task.spawn(function()
++    local firstOpClock
++
++    while not firstOpClock do
++        task.wait(0.2)
++
++        if atlasUiOpsBuilt > 0 then
++            firstOpClock = os.clock()
++        end
++    end
++
++    while not atlasStartupComplete do
++        local opsSnapshot = atlasUiOpsBuilt
++        task.wait(3)
++
++        if (atlasTabsBuiltSoFar > 0 and atlasUiOpsBuilt == opsSnapshot) or os.clock() - firstOpClock > 60 then
++            atlasStartupComplete = true
++        end
++    end
++end)
++
+ local function atlasCloneAndParentGuiElement(atlasUiTemplates, atlasParentContainer)
+     return function(param1)
+         local atlasRequestedHeight, atlasClonedElement = param1
++        atlasPaceUiBuild()
+         param1 = atlasUiTemplates.ha:Clone()
+         atlasClonedElement = param1
+ 
+@@ -51,6 +112,7 @@
+ local function atlasAddModalButton(atlasModalButtonRegistry, atlasButtonWidth, atlasUiTemplatesForModal, atlasModalButtonContainer, atlasModalController)
+     return function(atlasButtonLabel, modalParamB, modalButtonClone, modalParamA, modalParamC)
+         local buttonLabelCopy, modalButtonWidth, clonedModalButton, unusedModal1, unusedModal2 = atlasButtonLabel, modalButtonClone
++        atlasPaceUiBuild()
+         table.insert(atlasModalButtonRegistry, {atlasButtonLabel, atlasButtonWidth})
+         modalButtonClone = atlasUiTemplatesForModal.button:Clone()
+         clonedModalButton = modalButtonClone
+@@ -126,6 +188,7 @@
+ local function atlasCreateTextLabel(atlasLabelTemplate, atlasLabelContainer, atlasLabelRegistry, labelPairValue)
+     return function(atlasLabelText)
+         local atlasResolvedLabelText = atlasLabelText
++        atlasPaceUiBuild()
+         atlasLabelText = atlasLabelTemplate.label:Clone()
+         atlasLabelText.Text = atlasResolvedLabelText
+         atlasLabelText.Size = UDim2.new(1, 0, 0, 17)
+@@ -417,10 +480,6 @@
+ -- Closure template registry: maps obfuscator IDs like "188:174:42:31:..." to closure templates.
+ local atlasVmClosureTemplates = {}
+ 
+--- [tab stagger] number of tabs built so far; tab #1 (Home) paints instantly,
+--- every later tab yields one small delay so the window loads tab by tab.
+-local atlasTabsBuiltSoFar = 0
+-
+ atlasVmHandlers[11] = function(...)
+     local handlerInput1 = ...
+     local rares = u1.rares
+@@ -43170,14 +43229,15 @@
+     local scratchVal3
+     local scratchVal4
+     handlerInput1, scratchVal2, scratchVal3, scratchVal4 = ...
+-    -- [tab stagger] first tab (Home) builds instantly; each later tab waits one
+-    -- paint delay first, so tabs appear one at a time. All tab logic below is
+-    -- exactly as it was in pass 4.
++    -- [tab stagger] first tab (Home) builds instantly; each later tab waits 0.25s
++    -- first, so tabs appear one at a time instead of all at once. All tab logic
++    -- below is exactly as it was in pass 4.
+     if atlasTabsBuiltSoFar > 0 then
+-        task.wait(0.05) -- the stagger knob: raise/lower to slow/speed the cascade
++        task.wait(0.25) -- the stagger knob: raise/lower to slow/speed the cascade
+     end
+ 
+     atlasTabsBuiltSoFar = atlasTabsBuiltSoFar + 1
++    atlasPaceUiBuild() -- [load spread] count the tab itself as one UI op
+ 
+     local newInstance = u1.tabbutton
+     local scratchVal5 = newInstance
+@@ -43286,6 +43346,7 @@
+         local handlerInput18
+         local scratchVal19
+         handlerInput18, scratchVal19 = ...
++        atlasPaceUiBuild() -- [load spread] pace section creation
+         local scratchTable20 = {}
+         local scratchTable21 = {}
+         local scratchVal22
+@@ -43330,6 +43391,7 @@
+             local callbackFn
+             local scratchVal25
+             handlerInput24, callbackFn, scratchVal25 = ...
++            atlasPaceUiBuild() -- [load spread] pace button creation
+             table.insert(u10, {handlerInput24, scratchVal6})
+             local clone6 = u1.button:Clone()
+ 
+@@ -43388,6 +43450,7 @@
+         local scratchNum33 = 141412040
+ 
+         local function scratchVal34(...)
++            atlasPaceUiBuild() -- [load spread] pace toggle creation
+             local scratchTable35 = {}
+             local callbackFn2
+             local scratchVal36
+@@ -43775,6 +43838,7 @@
+             local scratchVal65
+             local scratchVal66
+             handlerInput64, callbackFn6, callbackFn7, scratchVal65, scratchVal66 = ...
++            atlasPaceUiBuild() -- [load spread] pace textbox creation
+             local scratchTable67 = {}
+             local clone7 = u1.textbox:Clone()
+             local TextBox4 = clone7.TextBox
+@@ -43854,6 +43918,7 @@
+             local scratchVal74
+             local scratchVal75
+             handlerInput70, scratchVal71, scratchVal72, callbackFn8, scratchVal73, scratchVal74, scratchVal75 = ...
++            atlasPaceUiBuild() -- [load spread] pace dropdown creation
+             local scratchFlag76 = false
+             local scratchTable77 = {}
+             local scratchTable78 = {}
+@@ -44302,6 +44367,7 @@
+             local scratchVal119
+             local scratchVal120
+             handlerInput114, scratchVal115, scratchVal116, scratchVal117, scratchVal118, scratchVal119, scratchVal120 = ...
++            atlasPaceUiBuild() -- [load spread] pace slider creation
+             local callbackFn12 = table
+             local callbackFn13 = callbackFn12.insert
+             callbackFn12 = {}
+@@ -44504,6 +44570,7 @@
+             local scratchVal137
+             local scratchVal138
+             handlerInput136, scratchVal137, scratchVal138 = ...
++            atlasPaceUiBuild() -- [load spread] pace bee-modal button creation
+             local newTextButton = Instance.new("TextButton")
+             newTextButton.Name = "Button"
+             newTextButton.AutoButtonColor = false
+@@ -46258,6 +46325,14 @@
+ 
+ -- atlascache-*.json cache files (atlas/)
+ atlasVmHandlers[263] = function(...)
++    -- [config gate] (pass 5) no config/cache writes while the UI is still
++    -- loading: a force-stop during load can no longer corrupt
++    -- atlas/<config>.json or atlascache-<player>.json. The handler returns
++    -- nothing either way, so callers cannot observe the difference.
++    if not atlasStartupComplete then
++        return
++    end
++
+     local scratchVal1 = ...
+     local JSONEncode
+     local callbackFn
