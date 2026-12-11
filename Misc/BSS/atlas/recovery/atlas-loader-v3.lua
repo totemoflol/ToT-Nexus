@@ -11,9 +11,10 @@
 --   -> call compiled chunk with the decoded VM buffer
 --   -> call the returned entry function with the loader's varargs
 --
--- The repository's later research notes record a Delta boot, but the capture
--- README still describes the capture as untested. This copy is not being
--- represented as independently tested in this session; it needs a Delta run.
+-- Runtime status: user-confirmed on Delta; the UI and feature interactions work.
+-- Startup pacing below spreads loader-side decoding and boot stages across
+-- frames. UI tab/control construction itself is inside the VM buffer and is
+-- deliberately left untouched until that payload can be patched and tested.
 --
 -- Payloads are hosted in:
 --   totemoflol/ToT-Nexus, branch atlas-glm-inputs
@@ -27,6 +28,10 @@ local EXPECTED_SOURCE_FILE_BYTES = 232792
 local EXPECTED_VM_SOURCE_BYTES = 232646
 local EXPECTED_BUFFER_BYTES = 1859437
 local EXPECTED_BUFFER_B64_BYTES = 2479252
+
+-- Pure-Luau decoder workload per frame. Lower this to spread the decode more
+-- gently (at the cost of more frames); the native crypt decoder is preferred.
+local BASE64_BLOCKS_PER_FRAME = 4096
 
 -- Values published in Misc/BSS/atlas/recovery/README.md.
 local EXPECTED_SOURCE_SHA256 = "1a013cb2f740d0fa545a7699b1f88f36535e8e937329b00f9713f20aa358fcc1"
@@ -124,6 +129,16 @@ local function executeAtlas(...)
         local envOk, candidateEnv = pcall(getgenv)
         if envOk and type(candidateEnv) == "table" then
             env = candidateEnv
+        end
+    end
+
+    -- Capture the scheduler wait function once. The helper yields only when
+    -- task.wait exists, keeping compatibility with reduced executor globals.
+    local taskApi = task
+    local taskWait = type(taskApi) == "table" and taskApi.wait or nil
+    local function yieldFrame()
+        if type(taskWait) == "function" then
+            taskWait()
         end
     end
 
@@ -247,6 +262,10 @@ local function executeAtlas(...)
         )
     end
 
+    -- The source body is now independent of the fetched header string.
+    sourceFile = nil
+    yieldFrame()
+
     -- Payload 2: base64-encoded VM buffer.
     local encoded = fetch(BUF_URL):gsub("%s", "")
     if #encoded ~= EXPECTED_BUFFER_B64_BYTES then
@@ -297,6 +316,7 @@ local function executeAtlas(...)
 
         local output = buffer.create(EXPECTED_BUFFER_BYTES)
         local outputIndex = 0
+        local blocksSinceYield = 0
 
         for i = 1, #encoded, 4 do
             local c1 = encoded:sub(i, i)
@@ -331,6 +351,14 @@ local function executeAtlas(...)
                 buffer.writeu8(output, outputIndex, value % 256)
                 outputIndex = outputIndex + 1
             end
+
+            -- Yield after a bounded batch so a large fallback decode does not
+            -- monopolise one uninterrupted scheduler slice.
+            blocksSinceYield = blocksSinceYield + 1
+            if blocksSinceYield >= BASE64_BLOCKS_PER_FRAME then
+                blocksSinceYield = 0
+                yieldFrame()
+            end
         end
 
         if outputIndex ~= EXPECTED_BUFFER_BYTES then
@@ -344,11 +372,16 @@ local function executeAtlas(...)
         vmBuffer = output
     end
 
+    -- Release the 2.48 MB text payload before compiling/booting the VM.
+    encoded = nil
+    yieldFrame()
+
     -- Recovered execution tail. Check both stages before invoking them.
     if type(loadstring) ~= "function" then
         error("Atlas loader: this executor does not expose loadstring", 0)
     end
 
+    yieldFrame()
     local compiled, compileError = loadstring(vmSource, "Luraph")
     if type(compiled) ~= "function" then
         error(
@@ -357,7 +390,12 @@ local function executeAtlas(...)
         )
     end
 
+    -- The compiler no longer needs the source text; release it before VM boot.
+    vmSource = nil
+    yieldFrame()
+
     local entry = compiled(vmBuffer)
+    compiled = nil
     if type(entry) ~= "function" then
         error(
             "Atlas loader: recovered VM returned " .. type(entry) ..
@@ -365,6 +403,10 @@ local function executeAtlas(...)
             0
         )
     end
+
+    -- Give Roblox one scheduler frame between VM initialisation and Atlas UI
+    -- startup. The Atlas entry itself remains unchanged.
+    yieldFrame()
 
     atlasEntryStarted = true
     return entry(...)
