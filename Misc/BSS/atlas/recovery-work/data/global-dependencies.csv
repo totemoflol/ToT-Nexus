@@ -1,0 +1,149 @@
+name,class,references,assignments,meaning
+cloneref,executor-api,2,0,
+delfile,executor-api,1,0,
+fireclickdetector,executor-api,1,0,
+firesignal,executor-api,2,0,
+getconnections,executor-api,2,0,
+getthreadidentity,executor-api,2,0,
+getupvalue,executor-api,1,0,
+hookfunction,executor-api,2,0,
+http_request,executor-api,2,0,
+identifyexecutor,executor-api,4,0,
+isfile,executor-api,4,0,
+isfunctionhooked,executor-api,8,0,
+loadstring,executor-api,1,0,
+newcclosure,executor-api,2,0,
+readfile,executor-api,1,0,
+restorefunction,executor-api,6,0,
+setclipboard,executor-api,2,0,
+setthreadidentity,executor-api,4,0,
+writefile,executor-api,8,0,
+K_1997,lifter-constant,1,0,constant/template the lifter could not resolve
+K_24144,lifter-constant,1,0,constant/template the lifter could not resolve
+K_Q9,lifter-constant,1,0,constant/template the lifter could not resolve
+K_h114,lifter-constant,1,0,constant/template the lifter could not resolve
+K_h117,lifter-constant,1,0,constant/template the lifter could not resolve
+K_h131,lifter-constant,1,0,constant/template the lifter could not resolve
+K_h136,lifter-constant,1,0,constant/template the lifter could not resolve
+K_h20,lifter-constant,1,0,constant/template the lifter could not resolve
+K_h64,lifter-constant,1,0,constant/template the lifter could not resolve
+K_k101,lifter-constant,1,0,constant/template the lifter could not resolve
+K_k166,lifter-constant,1,0,constant/template the lifter could not resolve
+K_k71,lifter-constant,1,0,constant/template the lifter could not resolve
+K_k93,lifter-constant,1,0,constant/template the lifter could not resolve
+u198,lifter-defect,1,0,upvalue index 198 is outside the 1..53 range (decode error)
+u4628,lifter-defect,1,0,upvalue index 4628 is outside the 1..53 range (decode error)
+u59,lifter-defect,1,0,upvalue index 59 is outside the 1..53 range (decode error)
+u93,lifter-defect,1,0,upvalue index 93 is outside the 1..53 range (decode error)
+E,lifter-runtime,149,0,Luraph VM self table (setmetatable({...}) receiver of :ul)
+INF,lifter-runtime,5,0,lifter constant rendering of math.huge
+U,lifter-runtime,441,0,interpreter local U = E.vl (generic-for coroutine trampoline)
+__badjump,lifter-runtime,86,0,lifter failure marker: computed jump target not resolved
+__closure,lifter-runtime,25,0,lifter rendering of the CLOSURE opcode (native template instantiation)
+__missing,lifter-runtime,12,0,lifter failure marker: jump to a label that was not emitted
+__set,lifter-runtime,1,0,lifter rendering of a VM-internal store
+__untranslated,lifter-runtime,141,0,lifter failure marker (junk/badop/err)
+__vm,lifter-runtime,150,0,"lifter marker: argument is VM-internal state, not an Atlas value"
+ref,lifter-runtime,22,0,CLOSURE upvalue descriptor kind 3: open cell on a frame register
+up,lifter-runtime,65,0,CLOSURE upvalue descriptor kind 2: pass enclosing closure's cell through
+val,lifter-runtime,46,0,CLOSURE upvalue descriptor kind 0: capture register value by copy
+_G,luau-stdlib,15,0,
+bit32,luau-stdlib,611,0,
+coroutine,luau-stdlib,442,0,
+debug,luau-stdlib,2,0,
+error,luau-stdlib,67,0,
+ipairs,luau-stdlib,199,0,
+math,luau-stdlib,131,0,
+next,luau-stdlib,1,0,
+os,luau-stdlib,506,0,
+pairs,luau-stdlib,249,0,
+pcall,luau-stdlib,53,0,
+require,luau-stdlib,37,0,
+select,luau-stdlib,12,0,
+string,luau-stdlib,393,0,
+table,luau-stdlib,600,0,
+tonumber,luau-stdlib,85,0,
+tostring,luau-stdlib,22,0,
+type,luau-stdlib,42,0,
+unpack,luau-stdlib,185,0,
+utf8,luau-stdlib,31,0,
+arr,program-global,1,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+color,program-global,1,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+current,program-global,1,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+desc,program-global,3,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+gummylair,program-global,1,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+handleMondoChick,program-global,1,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+httprequest,program-global,14,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+listenerName,program-global,1,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+mob,program-global,1,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+nearestnew,program-global,2,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+nearestoverlap,program-global,2,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+stopMovement,program-global,19,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+v,program-global,1,0,"Atlas global: set by a prototype missing from Pass 5, or a lifter mis-resolution"
+CFrame,roblox-api,17,0,
+Color3,roblox-api,24,0,
+DateTime,roblox-api,3,0,
+Enum,roblox-api,167,0,
+Instance,roblox-api,34,0,
+RaycastParams,roblox-api,5,0,
+TweenInfo,roblox-api,20,0,
+UDim,roblox-api,7,0,
+UDim2,roblox-api,65,0,
+Vector2,roblox-api,13,0,
+Vector3,roblox-api,164,0,
+game,roblox-api,16,0,
+settings,roblox-api,1,0,
+task,roblox-api,289,0,
+wait,roblox-api,1,0,
+warn,roblox-api,3,0,
+workspace,roblox-api,135,0,
+u1,upvalue-slot,1034,3,closure upvalue index 1 of the enclosing prototype
+u10,upvalue-slot,159,1,closure upvalue index 10 of the enclosing prototype
+u11,upvalue-slot,117,10,closure upvalue index 11 of the enclosing prototype
+u12,upvalue-slot,96,1,closure upvalue index 12 of the enclosing prototype
+u13,upvalue-slot,96,1,closure upvalue index 13 of the enclosing prototype
+u14,upvalue-slot,55,2,closure upvalue index 14 of the enclosing prototype
+u15,upvalue-slot,80,2,closure upvalue index 15 of the enclosing prototype
+u16,upvalue-slot,88,3,closure upvalue index 16 of the enclosing prototype
+u17,upvalue-slot,49,1,closure upvalue index 17 of the enclosing prototype
+u18,upvalue-slot,62,1,closure upvalue index 18 of the enclosing prototype
+u19,upvalue-slot,64,1,closure upvalue index 19 of the enclosing prototype
+u2,upvalue-slot,965,40,closure upvalue index 2 of the enclosing prototype
+u20,upvalue-slot,30,1,closure upvalue index 20 of the enclosing prototype
+u21,upvalue-slot,34,0,closure upvalue index 21 of the enclosing prototype
+u22,upvalue-slot,17,2,closure upvalue index 22 of the enclosing prototype
+u23,upvalue-slot,16,0,closure upvalue index 23 of the enclosing prototype
+u24,upvalue-slot,23,0,closure upvalue index 24 of the enclosing prototype
+u25,upvalue-slot,25,0,closure upvalue index 25 of the enclosing prototype
+u26,upvalue-slot,10,0,closure upvalue index 26 of the enclosing prototype
+u27,upvalue-slot,9,0,closure upvalue index 27 of the enclosing prototype
+u28,upvalue-slot,6,0,closure upvalue index 28 of the enclosing prototype
+u29,upvalue-slot,9,0,closure upvalue index 29 of the enclosing prototype
+u3,upvalue-slot,864,22,closure upvalue index 3 of the enclosing prototype
+u30,upvalue-slot,7,0,closure upvalue index 30 of the enclosing prototype
+u31,upvalue-slot,6,0,closure upvalue index 31 of the enclosing prototype
+u32,upvalue-slot,10,0,closure upvalue index 32 of the enclosing prototype
+u33,upvalue-slot,15,0,closure upvalue index 33 of the enclosing prototype
+u34,upvalue-slot,6,0,closure upvalue index 34 of the enclosing prototype
+u35,upvalue-slot,3,0,closure upvalue index 35 of the enclosing prototype
+u36,upvalue-slot,11,0,closure upvalue index 36 of the enclosing prototype
+u37,upvalue-slot,6,0,closure upvalue index 37 of the enclosing prototype
+u38,upvalue-slot,3,0,closure upvalue index 38 of the enclosing prototype
+u39,upvalue-slot,1,0,closure upvalue index 39 of the enclosing prototype
+u4,upvalue-slot,650,9,closure upvalue index 4 of the enclosing prototype
+u40,upvalue-slot,7,0,closure upvalue index 40 of the enclosing prototype
+u41,upvalue-slot,2,0,closure upvalue index 41 of the enclosing prototype
+u42,upvalue-slot,10,0,closure upvalue index 42 of the enclosing prototype
+u43,upvalue-slot,2,0,closure upvalue index 43 of the enclosing prototype
+u44,upvalue-slot,4,0,closure upvalue index 44 of the enclosing prototype
+u45,upvalue-slot,1,0,closure upvalue index 45 of the enclosing prototype
+u46,upvalue-slot,1,0,closure upvalue index 46 of the enclosing prototype
+u47,upvalue-slot,1,0,closure upvalue index 47 of the enclosing prototype
+u48,upvalue-slot,2,0,closure upvalue index 48 of the enclosing prototype
+u49,upvalue-slot,10,0,closure upvalue index 49 of the enclosing prototype
+u5,upvalue-slot,410,5,closure upvalue index 5 of the enclosing prototype
+u50,upvalue-slot,1,0,closure upvalue index 50 of the enclosing prototype
+u6,upvalue-slot,380,23,closure upvalue index 6 of the enclosing prototype
+u7,upvalue-slot,314,2,closure upvalue index 7 of the enclosing prototype
+u8,upvalue-slot,248,4,closure upvalue index 8 of the enclosing prototype
+u9,upvalue-slot,177,7,closure upvalue index 9 of the enclosing prototype

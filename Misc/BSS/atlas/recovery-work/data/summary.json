@@ -1,0 +1,82 @@
+{
+  "free_name_classes": {
+    "executor-api": 19,
+    "lifter-constant": 13,
+    "lifter-defect": 4,
+    "lifter-runtime": 12,
+    "luau-stdlib": 20,
+    "program-global": 13,
+    "roblox-api": 17,
+    "upvalue-slot": 50
+  },
+  "handler_index_range": [
+    11,
+    438
+  ],
+  "handlers": 304,
+  "handlers_with_subtables": 23,
+  "lifter_constants": [
+    "K_1997",
+    "K_24144",
+    "K_Q9",
+    "K_h114",
+    "K_h117",
+    "K_h131",
+    "K_h136",
+    "K_h20",
+    "K_h64",
+    "K_k101",
+    "K_k166",
+    "K_k71",
+    "K_k93"
+  ],
+  "lifter_defect_names": [
+    "u198",
+    "u4628",
+    "u59",
+    "u93"
+  ],
+  "marker_totals": {
+    "__badjump": 86,
+    "__closure": 25,
+    "__missing": 12,
+    "__set": 1,
+    "__vm": 150,
+    "coroutine.wrap(U)": 441,
+    "ref": 22,
+    "stub_loops": 20,
+    "tforprep_sites": 147,
+    "untranslated:badop": 2,
+    "untranslated:err:big expression": 1,
+    "untranslated:junk": 138,
+    "up": 65,
+    "val": 46
+  },
+  "max_valid_upvalue_index": 50,
+  "missing_but_referenced": [
+    406,
+    408
+  ],
+  "missing_prototypes": 135,
+  "program_globals": [
+    "arr",
+    "color",
+    "current",
+    "desc",
+    "gummylair",
+    "handleMondoChick",
+    "httprequest",
+    "listenerName",
+    "mob",
+    "nearestnew",
+    "nearestoverlap",
+    "stopMovement",
+    "v"
+  ],
+  "status_counts": {
+    "lifter-failures": 57,
+    "needs-tforprep-repair": 12,
+    "structurally-complete": 228,
+    "stub (body not lifted)": 7
+  }
+}

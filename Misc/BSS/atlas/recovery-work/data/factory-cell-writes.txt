@@ -1,0 +1,53 @@
+## pass5-loadspread.lua.txt
+  line 128  atlasSwitchSelectedTab  writes param(s): currentTabContent, selectedSecondPane, selectedTabButton
+  line 151  atlasRunProtectedTask  writes param(s): atlasTaskSequence
+  line 207  atlasCreateBooleanOptionToggle  writes param(s): atlasOptionEnabled, atlasOptionRecord
+  line 231  atlasRegisterSliderDragTarget  writes param(s): atlasDragState
+  line 238  atlasCreateValidatedFeatureToggle  writes param(s): featureEnabled
+  line 294  atlasRegisterSliderDragTargetAlt  writes param(s): atlasDragStateAlt
+  line 307  atlasCreateAdvancedOptionToggle  writes param(s): atlasAdvancedOptionEnabled, atlasAdvancedOptionRecord
+  line 329  atlasCreateModeToggle  writes param(s): atlasModeEnabled, atlasModeRecord
+  line 380  atlasCreateOptionFlagToggle  writes param(s): optionEnabled, optionRecord
+  line 416  atlasReadHiveBalloonHoneyAmount  writes param(s): atlasBalloonHoneyAmount
+  line 445  atlasRegisterSliderTarget  writes param(s): dragTargetState
+  => 11 of 29 factories write a captured parameter
+## original.lua.txt
+  line 23  v13  writes param(s): v17, v20
+  line 62  v28  writes param(s): v29
+  line 110  v47  writes param(s): v48
+  line 127  v56  writes param(s): v57
+  line 134  v59  writes param(s): v60
+  line 143  v66  writes param(s): v67
+  line 169  v88  writes param(s): v89, v90, v92
+  line 192  v99  writes param(s): v100
+  line 267  v129  writes param(s): v133, v134
+  line 331  v152  writes param(s): v156, v159
+  line 364  v166  writes param(s): v167, v169
+  line 380  v173  writes param(s): v174
+  line 397  v184  writes param(s): v185
+  line 404  v187  writes param(s): v188
+  line 460  v202  writes param(s): v203
+  line 486  v217  writes param(s): v218
+  line 497  v223  writes param(s): v224, v226
+  line 519  v233  writes param(s): v234, v236
+  line 535  v240  writes param(s): v241
+  line 547  v244  writes param(s): v245
+  line 630  v276  writes param(s): v280
+  line 875  v334  writes param(s): v335, v337
+  line 1261  v425  writes param(s): v427
+  line 1573  v547  writes param(s): v548, v550
+  line 1643  v575  writes param(s): v576, v578
+  line 1722  v603  writes param(s): v604
+  line 1855  v651  writes param(s): v652, v654
+  line 2049  v699  writes param(s): v700, v702
+  line 2148  v745  writes param(s): v748
+  line 2182  v761  writes param(s): v762
+  line 2392  v818  writes param(s): v819, v821
+  line 2417  v828  writes param(s): v830
+  line 2525  v867  writes param(s): v868
+  line 2618  v903  writes param(s): v907, v910
+  line 2698  v935  writes param(s): v937
+  line 2727  v945  writes param(s): v946
+  line 2840  v980  writes param(s): v984, v987, v992
+  line 2924  v1032  writes param(s): v1034
+  => 38 of 172 factories write a captured parameter

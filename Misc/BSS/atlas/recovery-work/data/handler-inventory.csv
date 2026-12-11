@@ -1,0 +1,305 @@
+index,line_start,line_end,lines,purpose_comment,upvalues_used,upvalue_count,max_upvalue_index,writes_upvalues,inline_functions,sub_function_table,stub_infinite_loops,tforprep_sites,coroutine.wrap(U),__vm,__closure,ref,up,val,untranslated:junk,untranslated:badop,untranslated:err:big expression,__badjump,__missing,__set,closure_targets,unresolved_constants,program_globals,status
+11,483,499,17,,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+16,502,729,228,"fast-tween movement: targets combo coconuts, showers and coconuts",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11,11,11,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+17,732,835,104,attach AlignPosition/AlignOrientation (anti-lag body attach),u1 u2 u3 u4 u5 u6,6,6,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+18,838,878,41,anti-lag: PlayerSettingsEvent / PollenPopUps handling,u1 u2 u3,3,3,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+19,881,897,17,Auto Rejoin toggle,u1 u2 u3,3,3,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+20,900,931,32,"field farming rotation (Field 1-3, Field Interval)",u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+21,934,1331,398,"clears bad hive slots (""junk"", ""badop"", Circle/Atlas test slots)",u1 u2,2,2,,3,atlasHandler21Fns,0,2,6,2,0,0,0,0,6,1,0,4,0,0,,,,lifter-failures
+32,1334,1387,54,config import from atlas/*.json,u1 u2 u3,3,3,,0,,1,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,lifter-failures
+33,1390,1433,44,config save to atlas/<name>.json (Default/Blue/Red presets),u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+35,1436,1450,15,"loads local script/config file (atlas-*.json, script.lua)",u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+36,1453,1474,22,config deletion (atlas/*.json),u1 u2 u3 u4 u5,5,5,u4,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+37,1476,1479,4,,,0,0,,0,,1,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,stub (body not lifted)
+38,1482,1502,21,config creation with name validation,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+39,1505,1519,15,config autoload toggle per player,u1 u2 u3,3,3,u3,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+44,1522,1572,51,walkspeed modifier cache (add/cancel),u1 u2 u3 u4,4,4,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+45,1575,1611,37,autofarm UI gate check (15 Bee Gate visibility),u1 u2 u3 u4 u5 u6 u7 u8,8,8,,0,,0,0,0,0,1,0,0,0,0,0,0,0,0,0,K_h136,K_h136,stopMovement(1),structurally-complete
+46,1614,1647,34,dashboard items sender,u1 u2 u3 u4 u5,5,5,u5,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+48,1650,1675,26,Discord webhook URL validation,u1 u2 u3 u4 u5,5,5,u5,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+49,1678,2212,535,webhook message: collected Beequips with timestamps,u1 u2 u3 u4 u5 u6,6,6,,1,,0,5,15,5,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+50,2215,2239,25,webhook posting helper,u1 u2 u3 u4,4,4,u4,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+51,2241,2251,11,,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+52,2254,2281,28,webhook queue with send interval,u1 u2 u3 u4,4,4,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+53,2284,2332,49,Auto Mutations worker (amulet/royal jelly/gifted basic checks),u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,stopMovement(2),structurally-complete
+54,2335,2371,37,Auto Gifted Basic worker,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,stopMovement(1),structurally-complete
+55,2374,2411,38,Auto Royal Jelly worker,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,stopMovement(2),structurally-complete
+57,2414,2462,49,Auto Star Amulet worker,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,stopMovement(2),structurally-complete
+58,2465,2513,49,Auto Moon Amulet worker,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,stopMovement(2),structurally-complete
+59,2516,2621,106,"hive cell potential GUI (star icon, Show Real Potential)",u1 u2 u3 u6,4,6,,3,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+60,2624,2628,5,Auto Progression: export route to clipboard,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+61,2631,2662,32,Auto Progression: import/validate route,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+62,2665,2695,31,leaf toy collection (Blowing/Cordate/Cunate/... leaves),u1 u2 u3 u4 u5,5,5,u5,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+63,2697,2710,14,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+64,2713,2744,32,Auto Sticker Stacker donation listing,u1 u2 u3 u4 u5 u6,6,6,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+65,2746,2759,14,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+66,2762,2772,11,Wind Shrine favour tracker (WindyFavor),u1 u2 u3 u4,4,4,u4,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+67,2775,2884,110,planter timers HUD (swirled counts),u1 u2,2,2,,0,,0,1,3,1,0,0,0,0,1,0,0,0,0,0,,,,needs-tforprep-repair
+68,2886,2890,5,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+69,2892,2896,5,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+70,2898,2908,11,,u1 u2 u3 u4,4,4,u4,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+71,2911,3028,118,nectar/treat flavor listing (Comforting/Motivating/...),u1 u2 u3,3,3,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+73,3031,3087,57,planter timer text fallback (Planter N: 0?),u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+74,3090,3105,16,copy custom farm pattern,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+75,3108,3144,37,"delete/list custom farm patterns (Diamond, Square, CornerXSnake...)",u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+76,3147,3206,60,import custom farm pattern from JSON,u1 u2 u3 u4 u5 u6,6,6,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+81,3209,3211,3,connection cleanup (Disconnect),u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+82,3214,3219,6,dupe detection list update (dupedbear/dupedsmiley/dupedtokens),u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+83,3222,3282,61,dupe UI decal placement,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+86,3285,3591,307,player list watch,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15,15,15,u6,0,,7,2,6,2,0,0,0,0,1,0,0,0,0,0,,,,lifter-failures
+87,3594,3746,153,"""feature still running"" guard for autofarm actions",u1 u2 u3 u4 u5 u6 u7,7,7,u7,4,atlasHandler87Fns,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,stopMovement(1),structurally-complete
+89,3749,3783,35,cancel-all tasks helper,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20,20,20,u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,stopMovement(1),structurally-complete
+90,3786,5529,1744,"master autofarm dispatcher (autofarm/autoquest/beesmas/combat/convert/boosters; pop star aura, meteors, farm badges)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20 u21 u22 u23 u24 u25 u26 u27 u28 u29 u30 u31 u32 u33 u34 u35 u36 u40 u41 u42 u43 u44 u45 u46 u47 u48 u49 u50,47,50,,0,,0,7,21,8,0,0,0,0,1,0,0,1,0,0,,,arr(1),lifter-failures
+91,5532,8193,2662,egg hatching: hive slot + ItemPackageEvent purchases,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20 u21 u22 u23 u24 u25 u26,26,26,,0,,0,22,66,22,1,2,3,0,1,0,0,1,0,0,"atlasVmClosureTemplates[""55:1:10:0:2:0:2623430:50:0""]",,,lifter-failures
+92,8196,8603,408,hatching: ConstructHiveCellFromEgg,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10,10,10,,0,,0,1,3,1,0,0,0,0,0,0,0,0,0,0,,,,needs-tforprep-repair
+93,8606,8777,172,Robo Party boss fight,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16,16,16,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+94,8780,8860,81,Robo Party adds (Cogmower/Cogturret/Mechsquito/Mega),u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+95,8863,9057,195,Auto Buy Upgrades / Auto Use Materials,u1 u2 u3 u4 u5 u6,6,6,,8,atlasHandler95Fns,0,0,0,0,0,0,0,0,1,0,0,1,0,0,,,,lifter-failures
+96,9059,9081,23,,u1 u2 u3,3,3,u3,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+97,9083,9121,39,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+98,9124,9202,79,mask/tool activation (rbc),u1 u2 u3 u4 u5 u6 u7,7,7,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+99,9204,9249,46,,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+100,9252,9990,739,RBC: kills gold cogmowers/cogmowers in Mountain Top Field,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20,20,20,,0,,0,6,18,6,0,0,0,0,1,0,0,1,0,0,,,mob(1),lifter-failures
+101,9993,15341,5349,"main autofarm state machine (Goo/Xmas/Rage/Mob buff mobs, combo coconuts, showers, convert, quests)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20 u21 u22 u23 u24 u25 u26 u27 u28 u29 u30 u31 u32 u33 u34 u35 u36 u37 u38 u39 u40 u41 u42 u43 u44,44,44,,2,,0,22,66,22,1,1,0,0,0,0,0,2,5,0,"atlasVmClosureTemplates[""29:12:30:1:3:1:23:1:124""]",,desc(3) gummylair(1),lifter-failures
+102,15344,15616,273,"Auto Quest: NPC dialog claiming (Polar Bear, Onett, Black Bear)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11,11,11,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+103,15618,15658,41,,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+104,15661,15689,29,combat tracker update (puffshrooms/sprouts),u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,1,1,0,0,0,0,,,,lifter-failures
+105,15692,16009,318,Werewolf Cave bug killer,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18,18,18,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+106,16012,17876,1865,Tunnel Bear boss killer (Demon Mask checks),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20 u21 u23 u25 u30 u31 u32 u33 u34 u35 u36 u37,31,37,,0,,0,9,27,9,3,7,13,2,1,0,0,2,0,0,"atlasVmHandlers[408] | atlasVmClosureTemplates[""146:101:13:0:104:24792:117:3:17837""] | atlasVmHandlers[406]",,,lifter-failures
+107,17879,17975,97,Windy Bee plane/cloud handling,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+108,17978,18014,37,Stump Snail boss killer,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10,10,10,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+109,18017,18023,7,Mondo Chick boss helper,u1,1,1,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+110,18026,19617,1592,"Commando Chick boss killer (Target, Emote/Hide/Skip)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u14 u15 u16 u17 u18 u19 u20 u21 u22,21,22,u14 u15 u16,0,,0,8,24,8,0,0,0,0,1,0,0,2,0,0,,,,lifter-failures
+111,19620,20646,1027,"sprout farming (Magic Bean, loot, Total Sprouts)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u18 u19 u20 u21 u22 u23,22,23,,56,atlasHandler111Fns,0,1,3,1,0,0,0,0,1,0,0,1,0,0,,,,lifter-failures
+112,20648,20650,3,,,0,0,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+113,20653,22765,2113,Stick Bug chase killer,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20 u21 u22 u23 u24 u25 u26 u27 u28 u29 u30 u31 u32,32,32,,106,atlasHandler113Fns,0,1,3,1,0,0,0,0,3,0,0,2,0,0,,,color(1),lifter-failures
+114,22768,22868,101,mondo/totem skipoverlap handling,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12,12,12,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,handleMondoChick(1),structurally-complete
+115,22871,23015,145,"Puffshroom hunting (found-in report, Puffball Stem)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u23 u25,12,25,,0,,0,0,0,0,0,0,0,0,3,0,0,1,0,0,,,,lifter-failures
+116,23018,23682,665,puffshroom rarity/level tracking (Common..Legendary),u1 u2 u3 u4 u5 u6,6,6,,2,atlasHandler116Fns,0,1,3,1,0,0,0,0,0,0,0,0,0,0,,,,needs-tforprep-repair
+117,23685,24161,477,Night Memory Match solver (fireflies),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19,19,19,,11,atlasHandler117Fns,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+118,24164,24302,139,firefly BodyVelocity boost,u1 u2 u3,3,3,u3,5,atlasHandler118Fns,0,1,3,1,0,0,0,0,0,0,0,0,0,0,,,,needs-tforprep-repair
+119,24305,24722,418,honey conversion + hive balloon conversion (Instant Converters),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u14 u15 u16 u17 u18 u19 u20 u21 u22,21,22,,9,,0,0,0,0,0,0,0,0,4,0,0,1,0,0,,,,lifter-failures
+120,24725,25649,925,"convert auras (Honey Mask, Coconut, Tidal Surge, Scorching/Gummy Star Aura, Whirligig)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u59,17,17,,0,,0,0,0,0,0,0,0,0,1,0,0,1,0,0,,,,lifter-failures
+121,25652,25680,29,hive balloon spawn-position tracker (BalloonRoot),u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+122,25683,25703,21,CoreStats snapshot helper,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+123,25706,26198,493,instant converter types (Micro/Honey Wreath/Instant Converter B/C),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12,12,12,,12,atlasHandler123Fns,0,0,0,0,0,0,0,0,5,0,0,0,0,0,,,,structurally-complete
+124,26201,27565,1365,Sticker Printer/Stacker + Royal Jelly Dispenser visits,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u19 u20 u21 u22 u23 u24 u25 u26,25,26,,0,,0,4,12,4,0,0,0,0,1,0,0,1,0,0,,,,lifter-failures
+125,27568,28659,1092,"dispenser farming (Ant/Robo Pass, Glue, Honey Wreath)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20 u21 u22 u23 u24 u25 u26 u27,27,27,,1,,0,3,9,3,2,2,3,0,1,0,0,1,0,0,"atlasVmClosureTemplates[""28:4:10:197:0:0:1:0:0""] | atlasVmClosureTemplates[""44:28:16:0:172:76:114:2:0""]",,,lifter-failures
+126,28662,28787,126,Auto Nectar Condenser,u1 u2 u3 u4 u5,5,5,,0,,0,3,9,3,0,0,0,0,5,0,0,2,0,0,,,,lifter-failures
+127,28790,29158,369,"Blender crafting/claiming (BlenderCommand, StopOrder)",u1 u2 u3 u4 u5 u6 u7 u8 u9,9,9,,12,atlasHandler127Fns,0,1,3,1,0,0,0,0,2,0,0,1,0,0,,,,lifter-failures
+128,29161,29474,314,Wind Shrine donations (Cloud Vial; field/flower ignore lists),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10,10,10,,5,atlasHandler128Fns,0,2,6,2,0,0,0,0,0,0,0,0,0,0,,,,needs-tforprep-repair
+129,29477,30168,692,"Ant Challenge runner (Ant Pass, Ant Field)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u17 u18 u19 u20 u21 u22 u23 u24 u25 u26 u27 u28,26,28,u22,1,,0,2,6,3,0,0,0,0,1,0,0,0,0,1,,,,needs-tforprep-repair
+130,30171,30594,424,material usage (Stinger/Gumdrops/Snowflake/Enzymes/Oil; star auras),u1 u2 u3 u4 u5 u6 u7 u8,8,8,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+131,30597,32779,2183,"Auto Planters: planter cycles (Ticket/Sticker planters, nectar)",u1 u2 u3 u4 u5 u7 u10 u11 u12 u16 u17 u18 u21,13,21,,1,,0,14,42,14,0,0,0,0,1,0,0,1,0,0,,,,lifter-failures
+132,32782,33289,508,Auto Quest helper (autoquest),u1 u2 u3 u4 u5 u6,6,6,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+133,33292,33333,42,planter planting action (Planting in field),u1 u2 u3 u4 u5 u6 u7 u8 u9,9,9,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+134,33336,33553,218,planter harvest (PlanterModelCollect),u1 u2 u4 u5 u6 u7 u8 u9 u10 u11,10,11,,5,atlasHandler134Fns,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+135,33555,33574,20,,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+136,33577,33774,198,bug killer targets (Ladybug/Rhino/Spider),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10,10,10,,0,,0,1,3,1,0,0,0,0,0,0,0,0,0,0,,,,needs-tforprep-repair
+137,33777,33845,69,collector equips (ItemPackageEvent: Collectors),u1 u2 u3 u4 u8 u9,6,9,,0,,0,0,0,0,0,0,0,0,0,0,0,2,0,0,,,,lifter-failures
+138,33848,33922,75,accessory equips (ItemPackageEvent: Accessories),u1 u2 u3 u4 u8 u9,6,9,,0,,0,0,0,0,0,0,0,0,0,0,0,2,0,0,,,,lifter-failures
+139,33925,34441,517,Tidal Surge balloon PlayerName helper,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13,13,13,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+140,34443,34537,95,,u1 u2 u3 u4,4,4,u4,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+141,34540,35621,1082,compass/heading directions (N/NE/SW/SE/W),u1 u2 u3 u4 u5 u6 u7 u8,8,8,,8,,0,0,0,0,0,0,0,0,15,0,0,10,4,0,,,,lifter-failures
+142,35623,35838,216,,u1 u2 u3 u4 u5 u6 u7,7,7,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+143,35841,35871,31,fires the Red Cannon,u1 u2 u3 u4 u5 u6,6,6,u6,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+144,35873,35879,7,,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+145,35881,35901,21,,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+146,35903,35914,12,,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+147,35916,35936,21,,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+148,35938,35948,11,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+149,35950,35977,28,,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+150,35979,35990,12,,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+151,35992,35999,8,,u1 u2,2,2,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+152,36001,36018,18,,u1 u2 u3 u4 u5 u6,6,6,u6,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+153,36020,36051,32,,u1 u2 u3 u4 u5 u6,6,6,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+154,36053,36121,69,,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+155,36124,36142,19,input helper: prepareInput/pressKey wrapper,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+156,36145,36182,38,input helper: prepareInput/pressKey wrapper,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+157,36184,36216,33,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+158,36219,36227,9,input helper: prepareInput/pressKey wrapper,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+159,36230,36248,19,input helper: prepareInput/pressKey wrapper,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+160,36251,36269,19,input helper: prepareInput/pressKey wrapper,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+161,36271,36282,12,,u1,1,1,,0,,0,0,0,0,0,0,0,0,1,0,0,1,0,0,,,,lifter-failures
+162,36285,36317,33,Gummy Bee Claimer,u1 u2 u3 u4 u5 u6 u7 u8,8,8,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+163,36319,36326,8,,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+164,36328,36331,4,,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+165,36334,36351,18,Blue Flower 5 target helper,u1 u2 u3,3,3,u3,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+166,36354,36356,3,Use the Slingshot,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+167,36359,36361,3,Fire the Yellow Cannon,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+168,36364,36366,3,Fire the Blue Cannon,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+169,36369,36371,3,Enter the Red Portal,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+170,36374,36380,7,Enter the Blue Portal,u1 u2,2,2,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+171,36382,36386,5,,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+172,36388,36426,39,,u1 u2 u3 u4 u5 u6,6,6,u6,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+173,36428,36462,35,,u1 u2 u3 u4 u5 u6,6,6,u6,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+174,36464,36473,10,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+175,36475,36482,8,,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+176,36484,36492,9,,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+177,36494,36499,6,,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+178,36501,36509,9,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+179,36511,36515,5,,u1,1,1,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+180,36517,36528,12,,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+181,36530,36541,12,,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+182,36543,36560,18,,u1 u2 u3 u4 u5 u6,6,6,u6,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+183,36563,36619,57,player field movement (Coconut/Stump/... target fields),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12,12,12,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+184,36621,36641,21,,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+185,36644,36827,184,"jump pathing (Jump1, Glider, No path found)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12,12,12,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,stopMovement(1),structurally-complete
+186,36830,37066,237,Mountain Top / Spider field targeting,u1 u2 u3 u4 u5 u6 u7 u8,8,8,,0,,0,0,0,0,0,0,0,0,2,0,0,1,0,0,,,stopMovement(3),lifter-failures
+187,37068,37104,37,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+188,37106,37142,37,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+189,37145,37170,26,Use Red Cannon action,u1 u2 u3 u4 u5 u6 u7 u8,8,8,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+190,37173,37693,521,movetofinished cancel,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+191,37696,37947,252,"leaderboard/parent label GUI (Jump, Model)",u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+192,37950,38522,573,planter cycle progress log (autoquest/planters),u1 u2 u4 u198,3,4,,11,atlasHandler192Fns,0,0,0,0,0,0,0,0,8,0,1,4,0,0,,,,lifter-failures
+193,38525,38647,123,bug respawn timers (Spider/Mantis/Scorpion/Werewolf/Commando Chick),u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+194,38649,38660,12,,u1 u2 u3,3,3,u3,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+195,38662,38671,10,,u1 u2,2,2,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+196,38674,38692,19,PlayerActivesCommand trigger,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+197,38694,38719,26,,u1,1,1,u1,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+198,38721,38799,79,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+199,38802,38820,19,egg name cache,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+200,38822,38837,16,,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+201,38840,38859,20,opens the game Eggs menu tab and waits for rows,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+202,38862,38892,31,"camera direction shift helper (N/S/E/W, mouse lock)",u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+203,38895,38922,28,PlayerGui cleanup,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+204,38924,38961,38,,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+205,38963,39001,39,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+206,39003,39026,24,,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+207,39028,39039,12,,u1 u2 u3,3,3,u3,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+208,39042,39059,18,key press simulation (SendKeyEvent),u1 u2 u3 u4,4,4,u4,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+209,39062,39066,5,mouse click simulation (SendMouseButtonEvent),u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+210,39069,39109,41,meteor shower targeting,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+211,39112,39169,58,"RBC mob lists (goldcogs, cogturrets, partymech, Party Cogmower)",u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+212,39172,39277,106,firefly/npcbee tracking (Windy),u1 u2 u3,3,3,,2,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+213,39280,39325,46,bloom tracking,u1 u2 u3,3,3,,2,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+214,39328,39399,72,"flower helpers (LeafBurst, Sparkles, FireParticles)",u1 u2 u3,3,3,,2,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+215,39402,39453,52,flame tracking,u1 u2 u3,3,3,,2,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+216,39456,39834,379,sticker sprout ticket/loot alerts,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11,11,11,,1,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+217,39837,39896,60,station tracking (signs),u1 u2 u3,3,3,,2,,0,0,0,0,1,1,1,1,0,0,0,0,0,0,K_Q9,K_Q9,,structurally-complete
+218,39899,39916,18,duped token tracking,u1 u3,2,3,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+219,39919,39995,77,cloud tracking,u1 u2 u3,3,3,,2,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+220,39998,40073,76,field balloon tracking,u1 u2 u3,3,3,,2,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+221,40076,40080,5,Teleport/TeleportCancel helpers,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+222,40083,40129,47,disconnect cleanup,u1 u2 u8,3,8,,0,,5,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,lifter-failures
+223,40132,40165,34,Mondo Chick (Lvl 8) targeting,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+224,40168,40202,35,Mondo Chick (Lvl 8) targeting (variant),u1 u2 u3 u4,4,4,u4,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+225,40205,40222,18,"planter GUI attach (PlanterBulb, Planter Gui)",u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+226,40225,40237,13,planter field/position GUI (puffshrooms),u1 u2 u3,3,3,u3,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+227,40240,40251,12,rare item collection helper,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,stopMovement(1),structurally-complete
+228,40254,40545,292,field color groups (ColorGroup; best blue/red fields),u1 u2 u3,3,3,,2,,0,0,0,0,0,0,0,0,0,0,0,0,1,0,,,,lifter-failures
+229,40547,40977,431,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+230,40980,41123,144,plane vector math helper,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+231,41126,41136,11,FlowerZones lookup,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+233,41139,41248,110,Tooltip UI builder (TextLabel/ImageLabel),u1 u2 u3,3,3,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,K_1997,,structurally-complete
+234,41251,41832,582,"pool/badge UI (Pool, Bronze, Passive)",u1 u2 u3 u4 u5 u6,6,6,,22,atlasHandler234Fns,0,0,0,0,0,0,0,0,2,0,0,2,1,0,,,,lifter-failures
+235,41835,43223,1389,RBC materials/upgrades/BQ lists UI,u1 u2 u3 u4 u5 u6 u9 u11,8,11,u11,5,,0,0,0,0,2,2,6,12,5,0,0,2,1,0,"atlasVmClosureTemplates[""188:174:42:31:182:187:157:154:24655""] | atlasVmClosureTemplates[""188:174:42:31:182:187:157:154:24655""]",,,lifter-failures
+236,43226,44768,1543,"script UI: creates a tab (button, content frame, optional split second pane) with hover/switch wiring",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20 u21 u22 u23 u24 u25,25,25,u4 u6 u11,45,,0,0,0,1,7,3,11,16,16,0,0,0,0,0,K_k101 | K_h131 | K_h114 | K_k71 | K_k93 | K_k166 | K_h117,K_h114 K_h117 K_h131 K_k101 K_k166 K_k71 K_k93,v(1),structurally-complete
+237,44771,44826,56,search box over control list (string.find/lower),u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+238,44829,44840,12,"console log: ""Table"" tag",u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+239,44843,44854,12,"console log: ""Error"" tag (red)",u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+240,44857,44868,12,"console log: ""Warn"" tag (yellow)",u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+241,44871,44882,12,"console log: ""Debug"" tag (white)",u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+242,44885,44896,12,"console log: ""Info"" tag (white)",u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+243,44899,45820,922,"console log: timestamped messages, auto-scrolls canvas",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14,14,14,u8 u9,6,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,httprequest(3),structurally-complete
+244,45823,45825,3,GUI size helper (AbsolutePosition/AbsoluteSize),u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+245,45827,45831,5,,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+246,45833,45842,10,,u1,1,1,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+247,45844,45857,14,,,0,0,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+248,45859,45864,6,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,listenerName(1),structurally-complete
+249,45866,45878,13,,,0,0,,0,,0,0,0,0,1,0,0,1,0,0,0,0,0,0,K_h20,K_h20,,structurally-complete
+250,45880,45889,10,,,0,0,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+251,45891,45904,14,,,0,0,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+252,45906,45911,6,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+253,45913,45928,16,,,0,0,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+254,45931,45976,46,JSON/table serializer for logs,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+255,45979,46157,179,"planter name list (Planter Of Plenty, Candy Planter, ...)",,0,0,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+256,46159,46172,14,,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+257,46174,46185,12,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+258,46188,46240,53,number abbreviation (M/T/k/B/Qd/Qn/Sx),,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+259,46242,46282,41,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+260,46284,46299,16,,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+261,46301,46319,19,,u1 u2,2,2,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+262,46321,46324,4,,,0,0,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+263,46327,46360,34,atlascache-*.json cache files (atlas/),u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+264,46363,46470,108,honey stat helper,u1 u2 u3,3,3,u3,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+265,46472,46488,17,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+266,46490,46506,17,,u1 u2,2,2,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+267,46508,46519,12,,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+268,46521,46532,12,,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+269,46534,46592,59,,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+270,46594,46598,5,,u1 u2 u3,3,3,u1,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+271,46600,46638,39,,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+272,46641,46701,61,HTTP request helper (text/html content check),u1 u2,2,2,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+273,46704,46706,3,character Humanoid getter,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+274,46709,46711,3,character HumanoidRootPart getter,u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+275,46714,46760,47,"script loader endpoints (github.io, raw.githubusercontent, mirrors)",,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+276,46762,46775,14,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+277,46777,47077,301,,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11,11,11,,0,,0,0,0,0,0,0,0,0,1,0,0,1,0,0,,,,lifter-failures
+278,47079,47116,38,,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+279,47118,47160,43,,u1 u2 u3 u4,4,4,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+280,47162,47166,5,,u1,1,1,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+281,47169,47297,129,Heartbeat-driven movement helper,u1 u2 u3 u4 u5 u6 u7 u8,8,8,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+282,47300,47463,164,precise pathing (No path to precise found),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10,10,10,,3,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+283,47465,47581,117,,u1 u2 u3 u4 u5 u6 u7 u8,8,8,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+284,47584,47659,76,Red flip/flop precise movement,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,2,0,0,1,0,0,,,,lifter-failures
+285,47661,48379,719,,u1 u2,2,2,,3,,0,6,18,6,0,0,0,0,0,0,0,0,0,0,,,,needs-tforprep-repair
+286,48381,48414,34,,u1 u2 u3 u4,4,4,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+287,48417,48769,353,flame tracking helper,u1 u2 u3 u4 u5 u6 u7 u8,8,8,,18,atlasHandler287Fns,0,0,0,0,0,0,0,0,0,0,0,2,0,0,,,,lifter-failures
+288,48772,52854,4083,"autofarm loot tracker (tokens, combo coconuts, Scorching Star Aura, convert triggers)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19,19,19,,222,atlasHandler288Fns,0,16,48,16,0,0,0,0,0,0,0,3,0,0,,,,lifter-failures
+289,52857,53068,212,hive balloon marks/overlap UI (PlayerName),u1 u2 u3 u4 u5 u6 u7,7,7,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,nearestnew(2) nearestoverlap(2),structurally-complete
+290,53070,53096,27,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+291,53099,53191,93,"sprinkler list (Equipped Sprinkler, Supreme Saturator, ...)",u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+292,53194,53368,175,Sprinkler Builder (PlayerActivesCommand),u1 u2 u3 u4 u5 u6 u7,7,7,,0,,0,2,6,2,0,0,0,0,0,0,0,0,0,0,,,,needs-tforprep-repair
+293,53371,53410,40,"Auto Delete Stickers (Star Sign, Cub Skin discard)",u1 u2 u3 u4 u5 u6 u7,7,7,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+294,53413,53787,375,Auto Sticker Stacker (StickerStackActivate),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10,10,10,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+295,53790,54140,351,"Auto Sticker Printer (StickerPrinterActivate, egg types)",u1 u2 u3 u4 u7 u8 u9 u10 u11,9,11,,3,atlasHandler295Fns,0,0,0,0,0,0,0,0,1,0,0,5,0,0,,,,lifter-failures
+296,54142,54172,31,,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+297,54175,54370,196,"Quest Tracker (Beequip, Token, Planter; The Games)",u1,1,1,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+298,54373,54524,152,dashboard account creation (api.gumtune.net),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16,16,16,u16,1,,0,0,0,0,1,0,14,0,1,0,0,1,0,0,K_h64,K_h64,httprequest(2),lifter-failures
+299,54527,54721,195,"webhook graph data (blessing, tideblessing, mondo)",u1 u2 u3 u4 u5 u6 u7 u8,8,8,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+300,54724,55719,996,"webhook honey stats (honey_average, scorchingstar, gummystar)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u4628,11,11,,35,atlasHandler300Fns,0,1,3,1,0,0,0,0,2,0,0,0,0,0,,K_24144,httprequest(3),needs-tforprep-repair
+301,55722,56428,707,webhook honey image fetch,u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17,17,17,,5,,0,0,0,0,5,4,14,14,1,0,0,0,0,0,"atlasVmClosureTemplates[""279:166:18:230:0:148:0:87:59""] | atlasVmClosureTemplates[""279:166:18:230:0:148:0:87:59""] | atlasVmClosureTemplates[""62:53:13:250:22:5:0:48:0""] | atlasVmClosureTemplates[""72:58:14:12:167:47:1:0:127""] | atlasVmClosureTemplates[""109:92:19:13:13:107:66:56:5""]",,httprequest(6),structurally-complete
+302,56431,56599,169,webhook embed formatting,u1 u2,2,2,,2,atlasHandler302Fns,0,1,3,1,0,0,0,0,2,0,0,0,0,0,,,,needs-tforprep-repair
+303,56602,56616,15,webhook POST helper,u1 u4,2,4,u4,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+304,56619,57468,850,Auto Royal Jelly worker (GiftedCell),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12,12,12,,7,,0,0,0,0,0,0,0,0,3,0,0,3,0,0,,,,lifter-failures
+305,57471,58110,640,mythic/legendary bee egg list (Buoyant/Fuzzy/Precise/Spicy/Tadpole/Vector),,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+306,58113,59017,905,"Auto Mutations worker (Bitterberry/Neonberry, Honeycomb)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11,11,11,,17,,0,1,3,1,0,0,0,0,0,0,0,0,0,0,,,,needs-tforprep-repair
+307,59020,59332,313,"Auto Gifted Basic Bee (Basic Egg, GiftedCell)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12,12,12,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+308,59335,59588,254,"hive gate checks (5..35 Bee Gates; blue/red HQ, dapper)",u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+309,59590,59593,4,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+310,59596,59878,283,"minigame GUI grid (GuiGrid, ChancesFrame)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10,10,10,,0,,0,0,0,0,0,0,0,0,0,0,0,1,0,0,,,,lifter-failures
+311,59880,59891,12,,u5,1,5,u5,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+312,59894,60033,140,Auto Moon Amulet (Moon Amulet Generator),u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12,12,12,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+313,60036,60182,147,"Auto Star Amulet (Star Amulet Generator, Supreme)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12,12,12,,1,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+314,60185,60456,272,"amulet configs (King Beetle, Cog, Stick Bug amulets)",u1 u2 u3 u4,4,4,,8,atlasHandler314Fns,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+315,60459,60679,221,"amulet parsing UI (Amount, amulets.json)",u1 u2 u3 u4 u5 u6,6,6,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+316,60682,60706,25,"amulet stat formatting (+Passive:, +% percentages)",u1,1,1,u1,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+317,60708,60747,40,,,0,0,,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+318,60749,60818,70,,,0,0,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+319,60821,60836,16,dupe detection (dupedbear/dupedsmiley/dupedtokens),u1 u2,2,2,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+320,60838,60851,14,,u1 u2,2,2,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+321,60853,60864,12,,u1 u2,2,2,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+322,60867,60876,10,dupe token UI (Name/ID/Position/Icon),u1 u2 u3,3,3,u2,0,,0,0,0,0,0,0,0,0,1,0,0,0,0,0,,,,structurally-complete
+323,60879,61487,609,rainbow marker (rbxassetid://1629547638),u1 u2 u3 u4 u5 u6 u7 u8,8,8,u6,14,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,stopMovement(2),structurally-complete
+324,61490,61513,24,precise marks positioning (Sign),u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+325,61516,61845,330,"quest completion counters (CompleteQuest, Black/Brown Bear totals)",u1 u2 u3 u4 u5,5,5,,16,atlasHandler325Fns,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+326,61848,62491,644,precision pop-up bubbles (TurnPurple),u1 u2 u3 u4 u5,5,5,u3,27,atlasHandler326Fns,0,0,0,0,0,0,0,0,2,0,0,1,0,0,,,,lifter-failures
+327,62494,64156,1663,"dice boosters (Loaded Dice, Blue Field Booster, Field Dice, Glitter)",u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14,14,14,,62,atlasHandler327Fns,0,1,3,1,0,0,0,0,2,0,0,2,0,0,,,,lifter-failures
+328,64159,64294,136,field dice/booster targeting (Coconut/Strawberry/Pine Tree/Pepper),u1 u2 u3 u4 u93,4,4,,1,,0,0,0,0,0,0,0,0,1,0,0,1,0,0,,,,lifter-failures
+329,64296,64590,295,,u1 u2 u3 u4 u5 u6,6,6,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+330,64592,64632,41,,u1 u2 u3 u4 u7,5,7,,0,,0,0,0,0,0,0,0,0,2,0,0,0,0,0,,,,structurally-complete
+333,64634,64639,6,,u1,1,1,,0,,1,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,stub (body not lifted)
+338,64642,64658,17,sprout registry updater,u1 u2,2,2,u2,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+356,64661,64665,5,shower registry updater,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+363,64668,64724,57,planter timer fallback text,u1 u2 u3 u4 u5,5,5,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+364,64726,64732,7,,u1 u2 u3,3,3,u3,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+376,64735,64745,11,crab coconut registry,u1 u2 u3,3,3,u3,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+388,64748,64752,5,meteor registry,u1 u2,2,2,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+397,64754,64759,6,,u1,1,1,,0,,1,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,stub (body not lifted)
+416,64761,64770,10,,u1 u2 u3,3,3,u3,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+419,64772,64776,5,,u1 u2 u3,3,3,,0,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,structurally-complete
+423,64778,64781,4,,,0,0,,0,,1,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,stub (body not lifted)
+433,64783,64791,9,,,0,0,,0,,1,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,stub (body not lifted)
+434,64794,64802,9,TextButton/DropdownButton search,,0,0,,0,,1,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,stub (body not lifted)
+438,64805,64810,6,GetChildren helper,u1,1,1,,0,,1,0,0,0,0,0,0,0,0,0,0,0,0,0,,,,stub (body not lifted)
