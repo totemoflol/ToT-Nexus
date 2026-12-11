@@ -17,7 +17,7 @@
 -- unchanged; the original VM source remains preserved beside this paced copy.
 --
 -- Payloads are hosted in:
---   totemoflol/ToT-Nexus, branch atlas-glm-inputs
+--   totemoflol/ToT-Nexus, branch main
 --   Misc/BSS/atlas/recovery/
 --=============================================================================
 
@@ -552,11 +552,19 @@ local function executeAtlas(...)
     )
 
     if recoveryReportOk and type(recoveryReport) == "string" then
+        local reportSaved = false
+
         if type(writefile) == "function" then
-            pcall(writefile, "atlas-recovery-probe.txt", recoveryReport)
+            reportSaved = pcall(writefile, "atlas-recovery-probe.txt", recoveryReport)
         end
+
         if type(warn) == "function" then
-            warn("[Atlas] Runtime recovery metadata written to atlas-recovery-probe.txt")
+            if reportSaved then
+                warn("[Atlas] Runtime metadata saved to atlas-recovery-probe.txt")
+            else
+                warn("[Atlas] Runtime metadata collected, but writefile is unavailable.")
+                warn(recoveryReport)
+            end
         end
     end
 
