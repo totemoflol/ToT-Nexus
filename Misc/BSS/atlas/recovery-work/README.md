@@ -16,6 +16,7 @@ the paced payload's SHA-256 on every run.
 | 4 | Separate testable implementation | [`runtime/atlas-lifter-runtime.luau`](runtime/atlas-lifter-runtime.luau), tested by [`tests/test-runtime.luau`](tests/test-runtime.luau) against the captured interpreter |
 | 5 | Compatibility report | [`docs/03-compatibility-report.md`](docs/03-compatibility-report.md) |
 | 6 | Remaining blockers and exact evidence needed | [`docs/04-blockers-and-evidence.md`](docs/04-blockers-and-evidence.md) |
+| 7 | **Editable source**: 124 named, documented Atlas closure factories with the lost-upvalue-write bug fixed, verified against the working build; the Pass 5 pacer as a module | [`editable/`](editable) (see its README and CHANGELOG) |
 
 ## Key findings
 
@@ -100,6 +101,7 @@ runtime/       recovered lifter runtime (Luau module)
 reconstructed/ readable reconstruction outputs (generated)
 tools/         analysis and generation scripts (Python 3, -I safe)
 tests/         test runner, runtime tests, fixtures
+editable/      editable Atlas source (generated from original.lua.txt + spec), docs
 ```
 
 ## Status

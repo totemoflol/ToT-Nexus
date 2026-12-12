@@ -1,0 +1,1234 @@
+# Atlas editable closure factories: rename/cell/patch specification.
+#
+# Input : ../../original.lua.txt lines 1-3006 (the readable, decompiled closure
+#         factories that sit in front of the VM handler table). Pass 3 deleted
+#         143 of these 172 functions as "dead"; they are real Atlas code
+#         (recovery-work/docs/01 section 1.6). Duplicates (same code up to
+#         vNNN names) are emitted once; every original name stays reachable
+#         through Factories.byOriginalName.
+# Output: atlas-factories.lua, produced by ../tools/build_editable_factories.py.
+#
+# Format (one block per unique factory, keyed by its first original name):
+#   @vNNN newName
+#   = one-line description (may repeat; lines are joined)
+#   native KEY           pin the native template counterpart (a differential
+#                        test in tests/test-editable.luau must cover it), or
+#                        "native none" to reject the similarity tool's guess
+#   vNNN name            rename a parameter or local
+#   vNNN nameCell cell   parameter is a shared upvalue cell: declared as
+#                        nameCell, every use becomes nameCell.value
+#   ~ reason             starts a patch; followed by
+#   <<<                  exact text in the renamed function (must occur once)
+#   ===
+#   >>>                  replacement text
+# Every vNNN used in a factory must be named here, or the build fails.
+#
+# Cell rule (see editable/README.md): a parameter becomes a Cell when
+#   (a) the decompiled factory assigns to it (the decompiler turned a shared
+#       upvalue cell into a by-value parameter, so the write was lost), or
+#   (b) the native template of the working build reads it as a cell and it is
+#       scalar state the caller keeps changing (e.g. the selected tab button).
+# Tables, services and libraries the native build also holds in cells stay
+# by-value; their doc header says "[native: cell]".
+
+@v1 packInto
+= Varargs helper used by the lifter: copies ... into target[offset+1 ..].
+v2 target
+v3 offset
+v4 packed
+
+@v5 atlasToggleMobileWindow
+= Mobile toggle button: remembers the window's visibility in uiState.mobiletoggle,
+= flips it, and mirrors the new state to the console when config.misc.console is on.
+v6 uiState
+v7 mainFrame
+v8 config
+v9 console
+
+@v10 atlasFlipSwitchControl
+= Flips a switch control to the opposite of its current (live) state.
+v11 switchControl
+v12 stateCell cell
+
+@v13 atlasCreateMultiSelectToggleSlot3
+= Multi-select list item: toggles itemName in the selection set, redraws the
+= item's check mark and mirrors the selection into option record slot 3
+= (records are created on first use; "Stinger" gets the 5-slot layout).
+native 12
+v14 selectionSet
+v15 itemName
+v16 itemButton
+v17 recordCell cell
+v18 optionName
+v19 optionsTable
+v20 subSelectionCell cell
+v21 refresh
+v22 newSubSelection
+v23 record
+v24 newSubSelection
+v25 newSubSelection
+
+@v26 atlasSetBackgroundTransparent
+= Hover-leave style handler: makes a GUI element's background fully transparent.
+v27 guiElement
+
+@v28 atlasRegisterSliderDragTarget
+= Registers a slider updater in the shared drag registry (created on demand)
+= so the input-changed handler (atlasHandleDragInputChanged) drives it.
+v29 dragRegistryCell cell
+v30 sliderUpdater
+
+@v31 atlasCloneAndParentGuiElement
+= Section spacer: clones the "ha" template, optionally sets its height, parents it.
+v32 uiTemplates
+v33 parentContainer
+v34 reusedArg
+v35 requestedHeight
+v36 spacer
+~ Pass 5 load-spread hook (atlasPaceUiBuild); no-op unless Factories.setUiBuildHook is used
+<<<
+        local requestedHeight, spacer = reusedArg
+===
+        local requestedHeight, spacer = reusedArg
+        onUiBuild()
+>>>
+
+@v37 atlasShowControlTooltip
+= Tooltip button: shows the control's tooltip text as a notification.
+v38 notifier
+v39 title
+v40 controlInfo
+
+@v41 atlasIgnorePointerInput
+= Input handler whose mouse/touch branches are empty in every source copy.
+v42 input
+
+@v43 atlasSetBackgroundOpaque
+= Hover-enter style handler: makes a GUI element's background fully opaque.
+v44 guiElement
+
+@v47 atlasBeginFrameDrag
+= Starts dragging a frame: records {input start, frame start} in the shared
+= drag registry for mouse-button-1 or touch input.
+v48 dragRegistryCell cell
+v49 draggedFrame
+v50 reusedArg
+v51 input
+v52 unused
+
+@v59 atlasToggleCollapsibleSection
+= Collapsible section header: flips the expanded state, shows/hides the body
+= and tweens the section height and the arrow rotation.
+v60 expandedCell cell
+v61 section
+v62 tweenService
+v63 sectionFrame
+v64 expandedSize
+v65 arrowIcon
+
+@v72 atlasAddModalButton
+= Adds a button that opens a modal: registers {label, registryValue}, clones the
+= button template at the requested width and wires the click to Modal(...).
+v73 buttonRegistry
+v74 registryValue
+v75 uiTemplates
+v76 buttonContainer
+v77 modalController
+v78 buttonLabel
+v79 modalArgB
+v80 reusedArg
+v81 modalArgA
+v82 modalArgC
+v83 labelCopy
+v84 buttonWidth
+v85 button
+v86 unused1
+v87 unused2
+~ Pass 5 load-spread hook (atlasPaceUiBuild); no-op unless Factories.setUiBuildHook is used
+<<<
+        local labelCopy, buttonWidth, button, unused1, unused2 = buttonLabel, reusedArg
+===
+        local labelCopy, buttonWidth, button, unused1, unused2 = buttonLabel, reusedArg
+        onUiBuild()
+>>>
+
+@v88 atlasSwitchSelectedTab
+= Tab button click: hides the current tab (and split pane), fades the old
+= button, highlights the clicked one and shows its content. The three Cells
+= are shared by every tab's handler, so all tabs see the same selection.
+v89 currentTabContentCell cell
+v90 selectedTabButtonCell cell
+v91 clickedTabButton
+v92 selectedSecondPaneCell cell
+v93 tweenService
+v94 clickedTabContent
+v95 tabContentContainer
+v96 splitViewMode
+v97 clickedHasSecondPane
+v98 clickedSecondPane
+
+@v99 atlasRunProtectedTask
+= Runs a callback on a registered identity-5 thread and waits for it,
+= re-raising its error; the ticket counter is shared between calls.
+v100 taskSequenceCell cell
+v101 taskRegistry
+v102 callback
+v103 ticket
+v104 succeeded
+v105 taskResult
+v106 completed
+
+@v109 atlasCreateHoverHighlightHandler
+= Tab button hover-enter: highlights the button unless it is the selected tab.
+native 69
+v110 selectedTabButtonCell cell
+v111 hoveredButton
+v112 tweenService
+
+@v113 atlasAddNamedItemToCollection
+= ChildAdded handler: adds the instance's Name to a list control.
+v114 collection
+v115 instance
+
+@v116 atlasCreateTextLabel
+= Adds a text label to a section and registers it for later refreshes.
+v117 uiTemplates
+v118 labelContainer
+v119 labelRegistry
+v120 registryValue
+v121 reusedArg
+v122 labelText
+~ Pass 5 load-spread hook (atlasPaceUiBuild); no-op unless Factories.setUiBuildHook is used
+<<<
+        local labelText = reusedArg
+===
+        local labelText = reusedArg
+        onUiBuild()
+>>>
+
+@v125 atlasCreateDestroyHandler
+= Destroys the captured instance.
+v126 instance
+
+@v129 atlasHandleDragInputChanged
+= Input-changed handler for every drag kind in the shared registry: window
+= resize ("resize"/"resize2", clamped to a minimum size and remembered),
+= sliders ("slider": the key is an updater function) and frame drags.
+v130 dragRegistryCell cell
+v131 primaryMinSize
+v132 secondaryMinSize
+v133 primarySizeCell cell
+v134 secondarySizeCell cell
+v135 reusedArg
+v136 input
+v137 unused
+v140 deltaX
+v141 deltaY
+v142 minSize
+v143 startPosition
+v144 offset
+
+@v145 atlasSaveCoordinatePair
+= Stores "first,second" under key, refreshes, and closes the dialog.
+v146 targetTable
+v147 key
+v148 first
+v149 second
+v150 refresh
+v151 dialog
+
+@v152 atlasCreateMultiSelectToggleSlot4
+= Multi-select list item writing its selection into option record slot 4.
+native 87
+v153 selectionSet
+v154 itemName
+v155 itemButton
+v156 recordCell cell
+v157 optionsTable
+v158 optionName
+v159 subSelectionCell cell
+v160 refresh
+v161 record
+v162 newSubSelection
+v163 newSubSelection
+
+@v166 atlasCreateBooleanOptionToggle
+= Option check box writing record slot 3 (record layout {false, ?, enabled}).
+native none
+v167 enabledCell cell
+v168 checkmark
+v169 recordCell cell
+v170 optionsTable
+v171 optionName
+v172 refresh
+~ flag the unresolved lifter name; behaviour unchanged (still reads the global)
+<<<
+            optionsTable[optionName] = {false, current, enabledCell.value}
+===
+            -- FIXME(lifter): `current` is unresolved in every source copy (no native
+            -- counterpart was found); in Roblox this global reads nil.
+            optionsTable[optionName] = {false, current, enabledCell.value}
+>>>
+
+@v180 atlasCreateHoverFadeHandler
+= Tab button hover-leave: fades the button back unless it is the selected tab.
+v181 selectedTabButtonCell cell
+v182 hoveredButton
+v183 tweenService
+
+@v187 atlasCreateValidatedFeatureToggle
+= Feature check box: before enabling, enforces the feature's requirements
+= (Tween movement, hook support, face fires, red cannon, BSS group, bee
+= selected), then flips, saves to config and calls onChange.
+v188 enabledCell cell
+v189 requirements
+v190 runtimeFlags
+v191 notifier
+v192 title
+v193 localPlayer
+v194 checkmark
+v195 hasConfigSlot
+v196 configTable
+v197 configKey
+v198 refreshConfig
+v199 onChange
+v200 blocked
+v201 hookUnavailable
+
+@v207 atlasAddAmuletConfigButton
+= Adds a "Configure Amulet" button that opens the amulet modal.
+v208 buttonRegistry
+v209 registryValue
+v210 uiTemplates
+v211 buttonContainer
+v212 modalController
+v213 amuletArgA
+v214 amuletArgB
+v215 amuletArgC
+
+@v223 atlasCreateAdvancedOptionToggle
+= Option check box writing record slot 5 (layout {false, 15, false, false, enabled}).
+native 115
+v224 enabledCell cell
+v225 checkmark
+v226 recordCell cell
+v227 optionsTable
+v228 optionName
+v229 refresh
+
+@v230 atlasCreateNamedItemRemovalHandler
+= ChildRemoved handler: removes the instance's Name from a list control.
+v231 collection
+v232 instance
+
+@v233 atlasCreateModeToggle
+= Option check box writing record slot 2 (layout {false, enabled, 100, false}).
+native 123
+v234 enabledCell cell
+v235 checkmark
+v236 recordCell cell
+v237 optionsTable
+v238 optionName
+v239 refresh
+
+@v240 atlasBeginSecondaryResize
+= Starts a "resize2" drag of the secondary pane on mouse-button-1 or touch.
+v241 dragRegistryCell cell
+v242 resizeTarget
+v243 input
+
+@v244 atlasBeginPrimaryResize
+= Starts a "resize" drag of the main window on mouse-button-1 or touch.
+v245 dragRegistryCell cell
+v246 resizeTarget
+v247 input
+
+@v248 atlasHandleTokenSpawned
+= Token spawn hook: tweens to rare/sticker tokens when fast rare tween is on,
+= otherwise records the token (link tokens separately).
+v249 detectionState
+v250 runtimeFlags
+v251 tweenToPosition
+v252 tokenSets
+v253 reusedArg
+v254 token
+v255 texture
+v256 shouldTween
+v257 rareMatch
+
+@v258 atlasForwardArgument
+= Calls target(value).
+v259 target
+v260 value
+
+@v261 atlasIncrementNumericString
+= Returns tonumber(text) + 1.
+v262 text
+
+@v263 atlasApplyDupedTokenSelection
+= Dropdown callback: mirrors selected keys into flags.duped.
+v264 optionKeys
+v265 flags
+v266 selection
+
+@v269 atlasNotifyStarSawRequirement
+= Info button for Auto Star Saw.
+v270 notifier
+
+@v271 atlasCopyDashboardLink
+= Copies the dashboard link to the clipboard.
+v272 notifier
+
+@v276 atlasHookQuestCompletionWebhook
+= Hooks Events.ClientCall to queue a webhook message on quest completion.
+v277 gameModules
+v278 webhookSession
+v279 config
+v280 taskCounterCell cell
+v281 taskManager
+v282 hookRegistry
+v283 notifier
+v284 enabled
+v286 originalClientCall
+v287 args
+v288 eventName
+v289 alwaysTrue
+~ the lifter emitted a loop that always runs exactly once (alwaysTrue makes the continue unreachable); straight-line equivalent
+<<<
+                            while true do
+                                if config.webhook.questdone2 and config.webhook.url ~= "" then
+                                    taskCounterCell.value = taskCounterCell.value + 1
+                                    taskManager:Add(taskCounterCell.value, function()
+                                        hookRegistry.ClientCall(eventName, args[2])
+                                    end)
+                                end
+
+                                local alwaysTrue
+
+                                do
+                                    alwaysTrue = true
+                                end
+
+                                if not (alwaysTrue or (not webhookSession or webhookSession.disconnect)) and config.webhook.enabled then
+                                    continue
+                                end
+
+                                break
+                            end
+===
+                            if config.webhook.questdone2 and config.webhook.url ~= "" then
+                                taskCounterCell.value = taskCounterCell.value + 1
+                                taskManager:Add(taskCounterCell.value, function()
+                                    hookRegistry.ClientCall(eventName, args[2])
+                                end)
+                            end
+>>>
+
+@v295 atlasRestartAutofarmOnChange
+= Value-changed callback: restarts the running Autofarm task when the value changed.
+v296 taskManager
+v297 autofarmTask
+v298 newValue
+v299 oldValue
+
+@v300 atlasCreateNoOpCallback
+= Empty callback.
+
+@v304 atlasEnableWorldTouchTriggers
+= Re-enables touch on Diamond Mask Hall parts, the retro portal and the 30-bee pit.
+
+@v310 atlasHookHideTokens
+= "Hide Tokens": hooks CollectiblesAnimator so tokens are tracked without
+= being rendered, then clears the Collectibles folder. The state machine is
+= kept as recovered (control flow left by the lifter).
+v311 gameModules
+v312 tokenSets
+v313 hookRegistry
+v314 notifier
+v315 enabled
+v316 state
+v317 originalSpawn
+v318 target
+v319 hookList
+v321 hookedFlag
+v324 alwaysTrue
+
+@v327 atlasHandleWorldEffectRemoved
+= workspace.Particles ChildRemoved: forgets the removed effect in every tracker.
+v328 trackedSets
+v329 detectionState
+v330 reusedArg
+v331 effect
+v332 effectName
+v333 unused
+
+@v334 atlasCreateOptionFlagToggleSlot4
+= Option check box writing record slot 4 ("Stinger" gets one extra slot).
+native 1825
+v335 enabledCell cell
+v336 checkmark
+v337 recordCell cell
+v338 optionName
+v339 optionsTable
+v340 refresh
+
+@v341 atlasClearToyRoute
+= Clears config.toys.route and refreshes.
+v342 config
+v343 refresh
+
+@v344 atlasStripWorldForAntiLag
+= Anti-lag: destroys decorative workspace content and drops the removed
+= instances (global `removelinks`) from the link tables.
+v345 linkIndex
+v346 linkGroups
+v347 reusedArg
+v348 enabledOrRoot
+v349 unused
+
+@v408 atlasRemoveBeeModels
+= Anti-lag: destroys bee models now and as they appear.
+v409 taskManager
+v410 runService
+v411 enabled
+v414 bee
+
+@v415 atlasRestartAutofarmIfRunning
+= Restarts Autofarm when it is running and still enabled.
+v416 taskManager
+v417 runtimeFlags
+v418 config
+v419 autofarmTask
+
+@v420 atlasRefreshItemsOnEnable
+= Refreshes the items list when enabled and the session has not started.
+v421 settings
+v422 runtimeState
+v423 itemsApi
+v424 enabled
+
+@v425 atlasWarnFastShowerTween
+= Detected-feature warning for Fast Shower Tween (at most once every 4 s).
+v426 toggleControl
+v427 lastWarningCell cell
+v428 notifier
+v429 reusedArg
+v430 shouldWarn
+v431 neverWarned
+
+@v432 atlasSendHoneyWebhookNow
+= Sends the honey webhook immediately.
+v433 webhookApi
+
+@v434 atlasForwardToCallbackAndTask
+= Calls callback(value) then taskOwner:task(value).
+v435 callback
+v436 taskOwner
+v437 value
+
+@v440 atlasRemoveDiscardSelection
+= Removes an item from the discard selection list.
+v441 config
+v442 listControl
+v443 refresh
+v444 item
+
+@v445 atlasTrackPuffshrooms
+= Tracks puffshrooms while enabled.
+v446 taskManager
+v447 trackedSets
+v448 reusedArg
+v449 enabled
+v450 unused
+v451 added
+v452 removed
+
+@v455 atlasForwardToTwoCallbacks
+= Calls first(value) then second(value).
+v456 first
+v457 second
+v458 value
+
+@v463 atlasTrackPlanterSlotAdded
+= Records which slot a newly shown planter tile belongs to.
+v464 iconToSlot
+v465 state
+v466 slotValue
+v467 reusedArg
+v468 tile
+
+@v469 atlasForwardAndCancelWindyField
+= Calls both callbacks; cancels the windyfield task when disabled.
+v470 first
+v471 second
+v472 taskManager
+v473 value
+
+@v474 atlasTrackInstanceByDisplayName
+= Adds an instance to its category set (category looked up by Name).
+v475 nameToCategory
+v476 trackedByCategory
+v477 reusedArg
+v478 instance
+v479 unused
+
+@v484 atlasSetShrineAmount
+= Sets the shrine amount, clamped to 500.
+v485 amountControl
+v486 config
+v487 refresh
+v488 amount
+
+@v495 atlasTrackSprinklers
+= Tracks placed sprinklers while enabled.
+v496 taskManager
+v497 trackedSets
+v498 reusedArg
+v499 enabled
+v500 unused
+v501 added
+v502 removed
+
+@v510 atlasSwitchRoyalJellyControls
+= Shows the Royal Jelly control or the default one, depending on the selection.
+v511 defaultControl
+v512 royalJellyControl
+v513 selection
+
+@v514 atlasApplyAutofarmFieldSelection
+= Mirrors the selected fields into config.autofarm (and config.sprout).
+v515 fieldKeys
+v516 config
+v517 sproutFieldKeys
+v518 selection
+
+@v523 atlasHookHideParticles
+= "Hide Particles": disables CreatePlayerAmulets and filters LocalFX.ClientRun.
+v524 gameModules
+v525 hookRegistry
+v526 filterEnabled
+v527 detectionState
+v528 notifier
+v529 enabled
+v531 createPlayerAmulets
+v532 alwaysTrue
+v533 originalClientRun
+v535 args
+v536 effectName
+v537 effectData
+v538 args
+v539 effectName
+v540 effectData
+~ alwaysTrue is constant true, so the else branch (a second hook of CreatePlayerAmulets) is unreachable; removed
+<<<
+                local alwaysTrue
+
+                do
+                    alwaysTrue = true
+                end
+
+                local originalClientRun
+
+                if alwaysTrue then
+===
+                local originalClientRun
+
+                do
+>>>
+<<<
+                        hookRegistry.list[ClientRun] = true
+                        detectionState.precise = true
+                    end
+                else
+                    originalClientRun = nil
+                    originalClientRun = hookfunction(createPlayerAmulets, function(...)
+                        local args = {...}
+                        local effectName = args[1]
+                        local effectData = args[2]
+
+                        if effectName then
+                            if effectData then
+                                if filterEnabled then
+                                    if hookRegistry:LocalFX(effectName, effectData) then
+                                        return originalClientRun(...)
+                                    end
+                                else
+                                    return originalClientRun(...)
+                                end
+                            else
+                                return originalClientRun(...)
+                            end
+                        else
+                            return originalClientRun(...)
+                        end
+                    end)
+                    hookRegistry.list[createPlayerAmulets] = true
+                    detectionState.precise = true
+                end
+===
+                        hookRegistry.list[ClientRun] = true
+                        detectionState.precise = true
+                    end
+                end
+>>>
+
+@v547 atlasCreateModeToggleWithExtra
+= Option check box writing record slot 2; new records are
+= {false, enabled, (not skipExtra) and extraValue or nil}.
+v548 enabledCell cell
+v549 checkmark
+v550 recordCell cell
+v551 optionsTable
+v552 optionName
+v553 skipExtra
+v554 extraValue
+v555 refresh
+v556 enabledValue
+v557 notSkipExtra
+v558 extra
+
+@v559 atlasEnableInstance
+= Sets instance.Enabled = true.
+v560 instance
+
+@v561 atlasTrackHiddenStickers
+= Tracks hidden stickers while enabled.
+v562 taskManager
+v563 trackedSets
+v564 reusedArg
+v565 enabled
+v566 unused
+v567 added
+v568 removed
+
+@v575 atlasCreateOptionFlagToggle
+= Option check box writing record slot 3 ("Stinger" gets one extra slot).
+native 7000
+v576 enabledCell cell
+v577 checkmark
+v578 recordCell cell
+v579 optionName
+v580 optionsTable
+v581 refresh
+
+@v584 atlasForwardToConsoleToggle
+= Calls console.toggle(value).
+v585 console
+v586 value
+
+@v587 atlasCopyDiscordInvite
+= Copies the Discord invite to the clipboard.
+v588 notifier
+
+@v589 atlasHookTrackMobs
+= "Track Mobs": filters LocalFX.ClientRun (newcclosure hook).
+v590 gameModules
+v591 filterEnabled
+v592 hookRegistry
+v593 detectionState
+v594 notifier
+v595 enabled
+v597 originalClientRun
+v598 args
+v599 effectName
+v600 effectData
+
+@v606 atlasApplyBlacklistSelection
+= Mirrors the selected keys into config.blacklist.
+v607 config
+v608 optionKeys
+v609 selection
+v610 blacklist
+
+@v613 atlasSetTouchCameraMode
+= Sets UserSettings().GameSettings.TouchCameraMovementMode = 1.
+
+@v614 atlasClickRightMouseButton
+= Anti-idle: presses and releases the right mouse button via VirtualUser.
+v615 virtualUser
+
+@v619 atlasApplyAntiLagTextures
+= Anti-lag: flattens materials and removes decals/textures/particles outside
+= the hive, sticker printer/stack, collectibles and particles.
+v620 config
+v621 refresh
+v622 hiveState
+v623 reusedArg
+v624 enabled
+v625 stickerPrinterModel
+v626 stickerStackModel
+v627 collectibles
+v632 isRemovableDecal
+v633 outsideHive
+
+@v634 atlasResetTimeStats
+= Clears both time-stat tables and forces a refresh.
+v635 unused
+v636 statsA
+v637 statsB
+v638 refresh
+
+@v642 atlasSendGraphWebhookNow
+= Sends the graph webhook immediately.
+v643 webhookApi
+
+@v651 atlasCreateOptionFlagToggleSlot7
+= Option check box writing record slot 7.
+native 8407
+v652 enabledCell cell
+v653 checkmark
+v654 recordCell cell
+v655 optionsTable
+v656 optionName
+v657 refresh
+
+@v666 atlasSwitchConvertModeControls
+= Shows the controls for the selected mode (Manual / Nectar / Cycles).
+v667 nectarControl
+v668 cycleControls
+v669 manualControls
+v670 mode
+
+@v683 atlasDisableCollisions
+= Turns CanCollide off for every colliding BasePart of a model.
+v684 model
+
+@v687 atlasHandleWorldEffectAdded
+= workspace.Particles ChildAdded: records the new effect in the trackers the
+= current config uses (meteors, coconuts, bubbles, marks, avoid zones, ...).
+v688 config
+v689 runService
+v690 trackedSets
+v691 detectionState
+v692 effect
+v695 coconutChild
+v696 effectName
+v698 spinnerChild
+
+@v699 atlasCreateOptionFlagToggleSlot6
+= Option check box writing record slot 6 ("Stinger" gets one extra slot).
+native 9723
+v700 enabledCell cell
+v701 checkmark
+v702 recordCell cell
+v703 optionName
+v704 optionsTable
+v705 refresh
+
+@v706 atlasSwitchWalkSpeedMode
+= Relabels the walk-speed slider and shows the second slider when enabled.
+v707 walkSpeedControl
+v708 secondControl
+v709 section
+v710 reusedArg
+v711 enabled
+v712 unused1
+v713 unused2
+
+@v717 atlasUntrackInstanceByDisplayName
+= Removes an instance from its category set.
+v718 nameToCategory
+v719 trackedByCategory
+v720 reusedArg
+v721 instance
+v722 unused
+
+@v723 atlasToggleAutoDig
+= Auto dig loop: fires the collect remote every 0.1 s while not stopped.
+v724 taskManager
+v725 runService
+v726 runtimeFlags
+v727 fireRemote
+v728 remotes
+v729 reusedArg
+v730 enabled
+v731 unused
+
+@v732 atlasUntrackPlanterSlot
+= Forgets the slot of a removed planter tile.
+v733 iconToSlot
+v734 state
+v735 reusedArg
+v736 tile
+
+@v737 atlasCallWithBoundArgument
+= Calls callback(argument).
+v738 callback
+v739 argument
+
+@v740 atlasClearCurrentField
+= Clears state.field.
+v741 state
+
+@v745 atlasRemoveOtherPlayerCharacters
+= Anti-lag: destroys other players' characters now and on respawn.
+v746 taskManager
+v747 localPlayer
+v748 connectionCounterCell cell
+v749 enabled
+v750 index
+v751 player
+v752 joinedPlayer
+v753 character
+
+@v754 atlasToggleAutofarm
+= Starts or stops the Autofarm task.
+v755 runtimeFlags
+v756 taskManager
+v757 autofarmTask
+v758 reusedArg
+v759 enabled
+v760 unused
+
+@v764 atlasSetSproutAmount
+= Parses the sprout amount text box and updates the label and config.
+v765 labels
+v766 config
+v767 refresh
+v768 reusedArg
+v769 amount
+v770 isPositive
+
+@v771 atlasRunMainLoop
+= Main worker loop: waits for respawn, then runs RBC (when enabled) and the
+= three farming steps every heartbeat; logs unexpected errors.
+v772 runService
+v773 runtimeFlags
+v774 getHumanoid
+v775 localPlayer
+v776 config
+v777 runRbc
+v778 stepA
+v779 stepB
+v780 stepC
+v781 logger
+
+@v784 atlasRemoveFieldBalloons
+= Anti-lag: destroys field balloons and clears the balloon tracker.
+v785 trackedSets
+v786 reusedArg
+
+@v790 atlasStartGraphAndForward
+= Starts the honey graph, then forwards the value.
+v791 webhookApi
+v792 callback
+v793 value
+
+@v794 atlasHookHideDupedTokens
+= "Hide Duped Tokens": hooks DupedTokensAnimator (Spawn/Destroy/Charge/
+= Uncharge). The state machine is kept as recovered.
+v795 gameModules
+v796 dupedTokenSets
+v797 hookRegistry
+v798 notifier
+v799 enabled
+v800 state
+v801 originalCharge
+v802 originalSpawn
+v803 originalDestroy
+v804 originalUncharge
+v805 target
+v806 hookFn
+v808 alwaysTrue
+v810 token
+v811 token
+v812 extra
+v813 token
+v814 token
+
+@v818 atlasCreateOptionFlagToggleSlot5
+= Option check box writing record slot 5 ("Stinger" gets one extra slot).
+native 12300
+v819 enabledCell cell
+v820 checkmark
+v821 recordCell cell
+v822 optionName
+v823 optionsTable
+v824 refresh
+
+@v828 atlasReadHiveBalloonHoneyAmount
+= Reads the honey amount of the player's hive balloon into the shared cell.
+v829 hiveSpawnHolder
+v830 balloonHoneyAmountCell cell
+
+@v841 atlasDisableWorldTouchTriggers
+= Disables touch on Diamond Mask Hall parts, the retro portal and the 30-bee pit.
+
+@v844 atlasDisableInstance
+= Sets instance.Enabled = false.
+v845 instance
+
+@v846 atlasHookTrackPrecise
+= "Track Precise": filters LocalFX.ClientRun (newcclosure hook).
+v847 gameModules
+v848 filterEnabled
+v849 hookRegistry
+v850 detectionState
+v851 notifier
+v852 enabled
+v854 originalClientRun
+v855 args
+v856 effectName
+v857 effectData
+
+@v860 atlasToggle3dRendering
+= Disables 3D rendering and covers the screen with a black frame (or undoes it).
+v861 runService
+v862 screenGui
+v863 reusedArg
+v864 enabled
+v865 unused
+v866 blackFrame
+
+@v867 atlasWatchCharacterDeath
+= Clears state.field when the character dies.
+v868 connectionCounterCell cell
+v869 taskManager
+v870 getHumanoid
+v871 state
+
+@v872 atlasTrackSprouts
+= Tracks sprouts while enabled.
+v873 taskManager
+v874 trackedSets
+v875 reusedArg
+v876 enabled
+v877 unused
+v878 added
+v879 removed
+
+@v882 atlasForgetToken
+= Removes a token from both token sets.
+v883 tokenSets
+v884 token
+
+@v885 atlasSetCoconutCrabMethod
+= Sets the Coconut Crab kill method; "Tween" requires tween movement.
+v886 config
+v887 notifier
+v888 movementDropdown
+v889 settings
+v890 refresh
+v891 method
+
+@v892 atlasTrackPuppyBalls
+= Tracks puppy (reindeer/tennis) balls while enabled.
+v893 taskManager
+v894 trackedSets
+v895 reusedArg
+v896 enabled
+v897 unused
+v898 added
+v899 removed
+
+@v903 atlasCreateMultiSelectModeToggleSlot4
+= Multi-select list item writing slot 4 of a mode record {false, false, 100, set}.
+native 14006
+v904 selectionSet
+v905 itemName
+v906 itemButton
+v907 recordCell cell
+v908 optionsTable
+v909 optionName
+v910 subSelectionCell cell
+v911 refresh
+v912 record
+v913 newSubSelection
+v914 newSubSelection
+
+@v915 atlasCancelMoveToFinishedTask
+= Cancels the movetofinished task.
+v916 unused
+v917 taskManager
+
+@v918 atlasHookHidePreciseTargets
+= "Hide Precise Targets": filters LocalFX.ClientRun.
+v919 gameModules
+v920 filterEnabled
+v921 hookRegistry
+v922 detectionState
+v923 notifier
+v924 enabled
+v926 originalClientRun
+v927 args
+v928 effectName
+v929 effectData
+
+@v932 atlasSetButtonVisible
+= Shows or hides a control's button.
+v933 control
+v934 visible
+
+@v935 atlasWarnFastCoconutTween
+= Detected-feature warning for Fast Coconut Tween (at most once every 4 s).
+v936 toggleControl
+v937 lastWarningCell cell
+v938 notifier
+v939 reusedArg
+v940 shouldWarn
+v941 neverWarned
+
+@v942 atlasForwardToTask
+= Calls taskOwner:task(value).
+v943 taskOwner
+v944 value
+
+@v951 atlasHookHideMarks
+= "Hide Marks": hooks StationsListener.Actions Spawn/AnimDestroy. The state
+= machine is kept as recovered. NOTE: the pass-through calls
+= originalSpawn(originalSpawn) / originalAnimDestroy(originalAnimDestroy)
+= are faithful to the working build (native template [14733] does the same).
+v952 clientScriptsRoot
+v953 markSets
+v954 hookRegistry
+v955 notifier
+v956 enabled
+v957 state
+v958 originalSpawn
+v959 originalAnimDestroy
+v960 target
+v961 alwaysTrue
+v963 station
+v964 anim
+
+@v968 atlasToggleControlsVisibility
+= Hides two controls when the flag is on and refreshes their section.
+v969 firstControl
+v970 secondControl
+v971 section
+v972 hidden
+
+@v977 atlasToggleGameGui
+= Hides the game's ScreenGui when the flag is on.
+v978 localPlayer
+v979 hidden
+
+@v980 atlasSelectAmuletType
+= Amulet type menu item: shows the type, closes the menu, clears the stat
+= rows and resets the slot's stat selection.
+v981 typeButton
+v982 amuletType
+v983 closeMenu
+v984 selectedTypeCell cell
+v985 gameData
+v986 amuletSuffix
+v987 amuletInfoCell cell
+v988 statRows
+v989 config
+v990 slotKey
+v991 rebuildRows
+v992 statSelectionCell cell
+v993 refresh
+v994 rowCount
+v995 step
+v996 loopState
+v997 previous
+v998 increment
+v999 limit
+v1000 counter
+v1001 descending
+~ the lifter expanded `for _ = 1, #statRows do` into a table-driven loop; same iteration count, loopState is dead afterwards
+<<<
+        local rowCount = # statRows
+        local step = 1 + 0
+        local loopState
+        loopState = {nil, 1 - step, rowCount + 0, loopState, step}
+
+        while true do
+            local previous = loopState[2]
+            local increment = loopState[5]
+            local limit = loopState[3]
+            local counter = previous + increment
+            local descending = increment <= 0
+            limit = descending and counter >= limit or not descending and counter <= limit
+            loopState[2] = counter
+
+            if limit then
+                table.remove(statRows):Destroy()
+                continue
+            end
+
+            break
+        end
+
+        loopState = loopState[4]
+===
+        for _ = 1, #statRows do
+            table.remove(statRows):Destroy()
+        end
+
+>>>
+
+@v1005 atlasSetDisconnectId
+= Stores the webhook disconnect id and refreshes.
+v1006 settings
+v1007 refresh
+v1008 id
+
+@v1009 atlasRunSessionStatsLoop
+= Once a second: updates uptime, server uptime, session honey and honey/hour.
+v1010 sessionStats
+v1011 localPlayer
+v1012 uptimeLabel
+v1013 formatDuration
+v1014 serverUptimeLabel
+v1015 serverUptimeValue
+v1016 sessionHoneyLabel
+v1017 formatNumber
+v1018 honeyPerHourLabel
+v1019 elapsed
+v1020 honeyGained
+v1021 honeyPerHour
+
+@v1024 atlasRunMobTimersLoop
+= Once a second: updates the boss/mob respawn timer labels.
+v1025 commandoLabel
+v1026 formatTimer
+v1027 mobTimers
+v1028 crabLabel
+v1029 tunnelBearLabel
+v1030 kingBeetleLabel
+v1031 stumpSnailLabel
+
+@v1032 atlasWarnFastTweenToRares
+= Detected-feature warning for Fast Tween To Rares (at most once every 4 s).
+v1033 toggleControl
+v1034 lastWarningCell cell
+v1035 notifier
+v1036 reusedArg
+v1037 shouldWarn
+v1038 neverWarned
+
+@v1039 atlasTrackFieldCorruptionBalloonBuff
+= Records the Field Corruption buff and the hive balloon's pollen for a key.
+v1040 findBuff
+v1041 balloonSource
+v1042 buffValues
+v1043 buffKey
+v1044 balloonSpawnHolder
+v1045 buff
+v1046 corruptionValues
+v1047 buffValue
+
+@v1050 atlasSetShrineItem
+= Sets the shrine item and refreshes.
+v1051 config
+v1052 refresh
+v1053 item
+
+@v1057 atlasRemoveFlowers
+= Anti-lag: destroys workspace.Flowers.
+v1058 reusedArg
+
+@v1059 atlasSetWebhookKey
+= Stores the webhook key and refreshes.
+v1060 settings
+v1061 refresh
+v1062 key
+
+@v1063 atlasRemoveStackSelection
+= Removes an item from the sticker-stack selection list.
+v1064 listControl
+v1065 config
+v1066 refresh
+v1067 item

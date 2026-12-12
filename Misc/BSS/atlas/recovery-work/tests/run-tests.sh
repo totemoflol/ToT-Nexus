@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Atlas recovery-work test runner.
+# Atlas recovery-work test runner (sections 1-7: recovery analysis; section 8:
+# the editable factory library in recovery-work/editable/).
 #
 #   LUAU_BIN_DIR=/path/to/luau/release ./run-tests.sh
 #
@@ -42,7 +43,7 @@ SHA=$(sha256sum "$PACED_SRC" | cut -d' ' -f1)
 echo "== 2. Syntax: every Luau/Lua file parses with the official compiler"
 for f in "$ATLAS/recovery/atlas-loader-v3.lua" "$ATLAS/pass5-loadspread.lua.txt" \
          "$ATLAS/original.lua.txt" "$WORK"/runtime/*.luau "$HERE"/*.luau "$HERE"/fixtures/*.luau \
-         "$WORK"/reconstructed/*.lua; do
+         "$WORK"/reconstructed/*.lua "$WORK"/editable/*.lua; do
     [ -e "$f" ] || continue
     "$BIN/luau-compile" --null "$f" > /dev/null 2>"$GEN/compile.err" \
         && echo "PASS  parse $(basename "$f")" \
@@ -101,6 +102,13 @@ fi
 echo "== 7. Offline boot probe: deserialiser only, entry never called"
 python3 -I "$WORK/tools/make_boot_probe.py" "$ATLAS" "$GEN/boot" > /dev/null
 (cd "$GEN/boot" && "$BIN/luau" run.luau)
+
+echo "== 8. Editable factories: deterministic build, differential tests vs the captured build"
+python3 -I "$WORK/tools/build_editable_factories.py" --atlas "$ATLAS" --check
+python3 -I "$WORK/tools/build_editable_factories.py" --atlas "$ATLAS" --verify-alpha "$BIN/luau-compile"
+python3 -I "$WORK/tools/build_editable_factories.py" --atlas "$ATLAS" --out "$GEN/atlas-factories-fresh.lua" \
+    --unpatched "$GEN/atlas-factories-unpatched.lua" --decompiled "$GEN/atlas-factories-decompiled.lua" > /dev/null
+(cd "$HERE" && "$BIN/luau" test-editable.luau)
 
 echo
 echo "ALL CHECKS PASSED"
