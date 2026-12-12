@@ -16,6 +16,17 @@
         be identified turns Auto Progression off ("Unknown progression
         item:"); a cost in materials is reported as "Auto Progression
         (<item>): Missing x<n>";
+      * crafted items cost honey plus materials (GetCost returns a list).
+        An item whose materials are missing is passed over for now and the
+        next item in the step is tried; the step finishes only when every
+        item is owned. Honey is saved for items in route order.
+      * planters go by the game's name ("PlasticPlanter", "Blue
+        ClayPlanter"; display names work too) and count as owned while
+        one is in the player's inventory or standing in a field;
+      * items no shop sells (Atlas X found Blue Clay, Red Clay, Candy and
+        Pesticide planters this way) are passed over with a message; Atlas
+        buys some of them at the Dapper Bear's planter shop, which Atlas X
+        does not do;
       * Bees: hive slots ("Purchasing hive slot") and basic eggs ("Buying
         basic eggs") until the hive has that many bees;
       * Field: the last field in the list the bee count allows becomes
@@ -146,12 +157,19 @@ function AutoProgression.category(item)
         return category
     end
     for _, candidate in ipairs(PROBE_CATEGORIES) do
-        local cost, other = GameModules.cost(item, candidate)
-        if cost or other then
+        if GameModules.price(item, candidate) then
             return candidate
         end
     end
     return nil
+end
+
+-- The name the shop and the stats use for `item` (planters have their own).
+local function gameName(item, category)
+    if category == "Eggs" then
+        return Data.planterId(item) or item
+    end
+    return item
 end
 
 local function listHas(list, item)
@@ -179,8 +197,19 @@ function AutoProgression.owns(stats, item, category)
         if type(eggs) ~= "table" then
             return nil
         end
-        local compact = string.gsub(item, "[%s%-]", "")
-        return (tonumber(eggs[item]) or tonumber(eggs[compact]) or 0) > 0
+        local id = Data.planterId(item) or item
+        if (tonumber(eggs[id]) or 0) > 0 then
+            return true
+        end
+        if Data.planterId(item) then
+            -- A planter standing in a field is not in the inventory.
+            for _, planter in ipairs(GameModules.myPlacedPlanters()) do
+                if tostring(planter.Type) .. "Planter" == id then
+                    return true
+                end
+            end
+        end
+        return false
     end
     local plural = category == "Accessory" and "Accessories" or (category .. "s")
     if listHas(stats[plural], item) then
@@ -209,26 +238,48 @@ end
 -- Each returns "done" (move on), "busy" (worked on it this cycle), "wait"
 -- (needs honey, bees or time) or "stop" (Auto Progression turned off).
 
-local function buyItem(item, category)
-    local cost, other = GameModules.cost(item, category)
-    if other and type(other.Amount) == "number" then
-        local stats = GameModules.stats()
-        local have = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs[other.Type]) or 0
-        if have < other.Amount then
-            setStatus(("Auto Progression (%s): Missing x%d %s"):format(item, other.Amount - have, tostring(other.Type)))
-            logOnce(statusText)
-            return "wait"
+-- Materials in `price` the player lacks: { { Type, missing } }.
+local function missingMaterials(price)
+    local stats = GameModules.stats()
+    local eggs = stats and type(stats.Eggs) == "table" and stats.Eggs or {}
+    local missing = {}
+    for _, material in ipairs(price.materials) do
+        local have = tonumber(eggs[material.Type]) or 0
+        if have < material.Amount then
+            table.insert(missing, { Type = material.Type, Amount = material.Amount - have })
         end
     end
+    return missing
+end
+
+-- "done": owned already or bought; "busy": a purchase was tried; "wait":
+-- saving honey (the route waits); "missing": materials are missing (the
+-- next item is tried); "unsold": no shop sells it.
+local function buyItem(item, category)
+    local name = gameName(item, category)
+    local price = GameModules.price(name, category)
+    if not price then
+        return "unsold"
+    end
+    local missing = missingMaterials(price)
+    if #missing > 0 then
+        local parts = {}
+        for _, entry in ipairs(missing) do
+            table.insert(parts, ("x%d %s"):format(entry.Amount, entry.Type))
+        end
+        setStatus(("Auto Progression (%s): Missing %s"):format(item, table.concat(parts, ", ")))
+        return "missing", statusText
+    end
     local honey = Player.honey()
-    if cost and honeyBudget() < cost then
+    local cost = price.honey
+    if cost > 0 and honeyBudget() < cost then
         setStatus(("Saving for %s (%s / %s honey)"):format(item, Util.formatNumber(honey), Util.formatNumber(cost)))
         logOnce("Auto Progression: " .. statusText)
         return "wait"
     end
 
     Logger.info("Purchasing " .. item)
-    local ok, err = Remotes.purchase(item, category, 1)
+    local ok, err = Remotes.purchase(name, category, 1)
     task.wait(1.5)
     local owned = AutoProgression.owns(GameModules.stats(), item, category)
     local spent = honey - Player.honey()
@@ -237,7 +288,7 @@ local function buyItem(item, category)
         progress.attempts[item] = nil
         saveProgress()
         if Config.get("progression.equip") and (category == "Collector" or category == "Accessory") then
-            Remotes.equip(item, category)
+            Remotes.equip(name, category)
         end
         return "busy"
     end
@@ -260,6 +311,7 @@ local function purchaseStep(step)
         return "wait"
     end
     local stats = GameModules.stats()
+    local pending = nil -- first "Missing ..." message of this step
     for _, item in ipairs(Route.dataList(step.Data)) do
         if not progress.skipped[item] then
             local category = AutoProgression.category(item)
@@ -269,9 +321,24 @@ local function purchaseStep(step)
                 return "stop"
             end
             if not AutoProgression.owns(stats, item, category) then
-                return buyItem(item, category)
+                local result, message = buyItem(item, category)
+                if result == "unsold" then
+                    progress.skipped[item] = true
+                    saveProgress()
+                    Logger.warn(("Auto Progression: %s is not sold in a shop Atlas X can use; skipped"):format(item))
+                elseif result == "missing" then
+                    pending = pending or message
+                elseif result ~= "done" then
+                    return result -- "busy", "wait"
+                end
             end
         end
+    end
+    if pending then
+        -- Everything buyable in this step is owned; the rest needs materials.
+        setStatus(pending)
+        logOnce(pending)
+        return "wait"
     end
     return "done"
 end

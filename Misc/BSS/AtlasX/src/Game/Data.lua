@@ -335,7 +335,8 @@ Data.ProgressionItems = {
         "Petal Belt", "Coconut Belt", "Helmet", "Propeller Hat", "Beekeeper's Mask", "Strange Goggles",
         "Fire Mask", "Bubble Mask", "Honey Mask", "Gummy Mask", "Demon Mask", "Diamond Mask",
         "Brave Guard", "Hasty Guard", "Bomber Guard", "Looker Guard", "Rage Guard", "Bubble Guard",
-        "Fire Guard", "Cobalt Guard", "Crimson Guard",
+        "Fire Guard", "Cobalt Guard", "Crimson Guard", "Red Guard", "Blue Guard", "Elite Red Guard",
+        "Elite Blue Guard", "Red Port-O-Hive", "Blue Port-O-Hive",
     },
 }
 
@@ -347,8 +348,45 @@ Data.ProgressionCategories = {
     accessories = "Accessory",
 }
 
+-- Planters: shop and inventory name (stats.Eggs key, the name routes use)
+-- by display name. The game's name is the planter's Type + "Planter"
+-- ("Red Clay" -> "Red ClayPlanter"); checked live against ItemPackages and
+-- the player's Eggs.
+Data.PlanterIds = {
+    ["Paper Planter"] = "PaperPlanter",
+    ["Ticket Planter"] = "TicketPlanter",
+    ["Festive Planter"] = "FestivePlanter",
+    ["Sticker Planter"] = "StickerPlanter",
+    ["Plastic Planter"] = "PlasticPlanter",
+    ["Candy Planter"] = "CandyPlanter",
+    ["Red Clay Planter"] = "Red ClayPlanter",
+    ["Blue Clay Planter"] = "Blue ClayPlanter",
+    ["Tacky Planter"] = "TackyPlanter",
+    ["Pesticide Planter"] = "PesticidePlanter",
+    ["Heat-Treated Planter"] = "Heat-TreatedPlanter",
+    ["Hydroponic Planter"] = "HydroponicPlanter",
+    ["Petal Planter"] = "PetalPlanter",
+    ["The Planter Of Plenty"] = "PlentyPlanter",
+}
+
+-- The game's planter name for a display name or game name, or nil.
+function Data.planterId(item)
+    if Data.PlanterIds[item] then
+        return Data.PlanterIds[item]
+    end
+    for _, id in pairs(Data.PlanterIds) do
+        if id == item then
+            return id
+        end
+    end
+    return nil
+end
+
 -- Category of a route item from the table above, or nil.
 function Data.progressionCategory(item)
+    if Data.planterId(item) then
+        return "Eggs"
+    end
     for group, names in pairs(Data.ProgressionItems) do
         if table.find(names, item) then
             return Data.ProgressionCategories[group]

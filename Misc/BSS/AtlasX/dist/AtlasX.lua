@@ -6525,6 +6525,17 @@ BUNDLED_MODULES["Features/Progression/AutoProgression"] = function(...)
         be identified turns Auto Progression off ("Unknown progression
         item:"); a cost in materials is reported as "Auto Progression
         (<item>): Missing x<n>";
+      * crafted items cost honey plus materials (GetCost returns a list).
+        An item whose materials are missing is passed over for now and the
+        next item in the step is tried; the step finishes only when every
+        item is owned. Honey is saved for items in route order.
+      * planters go by the game's name ("PlasticPlanter", "Blue
+        ClayPlanter"; display names work too) and count as owned while
+        one is in the player's inventory or standing in a field;
+      * items no shop sells (Atlas X found Blue Clay, Red Clay, Candy and
+        Pesticide planters this way) are passed over with a message; Atlas
+        buys some of them at the Dapper Bear's planter shop, which Atlas X
+        does not do;
       * Bees: hive slots ("Purchasing hive slot") and basic eggs ("Buying
         basic eggs") until the hive has that many bees;
       * Field: the last field in the list the bee count allows becomes
@@ -6655,12 +6666,19 @@ function AutoProgression.category(item)
         return category
     end
     for _, candidate in ipairs(PROBE_CATEGORIES) do
-        local cost, other = GameModules.cost(item, candidate)
-        if cost or other then
+        if GameModules.price(item, candidate) then
             return candidate
         end
     end
     return nil
+end
+
+-- The name the shop and the stats use for `item` (planters have their own).
+local function gameName(item, category)
+    if category == "Eggs" then
+        return Data.planterId(item) or item
+    end
+    return item
 end
 
 local function listHas(list, item)
@@ -6688,8 +6706,19 @@ function AutoProgression.owns(stats, item, category)
         if type(eggs) ~= "table" then
             return nil
         end
-        local compact = string.gsub(item, "[%s%-]", "")
-        return (tonumber(eggs[item]) or tonumber(eggs[compact]) or 0) > 0
+        local id = Data.planterId(item) or item
+        if (tonumber(eggs[id]) or 0) > 0 then
+            return true
+        end
+        if Data.planterId(item) then
+            -- A planter standing in a field is not in the inventory.
+            for _, planter in ipairs(GameModules.myPlacedPlanters()) do
+                if tostring(planter.Type) .. "Planter" == id then
+                    return true
+                end
+            end
+        end
+        return false
     end
     local plural = category == "Accessory" and "Accessories" or (category .. "s")
     if listHas(stats[plural], item) then
@@ -6718,26 +6747,48 @@ end
 -- Each returns "done" (move on), "busy" (worked on it this cycle), "wait"
 -- (needs honey, bees or time) or "stop" (Auto Progression turned off).
 
-local function buyItem(item, category)
-    local cost, other = GameModules.cost(item, category)
-    if other and type(other.Amount) == "number" then
-        local stats = GameModules.stats()
-        local have = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs[other.Type]) or 0
-        if have < other.Amount then
-            setStatus(("Auto Progression (%s): Missing x%d %s"):format(item, other.Amount - have, tostring(other.Type)))
-            logOnce(statusText)
-            return "wait"
+-- Materials in `price` the player lacks: { { Type, missing } }.
+local function missingMaterials(price)
+    local stats = GameModules.stats()
+    local eggs = stats and type(stats.Eggs) == "table" and stats.Eggs or {}
+    local missing = {}
+    for _, material in ipairs(price.materials) do
+        local have = tonumber(eggs[material.Type]) or 0
+        if have < material.Amount then
+            table.insert(missing, { Type = material.Type, Amount = material.Amount - have })
         end
     end
+    return missing
+end
+
+-- "done": owned already or bought; "busy": a purchase was tried; "wait":
+-- saving honey (the route waits); "missing": materials are missing (the
+-- next item is tried); "unsold": no shop sells it.
+local function buyItem(item, category)
+    local name = gameName(item, category)
+    local price = GameModules.price(name, category)
+    if not price then
+        return "unsold"
+    end
+    local missing = missingMaterials(price)
+    if #missing > 0 then
+        local parts = {}
+        for _, entry in ipairs(missing) do
+            table.insert(parts, ("x%d %s"):format(entry.Amount, entry.Type))
+        end
+        setStatus(("Auto Progression (%s): Missing %s"):format(item, table.concat(parts, ", ")))
+        return "missing", statusText
+    end
     local honey = Player.honey()
-    if cost and honeyBudget() < cost then
+    local cost = price.honey
+    if cost > 0 and honeyBudget() < cost then
         setStatus(("Saving for %s (%s / %s honey)"):format(item, Util.formatNumber(honey), Util.formatNumber(cost)))
         logOnce("Auto Progression: " .. statusText)
         return "wait"
     end
 
     Logger.info("Purchasing " .. item)
-    local ok, err = Remotes.purchase(item, category, 1)
+    local ok, err = Remotes.purchase(name, category, 1)
     task.wait(1.5)
     local owned = AutoProgression.owns(GameModules.stats(), item, category)
     local spent = honey - Player.honey()
@@ -6746,7 +6797,7 @@ local function buyItem(item, category)
         progress.attempts[item] = nil
         saveProgress()
         if Config.get("progression.equip") and (category == "Collector" or category == "Accessory") then
-            Remotes.equip(item, category)
+            Remotes.equip(name, category)
         end
         return "busy"
     end
@@ -6769,6 +6820,7 @@ local function purchaseStep(step)
         return "wait"
     end
     local stats = GameModules.stats()
+    local pending = nil -- first "Missing ..." message of this step
     for _, item in ipairs(Route.dataList(step.Data)) do
         if not progress.skipped[item] then
             local category = AutoProgression.category(item)
@@ -6778,9 +6830,24 @@ local function purchaseStep(step)
                 return "stop"
             end
             if not AutoProgression.owns(stats, item, category) then
-                return buyItem(item, category)
+                local result, message = buyItem(item, category)
+                if result == "unsold" then
+                    progress.skipped[item] = true
+                    saveProgress()
+                    Logger.warn(("Auto Progression: %s is not sold in a shop Atlas X can use; skipped"):format(item))
+                elseif result == "missing" then
+                    pending = pending or message
+                elseif result ~= "done" then
+                    return result -- "busy", "wait"
+                end
             end
         end
+    end
+    if pending then
+        -- Everything buyable in this step is owned; the rest needs materials.
+        setStatus(pending)
+        logOnce(pending)
+        return "wait"
     end
     return "done"
 end
@@ -8823,7 +8890,8 @@ Data.ProgressionItems = {
         "Petal Belt", "Coconut Belt", "Helmet", "Propeller Hat", "Beekeeper's Mask", "Strange Goggles",
         "Fire Mask", "Bubble Mask", "Honey Mask", "Gummy Mask", "Demon Mask", "Diamond Mask",
         "Brave Guard", "Hasty Guard", "Bomber Guard", "Looker Guard", "Rage Guard", "Bubble Guard",
-        "Fire Guard", "Cobalt Guard", "Crimson Guard",
+        "Fire Guard", "Cobalt Guard", "Crimson Guard", "Red Guard", "Blue Guard", "Elite Red Guard",
+        "Elite Blue Guard", "Red Port-O-Hive", "Blue Port-O-Hive",
     },
 }
 
@@ -8835,8 +8903,45 @@ Data.ProgressionCategories = {
     accessories = "Accessory",
 }
 
+-- Planters: shop and inventory name (stats.Eggs key, the name routes use)
+-- by display name. The game's name is the planter's Type + "Planter"
+-- ("Red Clay" -> "Red ClayPlanter"); checked live against ItemPackages and
+-- the player's Eggs.
+Data.PlanterIds = {
+    ["Paper Planter"] = "PaperPlanter",
+    ["Ticket Planter"] = "TicketPlanter",
+    ["Festive Planter"] = "FestivePlanter",
+    ["Sticker Planter"] = "StickerPlanter",
+    ["Plastic Planter"] = "PlasticPlanter",
+    ["Candy Planter"] = "CandyPlanter",
+    ["Red Clay Planter"] = "Red ClayPlanter",
+    ["Blue Clay Planter"] = "Blue ClayPlanter",
+    ["Tacky Planter"] = "TackyPlanter",
+    ["Pesticide Planter"] = "PesticidePlanter",
+    ["Heat-Treated Planter"] = "Heat-TreatedPlanter",
+    ["Hydroponic Planter"] = "HydroponicPlanter",
+    ["Petal Planter"] = "PetalPlanter",
+    ["The Planter Of Plenty"] = "PlentyPlanter",
+}
+
+-- The game's planter name for a display name or game name, or nil.
+function Data.planterId(item)
+    if Data.PlanterIds[item] then
+        return Data.PlanterIds[item]
+    end
+    for _, id in pairs(Data.PlanterIds) do
+        if id == item then
+            return id
+        end
+    end
+    return nil
+end
+
 -- Category of a route item from the table above, or nil.
 function Data.progressionCategory(item)
+    if Data.planterId(item) then
+        return "Eggs"
+    end
     for group, names in pairs(Data.ProgressionItems) do
         if table.find(names, item) then
             return Data.ProgressionCategories[group]
@@ -9042,20 +9147,71 @@ function GameModules.stats()
 end
 
 -- Honey cost of a shop item from ItemPackages.GetCost, or nil.
-function GameModules.cost(itemType, category)
+--[[
+    What the shop asks for one `itemType` of `category`, from
+    ItemPackages.GetCost. The game answers with one cost
+    ({ Category = "Honey", Amount = n }) or, for crafted items, a list of
+    them: honey plus materials ({ Type = "MoonCharm", Category = "Eggs",
+    Amount = 1 }). Returns { honey = n, materials = { { Type, Amount } } },
+    or nil when the item is not sold for that category.
+]]
+function GameModules.price(itemType, category)
     local module = GameModules.get("ItemPackages")
     if not module or type(module.GetCost) ~= "function" then
         return nil
     end
     local package = { Type = itemType, Category = category, Amount = 1 }
     local ok, result = pcall(module.GetCost, package, GameModules.stats())
-    if ok and type(result) == "table" and type(result.Amount) == "number" then
-        if result.Type == nil or result.Type == "Honey" then
-            return result.Amount
+    if not ok or type(result) ~= "table" then
+        return nil
+    end
+    local entries = result.Amount ~= nil and { result } or result
+    local price = { honey = 0, materials = {} }
+    local any = false
+    for _, entry in ipairs(entries) do
+        if type(entry) == "table" and type(entry.Amount) == "number" then
+            any = true
+            local kind = entry.Type or entry.Category
+            if kind == nil or kind == "Honey" then
+                price.honey += entry.Amount
+            else
+                table.insert(price.materials, { Type = kind, Amount = entry.Amount })
+            end
         end
-        return nil, result -- costs something other than honey
+    end
+    return any and price or nil
+end
+
+-- Honey cost of one `itemType`, or nil when it is not sold (or costs
+-- something other than honey only).
+function GameModules.cost(itemType, category)
+    local price = GameModules.price(itemType, category)
+    if price and (price.honey > 0 or #price.materials == 0) then
+        return price.honey
     end
     return nil
+end
+
+-- The player's planters standing in fields: the list the game keeps for
+-- LocalPlanters.CheckForNearbyHarvestablePlanters (its first upvalue, as
+-- Atlas reads it; entries have Type = "Red Clay", IsMine, GrowthPercent).
+function GameModules.myPlacedPlanters()
+    local module = GameModules.get("LocalPlanters")
+    local fn = module and module.CheckForNearbyHarvestablePlanters
+    local getupvalue = debug and debug.getupvalue
+    if type(fn) ~= "function" or type(getupvalue) ~= "function" then
+        return {}
+    end
+    local ok, list = pcall(getupvalue, fn, 1)
+    local mine = {}
+    if ok and type(list) == "table" then
+        for _, planter in pairs(list) do
+            if type(planter) == "table" and planter.IsMine then
+                table.insert(mine, planter)
+            end
+        end
+    end
+    return mine
 end
 
 -- Clears the cache (Atlas X reload).

@@ -87,20 +87,71 @@ function GameModules.stats()
 end
 
 -- Honey cost of a shop item from ItemPackages.GetCost, or nil.
-function GameModules.cost(itemType, category)
+--[[
+    What the shop asks for one `itemType` of `category`, from
+    ItemPackages.GetCost. The game answers with one cost
+    ({ Category = "Honey", Amount = n }) or, for crafted items, a list of
+    them: honey plus materials ({ Type = "MoonCharm", Category = "Eggs",
+    Amount = 1 }). Returns { honey = n, materials = { { Type, Amount } } },
+    or nil when the item is not sold for that category.
+]]
+function GameModules.price(itemType, category)
     local module = GameModules.get("ItemPackages")
     if not module or type(module.GetCost) ~= "function" then
         return nil
     end
     local package = { Type = itemType, Category = category, Amount = 1 }
     local ok, result = pcall(module.GetCost, package, GameModules.stats())
-    if ok and type(result) == "table" and type(result.Amount) == "number" then
-        if result.Type == nil or result.Type == "Honey" then
-            return result.Amount
+    if not ok or type(result) ~= "table" then
+        return nil
+    end
+    local entries = result.Amount ~= nil and { result } or result
+    local price = { honey = 0, materials = {} }
+    local any = false
+    for _, entry in ipairs(entries) do
+        if type(entry) == "table" and type(entry.Amount) == "number" then
+            any = true
+            local kind = entry.Type or entry.Category
+            if kind == nil or kind == "Honey" then
+                price.honey += entry.Amount
+            else
+                table.insert(price.materials, { Type = kind, Amount = entry.Amount })
+            end
         end
-        return nil, result -- costs something other than honey
+    end
+    return any and price or nil
+end
+
+-- Honey cost of one `itemType`, or nil when it is not sold (or costs
+-- something other than honey only).
+function GameModules.cost(itemType, category)
+    local price = GameModules.price(itemType, category)
+    if price and (price.honey > 0 or #price.materials == 0) then
+        return price.honey
     end
     return nil
+end
+
+-- The player's planters standing in fields: the list the game keeps for
+-- LocalPlanters.CheckForNearbyHarvestablePlanters (its first upvalue, as
+-- Atlas reads it; entries have Type = "Red Clay", IsMine, GrowthPercent).
+function GameModules.myPlacedPlanters()
+    local module = GameModules.get("LocalPlanters")
+    local fn = module and module.CheckForNearbyHarvestablePlanters
+    local getupvalue = debug and debug.getupvalue
+    if type(fn) ~= "function" or type(getupvalue) ~= "function" then
+        return {}
+    end
+    local ok, list = pcall(getupvalue, fn, 1)
+    local mine = {}
+    if ok and type(list) == "table" then
+        for _, planter in pairs(list) do
+            if type(planter) == "table" and planter.IsMine then
+                table.insert(mine, planter)
+            end
+        end
+    end
+    return mine
 end
 
 -- Clears the cache (Atlas X reload).
