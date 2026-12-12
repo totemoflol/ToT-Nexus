@@ -18,12 +18,14 @@ Logger.prefix = "[Atlas X]"
 
 -- Atlas console colours (recovered console handlers: Error red, Warn yellow,
 -- Debug/Info white); Success is new in Atlas X.
+-- Console colours. Info, Debug, Warn and Error are Atlas's console colours
+-- (Color3.new(1, 1, 1), (1, 0.902, 0.118), (1, 0, 0)); Success is Atlas X's.
 Logger.Colors = {
-    Info = Color3.fromRGB(225, 225, 230),
+    Info = Color3.fromRGB(255, 255, 255),
     Success = Color3.fromRGB(110, 220, 130),
-    Warn = Color3.fromRGB(255, 205, 80),
-    Error = Color3.fromRGB(255, 95, 95),
-    Debug = Color3.fromRGB(150, 150, 160),
+    Warn = Color3.fromRGB(255, 230, 30),
+    Error = Color3.fromRGB(255, 0, 0),
+    Debug = Color3.fromRGB(255, 255, 255),
 }
 
 local function timestamp()

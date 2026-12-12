@@ -1,24 +1,29 @@
 --[[
     Features/Progression/AutoProgression.lua
-    Buys collectors, bags and hive slots in route order (Atlas "Auto
-    Progression").
+    Atlas "Auto Progression": works through the route (Atlas's route format,
+    stored in config.toys.route; see Features/Progression/Route.lua).
 
-    Recovered Atlas behaviour kept here:
-      * a route (list of purchases) that can be exported to the clipboard
-        and imported back as JSON, with the same messages ("Exported route
-        to clipboard", "Route imported", "Invalid route data", "Failed to
-        import route");
-      * costs read from the game's ItemPackages.GetCost and the player's
-        stats from ClientStatCache (Game/GameModules.lua);
-      * the farm field chosen from the bee count ("progfield").
-    Atlas's Beesmas present delivery and blender crafting for missing
-    materials are not included; a step that needs more than honey is skipped
-    after a few failed attempts.
-
-    Route step formats (see Data.DefaultRoute):
-      { Type = "Rake", Category = "Collector", Honey = 800 }
-      { Type = "Hive Slot", Category = "HiveSlot", Until = 25 }
-    Finished steps are remembered in AtlasX/cache/progression-<player>.json.
+    Recovered Atlas behaviour kept here (Pass 5 handlers 60, 61 and 91):
+      * route import/export as JSON with Atlas's checks and messages: the
+        text must contain "{" and "}", is decoded with pcall ("Route
+        imported", "Failed to import route", "Invalid route data",
+        "Exported route to clipboard"); importing resets the progress
+        (Atlas: cache.time = nil); an empty route means the built-in one;
+      * the route is walked in order every cycle;
+      * Purchase: item category from the progression item table (tools,
+        sprinklers, gliders, planters, accessories), ownership from the
+        player's stats, cost from ItemPackages.GetCost; an item that cannot
+        be identified turns Auto Progression off ("Unknown progression
+        item:"); a cost in materials is reported as "Auto Progression
+        (<item>): Missing x<n>";
+      * Bees: hive slots ("Purchasing hive slot") and basic eggs ("Buying
+        basic eggs") until the hive has that many bees;
+      * Field: the last field in the list the bee count allows becomes
+        autofarm.field1;
+      * Codes: PromoCodeEvent, in the main Bee Swarm place only.
+    Not included: Atlas's blender crafting for missing materials, event bee
+    quests and Beesmas present delivery ("Event Bee" and "Present" steps are
+    kept in the route and passed over).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -30,6 +35,7 @@ local Util = require("Core/Util")
 local FileSystem = require("Core/FileSystem")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
+local Route = require("Features/Progression/Route")
 local FarmState = require("Features/Farming/FarmState")
 local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
@@ -41,88 +47,59 @@ local AutoProgression = {}
 
 local MAX_ATTEMPTS = 3
 local FIELD_PRIORITY = 10 -- below quest farming
+local MAIN_PLACE_ID = 1537690962 -- Atlas redeems route codes only here
+local PROBE_CATEGORIES = { "Accessory", "Collector", "Sprinkler", "Parachute", "Eggs" }
 
-local progress = { done = {}, skipped = {}, attempts = {} }
+local progress = { skipped = {}, attempts = {}, codes = {} }
 local statusText = "Off"
-local lastWaitingFor = nil
+local currentIndex = nil
+local lastLogged = nil
+local warnedTypes = {}
 
 -- Route helpers ----------------------------------------------------------
 
+-- The route in use: config.toys.route (Atlas X path progression.route), or
+-- the built-in route when it is empty.
 function AutoProgression.route()
     local custom = Config.get("progression.route")
     if type(custom) == "table" and #custom > 0 then
-        return custom
+        return Route.normalize(custom)
     end
     return Data.DefaultRoute
 end
 
-local function stepKey(index, step)
-    if step.Category == "HiveSlot" then
-        return ("%d:HiveSlot:%s"):format(index, tostring(step.Until))
-    end
-    return tostring(step.Category) .. ":" .. tostring(step.Type)
-end
-
-local function stepLabel(step)
-    if step.Category == "HiveSlot" then
-        return "Hive slots to " .. tostring(step.Until)
-    end
-    return tostring(step.Type)
-end
-
--- Checks one route step. Returns nil when fine, or an error message.
-function AutoProgression.validateStep(step)
-    if type(step) ~= "table" then
-        return "step is not an object"
-    end
-    if type(step.Type) ~= "string" or step.Type == "" then
-        return "step has no Type"
-    end
-    if type(step.Category) ~= "string" or step.Category == "" then
-        return "step " .. step.Type .. " has no Category"
-    end
-    if step.Category == "HiveSlot" and type(step.Until) ~= "number" then
-        return "hive slot step needs Until (number of slots)"
-    end
-    if step.Honey ~= nil and type(step.Honey) ~= "number" then
-        return "Honey must be a number"
-    end
-    return nil
-end
-
--- Atlas handler 61: validate and import a route from JSON text.
--- Returns ok, message.
+-- Atlas handler 61. Returns ok, message.
 function AutoProgression.importRoute(text)
     text = Util.trim(text or "")
-    if text == "" or not string.find(text, "[%[{]") or not string.find(text, "[%]}]") then
+    if text == "" or not (string.find(text, "{", 1, true) and string.find(text, "}", 1, true)) then
         return false, "Invalid route data"
     end
     local decoded = Util.jsonDecode(text)
     if type(decoded) ~= "table" then
         return false, "Failed to import route"
     end
-    if decoded.route ~= nil then
-        decoded = decoded.route -- accept { "route": [ ... ] }
+    if type(decoded.toys) == "table" and type(decoded.toys.route) == "table" then
+        decoded = decoded.toys.route -- a whole Atlas config was pasted
+    elseif type(decoded.route) == "table" then
+        decoded = decoded.route
     end
-    if type(decoded) ~= "table" or #decoded == 0 then
-        return false, "Invalid route data"
+    local route = Route.normalize(decoded)
+    local problem = Route.validate(route)
+    if problem then
+        return false, "Invalid route data (" .. problem .. ")"
     end
-    for index, step in ipairs(decoded) do
-        local problem = AutoProgression.validateStep(step)
-        if problem then
-            return false, ("Invalid route data (step %d: %s)"):format(index, problem)
-        end
-    end
-    Config.set("progression.route", decoded)
-    Logger.info("Auto Progression: route imported (" .. #decoded .. " steps)")
+    Config.set("progression.route", route)
+    AutoProgression.resetProgress() -- Atlas: cache.time = nil
+    Logger.info("Auto Progression: route imported (" .. #route .. " steps)")
     return true, "Route imported"
 end
 
--- Atlas handler 60: route as JSON (for the clipboard).
+-- Atlas handler 60: JSONEncode(config.toys.route or default).
 function AutoProgression.exportRoute()
     return Util.jsonEncode(AutoProgression.route())
 end
 
+-- Atlas "reset route": toys.route = false (built-in route).
 function AutoProgression.resetRoute()
     Config.set("progression.route", {})
 end
@@ -143,7 +120,7 @@ end
 local function loadProgress()
     local ok, content = FileSystem.read(progressPath())
     local decoded = ok and Util.jsonDecode(content) or nil
-    progress = { done = {}, skipped = {}, attempts = {} }
+    progress = { skipped = {}, attempts = {}, codes = {} }
     if type(decoded) == "table" then
         for key in pairs(progress) do
             if type(decoded[key]) == "table" then
@@ -154,35 +131,63 @@ local function loadProgress()
 end
 
 function AutoProgression.resetProgress()
-    progress = { done = {}, skipped = {}, attempts = {} }
+    progress = { skipped = {}, attempts = {}, codes = {} }
     saveProgress()
+    lastLogged = nil
     Logger.info("Auto Progression: progress reset")
 end
 
--- Ownership --------------------------------------------------------------
+-- Items ------------------------------------------------------------------
 
--- True when the stats say the player owns the item. Unknown -> nil.
-local function ownsFromStats(stats, step)
-    if type(stats) ~= "table" then
-        return nil
+-- Shop category of `item`: the item table first, then ItemPackages.GetCost.
+function AutoProgression.category(item)
+    local category = Data.progressionCategory(item)
+    if category then
+        return category
     end
-    local lists = { stats[step.Category .. "s"], stats.Accessories, stats.Collectors }
-    for _, list in ipairs(lists) do
-        if type(list) == "table" then
-            if list[step.Type] then
-                return true
-            end
-            for _, value in pairs(list) do
-                if value == step.Type or (type(value) == "table" and value.Type == step.Type) then
-                    return true
-                end
-            end
+    for _, candidate in ipairs(PROBE_CATEGORIES) do
+        local cost, other = GameModules.cost(item, candidate)
+        if cost or other then
+            return candidate
         end
     end
     return nil
 end
 
--- Steps ----------------------------------------------------------------------
+local function listHas(list, item)
+    if type(list) ~= "table" then
+        return false
+    end
+    if list[item] then
+        return true
+    end
+    for _, value in pairs(list) do
+        if value == item or (type(value) == "table" and value.Type == item) then
+            return true
+        end
+    end
+    return false
+end
+
+-- True when the stats say the player owns `item`; nil when unknown.
+function AutoProgression.owns(stats, item, category)
+    if type(stats) ~= "table" then
+        return nil
+    end
+    if category == "Eggs" then
+        local eggs = stats.Eggs
+        if type(eggs) ~= "table" then
+            return nil
+        end
+        local compact = string.gsub(item, "[%s%-]", "")
+        return (tonumber(eggs[item]) or tonumber(eggs[compact]) or 0) > 0
+    end
+    local plural = category == "Accessory" and "Accessories" or (category .. "s")
+    if listHas(stats[plural], item) then
+        return true
+    end
+    return listHas(stats.Accessories, item) or listHas(stats.Collectors, item) or nil
+end
 
 local function honeyBudget()
     return Player.honey() - math.max(Config.get("progression.keephoney") or 0, 0)
@@ -192,126 +197,207 @@ local function setStatus(text)
     statusText = text
 end
 
--- Buys one hive slot. Returns "done" (route target reached), "bought",
--- "wait" (not enough honey) or "failed".
-local function hiveSlotStep(step)
-    local owned = Hive.unlockedCount()
-    if owned >= step.Until then
-        return "done"
+-- Logs `text` once until something else is logged.
+local function logOnce(text)
+    if lastLogged ~= text then
+        lastLogged = text
+        Logger.info(text)
     end
-    local cost = GameModules.cost("Hive Slot", "HiveSlot")
-    if cost and honeyBudget() < cost then
-        setStatus(("Saving for hive slot %d (%s honey)"):format(owned + 1, Util.formatNumber(cost)))
-        return "wait"
-    end
-    Logger.info("Purchasing hive slot (" .. owned .. " owned)")
-    Remotes.purchase("Hive Slot", "HiveSlot", 1)
-    task.wait(1.5)
-    if Hive.unlockedCount() > owned then
-        Logger.success("Auto Progression: bought hive slot " .. (owned + 1))
-        return Hive.unlockedCount() >= step.Until and "done" or "bought"
-    end
-    if not cost then
-        setStatus("Waiting for honey for hive slot " .. (owned + 1))
-        return "wait"
-    end
-    return "failed"
 end
 
--- Buys a collector or accessory. Returns "done", "wait" or "failed".
-local function itemStep(step)
-    local stats = GameModules.stats()
-    if ownsFromStats(stats, step) then
-        return "done"
-    end
-    local cost, otherCost = GameModules.cost(step.Type, step.Category)
-    cost = cost or step.Honey
-    if otherCost then
-        Logger.debug("Auto Progression: " .. step.Type .. " costs more than honey")
+-- Steps ----------------------------------------------------------------------
+-- Each returns "done" (move on), "busy" (worked on it this cycle), "wait"
+-- (needs honey, bees or time) or "stop" (Auto Progression turned off).
+
+local function buyItem(item, category)
+    local cost, other = GameModules.cost(item, category)
+    if other and type(other.Amount) == "number" then
+        local stats = GameModules.stats()
+        local have = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs[other.Type]) or 0
+        if have < other.Amount then
+            setStatus(("Auto Progression (%s): Missing x%d %s"):format(item, other.Amount - have, tostring(other.Type)))
+            logOnce(statusText)
+            return "wait"
+        end
     end
     local honey = Player.honey()
     if cost and honeyBudget() < cost then
-        setStatus(("Saving for %s (%s / %s honey)"):format(step.Type, Util.formatNumber(honey), Util.formatNumber(cost)))
+        setStatus(("Saving for %s (%s / %s honey)"):format(item, Util.formatNumber(honey), Util.formatNumber(cost)))
+        logOnce("Auto Progression: " .. statusText)
         return "wait"
     end
 
-    Logger.info("Auto Progression: buying " .. step.Type)
-    local ok, err = Remotes.purchase(step.Type, step.Category, 1)
-    if not ok then
-        Logger.warn("Auto Progression: purchase of " .. step.Type .. " failed: " .. tostring(err))
-        return "failed"
-    end
+    Logger.info("Purchasing " .. item)
+    local ok, err = Remotes.purchase(item, category, 1)
     task.wait(1.5)
+    local owned = AutoProgression.owns(GameModules.stats(), item, category)
     local spent = honey - Player.honey()
-    local bought = ownsFromStats(GameModules.stats(), step) or (spent > 0 and (not cost or spent >= cost * 0.5))
-    if not bought then
-        return "failed"
+    if ok and (owned or (owned == nil and spent > 0)) then
+        Logger.success("Auto Progression: bought " .. item)
+        progress.attempts[item] = nil
+        saveProgress()
+        if Config.get("progression.equip") and (category == "Collector" or category == "Accessory") then
+            Remotes.equip(item, category)
+        end
+        return "busy"
     end
-    Logger.success("Auto Progression: bought " .. step.Type)
-    if Config.get("progression.equip") and (step.Category == "Collector" or step.Category == "Accessory") then
-        Remotes.equip(step.Type, step.Category)
+
+    local attempts = (progress.attempts[item] or 0) + 1
+    progress.attempts[item] = attempts
+    if attempts >= MAX_ATTEMPTS then
+        progress.skipped[item] = true
+        Logger.warn(("Auto Progression: skipped %s after %d failed purchases (%s)"):format(item, attempts, tostring(err or "not bought")))
+    else
+        setStatus(("Purchase of %s failed (%d/%d)"):format(item, attempts, MAX_ATTEMPTS))
+    end
+    saveProgress()
+    return "busy"
+end
+
+local function purchaseStep(step)
+    if step.Bees and Hive.beeCount() < step.Bees then
+        setStatus(("Waiting for %d bees"):format(step.Bees))
+        return "wait"
+    end
+    local stats = GameModules.stats()
+    for _, item in ipairs(Route.dataList(step.Data)) do
+        if not progress.skipped[item] then
+            local category = AutoProgression.category(item)
+            if not category then
+                Logger.warn("Unknown progression item: " .. tostring(item))
+                Config.set("progression.enabled", false) -- Atlas turns the toggle off
+                return "stop"
+            end
+            if not AutoProgression.owns(stats, item, category) then
+                return buyItem(item, category)
+            end
+        end
     end
     return "done"
 end
 
--- Index and step of the next unfinished route step (nil when finished).
-function AutoProgression.nextStep()
-    for index, step in ipairs(AutoProgression.route()) do
-        local key = stepKey(index, step)
-        if not progress.done[key] and not progress.skipped[key] then
-            return index, step, key
+local function beesStep(step)
+    local target = tonumber(step.Data) or 0
+    if Hive.beeCount() >= target then
+        return "done"
+    end
+    local empty = Hive.emptyCells()
+    if #empty > 0 then
+        local stats = GameModules.stats()
+        local eggs = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.Basic) or 0
+        if eggs < 1 then
+            local cost = GameModules.cost("Basic", "Eggs")
+            if cost and honeyBudget() < cost then
+                setStatus(("Saving for a basic egg (%s honey)"):format(Util.formatNumber(cost)))
+                logOnce("Auto Progression: " .. statusText)
+                return "wait"
+            end
+            Logger.info("Buying basic eggs")
+            Remotes.purchase("Basic", "Eggs", 1)
+            task.wait(1)
+        end
+        local cell = empty[1]
+        Remotes.event("ConstructHiveCellFromEgg", cell.x, cell.y, "Basic", 1, false)
+        task.wait(1.5)
+        setStatus(("Hatching basic eggs (%d/%d bees)"):format(Hive.beeCount(), target))
+        return "busy"
+    end
+    local owned = Hive.unlockedCount()
+    local cost = GameModules.cost("Hive Slot", "HiveSlot")
+    if cost and honeyBudget() < cost then
+        setStatus(("Next hive slot: %s honey"):format(Util.formatNumber(cost)))
+        logOnce("Auto Progression: " .. statusText)
+        return "wait"
+    end
+    Logger.info("Purchasing hive slot")
+    Remotes.purchase("Hive Slot", "HiveSlot", 1)
+    task.wait(1.5)
+    if Hive.unlockedCount() > owned then
+        Logger.success("Auto Progression: bought hive slot " .. (owned + 1))
+        return "busy"
+    end
+    setStatus("Waiting for honey for hive slot " .. (owned + 1))
+    return "wait"
+end
+
+-- Last field in the step's list that the bee count allows (Atlas walks the
+-- list from the end), or nil.
+function AutoProgression.fieldFor(step, bees)
+    local fields = Route.dataList(step.Data)
+    for index = #fields, 1, -1 do
+        local info = Data.FieldInfo[fields[index]]
+        if info and info.bees <= bees then
+            return fields[index]
         end
     end
     return nil
 end
 
--- Works on the route: finished steps are skipped straight away, so one
--- call can complete several steps. Stops at the first step that has to wait.
-function AutoProgression.cycle()
-    for _ = 1, 10 do
-        local index, step, key = AutoProgression.nextStep()
-        if not index then
-            setStatus("Route complete")
-            return
-        end
-        local result
-        if step.Category == "HiveSlot" then
-            result = hiveSlotStep(step)
-        else
-            result = itemStep(step)
-        end
-
-        if result == "done" then
-            progress.done[key] = true
-            progress.attempts[key] = nil
+local function codesStep(step)
+    if game.PlaceId ~= MAIN_PLACE_ID then
+        return "done"
+    end
+    for _, code in ipairs(Route.dataList(step.Data)) do
+        code = tostring(code)
+        if not progress.codes[code] then
+            local ok, err = Remotes.event("PromoCodeEvent", code)
+            progress.codes[code] = true
             saveProgress()
-            lastWaitingFor = nil
-            setStatus("Finished " .. stepLabel(step))
-        elseif result == "bought" then
-            setStatus("Buying " .. stepLabel(step))
-        else
-            if result == "wait" then
-                if lastWaitingFor ~= key then
-                    lastWaitingFor = key
-                    Logger.info("Auto Progression: " .. statusText)
-                end
-            elseif result == "failed" then
-                local attempts = (progress.attempts[key] or 0) + 1
-                progress.attempts[key] = attempts
-                if attempts >= MAX_ATTEMPTS then
-                    progress.skipped[key] = true
-                    Logger.warn(("Auto Progression: skipped %s after %d failed purchases (needs more than honey, or the name is wrong)"):format(stepLabel(step), attempts))
-                else
-                    setStatus(("Purchase of %s failed (%d/%d)"):format(stepLabel(step), attempts, MAX_ATTEMPTS))
-                end
-                saveProgress()
+            if ok then
+                Logger.info("Auto Progression: redeemed code " .. code)
+            else
+                Logger.warn("Auto Progression: code " .. code .. " failed: " .. tostring(err))
             end
-            return -- "wait" or "failed": try again next cycle
+            return "busy"
         end
     end
+    return "done"
 end
 
--- Farm field from the bee count ----------------------------------------------
+-- One pass over the route. Field steps up to the first unfinished step
+-- decide the farm field. Returns the index of the step being worked on.
+function AutoProgression.cycle()
+    local route = AutoProgression.route()
+    local bees = Hive.beeCount()
+    local field = nil
+    for index, step in ipairs(route) do
+        currentIndex = index
+        local result
+        if step.Type == "Purchase" then
+            result = purchaseStep(step)
+        elseif step.Type == "Bees" then
+            result = beesStep(step)
+        elseif step.Type == "Field" then
+            field = AutoProgression.fieldFor(step, bees) or field
+            result = "done"
+        elseif step.Type == "Codes" then
+            result = codesStep(step)
+        else
+            if not warnedTypes[step.Type] then
+                warnedTypes[step.Type] = true
+                Logger.warn(("Auto Progression: '%s' steps are kept in the route but not run by Atlas X"):format(tostring(step.Type)))
+            end
+            result = "done"
+        end
+
+        if result ~= "done" then
+            if field and Config.get("autofarm.field1") ~= field then
+                Logger.info("Auto Progression: farming " .. field)
+                Config.set("autofarm.field1", field)
+            end
+            return index
+        end
+    end
+    if field and Config.get("autofarm.field1") ~= field then
+        Logger.info("Auto Progression: farming " .. field)
+        Config.set("autofarm.field1", field)
+    end
+    currentIndex = nil
+    setStatus("Route complete")
+    return nil
+end
+
+-- Farm field from the bee count ("Farm best field" option) -------------------
 
 local function updateField()
     if not (Config.get("progression.enabled") and Config.get("progression.bestfield")) then
@@ -330,9 +416,9 @@ function AutoProgression.status()
     if not Config.get("progression.enabled") then
         return "Off"
     end
-    local index, step = AutoProgression.nextStep()
     local route = AutoProgression.route()
-    local position = index and ("Step %d/%d: %s"):format(index, #route, stepLabel(step)) or "Route complete"
+    local step = currentIndex and route[currentIndex]
+    local position = step and ("Step %d/%d: %s"):format(currentIndex, #route, Route.label(step)) or "Route complete"
     return position .. "\n" .. statusText
 end
 
@@ -340,6 +426,7 @@ function AutoProgression.init()
     loadProgress()
     Binder.toggle("progression.enabled", function()
         Logger.info("Auto Progression started")
+        setStatus("Starting")
         TaskManager:Loop("progression", function()
             return math.max(Config.get("progression.interval"), 5)
         end, function()
@@ -354,7 +441,8 @@ function AutoProgression.init()
     Config.onChanged("progression.bestfield", updateField)
     Config.onChanged("progression.fieldcolor", updateField)
     Config.onChanged("progression.route", function()
-        lastWaitingFor = nil
+        lastLogged = nil
+        currentIndex = nil
     end)
 end
 

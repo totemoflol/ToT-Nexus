@@ -1,6 +1,10 @@
 --[[
     UI/Notify.lua
     Toast notifications (bottom-right), Atlas `Notify(title, text)`.
+    Drawn like Atlas's message box (handler 233): a dark box at 0.3
+    transparency, 250 px wide, an 8 px margin from the corner, a
+    GothamBold 14 white title and a GothamSemibold 13 white text; each
+    disappears after 4 s.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -20,8 +24,8 @@ function Notify.attach(screenGui)
         Name = "Notifications",
         BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, -12, 1, -12),
-        Size = UDim2.new(0, 260, 1, -24),
+        Position = UDim2.new(1, -8, 1, -8),
+        Size = UDim2.new(0, 250, 1, -16),
         Parent = screenGui,
     }, {
         Create("UIListLayout", {
@@ -58,51 +62,45 @@ function Notify.show(title, text, duration)
 
     local toast = Create("Frame", {
         Name = "Toast",
-        BackgroundColor3 = Theme.Colors.Section,
-        Size = UDim2.new(1, 0, 0, 0),
+        BackgroundColor3 = Theme.Colors.Tooltip,
+        BackgroundTransparency = 0.3,
+        Size = UDim2.new(1, 0, 0, 60),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
         Parent = container,
     }, {
-        Create.corner(6),
-        Create.stroke(Theme.Colors.Stroke),
-    })
-
-    Create("Frame", {
-        Name = "Accent",
-        BackgroundColor3 = Theme.Colors.Accent,
-        BorderSizePixel = 0,
-        Size = UDim2.new(0, 3, 1, 0),
-        Parent = toast,
+        Create.corner(Theme.Sizes.Corner),
     })
 
     local content = Create("Frame", {
         Name = "Content",
         BackgroundTransparency = 1,
-        Position = UDim2.new(0, 3, 0, 0),
-        Size = UDim2.new(1, -3, 0, 0),
+        Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         Parent = toast,
     }, {
-        Create.padding(8, 10, 8, 10),
-        Create.list(2),
+        Create.padding(10, 10, 10, 17), -- [Atlas] 7 px padding + text at x = 10
+        Create.list(0),
     })
 
     Create.text({
         Name = "Title",
         Text = tostring(title),
         Font = Theme.Fonts.Bold,
-        Size = UDim2.new(1, 0, 0, 16),
+        TextSize = 14,
+        TextColor3 = Theme.Colors.Text,
+        Size = UDim2.new(1, 0, 0, 20),
         LayoutOrder = 1,
         Parent = content,
     })
     Create.text({
         Name = "Body",
         Text = tostring(text or ""),
-        TextColor3 = Theme.Colors.SubText,
-        TextSize = Theme.Sizes.SmallTextSize + 1,
+        Font = Theme.Fonts.Regular,
+        TextColor3 = Theme.Colors.Text,
+        TextSize = 13,
         TextWrapped = true,
-        Size = UDim2.new(1, 0, 0, 0),
+        Size = UDim2.new(1, 0, 0, 20),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = 2,
         Parent = content,

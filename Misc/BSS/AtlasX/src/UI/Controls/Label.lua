@@ -1,6 +1,7 @@
 --[[
     UI/Controls/Label.lua
-    Wrapped text line. Returns { Set(text), SetColor(color3), Frame }.
+    Wrapped text line, 17 px high per line like Atlas's AddLabel
+    (UDim2.new(1, 0, 0, 17)). Returns { Set(text), SetColor(color3), Frame }.
 
         section:AddLabel("Plain text")
         section:AddLabel({ Text = "Small grey note", Sub = true })
@@ -16,10 +17,10 @@ return function(section, options)
         Name = "Label",
         Text = tostring(options.Text or ""),
         TextColor3 = options.Sub and Theme.Colors.SubText or Theme.Colors.Text,
-        TextSize = options.Sub and Theme.Sizes.SmallTextSize + 1 or Theme.Sizes.TextSize,
+        TextSize = options.Sub and Theme.Sizes.SmallTextSize + 1 or Theme.Sizes.LabelTextSize,
         TextWrapped = true,
         RichText = options.RichText == true,
-        Size = UDim2.new(1, 0, 0, 0),
+        Size = UDim2.new(1, 0, 0, Theme.Sizes.LabelHeight),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,

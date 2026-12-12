@@ -1,9 +1,11 @@
 --[[
     UI/Controls/Button.lua
-    Clickable button. The callback runs in its own thread; errors are logged
-    and shown as a notification instead of breaking the UI.
+    Clickable button, 20 px high, GothamBold 13 with Atlas's click ripple.
+    The callback runs in its own thread; errors are logged and shown as a
+    notification instead of breaking the UI.
 
         section:AddButton({ Text = "Stop Everything", Callback = fn, Tooltip = "..." })
+        section:AddButton({ Text = "Short", Callback = fn, Width = 110 })   -- fixed width
         row:AddButton({ Text = "Save", Callback = fn })   -- inside a Row
 ]]
 
@@ -15,12 +17,42 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Notify = require("UI/Notify")
 
+-- [Atlas] click ripple (handler 236 AddButton): a circle image that grows
+-- from the click point while fading from 0.5 to 1 transparency in 0.5 s.
+local RIPPLE_IMAGE = "rbxassetid://266543268"
+
+local function ripple(button, input)
+    local position = input and input.Position
+    local x = position and (position.X - button.AbsolutePosition.X) or button.AbsoluteSize.X / 2
+    local y = position and (position.Y - button.AbsolutePosition.Y) or button.AbsoluteSize.Y / 2
+    local circle = Create("ImageLabel", {
+        Name = "Circle",
+        BackgroundTransparency = 1,
+        Image = RIPPLE_IMAGE,
+        ImageTransparency = 0.5,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(x, y),
+        Size = UDim2.fromOffset(0, 0),
+        ZIndex = button.ZIndex + 1,
+        Parent = button,
+    })
+    local size = math.max(button.AbsoluteSize.X, button.AbsoluteSize.Y) * 1.5
+    local info = TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    Services.TweenService:Create(circle, info, { Size = UDim2.fromOffset(size, size) }):Play()
+    local fade = Services.TweenService:Create(circle, Theme.tweenInfo(0.5), { ImageTransparency = 1 })
+    fade:Play()
+    task.delay(0.5, function()
+        circle:Destroy()
+    end)
+end
+
 return function(section, options, parent)
     local button = Create("TextButton", {
         Name = "Button",
         BackgroundColor3 = Theme.Colors.Control,
+        ClipsDescendants = true,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
-        Font = Theme.Fonts.Medium,
+        Font = Theme.Fonts.Bold, -- [Atlas] GothamBold 13, white
         Text = tostring(options.Text or "Button"),
         TextColor3 = options.Danger and Theme.Colors.Danger or Theme.Colors.Text,
         TextSize = Theme.Sizes.TextSize,
@@ -29,17 +61,24 @@ return function(section, options, parent)
         LayoutOrder = Create.nextOrder(),
         Parent = parent or section.Box,
     }, {
-        Create.corner(4),
-        Create.stroke(Theme.Colors.Stroke, 1, 0.4),
+        Create.corner(Theme.Sizes.Corner),
     })
+    if options.Width then
+        button.Size = UDim2.new(0, options.Width, 0, Theme.Sizes.ControlHeight) -- [Atlas] AddButton(text, fn, width)
+    end
     section:_register(button, options.Text, options.Tooltip)
 
     local maid = section.Window.Maid
     maid:Give(button.MouseEnter:Connect(function()
-        Services.TweenService:Create(button, TweenInfo.new(Theme.TweenTime), { BackgroundColor3 = Theme.Colors.ControlHover }):Play()
+        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundColor3 = Theme.Colors.ControlHover }):Play()
     end))
     maid:Give(button.MouseLeave:Connect(function()
-        Services.TweenService:Create(button, TweenInfo.new(Theme.TweenTime), { BackgroundColor3 = Theme.Colors.Control }):Play()
+        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundColor3 = Theme.Colors.Control }):Play()
+    end))
+    maid:Give(button.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            pcall(ripple, button, input)
+        end
     end))
 
     local busy = false

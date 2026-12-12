@@ -1164,9 +1164,13 @@ function Mock.install(options)
                 return false
             end
             honey.Value -= cost
-            local owned = Sim.stats[data.Category .. "s"]
-            if owned then
-                owned[data.Type] = true
+            if data.Category == "Eggs" and data.Type == "Basic" then
+                Sim.eggs += data.Amount or 1 -- read back through Sim.stats.Eggs.Basic
+            else
+                local owned = Sim.stats[data.Category == "Accessory" and "Accessories" or (data.Category .. "s")]
+                if owned then
+                    owned[data.Type] = true
+                end
             end
             table.insert(Sim.purchases, data.Type)
             return true
@@ -1362,9 +1366,18 @@ function Mock.install(options)
 
     -- Game ModuleScripts in ReplicatedStorage (Game/GameModules.lua) ---------
     Sim.stats = { Quests = { Active = {} }, Accessories = {}, Collectors = {} }
+    -- Basic eggs in the inventory follow Sim.eggs (hatching and buying change it).
+    Sim.stats.Eggs = setmetatable({}, {
+        __index = function(_, key)
+            if key == "Basic" then
+                return Sim.eggs
+            end
+            return nil
+        end,
+    })
     Sim.questDefs = {}
     Sim.questProgress = {}
-    Sim.costs = { ["Hive Slot"] = 1000, Jar = 650, Rake = 800, Clippers = 2200, ["Basic Boots"] = 4400 }
+    Sim.costs = { ["Hive Slot"] = 1000, Jar = 650, Rake = 800, Clippers = 2200, ["Basic Boots"] = 4400, Basic = 500 }
     Sim.purchases = {}
     Sim.equipped = {}
     local moduleValues = {}

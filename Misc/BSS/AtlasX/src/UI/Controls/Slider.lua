@@ -1,6 +1,7 @@
 --[[
     UI/Controls/Slider.lua
-    Numeric slider (Atlas AddSlider). Drag with mouse or touch.
+    Numeric slider (Atlas AddSlider): one 20 px bar with the title inside.
+    Drag with mouse or touch.
 
         section:AddSlider({
             Text = "Convert at", Flag = "convert.convertHoneyAt",
@@ -36,54 +37,71 @@ return function(section, options)
     local step = options.Step or 1
     local suffix = options.Suffix or ""
 
+    -- [Atlas] one 20 px bar: the title ("   " .. name) sits inside it at
+    -- (0, 0, 0.5, -10), the value on the right, and the "Indicator" fill
+    -- tweens to the new width in 0.08 s (Linear, In).
     local frame = Create("Frame", {
         Name = "Slider",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 38),
+        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     })
     control.Frame = frame
-
-    Create.text({
-        Name = "Label",
-        Text = tostring(options.Text or ""),
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(2, 0),
-        Size = UDim2.new(1, -70, 0, 20),
-        Parent = frame,
-    })
-    local valueLabel = Create.text({
-        Name = "Value",
-        TextColor3 = Theme.Colors.SubText,
-        TextXAlignment = Enum.TextXAlignment.Right,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -2, 0, 0),
-        Size = UDim2.fromOffset(68, 20),
-        Parent = frame,
-    })
 
     local bar = Create("TextButton", {
         Name = "Bar",
         Text = "",
         AutoButtonColor = false,
         BackgroundColor3 = Theme.Colors.Control,
-        Position = UDim2.fromOffset(2, 25),
-        Size = UDim2.new(1, -4, 0, 8),
+        ClipsDescendants = true,
+        Size = UDim2.fromScale(1, 1),
         Parent = frame,
-    }, { Create.corner(4) })
+    }, { Create.corner(Theme.Sizes.Corner) })
     local fill = Create("Frame", {
-        Name = "Fill",
+        Name = "Indicator",
+        BorderSizePixel = 0,
+        BackgroundTransparency = 0.35,
         Size = UDim2.fromScale(0, 1),
         Parent = bar,
-    }, { Create.corner(4) })
+    }, { Create.corner(Theme.Sizes.Corner) })
     Theme.bind(fill, "BackgroundColor3", "Accent")
+
+    Create.text({
+        Name = "Label",
+        Text = tostring(options.Text or ""),
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.new(0, 10, 0.5, -10), -- [Atlas] "   " indent, (0, 0, 0.5, -10)
+        Size = UDim2.new(1, -70, 0, 20),
+        ZIndex = 2,
+        Parent = bar,
+    })
+    local valueLabel = Create.text({
+        Name = "Value",
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -8, 0, 0),
+        Size = UDim2.new(0, 60, 1, 0),
+        ZIndex = 2,
+        Parent = bar,
+    })
 
     local value = minimum
 
+    local rendered = false
     local function render()
         local alpha = maximum > minimum and (value - minimum) / (maximum - minimum) or 0
-        fill.Size = UDim2.fromScale(math.clamp(alpha, 0, 1), 1)
+        local goal = UDim2.fromScale(math.clamp(alpha, 0, 1), 1)
+        if rendered then
+            Services.TweenService:Create(fill, Theme.tweenInfo(Theme.SliderTweenTime), { Size = goal }):Play()
+        else
+            fill.Size = goal
+            rendered = true
+        end
         valueLabel.Text = format(value, step) .. suffix
     end
 

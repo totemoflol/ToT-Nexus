@@ -1,0 +1,144 @@
+--[[
+    Features/Progression/Route.lua
+    The Auto Progression route in Atlas's format (config.toys.route).
+
+    Read from Atlas's progression handler (Pass 5 handler 91) and its route
+    import/export handlers (60, 61). A route is a JSON array of steps:
+
+        { "Type": "Purchase", "Data": ["Rake", "Jar"], "Bees": 10 }
+            buy each item that is not owned yet; with "Bees", only once the
+            hive has that many bees
+        { "Type": "Bees", "Data": 15 }
+            hive slots and basic eggs until the hive has 15 bees
+        { "Type": "Field", "Data": ["Sunflower Field", "Clover Field"] }
+            farm the last field in the list the bee count allows
+            (Atlas sets autofarm.field1)
+        { "Type": "Codes", "Data": ["code1", "code2"] }
+            redeem promo codes once
+        { "Type": "Event Bee", "Data": [...] } and { "Type": "Present", "Data": [...] }
+            Atlas event steps (event bees, Beesmas presents). Atlas X keeps
+            them in the route but does not run them.
+
+    "Data" may be one value or a list (Atlas: type(Data) == "table" and Data
+    or { Data }). Atlas walks the route in order every cycle; Atlas X does
+    the same and stops at the first step that still has work to do.
+
+    Older Atlas X routes ({ Type = "Rake", Category = "Collector" } and
+    { Category = "HiveSlot", Until = 25 }) are converted by Route.normalize.
+]]
+
+local Route = {}
+
+Route.KNOWN_TYPES = {
+    Purchase = true,
+    Bees = true,
+    Field = true,
+    Codes = true,
+    ["Event Bee"] = true,
+    Present = true,
+}
+
+-- Atlas: type(step.Data) == "table" and step.Data or { step.Data }
+function Route.dataList(data)
+    if type(data) == "table" then
+        return data
+    end
+    if data == nil then
+        return {}
+    end
+    return { data }
+end
+
+function Route.isLegacyStep(step)
+    return type(step) == "table" and step.Category ~= nil and step.Data == nil
+end
+
+-- Copy of `route` in Atlas's format. Consecutive legacy item steps become
+-- one Purchase step; legacy hive slot steps become Bees steps.
+function Route.normalize(route)
+    if type(route) ~= "table" then
+        return {}
+    end
+    local out = {}
+    local pending = nil
+    local function flush()
+        if pending then
+            table.insert(out, { Type = "Purchase", Data = pending })
+            pending = nil
+        end
+    end
+    for _, step in ipairs(route) do
+        if Route.isLegacyStep(step) then
+            if step.Category == "HiveSlot" then
+                flush()
+                table.insert(out, { Type = "Bees", Data = tonumber(step.Until) or 0 })
+            elseif type(step.Type) == "string" then
+                pending = pending or {}
+                table.insert(pending, step.Type)
+            end
+        elseif type(step) == "table" then
+            flush()
+            local copy = {}
+            for key, value in pairs(step) do
+                copy[key] = value
+            end
+            table.insert(out, copy)
+        end
+    end
+    flush()
+    return out
+end
+
+local function isStringList(data)
+    for _, value in ipairs(Route.dataList(data)) do
+        if type(value) ~= "string" then
+            return false
+        end
+    end
+    return true
+end
+
+-- nil when `route` (already normalized) can be used, else the problem.
+function Route.validate(route)
+    if type(route) ~= "table" or #route == 0 then
+        return "the route is not a list of steps"
+    end
+    for index, step in ipairs(route) do
+        if type(step) ~= "table" or type(step.Type) ~= "string" or step.Type == "" then
+            return ("step %d has no Type"):format(index)
+        end
+        if step.Type == "Bees" and type(step.Data) ~= "number" then
+            return ("step %d: Bees needs a number"):format(index)
+        end
+        if (step.Type == "Purchase" or step.Type == "Field") and (step.Data == nil or not isStringList(step.Data)) then
+            return ("step %d: %s needs a name or a list of names"):format(index, step.Type)
+        end
+        if step.Bees ~= nil and type(step.Bees) ~= "number" then
+            return ("step %d: Bees must be a number"):format(index)
+        end
+    end
+    return nil
+end
+
+function Route.label(step)
+    if type(step) ~= "table" then
+        return "?"
+    end
+    local data = Route.dataList(step.Data)
+    if step.Type == "Bees" then
+        return ("Bees to %s"):format(tostring(step.Data))
+    elseif step.Type == "Purchase" or step.Type == "Field" or step.Type == "Codes" then
+        local shown = {}
+        for index = 1, math.min(#data, 3) do
+            shown[index] = tostring(data[index])
+        end
+        local text = table.concat(shown, ", ")
+        if #data > 3 then
+            text ..= (", +%d"):format(#data - 3)
+        end
+        return ("%s: %s"):format(step.Type, text)
+    end
+    return tostring(step.Type)
+end
+
+return Route

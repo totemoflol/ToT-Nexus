@@ -65,7 +65,7 @@ return function(window)
     progression:AddSwitch({
         Text = "Auto Progression",
         Flag = "progression.enabled",
-        Tooltip = "Buy collectors, bags and hive slots in route order when you have the honey",
+        Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes",
     })
     progression:AddSwitch({ Text = "Equip after buying", Flag = "progression.equip" })
     progression:AddTextbox({ Text = "Keep honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
@@ -79,6 +79,10 @@ return function(window)
     local progressionStatus = progression:AddLabel({ Text = AutoProgression.status(), Sub = true })
 
     local routeSection = tab:AddSection("Progression Route", true)
+    routeSection:AddLabel({
+        Text = 'Atlas route format (config toys.route): [{"Type":"Purchase","Data":["Rake","Jar"]},{"Type":"Bees","Data":10},{"Type":"Field","Data":["Clover Field"]}]',
+        Sub = true,
+    })
     local routeBox = routeSection:AddTextbox({ Placeholder = "Paste route JSON here" })
     local routeRow = routeSection:AddRow()
     routeRow:AddButton({
@@ -103,10 +107,10 @@ return function(window)
     })
     local resetRow = routeSection:AddRow()
     resetRow:AddButton({
-        Text = "Default Route",
+        Text = "Reset Route",
         Callback = function()
             AutoProgression.resetRoute()
-            window:Notify("Auto Progression", "Using the default route")
+            window:Notify("Auto Progression", "Using the built-in route")
         end,
     })
     resetRow:AddButton({

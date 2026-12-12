@@ -25,7 +25,7 @@ function Console.build(parent, maid)
         Position = UDim2.fromOffset(6, 36),
         Size = UDim2.new(1, -12, 1, -42),
         Parent = parent,
-    }, { Create.corner(6), Create.stroke(Theme.Colors.Stroke, 1, 0.3) })
+    }, { Create.corner(Theme.Sizes.Corner) })
 
     local scroll = Create("ScrollingFrame", {
         Name = "ScrollingFrame",
@@ -54,9 +54,9 @@ function Console.build(parent, maid)
             Name = "Line",
             Text = ("[%s] [%s] %s"):format(entry.time, entry.level, entry.message),
             TextColor3 = Logger.Colors[entry.level] or Theme.Colors.Text,
-            TextSize = Theme.Sizes.SmallTextSize + 1,
+            TextSize = 14, -- [Atlas] console lines: Ubuntu 14
             TextWrapped = true,
-            Font = Enum.Font.Code,
+            Font = Theme.Fonts.Console,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
             LayoutOrder = order,

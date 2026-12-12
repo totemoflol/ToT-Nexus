@@ -1,24 +1,33 @@
 --[[
     Configuration/ConfigManager.lua
-    Holds the live settings and manages saved config profiles.
+    Holds the live settings and manages saved configs.
 
     Settings are addressed by "category.key" paths (Flags):
         Config.get("autofarm.enabled")
         Config.set("autofarm.enabled", true)
         Config.onChanged("autofarm.enabled", function(value) ... end)
 
-    Profiles live in <workspace>/AtlasX/configs/<name>.json. The profile that
-    should load automatically for each player is stored in
-    AtlasX/autoload.json (Atlas "config autoload toggle per player").
+    Configs are Atlas-format files (Configuration/AtlasFormat.lua):
+        atlas/<name>.json      the same folder and format Atlas uses, so
+                               Atlas configs load in Atlas X and Atlas X
+                               configs load in Atlas
+        atlas-<player>.json    autoload ("<name>.json"), shared with Atlas
+    Atlas-only settings in a loaded file are written back unchanged; Atlas X
+    settings Atlas has no key for are kept in the file's "atlasx" block.
+
+    Older Atlas X profiles (AtlasX/configs/<name>.json, AtlasX/autoload.json)
+    are copied into atlas/ once at startup; the old files are not deleted.
 
     Saving is blocked until Atlas X has finished loading (Pass 5 config
     protection): a crash or force-stop during startup can never leave a
-    half-written config behind. Writes keep a .bak copy and are verified.
+    half-written config behind. Before each write the previous file is kept
+    as AtlasX/backups/<name>.json.bak, and the write is verified.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Defaults = require("Configuration/Defaults")
+local AtlasFormat = require("Configuration/AtlasFormat")
 local Info = require("Configuration/Info")
 local Util = require("Core/Util")
 local Logger = require("Core/Logger")
@@ -27,15 +36,17 @@ local Pacer = require("Loading/Pacer")
 
 local Config = {}
 
-local CONFIG_FOLDER = Info.Folder .. "/configs"
-local AUTOLOAD_FILE = Info.Folder .. "/autoload.json"
-local MAX_NAME_LENGTH = 30
+local BACKUP_FOLDER = Info.Folder .. "/backups"
+local LEGACY_FOLDER = Info.Folder .. "/configs"
+local LEGACY_AUTOLOAD_FILE = Info.Folder .. "/autoload.json"
+Config.DEFAULT_NAME = "Atlas X" -- used when the player has no autoload ("Default" is reserved by Atlas)
 local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one write
 
 local data = Util.deepCopy(Defaults)
+local base = {} -- the Atlas file the settings came from (Atlas-only keys are written back)
 local listeners = {} -- path -> { callback, ... }
 local anyListeners = {}
-local currentName = "Default"
+local currentName = Config.DEFAULT_NAME
 local autosave = true
 local saveScheduled = false
 local destroyed = false
@@ -115,7 +126,7 @@ function Config.onAnyChanged(callback)
     }
 end
 
--- Fires listeners for every known path (used after a profile load so all
+-- Fires listeners for every known path (used after a config load so all
 -- controls refresh).
 local function notifyAll()
     local function walk(node, prefix)
@@ -137,35 +148,37 @@ function Config.snapshot()
 end
 
 -------------------------------------------------------------------------------
--- Profiles
+-- Configs
 -------------------------------------------------------------------------------
 
 local function profilePath(name)
-    return CONFIG_FOLDER .. "/" .. name .. ".json"
+    return AtlasFormat.configPath(name)
+end
+
+local function backupPath(name)
+    return BACKUP_FOLDER .. "/" .. name .. ".json.bak"
 end
 
 function Config.validateName(name)
-    if type(name) ~= "string" then
-        return false, "Invalid config name"
-    end
-    name = Util.trim(name)
-    if name == "" or not string.match(name, "^[%w _%-]+$") then
-        return false, "Invalid config name"
-    end
-    if #name > MAX_NAME_LENGTH then
-        return false, "Config name too long"
-    end
-    return true, name
+    return AtlasFormat.validateName(name)
 end
 
 function Config.currentName()
     return currentName
 end
 
+function Config.exists(name)
+    return FileSystem.exists(profilePath(name))
+end
+
+-- Config names in atlas/ (Atlas's default.json template is not a config).
 function Config.list()
     local names = {}
-    for _, file in ipairs(FileSystem.list(CONFIG_FOLDER, ".json")) do
-        table.insert(names, (string.gsub(file, "%.json$", "")))
+    for _, file in ipairs(FileSystem.list(AtlasFormat.Folder, ".json")) do
+        local name = string.gsub(file, "%.json$", "")
+        if AtlasFormat.validateName(name) then
+            table.insert(names, name)
+        end
     end
     if not table.find(names, currentName) then
         table.insert(names, currentName)
@@ -174,11 +187,28 @@ function Config.list()
     return names
 end
 
-function Config.encode()
-    return Util.jsonEncode(data)
+-- The current settings as an Atlas-format table / JSON text.
+function Config.toAtlas()
+    return AtlasFormat.encode(data, base)
 end
 
--- Writes the current settings to the active profile.
+function Config.encode()
+    return Util.jsonEncode(Config.toAtlas())
+end
+
+-- Writes `json` to atlas/<name>.json, keeping the old file in AtlasX/backups.
+local function writeConfigFile(name, json)
+    local path = profilePath(name)
+    if FileSystem.exists(path) then
+        local okOld, old = FileSystem.read(path)
+        if okOld and old ~= json then
+            FileSystem.write(backupPath(name), old, false)
+        end
+    end
+    return FileSystem.write(path, json, false)
+end
+
+-- Writes the current settings to the active config.
 function Config.save(force)
     if destroyed then
         return false, "unloaded"
@@ -193,7 +223,7 @@ function Config.save(force)
     if not json then
         return false, err
     end
-    local ok, writeErr = FileSystem.write(profilePath(currentName), json, true)
+    local ok, writeErr = writeConfigFile(currentName, json)
     if not ok then
         Logger.warn("Config save failed: " .. tostring(writeErr))
     end
@@ -219,10 +249,32 @@ function Config.setAutosave(enabled)
     autosave = enabled
 end
 
--- Replaces all settings with `values` merged over the defaults.
+-- Replaces all settings with `values` (Atlas X schema) merged over the defaults.
 function Config.apply(values)
     data = Util.merge(Defaults, values)
     notifyAll()
+end
+
+-- Applies a decoded config file: Atlas format, or a legacy Atlas X profile.
+local function applyFile(decoded)
+    if AtlasFormat.isLegacy(decoded) then
+        base = {}
+    else
+        base = Util.deepCopy(decoded)
+    end
+    Config.apply(AtlasFormat.decode(decoded))
+end
+
+local function readConfigFile(path)
+    local ok, content = FileSystem.read(path)
+    if not ok then
+        return nil, content
+    end
+    local decoded, err = Util.jsonDecode(content)
+    if type(decoded) ~= "table" then
+        return nil, err or "not a JSON object"
+    end
+    return decoded
 end
 
 function Config.load(name)
@@ -231,32 +283,36 @@ function Config.load(name)
         return false, cleanName
     end
     local path = profilePath(cleanName)
-    local ok, content = FileSystem.read(path)
-    if not ok and not FileSystem.exists(path .. ".bak") then
+    if not FileSystem.exists(path) and not FileSystem.exists(backupPath(cleanName)) then
         return false, "Config not found"
     end
-    local decoded, err = nil, "missing"
-    if ok then
-        decoded, err = Util.jsonDecode(content)
-    end
-    if type(decoded) ~= "table" then
-        -- Fall back to the backup copy written before the last save.
-        local okBackup, backup = FileSystem.read(path .. ".bak")
-        decoded = okBackup and Util.jsonDecode(backup) or nil
-        if type(decoded) ~= "table" then
+    local decoded, err = readConfigFile(path)
+    if not decoded then
+        -- Fall back to the copy kept before the last save.
+        decoded = readConfigFile(backupPath(cleanName))
+        if not decoded then
             return false, "Invalid config data (" .. tostring(err) .. ")"
         end
         Logger.warn("Config " .. cleanName .. " was damaged; restored from backup")
     end
     currentName = cleanName
-    Config.apply(decoded)
+    applyFile(decoded)
     return true
 end
 
+-- Atlas's template (atlas/default.json) when Atlas is installed, else nil.
+function Config.template()
+    return readConfigFile(AtlasFormat.TemplateFile)
+end
+
+-- New config from the current settings.
 function Config.create(name)
     local okName, cleanName = Config.validateName(name)
     if not okName then
         return false, cleanName
+    end
+    if Config.exists(cleanName) then
+        return false, "Config already exists"
     end
     currentName = cleanName
     local ok, err = Config.save(true)
@@ -266,17 +322,40 @@ function Config.create(name)
     return true, cleanName
 end
 
+-- Atlas handler 33 ("Default" preset): a new "Preset N" made from Atlas's
+-- template when present, otherwise from the Atlas X defaults. The current
+-- config stays loaded. Returns ok, name or message.
+function Config.createPreset()
+    local name = AtlasFormat.nextPresetName(Config.exists)
+    local template = Config.template()
+    local json
+    if template then
+        json = Util.jsonEncode(template)
+    else
+        json = Util.jsonEncode(AtlasFormat.encode(Util.deepCopy(Defaults), nil))
+    end
+    if not json then
+        return false, "encode failed"
+    end
+    local ok, err = writeConfigFile(name, json)
+    if not ok then
+        return false, err
+    end
+    return true, name
+end
+
+-- Atlas handler 36 (the double-click confirmation is in Tabs/Config.lua).
 function Config.delete(name)
     -- Validate first: the name becomes a file path, so "../x" must never reach delfile.
     local okName, cleanName = Config.validateName(name)
     if not okName then
         return false, cleanName
     end
+    if not Config.exists(cleanName) then
+        return false, "Config not found"
+    end
     if cleanName == currentName then
         return false, "Cannot delete currently loaded config"
-    end
-    if not FileSystem.exists(profilePath(cleanName)) then
-        return false, "Config not found"
     end
     return FileSystem.delete(profilePath(cleanName))
 end
@@ -286,76 +365,148 @@ function Config.resetToDefaults()
     Config.scheduleSave()
 end
 
--- Import from JSON text (clipboard / textbox).
+--[[
+    Atlas handler 32: import JSON text (clipboard / textbox) as a new
+    "Preset N" config. Accepts Atlas configs and Atlas X configs (both
+    formats). The current config stays loaded.
+    Returns ok, name-or-message.
+]]
 function Config.import(json)
-    local decoded, err = Util.jsonDecode(json)
-    if type(decoded) ~= "table" then
-        return false, "Invalid config data (" .. tostring(err) .. ")"
+    local decoded, err = AtlasFormat.decodeImport(json)
+    if not decoded then
+        return false, err
     end
-    Config.apply(decoded)
-    Config.scheduleSave()
-    return true
+    if AtlasFormat.isLegacy(decoded) then
+        decoded = AtlasFormat.encode(Util.merge(Defaults, decoded), nil)
+    end
+    AtlasFormat.stripImported(decoded)
+    local text = Util.jsonEncode(decoded)
+    if not text then
+        return false, "Failed to import config"
+    end
+    local name = AtlasFormat.nextPresetName(Config.exists)
+    local ok, writeErr = writeConfigFile(name, text)
+    if not ok then
+        return false, tostring(writeErr)
+    end
+    return true, name
 end
 
 -------------------------------------------------------------------------------
--- Autoload (per player)
+-- Autoload (per player): atlas-<player>.json, shared with Atlas
 -------------------------------------------------------------------------------
 
-local function readAutoload()
-    local ok, content = FileSystem.read(AUTOLOAD_FILE)
+local function readLegacyAutoload()
+    local ok, content = FileSystem.read(LEGACY_AUTOLOAD_FILE)
     local decoded = ok and Util.jsonDecode(content) or nil
     return type(decoded) == "table" and decoded or {}
 end
 
--- Returns the autoload profile for `playerName`, or nil when none is set or
--- the stored name is not a valid profile name (hand-edited autoload.json).
+-- Returns the autoload config for `playerName`, or nil when none is set or
+-- the stored name is not a valid config name (hand-edited file).
 function Config.getAutoload(playerName)
-    local stored = readAutoload()[playerName]
-    if stored == nil then
-        return nil
+    local ok, content = FileSystem.read(AtlasFormat.autoloadPath(playerName))
+    if ok then
+        local name = AtlasFormat.parseAutoload(content)
+        if not name then
+            Logger.warn("Ignoring invalid autoload file for " .. tostring(playerName))
+        end
+        return name
     end
-    local okName, cleanName = Config.validateName(stored)
-    if not okName then
-        Logger.warn("Ignoring invalid autoload profile for " .. tostring(playerName))
-        return nil
-    end
-    return cleanName
+    return nil
 end
 
--- profileName nil clears the autoload entry.
-function Config.setAutoload(playerName, profileName)
-    if profileName ~= nil then
-        local okName, cleanName = Config.validateName(profileName)
-        if not okName then
-            return false, cleanName
+-- configName nil clears the autoload.
+function Config.setAutoload(playerName, configName)
+    if type(playerName) ~= "string" or playerName == "" then
+        return false, "Invalid username"
+    end
+    local path = AtlasFormat.autoloadPath(playerName)
+    if configName == nil then
+        if FileSystem.exists(path) then
+            return FileSystem.delete(path)
         end
-        profileName = cleanName
+        return true
     end
-    local map = readAutoload()
-    map[playerName] = profileName
-    local json = Util.jsonEncode(map)
-    if not json then
-        return false, "encode failed"
+    local okName, cleanName = Config.validateName(configName)
+    if not okName then
+        return false, cleanName
     end
-    return FileSystem.write(AUTOLOAD_FILE, json, false)
+    return FileSystem.write(path, AtlasFormat.autoloadContent(cleanName), false)
+end
+
+-------------------------------------------------------------------------------
+-- Startup
+-------------------------------------------------------------------------------
+
+-- Old Atlas X profile name -> Atlas config name ("Default" is reserved by Atlas).
+local function migratedName(name)
+    if string.lower(name) == "default" then
+        return Config.DEFAULT_NAME
+    end
+    local ok, clean = Config.validateName(name)
+    return ok and clean or nil
+end
+
+-- Copies AtlasX/configs/<name>.json to atlas/<name>.json (Atlas format) when
+-- atlas/ has no config of that name, and the old autoload entry to
+-- atlas-<player>.json when the player has none. Old files are kept.
+function Config.migrateLegacy(playerName)
+    local migrated = 0
+    for _, file in ipairs(FileSystem.list(LEGACY_FOLDER, ".json")) do
+        local name = migratedName((string.gsub(file, "%.json$", "")))
+        if name and not Config.exists(name) then
+            local decoded = readConfigFile(LEGACY_FOLDER .. "/" .. file)
+            if decoded then
+                local internal = AtlasFormat.isLegacy(decoded) and decoded or AtlasFormat.decode(decoded)
+                local json = Util.jsonEncode(AtlasFormat.encode(Util.merge(Defaults, internal), nil))
+                if json and FileSystem.write(profilePath(name), json, false) then
+                    migrated += 1
+                end
+            end
+        end
+    end
+    if playerName and not FileSystem.exists(AtlasFormat.autoloadPath(playerName)) then
+        local stored = readLegacyAutoload()[playerName]
+        local name = type(stored) == "string" and migratedName(stored) or nil
+        if name and Config.exists(name) then
+            Config.setAutoload(playerName, name)
+        end
+    end
+    if migrated > 0 then
+        Logger.info(("Copied %d Atlas X profile(s) to atlas/ (Atlas format)"):format(migrated))
+    end
+    return migrated
 end
 
 -- Called once by the bootstrap before the UI is built.
 function Config.initialize(playerName)
     destroyed = false
-    FileSystem.ensureFolder(CONFIG_FOLDER)
-    local profile = Config.getAutoload(playerName) or "Default"
-    local path = profilePath(profile)
-    if FileSystem.exists(path) or FileSystem.exists(path .. ".bak") then
-        local ok, err = Config.load(profile)
+    FileSystem.ensureFolder(AtlasFormat.Folder)
+    Config.migrateLegacy(playerName)
+    local name = Config.getAutoload(playerName) or Config.DEFAULT_NAME
+    if Config.exists(name) or FileSystem.exists(backupPath(name)) then
+        local ok, err = Config.load(name)
         if ok then
-            Logger.info("Loaded config " .. profile)
-        else
-            Logger.warn("Could not load config " .. profile .. ": " .. tostring(err))
+            Logger.info("Loaded config " .. name)
+            return
         end
-    else
-        currentName = profile
+        Logger.warn("Could not load config " .. name .. ": " .. tostring(err))
     end
+    -- New config: start from Atlas's template when Atlas is installed.
+    currentName = name
+    local template = Config.template()
+    if template then
+        applyFile(template) -- keeps Atlas's default keys, so the new file is a full Atlas config
+        Logger.info("New config " .. name .. " (from atlas/default.json)")
+    end
+    -- Write the new config once startup has finished, so it can be listed,
+    -- loaded again and autoloaded even if no setting is changed.
+    Pacer.onComplete(function()
+        if not destroyed and currentName == name and not Config.exists(name) then
+            Config.save()
+        end
+    end)
 end
 
 -- Final save + stop all saving (unload).

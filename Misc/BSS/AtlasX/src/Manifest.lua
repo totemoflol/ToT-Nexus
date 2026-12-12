@@ -4,6 +4,7 @@
 ]]
 
 return {
+    "Configuration/AtlasFormat",
     "Configuration/ConfigManager",
     "Configuration/Defaults",
     "Configuration/Info",
@@ -39,6 +40,7 @@ return {
     "Features/Misc/SafeTriggers",
     "Features/Planters/AutoPlanters",
     "Features/Progression/AutoProgression",
+    "Features/Progression/Route",
     "Features/Quests/AutoQuest",
     "Features/Quests/QuestFarming",
     "Features/Registry",

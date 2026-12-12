@@ -34,6 +34,7 @@ return function(section, options)
         Create.text({
             Name = "Label",
             Text = tostring(options.Text),
+            Font = Theme.Fonts.Bold,
             TextTruncate = Enum.TextTruncate.AtEnd,
             Position = UDim2.fromOffset(2, 0),
             Size = UDim2.new(0.45, -4, 1, 0),
@@ -52,12 +53,12 @@ return function(section, options)
         PlaceholderColor3 = Theme.Colors.SubText,
         Text = "",
         TextColor3 = Theme.Colors.Text,
-        TextSize = Theme.Sizes.SmallTextSize + 1,
+        TextSize = Theme.Sizes.TextSize,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ClearTextOnFocus = options.ClearOnFocus == true,
         Parent = frame,
-    }, { Create.corner(4), Create.padding(0, 6, 0, 6), Create.stroke(Theme.Colors.Stroke, 1, 0.4) })
+    }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 6, 0, 6) })
 
     local value = ""
 

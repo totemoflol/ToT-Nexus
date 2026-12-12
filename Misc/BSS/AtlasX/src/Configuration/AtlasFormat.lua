@@ -1,0 +1,401 @@
+--[[
+    Configuration/AtlasFormat.lua
+    Reads and writes configs in Atlas's own file format, so Atlas X uses
+    the same files Atlas does.
+
+    Atlas file layout (recovered from the readable Atlas handlers; see
+    Misc/BSS/atlas/recovery-work/named/pass5-named.lua):
+      atlas/<name>.json        one config (handler 263 writes
+                               "atlas/" .. config .. ".json" with JSONEncode)
+      atlas/default.json       Atlas's template; never listed as a config and
+                               never written by Atlas X (handler 33 copies
+                               it for a "Default" preset)
+      atlas-<player>.json      autoload: the plain text "<name>.json"
+                               (handlers 35 and 39 write it)
+      atlascache-<player>.json Atlas's cache (handler 263); Atlas X leaves
+                               it alone
+
+    Atlas rules kept here:
+      * config names: not empty, not "default" (any case), at most 50
+        characters (handler 38: "Invalid config name", "Config name too long")
+      * import (handler 32): the text must contain "{" and "}", is decoded
+        with pcall, loses webhook, detected, toys.stackselect and
+        toys.discardselect, and is saved as the first free "Preset N"
+        ("Imported config as Preset N", "Failed to import config",
+        "Invalid config data")
+      * Auto Progression route: config.toys.route (false = built-in route)
+
+    Mapping. Atlas X keeps its settings under its own "category.key" paths
+    (Configuration/Defaults.lua). When a config is written:
+      * a setting Atlas also has is written to Atlas's key (SAME, RENAMED,
+        SET_MEMBERS below), so Atlas reads it;
+      * every other Atlas X setting goes into one "atlasx" block, which
+        Atlas does not read;
+      * every key Atlas X does not know (Atlas-only settings such as
+        beesmas, face or planters.method) is written back unchanged.
+    A value is never written over an Atlas value of another type.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Util = require("Core/Util")
+local Defaults = require("Configuration/Defaults")
+local Route = require("Features/Progression/Route")
+
+local AtlasFormat = {}
+
+AtlasFormat.Folder = "atlas"
+AtlasFormat.TemplateFile = "atlas/default.json"
+AtlasFormat.MAX_NAME_LENGTH = 50
+AtlasFormat.EXTRA_KEY = "atlasx"
+
+function AtlasFormat.configPath(name)
+    return AtlasFormat.Folder .. "/" .. name .. ".json"
+end
+
+function AtlasFormat.autoloadPath(playerName)
+    return "atlas-" .. tostring(playerName) .. ".json"
+end
+
+function AtlasFormat.cachePath(playerName)
+    return "atlascache-" .. tostring(playerName) .. ".json"
+end
+
+-------------------------------------------------------------------------------
+-- Names
+-------------------------------------------------------------------------------
+
+-- Atlas handler 38, plus characters a file name cannot hold.
+function AtlasFormat.validateName(name)
+    if type(name) ~= "string" then
+        return false, "Invalid config name"
+    end
+    name = Util.trim(name)
+    if name == "" or string.lower(name) == "default" then
+        return false, "Invalid config name"
+    end
+    if #name > AtlasFormat.MAX_NAME_LENGTH then
+        return false, "Config name too long"
+    end
+    if string.find(name, '[/\\:%*%?"<>|%c]') or string.find(name, "..", 1, true) or string.sub(name, 1, 1) == "." then
+        return false, "Invalid config name"
+    end
+    return true, name
+end
+
+-- "Preset 1", "Preset 2", ... : the first name for which `exists(name)` is false.
+function AtlasFormat.nextPresetName(exists)
+    local index = 1
+    while exists("Preset " .. index) do
+        index += 1
+    end
+    return "Preset " .. index
+end
+
+-- Autoload file content ("Preset 1.json") -> config name, or nil.
+function AtlasFormat.parseAutoload(content)
+    if type(content) ~= "string" then
+        return nil
+    end
+    local name = Util.trim(content)
+    name = string.match(name, '^"(.*)"$') or name -- tolerate a JSON string
+    name = string.gsub(name, "%.json$", "")
+    local ok, clean = AtlasFormat.validateName(name)
+    return ok and clean or nil
+end
+
+function AtlasFormat.autoloadContent(name)
+    return name .. ".json"
+end
+
+-------------------------------------------------------------------------------
+-- Import (Atlas handler 32)
+-------------------------------------------------------------------------------
+
+function AtlasFormat.stripImported(config)
+    config.webhook = nil
+    config.detected = nil
+    if type(config.toys) == "table" then
+        config.toys.stackselect = nil
+        config.toys.discardselect = nil
+    end
+    return config
+end
+
+-- Returns the decoded config table, or nil and Atlas's message.
+function AtlasFormat.decodeImport(text)
+    if type(text) ~= "string" or text == "" then
+        return nil, "Invalid config data"
+    end
+    if not (string.find(text, "{", 1, true) and string.find(text, "}", 1, true)) then
+        return nil, "Invalid config data"
+    end
+    local decoded = Util.jsonDecode(text)
+    if type(decoded) ~= "table" then
+        return nil, "Failed to import config"
+    end
+    return decoded
+end
+
+-------------------------------------------------------------------------------
+-- Key mapping
+-------------------------------------------------------------------------------
+
+-- Same setting, same key in both.
+AtlasFormat.SAME = {
+    "autofarm.enabled",
+    "autofarm.field1",
+    "autofarm.pattern",
+    "autofarm.farmbubbles",
+    "autofarm.farmclouds",
+    "autofarm.autosprinkler",
+    "convert.convertHoneyAt",
+    "convert.convertHiveBalloon",
+    "convert.convertHiveBalloonAt",
+    "convert.waitBeforeConverting",
+    "convert.timeToWait",
+    "convert.autoHoneyMask",
+    "convert.defaultMask",
+    "convert.instantToggle",
+    "convert.instantType",
+    "combat.avoidmobs",
+    "combat.killvicious",
+    "combat.viciousmin",
+    "combat.viciousmax",
+    "combat.killwindy",
+    "combat.windymin",
+    "combat.windymax",
+    "combat.stingers",
+    "combat.demonmask",
+    "autoquest.enabled",
+    "puffshrooms.enabled",
+    "memorymatch.mega",
+    "memorymatch.extreme",
+    "rbc.enabled",
+    "rbc.mask",
+    "rbc.tool",
+    "rbc.upgrades",
+    "rbc.materials",
+    "rbc.materialsenabled",
+    "planters.enabled",
+    "toys.stickerstacker",
+    "toys.windshrine",
+    "vars.movement",
+    "vars.tweenspeed",
+    "vars.walkspeed",
+    "webhook.enabled",
+    "webhook.url",
+}
+
+-- Same setting, different key (Atlas X path -> Atlas path).
+AtlasFormat.RENAMED = {
+    ["autofarm.farmflames"] = "autofarm.farmfires",
+    ["toys.stackselect"] = "toys.stackmethod", -- Atlas's toys.stackselect is a set of stickers
+    ["toys.windshrineitem"] = "toys.shrineitem",
+    ["toys.windshrineamount"] = "toys.shrineamount",
+}
+
+-- Atlas X stores the Auto Progression route here; Atlas in toys.route.
+AtlasFormat.ROUTE_PATH = "progression.route"
+AtlasFormat.ATLAS_ROUTE_PATH = "toys.route"
+
+-- A member of an Atlas X set <-> one Atlas boolean.
+AtlasFormat.SET_MEMBERS = {
+    ["toys.list"] = {
+        ["Wealth Clock"] = "toys.wealthclock",
+        ["Treat Dispenser"] = "dispensers.treat",
+        ["Strawberry Dispenser"] = "dispensers.strawberry",
+        ["Coconut Dispenser"] = "dispensers.coconut",
+        ["Glue Dispenser"] = "dispensers.glue",
+        ["Free Royal Jelly Dispenser"] = "dispensers.royaljelly",
+        ["Free Ant Pass Dispenser"] = "dispensers.antpass",
+        ["Free Robo Pass Dispenser"] = "dispensers.robopass",
+        ["Sprout Summoner"] = "toys.sproutsummoner",
+        ["Honeystorm"] = "toys.honeystorm",
+        ["Mythic Meteor Shower"] = "toys.meteor",
+        ["Stockings"] = "beesmas.stockings",
+        ["Snow Machine"] = "beesmas.snowmachine",
+        ["Honeyday Candles"] = "beesmas.candles",
+        ["Beesmas Feast"] = "beesmas.beesmasfeast",
+        ["Gingerbread House"] = "beesmas.gingerbreadhouse",
+    },
+}
+
+local function getPath(root, path)
+    return Util.getPath(root, path)
+end
+
+-- Writes `value` at `path` unless Atlas already holds a value of another type there.
+local function putPath(root, path, value)
+    local existing = getPath(root, path)
+    if existing ~= nil and value ~= nil and type(existing) ~= type(value) then
+        return false
+    end
+    local parts = Util.splitPath(path)
+    local node = root
+    for index = 1, #parts - 1 do
+        local part = parts[index]
+        if type(node[part]) ~= "table" then
+            if node[part] ~= nil then
+                return false -- never replace a non-table Atlas value with a category
+            end
+            node[part] = {}
+        end
+        node = node[part]
+    end
+    node[parts[#parts]] = Util.deepCopy(value)
+    return true
+end
+
+local function setInternal(root, path, value)
+    local parts = Util.splitPath(path)
+    local node = root
+    for index = 1, #parts - 1 do
+        local part = parts[index]
+        if type(node[part]) ~= "table" then
+            node[part] = {}
+        end
+        node = node[part]
+    end
+    node[parts[#parts]] = Util.deepCopy(value)
+end
+
+-- Atlas X paths written to Atlas keys (everything else goes to "atlasx").
+local function coveredPaths()
+    local covered = {}
+    for _, path in ipairs(AtlasFormat.SAME) do
+        covered[path] = true
+    end
+    for path in pairs(AtlasFormat.RENAMED) do
+        covered[path] = true
+    end
+    covered[AtlasFormat.ROUTE_PATH] = true
+    return covered
+end
+local COVERED = coveredPaths()
+
+-- True when `config` is an Atlas X config from before Atlas-format files
+-- (AtlasX/configs/<name>.json, old exports): Atlas X categories at the top
+-- level and no "atlasx" block.
+function AtlasFormat.isLegacy(config)
+    if type(config) ~= "table" or config[AtlasFormat.EXTRA_KEY] ~= nil then
+        return false
+    end
+    return type(config.progression) == "table" or type(config.ui) == "table"
+end
+
+--[[
+    internal: Atlas X settings (Defaults schema).
+    base: the Atlas config the settings were loaded from (kept for its
+    Atlas-only keys), or nil.
+    Returns the Atlas-format table to write.
+]]
+function AtlasFormat.encode(internal, base)
+    local out = Util.deepCopy(type(base) == "table" and base or {})
+    out[AtlasFormat.EXTRA_KEY] = nil
+
+    for _, path in ipairs(AtlasFormat.SAME) do
+        local value = getPath(internal, path)
+        if value ~= nil then
+            putPath(out, path, value)
+        end
+    end
+    for path, atlasPath in pairs(AtlasFormat.RENAMED) do
+        local value = getPath(internal, path)
+        if value ~= nil then
+            putPath(out, atlasPath, value)
+        end
+    end
+
+    -- Route: an empty Atlas X route means "built-in route" = Atlas false.
+    -- (older Atlas X route steps are converted to Atlas's step format).
+    local route = Route.normalize(getPath(internal, AtlasFormat.ROUTE_PATH))
+    if type(out.toys) ~= "table" then
+        out.toys = {}
+    end
+    if #route > 0 then
+        out.toys.route = route
+    else
+        out.toys.route = false
+    end
+
+    for setPath, members in pairs(AtlasFormat.SET_MEMBERS) do
+        local set = getPath(internal, setPath)
+        if type(set) == "table" then
+            for member, atlasPath in pairs(members) do
+                putPath(out, atlasPath, set[member] == true)
+            end
+        end
+    end
+
+    -- Everything Atlas has no key for.
+    local extra = {}
+    for category, values in pairs(internal) do
+        if type(values) == "table" then
+            for key, value in pairs(values) do
+                if not COVERED[category .. "." .. key] then
+                    extra[category] = extra[category] or {}
+                    extra[category][key] = Util.deepCopy(value)
+                end
+            end
+        end
+    end
+    out[AtlasFormat.EXTRA_KEY] = extra
+    return out
+end
+
+--[[
+    Atlas-format table (or a legacy Atlas X table) -> Atlas X settings, to be
+    merged over the defaults. Values Atlas holds win over the "atlasx" block,
+    so a change made in Atlas shows up in Atlas X.
+]]
+function AtlasFormat.decode(config)
+    if type(config) ~= "table" then
+        return {}
+    end
+    if AtlasFormat.isLegacy(config) then
+        return Util.deepCopy(config)
+    end
+
+    local internal = Util.deepCopy(type(config[AtlasFormat.EXTRA_KEY]) == "table" and config[AtlasFormat.EXTRA_KEY] or {})
+
+    for _, path in ipairs(AtlasFormat.SAME) do
+        local value = getPath(config, path)
+        if value ~= nil then
+            setInternal(internal, path, value)
+        end
+    end
+    for path, atlasPath in pairs(AtlasFormat.RENAMED) do
+        local value = getPath(config, atlasPath)
+        if value ~= nil then
+            setInternal(internal, path, value)
+        end
+    end
+
+    local route = getPath(config, AtlasFormat.ATLAS_ROUTE_PATH)
+    if type(route) == "table" then
+        setInternal(internal, AtlasFormat.ROUTE_PATH, route)
+    elseif route == false then
+        setInternal(internal, AtlasFormat.ROUTE_PATH, {})
+    end
+
+    for setPath, members in pairs(AtlasFormat.SET_MEMBERS) do
+        local set = getPath(internal, setPath)
+        set = type(set) == "table" and set or nil
+        for member, atlasPath in pairs(members) do
+            local value = getPath(config, atlasPath)
+            if type(value) == "boolean" then
+                -- A plain Atlas config has no "atlasx" copy of the set: start
+                -- from the default set so members Atlas has no key for stay.
+                set = set or Util.deepCopy(getPath(Defaults, setPath)) or {}
+                set[member] = value or nil
+            end
+        end
+        if set then
+            setInternal(internal, setPath, set)
+        end
+    end
+    return internal
+end
+
+return AtlasFormat

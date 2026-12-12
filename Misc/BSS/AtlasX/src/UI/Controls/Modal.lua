@@ -26,24 +26,29 @@ return function(section, options)
     local button = Create("TextButton", {
         Name = "Modal",
         BackgroundColor3 = Theme.Colors.Control,
+        ClipsDescendants = true,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    }, { Create.corner(4), Create.stroke(Theme.Colors.Stroke, 1, 0.4) })
+    }, { Create.corner(Theme.Sizes.Corner) })
     control.Frame = button
 
     Create.text({
         Name = "Label",
         Text = tostring(options.Text or ""),
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
+        TextXAlignment = Enum.TextXAlignment.Center,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(8, 0),
-        Size = UDim2.new(0.6, -8, 1, 0),
+        Size = UDim2.new(0.62, 0, 1, 0),
         Parent = button,
     })
     local countLabel = Create.text({
         Name = "Count",
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.SmallTextSize + 1,
         TextColor3 = Theme.Colors.SubText,
         TextXAlignment = Enum.TextXAlignment.Right,
         Position = UDim2.new(0.6, 0, 0, 0),
@@ -55,7 +60,7 @@ return function(section, options)
 
     local function updateCount()
         local count = Util.countSet(value)
-        countLabel.Text = count == 0 and "None  >" or (count .. " selected  >")
+        countLabel.Text = count == 0 and "None" or (count .. " selected")
     end
 
     local function apply(newValue)
@@ -81,30 +86,35 @@ return function(section, options)
         end
         overlay.Visible = true
 
+        -- [Atlas] modal (handler 236 AddModal): a 250 px wide frame, 75 % of
+        -- the window high, at (0.5, -125, 0.125, 0), colour (27, 27, 29),
+        -- corner 4; a "Search" row with the title, a "Box" list with a 6 px
+        -- scroll bar and a "Close" button.
         local panel = Create("Frame", {
             Name = "Picker",
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.new(0.7, 0, 0.85, 0),
-            BackgroundColor3 = Theme.Colors.Section,
+            Position = UDim2.new(0.5, -125, 0.125, 0),
+            Size = UDim2.new(0, 250, 0.75, 0),
+            BackgroundColor3 = Theme.Colors.Window,
+            BorderSizePixel = 0,
             ZIndex = 21,
             Parent = overlay,
-        }, { Create.corner(6), Create.stroke(Theme.Colors.Stroke) })
+        }, { Create.corner(Theme.Sizes.Corner) })
 
         Create.text({
             Name = "Title",
-            Text = tostring(options.Text or "Select"),
+            Text = Theme.Sizes.TextIndent .. tostring(options.Text or "Select"),
             Font = Theme.Fonts.Bold,
-            Position = UDim2.fromOffset(10, 4),
-            Size = UDim2.new(1, -20, 0, 22),
+            TextSize = Theme.Sizes.LabelTextSize,
+            Position = UDim2.fromOffset(5, 5),
+            Size = UDim2.new(1, -10, 0, 20),
             ZIndex = 22,
             Parent = panel,
         })
         local search = Create("TextBox", {
             Name = "Search",
             BackgroundColor3 = Theme.Colors.Control,
-            Position = UDim2.fromOffset(10, 30),
-            Size = UDim2.new(1, -20, 0, 22),
+            Position = UDim2.fromOffset(5, 30),
+            Size = UDim2.new(1, -10, 0, 20),
             Font = Theme.Fonts.Regular,
             PlaceholderText = "Search...",
             PlaceholderColor3 = Theme.Colors.SubText,
@@ -114,19 +124,19 @@ return function(section, options)
             ClearTextOnFocus = false,
             ZIndex = 22,
             Parent = panel,
-        }, { Create.corner(4), Create.padding(0, 6, 0, 6) })
+        }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 6, 0, 10) })
         local list = Create("ScrollingFrame", {
             Name = "List",
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
-            Position = UDim2.fromOffset(10, 58),
-            Size = UDim2.new(1, -20, 1, -94),
+            Position = UDim2.fromOffset(5, 55),
+            Size = UDim2.new(1, -10, 1, -85),
             CanvasSize = UDim2.new(),
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            ScrollBarThickness = 3,
+            ScrollBarThickness = 6, -- [Atlas] modal Box: ScrollBarThickness 6
             ZIndex = 22,
             Parent = panel,
-        }, { Create.list(2) })
+        }, { Create.list(Theme.Sizes.ControlGap), Create.padding(0, 0, 5, 0) })
 
         local allOptions = resolveOptions()
 
@@ -141,20 +151,23 @@ return function(section, options)
                 local text = tostring(option)
                 if query == "" or string.find(string.lower(text), query, 1, true) then
                     local selected = value[option] == true
+                    -- [Atlas] "   " .. (selected and "✓ " or "") .. name
                     local item = Create("TextButton", {
                         Name = "Option",
-                        BackgroundColor3 = selected and Theme.Colors.ControlHover or Theme.Colors.Control,
-                        Size = UDim2.new(1, -4, 0, 22),
-                        Font = selected and Theme.Fonts.Medium or Theme.Fonts.Regular,
-                        Text = (selected and "[x]  " or "[  ]  ") .. text,
+                        BackgroundColor3 = Theme.Colors.Control,
+                        Size = UDim2.new(1, -8, 0, 20),
+                        Font = Theme.Fonts.Bold,
+                        Text = Theme.Sizes.TextIndent .. (selected and (Theme.CheckMark .. " ") or "") .. text,
                         TextColor3 = selected and Theme.Colors.Text or Theme.Colors.SubText,
-                        TextSize = Theme.Sizes.SmallTextSize + 1,
+                        TextSize = Theme.Sizes.LabelTextSize,
                         TextXAlignment = Enum.TextXAlignment.Left,
+                        TextTruncate = Enum.TextTruncate.AtEnd,
                         AutoButtonColor = false,
                         LayoutOrder = index,
                         ZIndex = 23,
                         Parent = list,
-                    }, { Create.corner(3), Create.padding(0, 6, 0, 6) })
+                    }, { Create.corner(Theme.Sizes.Corner) })
+                    item:SetAttribute("Option", text)
                     item.MouseButton1Click:Connect(function()
                         value[option] = (not value[option]) or nil
                         updateCount()
@@ -168,24 +181,25 @@ return function(section, options)
         search:GetPropertyChangedSignal("Text"):Connect(rebuild)
         rebuild()
 
+        -- [Atlas] modal buttons: GothamBold 13, white, 20 px high, corner 4.
         local function footerButton(text, position, callback)
             local footer = Create("TextButton", {
                 Name = text,
                 BackgroundColor3 = Theme.Colors.Control,
                 AnchorPoint = Vector2.new(0, 1),
                 Position = position,
-                Size = UDim2.new(1 / 3, -10, 0, 24),
-                Font = Theme.Fonts.Medium,
+                Size = UDim2.new(1 / 3, -7, 0, 20),
+                Font = Theme.Fonts.Bold,
                 Text = text,
                 TextColor3 = Theme.Colors.Text,
-                TextSize = Theme.Sizes.SmallTextSize + 1,
+                TextSize = Theme.Sizes.TextSize,
                 AutoButtonColor = false,
                 ZIndex = 22,
                 Parent = panel,
-            }, { Create.corner(4) })
+            }, { Create.corner(Theme.Sizes.Corner) })
             footer.MouseButton1Click:Connect(callback)
         end
-        footerButton("Select all", UDim2.new(0, 10, 1, -8), function()
+        footerButton("Select all", UDim2.new(0, 5, 1, -5), function()
             for _, option in ipairs(allOptions) do
                 value[option] = true
             end
@@ -193,13 +207,13 @@ return function(section, options)
             Binding.write(control, options, Util.deepCopy(value))
             rebuild()
         end)
-        footerButton("Clear", UDim2.new(1 / 3, 5, 1, -8), function()
+        footerButton("Clear", UDim2.new(1 / 3, 2, 1, -5), function()
             value = {}
             updateCount()
             Binding.write(control, options, {})
             rebuild()
         end)
-        footerButton("Done", UDim2.new(2 / 3, 0, 1, -8), function()
+        footerButton("Close", UDim2.new(2 / 3, 0, 1, -5), function()
             overlay.Visible = false
             panel:Destroy()
         end)

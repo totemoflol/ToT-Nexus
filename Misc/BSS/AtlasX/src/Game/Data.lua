@@ -292,42 +292,70 @@ Data.RoboMobs = {
     { flag = "mech", name = "Mechsquito" },
 }
 
---[[
-    Default Auto Progression route: what to buy, in order. Each step is
-      { Type = item name, Category = "Collector" | "Accessory", Honey = cost hint }
-    or
-      { Type = "Hive Slot", Category = "HiveSlot", Until = number of slots }
-    Honey is only a hint for when the game's ItemPackages module cannot be
-    read; the real cost comes from the game. Items that need more than honey
-    are skipped after a few failed attempts. Export the route from the Quests
-    tab, edit it as JSON and import it back to change it.
-]]
+-- Auto Progression route in Atlas's format (config.toys.route; see
+-- Features/Progression/Route.lua). Used when the config has no route.
+-- Item names are Bee Swarm shop names; prices come from the game
+-- (ItemPackages.GetCost).
 Data.DefaultRoute = {
-    { Type = "Jar", Category = "Accessory", Honey = 650 },
-    { Type = "Rake", Category = "Collector", Honey = 800 },
-    { Type = "Hive Slot", Category = "HiveSlot", Until = 10 },
-    { Type = "Clippers", Category = "Collector", Honey = 2200 },
-    { Type = "Basic Boots", Category = "Accessory", Honey = 4400 },
-    { Type = "Backpack", Category = "Accessory", Honey = 5500 },
-    { Type = "Magnet", Category = "Collector", Honey = 5500 },
-    { Type = "Hive Slot", Category = "HiveSlot", Until = 15 },
-    { Type = "Vacuum", Category = "Collector", Honey = 14000 },
-    { Type = "Belt Pocket", Category = "Accessory", Honey = 14000 },
-    { Type = "Canister", Category = "Accessory", Honey = 22000 },
-    { Type = "Super-Scooper", Category = "Collector", Honey = 40000 },
-    { Type = "Mega-Jug", Category = "Accessory", Honey = 50000 },
-    { Type = "Hive Slot", Category = "HiveSlot", Until = 20 },
-    { Type = "Pulsar", Category = "Collector", Honey = 125000 },
-    { Type = "Compressor", Category = "Accessory", Honey = 160000 },
-    { Type = "Hive Slot", Category = "HiveSlot", Until = 25 },
-    { Type = "Electro-Magnet", Category = "Collector", Honey = 300000 },
-    { Type = "Elite Barrel", Category = "Accessory", Honey = 650000 },
-    { Type = "Scissors", Category = "Collector", Honey = 850000 },
-    { Type = "Hive Slot", Category = "HiveSlot", Until = 30 },
-    { Type = "Port-O-Hive", Category = "Accessory", Honey = 1250000 },
-    { Type = "Honey Dipper", Category = "Collector", Honey = 1500000 },
-    { Type = "Hive Slot", Category = "HiveSlot", Until = 35 },
+    { Type = "Purchase", Data = { "Jar", "Rake" } },
+    { Type = "Bees", Data = 10 },
+    { Type = "Purchase", Data = { "Clippers", "Basic Boots", "Backpack", "Magnet" } },
+    { Type = "Bees", Data = 15 },
+    { Type = "Purchase", Data = { "Vacuum", "Belt Pocket", "Canister", "Super-Scooper", "Mega-Jug" } },
+    { Type = "Bees", Data = 20 },
+    { Type = "Purchase", Data = { "Pulsar", "Compressor" } },
+    { Type = "Bees", Data = 25 },
+    { Type = "Purchase", Data = { "Electro-Magnet", "Elite Barrel", "Scissors" } },
+    { Type = "Bees", Data = 30 },
+    { Type = "Purchase", Data = { "Port-O-Hive", "Honey Dipper" } },
+    { Type = "Bees", Data = 35 },
 }
+
+-- Shop category of route items, grouped like Atlas's progression item table
+-- (tools -> Collector, sprinklers -> Sprinkler, gliders -> Parachute,
+-- planters -> Eggs, anything else -> Accessory). A name not listed here is
+-- looked up with ItemPackages.GetCost before Atlas X gives up on it.
+Data.ProgressionItems = {
+    tools = {
+        "Scooper", "Rake", "Clippers", "Magnet", "Vacuum", "Super-Scooper", "Pulsar", "Electro-Magnet",
+        "Scissors", "Honey Dipper", "Bubble Wand", "Scythe", "Golden Rake", "Spark Staff",
+        "Porcelain Dipper", "Petal Wand", "Tide Popper", "Dark Scythe", "Gummyballer",
+    },
+    sprinklers = { "Basic Sprinkler", "Silver Soakers", "Golden Gushers", "Diamond Drenchers", "The Supreme Saturator" },
+    gliders = { "Glider", "Parachute" },
+    planters = {
+        "Paper Planter", "Ticket Planter", "Plastic Planter", "Candy Planter", "Red Clay Planter",
+        "Blue Clay Planter", "Tacky Planter", "Pesticide Planter", "Heat-Treated Planter",
+        "Hydroponic Planter", "Petal Planter", "The Planter Of Plenty",
+    },
+    accessories = {
+        "Pouch", "Jar", "Backpack", "Canister", "Mega-Jug", "Compressor", "Elite Barrel", "Port-O-Hive",
+        "Porcelain Port-O-Hive", "Coconut Canister", "Basic Boots", "Hiking Boots", "Beekeeper's Boots",
+        "Coconut Clogs", "Gummy Boots", "Belt Pocket", "Belt Bag", "Mondo Belt Bag", "Honeycomb Belt",
+        "Petal Belt", "Coconut Belt", "Helmet", "Propeller Hat", "Beekeeper's Mask", "Strange Goggles",
+        "Fire Mask", "Bubble Mask", "Honey Mask", "Gummy Mask", "Demon Mask", "Diamond Mask",
+        "Brave Guard", "Hasty Guard", "Bomber Guard", "Looker Guard", "Rage Guard", "Bubble Guard",
+        "Fire Guard", "Cobalt Guard", "Crimson Guard",
+    },
+}
+
+Data.ProgressionCategories = {
+    tools = "Collector",
+    sprinklers = "Sprinkler",
+    gliders = "Parachute",
+    planters = "Eggs",
+    accessories = "Accessory",
+}
+
+-- Category of a route item from the table above, or nil.
+function Data.progressionCategory(item)
+    for group, names in pairs(Data.ProgressionItems) do
+        if table.find(names, item) then
+            return Data.ProgressionCategories[group]
+        end
+    end
+    return nil
+end
 
 Data.PuffshroomRarities = { "Common", "Rare", "Epic", "Legendary", "Mythic" }
 

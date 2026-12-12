@@ -23,8 +23,8 @@ local Create = require("UI/Create")
 local Binding = require("UI/Binding")
 local Util = require("Core/Util")
 
-local ITEM_HEIGHT = 22
-local MAX_LIST_HEIGHT = 154
+local ITEM_HEIGHT = 20 -- [Atlas] DropdownButton: UDim2.new(1, 0, 0, 20)
+local MAX_LIST_HEIGHT = 170
 local SEARCH_THRESHOLD = 8
 
 return function(section, options)
@@ -39,60 +39,71 @@ return function(section, options)
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    }, { Create.list(3) })
+    }, { Create.list(Theme.Sizes.ControlGap) })
     control.Frame = frame
 
+    -- [Atlas] header text "   " .. name .. "  " .. value (GothamBold).
     local header = Create("TextButton", {
         Name = "Header",
         BackgroundColor3 = Theme.Colors.Control,
+        ClipsDescendants = true,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = 1,
         Parent = frame,
-    }, { Create.corner(4), Create.stroke(Theme.Colors.Stroke, 1, 0.4) })
+    }, {
+        Create.corner(Theme.Sizes.Corner),
+        Create.padding(0, 22, 0, 10),
+        Create.list(8, Enum.FillDirection.Horizontal),
+    })
     Create.text({
         Name = "Label",
         Text = tostring(options.Text or ""),
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(8, 0),
-        Size = UDim2.new(0.45, -8, 1, 0),
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
+        Size = UDim2.new(0, 0, 1, 0),
+        AutomaticSize = Enum.AutomaticSize.X,
+        LayoutOrder = 1,
         Parent = header,
     })
     local valueLabel = Create.text({
         Name = "Value",
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
         TextColor3 = Theme.Colors.SubText,
-        TextXAlignment = Enum.TextXAlignment.Right,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.new(0.45, 0, 0, 0),
-        Size = UDim2.new(0.55, -24, 1, 0),
+        Size = UDim2.new(0, 0, 1, 0),
+        AutomaticSize = Enum.AutomaticSize.X,
+        LayoutOrder = 2,
         Parent = header,
     })
     local arrow = Create.text({
         Name = "Arrow",
-        Text = "v",
-        TextColor3 = Theme.Colors.SubText,
+        Text = ">",
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
         TextXAlignment = Enum.TextXAlignment.Center,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -4, 0, 0),
-        Size = UDim2.fromOffset(16, Theme.Sizes.ControlHeight),
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, 16, 0.5, 0),
+        Size = UDim2.fromOffset(14, 14),
+        Rotation = 180,
         Parent = header,
     })
 
     local panel = Create("Frame", {
         Name = "Panel",
-        BackgroundColor3 = Theme.Colors.SectionHeader,
+        BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         Visible = false,
         LayoutOrder = 2,
         Parent = frame,
-    }, { Create.corner(4), Create.list(3), Create.padding(4, 4, 4, 4) })
+    }, { Create.list(Theme.Sizes.ControlGap) })
 
     local search = Create("TextBox", {
         Name = "Search",
         BackgroundColor3 = Theme.Colors.Control,
-        Size = UDim2.new(1, 0, 0, 20),
+        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
         Font = Theme.Fonts.Regular,
         PlaceholderText = "Search...",
         PlaceholderColor3 = Theme.Colors.SubText,
@@ -103,7 +114,7 @@ return function(section, options)
         Visible = false,
         LayoutOrder = 1,
         Parent = panel,
-    }, { Create.corner(4), Create.padding(0, 6, 0, 6) })
+    }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 6, 0, 10) })
 
     local list = Create("ScrollingFrame", {
         Name = "List",
@@ -116,7 +127,7 @@ return function(section, options)
         ScrollBarImageColor3 = Theme.Colors.Stroke,
         LayoutOrder = 2,
         Parent = panel,
-    }, { Create.list(2) })
+    }, { Create.list(Theme.Sizes.ControlGap) })
 
     local value = multi and {} or nil
     local currentOptions = {}
@@ -171,19 +182,22 @@ return function(section, options)
             if query == "" or string.find(string.lower(text), query, 1, true) then
                 shown += 1
                 local selected = isSelected(option)
+                -- [Atlas] "   " .. (selected and "✓ " or "") .. name, GothamBold 14, grey 200
                 local item = Create("TextButton", {
                     Name = "Option",
-                    BackgroundColor3 = selected and Theme.Colors.ControlHover or Theme.Colors.Control,
+                    BackgroundColor3 = Theme.Colors.Control,
                     Size = UDim2.new(1, -4, 0, ITEM_HEIGHT),
-                    Font = selected and Theme.Fonts.Medium or Theme.Fonts.Regular,
-                    Text = (multi and (selected and "[x]  " or "[  ]  ") or "") .. text,
+                    Font = Theme.Fonts.Bold,
+                    Text = Theme.Sizes.TextIndent .. (selected and (Theme.CheckMark .. " ") or "") .. text,
                     TextColor3 = selected and Theme.Colors.Text or Theme.Colors.SubText,
-                    TextSize = Theme.Sizes.SmallTextSize + 1,
+                    TextSize = Theme.Sizes.LabelTextSize,
                     TextXAlignment = Enum.TextXAlignment.Left,
+                    TextTruncate = Enum.TextTruncate.AtEnd,
                     AutoButtonColor = false,
                     LayoutOrder = shown,
                     Parent = list,
-                }, { Create.corner(3), Create.padding(0, 6, 0, 6) })
+                }, { Create.corner(Theme.Sizes.Corner) })
+                item:SetAttribute("Option", text)
                 item.MouseButton1Click:Connect(function()
                     if multi then
                         value[option] = (not value[option]) or nil
@@ -197,7 +211,7 @@ return function(section, options)
                 end)
             end
         end
-        list.Size = UDim2.new(1, 0, 0, math.min(shown * (ITEM_HEIGHT + 2), MAX_LIST_HEIGHT))
+        list.Size = UDim2.new(1, 0, 0, math.min(shown * (ITEM_HEIGHT + Theme.Sizes.ControlGap), MAX_LIST_HEIGHT))
     end
 
     function control:Open()
@@ -206,14 +220,14 @@ return function(section, options)
         search.Text = ""
         open = true
         panel.Visible = true
-        arrow.Text = "^"
+        arrow.Rotation = 90
         buildList()
     end
 
     function control:Close()
         open = false
         panel.Visible = false
-        arrow.Text = "v"
+        arrow.Rotation = 180
     end
 
     function control:Refresh()

@@ -14,7 +14,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Button = require("UI/Controls/Button")
 
-local GAP = 4
+local GAP = Theme.Sizes.ControlGap
 
 return function(section)
     local frame = Create("Frame", {

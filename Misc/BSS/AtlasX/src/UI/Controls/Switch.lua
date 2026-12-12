@@ -1,6 +1,8 @@
 --[[
     UI/Controls/Switch.lua
-    On/off toggle (Atlas AddSwitch).
+    On/off toggle drawn like Atlas's: a 20 px row with the title and a box
+    that shows a check mark (utf8.char(10003)) when on (Atlas option
+    toggles: checkmark.Text = enabled and "✓" or "").
 
         section:AddSwitch({
             Text = "Autofarm",
@@ -15,7 +17,6 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Services = require("Core/Services")
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Binding = require("UI/Binding")
@@ -32,60 +33,56 @@ return function(section, options)
         AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    }, { Create.corner(4) })
+    }, { Create.corner(Theme.Sizes.Corner) })
     control.Frame = frame
 
     Create.text({
         Name = "Label",
         Text = tostring(options.Text or ""),
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Position = UDim2.fromOffset(2, 0),
-        Size = UDim2.new(1, -50, 1, 0),
+        Size = UDim2.new(1, -28, 1, 0),
         Parent = frame,
     })
 
-    local track = Create("Frame", {
-        Name = "Track",
+    local box = Create("Frame", {
+        Name = "Box",
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, -2, 0.5, 0),
-        Size = UDim2.fromOffset(36, 18),
+        Size = UDim2.fromOffset(18, 18),
         BackgroundColor3 = Theme.Colors.Control,
         Parent = frame,
-    }, { Create.corner(9), Create.stroke(Theme.Colors.Stroke) })
-
-    local knob = Create("Frame", {
-        Name = "Knob",
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 2, 0.5, 0),
-        Size = UDim2.fromOffset(14, 14),
-        BackgroundColor3 = Theme.Colors.SubText,
-        Parent = track,
-    }, { Create.corner(7) })
+    }, { Create.corner(Theme.Sizes.Corner) })
+    local checkmark = Create.text({
+        Name = "Checkmark",
+        Text = "",
+        Font = Theme.Fonts.Bold,
+        TextSize = 14,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        Size = UDim2.fromScale(1, 1),
+        Parent = box,
+    })
+    Theme.bind(checkmark, "TextColor3", "Accent")
 
     local value = false
 
-    local function render(animate)
-        local info = TweenInfo.new(animate and Theme.TweenTime or 0)
-        local goalTrack = { BackgroundColor3 = value and Theme.Colors.Accent or Theme.Colors.Control }
-        local goalKnob = {
-            Position = value and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
-            BackgroundColor3 = value and Color3.new(1, 1, 1) or Theme.Colors.SubText,
-        }
-        Services.TweenService:Create(track, info, goalTrack):Play()
-        Services.TweenService:Create(knob, info, goalKnob):Play()
+    local function render()
+        checkmark.Text = value and Theme.CheckMark or ""
     end
 
     local function apply(newValue)
         value = newValue == true
-        render(true)
+        render()
     end
 
     value = Binding.attach(control, options, apply) == true
-    render(false)
+    render()
 
     section.Window.Maid:Give(frame.MouseButton1Click:Connect(function()
         value = not value
-        render(true)
+        render()
         Binding.write(control, options, value)
     end))
 

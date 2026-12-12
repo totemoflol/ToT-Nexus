@@ -117,6 +117,22 @@ local function hasLog(handle, pattern)
     return false
 end
 
+-- Bees in the mock hive (unlocked, non-empty cells).
+local function beeCount(Sim)
+    local count = 0
+    for _, cell in ipairs(Sim.cells:GetChildren()) do
+        if not cell.CellLocked.Value and cell.CellType.Value ~= "Empty" then
+            count += 1
+        end
+    end
+    return count
+end
+
+-- UDim2 comparison (the mock UDim2 has no __eq).
+local function udim(value, xs, xo, ys, yo)
+    return value ~= nil and value.X.Scale == xs and value.X.Offset == xo and value.Y.Scale == ys and value.Y.Offset == yo
+end
+
 local function remoteCalls(Sim, name)
     local calls = {}
     for _, call in ipairs(Sim.remoteLog) do
@@ -189,12 +205,72 @@ test("switch click writes config; config change updates switch", function(Sim)
     local handle = boot(Sim)
     local switch = findControl(Sim, "Farming", "Switch", "Rotate fields")
     check(handle.Config.get("autofarm.rotate") == false, "default should be false")
+    check(switch.Box.Checkmark.Text == "", "check mark shown while off")
     click(switch)
     Sim.advance(0.1)
     check(handle.Config.get("autofarm.rotate") == true, "click did not enable")
+    check(switch.Box.Checkmark.Text == utf8.char(10003), "Atlas check mark not shown")
     handle.Config.set("autofarm.rotate", false)
     Sim.advance(0.5)
-    check(switch.Track.Knob.Position.X.Scale == 0, "switch did not follow config")
+    check(switch.Box.Checkmark.Text == "", "switch did not follow config")
+end)
+
+test("window matches Atlas's layout", function(Sim)
+    local handle = boot(Sim)
+    local main = guis(Sim)[1].Main
+    local content = main.Content
+    check(udim(content.Position, 0, 95, 0, 30) and udim(content.Size, 1, -95, 1, -30), "tab content not at (95, 30)")
+    local farming = tabFrame(Sim, "Farming")
+    check(udim(farming.Left.Size, 0.5, 0.5, 1, 0) and udim(farming.Right.Position, 0.5, 0.5, 0, 0), "split panes")
+    check(farming.Left.ScrollBarThickness == 5 and farming.Left.ScrollBarImageTransparency == 1, "Atlas pane scroll bar")
+
+    -- tab buttons: white, 0.96 / 0.93 / 0.85, "        " .. name
+    local sidebar = main.Sidebar
+    local homeButton, farmingButton = sidebar:FindFirstChild("Home"), sidebar:FindFirstChild("Farming")
+    check(farmingButton.Text == "        Farming", "tab text: " .. farmingButton.Text)
+    Sim.advance(1)
+    check(homeButton.BackgroundTransparency == 0.85, "selected tab transparency " .. homeButton.BackgroundTransparency)
+    check(farmingButton.BackgroundTransparency == 0.96, "normal tab transparency " .. farmingButton.BackgroundTransparency)
+    farmingButton.MouseEnter:Fire()
+    Sim.advance(0.5)
+    check(farmingButton.BackgroundTransparency == 0.93, "hover tab transparency")
+    click(farmingButton)
+    Sim.advance(0.5)
+    check(farmingButton.BackgroundTransparency == 0.85 and homeButton.BackgroundTransparency == 0.96, "tab switch tweens")
+    check(farming.Visible and not tabFrame(Sim, "Home").Visible, "tab pages not switched")
+
+    -- folders and controls
+    local section = farming.Left:FindFirstChildWhichIsA("Frame")
+    check(string.sub(section.TextButton.Text, 1, 3) == "   ", "folder title not indented")
+    check(section.TextButton.Size.Y.Offset == 25, "folder header height")
+    click(section.TextButton)
+    Sim.advance(0.5)
+    check(section.TextButton.Arrow.Rotation == 180 and not section.Box.Visible, "folder did not collapse")
+    click(section.TextButton)
+    Sim.advance(0.5)
+    check(section.TextButton.Arrow.Rotation == 90 and section.Box.Visible, "folder did not open")
+    local switch = findControl(Sim, "Farming", "Switch", "Rotate fields")
+    check(switch.Size.Y.Offset == 20, "control height")
+    local slider = farming:FindFirstChild("Slider", true)
+    check(slider.Size.Y.Offset == 20 and slider.Bar:FindFirstChild("Indicator"), "Atlas slider bar")
+
+    -- tooltip box in the bottom-right corner for 4 s
+    local withTooltip = findControl(Sim, "Quests", "Switch", "Auto Progression")
+    withTooltip.MouseEnter:Fire()
+    local tooltip = main:FindFirstChild("Tooltip")
+    check(tooltip and udim(tooltip.Position, 1, -8, 1, -8) and tooltip.Title.Text == "Auto Progression", "Atlas tooltip")
+    Sim.advance(4.5)
+    check(main:FindFirstChild("Tooltip") == nil, "tooltip not removed after 4 s")
+
+    -- resize grip, clamped and remembered
+    local grip = main.Resize
+    local env = Sim.env
+    local userInput = Sim.game:GetService("UserInputService")
+    grip.InputBegan:Fire({ UserInputType = env.Enum.UserInputType.MouseButton1, Position = env.Vector2.new(0, 0) })
+    userInput.InputChanged:Fire({ UserInputType = env.Enum.UserInputType.MouseMovement, Position = env.Vector2.new(-500, 40) })
+    userInput.InputEnded:Fire({ UserInputType = env.Enum.UserInputType.MouseButton1, Position = env.Vector2.new(-500, 40) })
+    Sim.advance(0.5)
+    check(handle.Config.get("ui.width") == 470 and handle.Config.get("ui.height") == 440, ("size %s x %s"):format(tostring(handle.Config.get("ui.width")), tostring(handle.Config.get("ui.height"))))
 end)
 
 test("dropdown selects a field", function(Sim)
@@ -204,7 +280,8 @@ test("dropdown selects a field", function(Sim)
     check(dropdown.Panel.Visible, "panel did not open")
     local picked = false
     for _, option in ipairs(dropdown.Panel.List:GetChildren()) do
-        if option.Name == "Option" and option.Text == "Rose Field" then
+        if option.Name == "Option" and option:GetAttribute("Option") == "Rose Field" then
+            check(option.Text == "   Rose Field", "Atlas item text: " .. option.Text)
             click(option)
             picked = true
         end
@@ -230,7 +307,13 @@ test("modal multi-select edits a set", function(Sim)
     Sim.advance(0.1)
     check(handle.Config.isMember("toys.list", "Blueberry Dispenser"), "option not added")
     check(handle.Config.isMember("toys.list", "Wealth Clock"), "existing option lost")
-    click(picker:FindFirstChild("Done"))
+    for _, option in ipairs(picker.List:GetChildren()) do
+        if option.Name == "Option" and option:GetAttribute("Option") == "Wealth Clock" then
+            check(option.Text == "   " .. utf8.char(10003) .. " Wealth Clock", "Atlas check mark item: " .. option.Text)
+        end
+    end
+    check(udim(picker.Size, 0, 250, 0.75, 0) and udim(picker.Position, 0.5, -125, 0.125, 0), "Atlas modal geometry")
+    click(picker:FindFirstChild("Close"))
     check(not overlay.Visible, "overlay not closed")
 end)
 
@@ -240,23 +323,30 @@ test("config is not written during startup, then saved and restored", function(S
     local handle = Sim.genv.AtlasX
     check(handle.Loading, "expected to still be loading")
     handle.Config.set("ui.theme", "Mint")
+    handle.Config.set("autofarm.field1", "Rose Field")
     Sim.advance(0.3)
-    check(Sim.files["AtlasX/configs/Default.json"] == nil, "config written while loading")
+    check(Sim.files["atlas/Atlas X.json"] == nil, "config written while loading")
     Sim.advance(15)
-    local saved = Sim.files["AtlasX/configs/Default.json"]
+    local saved = Sim.files["atlas/Atlas X.json"]
     check(saved ~= nil, "config not saved after load")
-    check(Json.decode(saved).ui.theme == "Mint", "saved theme wrong")
+    local decoded = Json.decode(saved)
+    check(decoded.autofarm.field1 == "Rose Field", "Atlas key autofarm.field1 not written")
+    check(decoded.toys.route == false, "empty route must be written as Atlas's false")
+    check(decoded.atlasx.ui.theme == "Mint", "Atlas X-only setting not in the atlasx block")
+    check(decoded.ui == nil and decoded.progression == nil, "Atlas X categories leaked to the top level")
     handle.Unload()
     Sim.advance(1)
     local second = boot(Sim)
     check(second.Config.get("ui.theme") == "Mint", "theme not restored on next run")
+    check(second.Config.get("autofarm.field1") == "Rose Field", "field not restored on next run")
 end)
 
 test("damaged config falls back to the backup copy", function(Sim)
+    Sim.folders["atlas"] = true
     Sim.folders["AtlasX"] = true
-    Sim.folders["AtlasX/configs"] = true
-    Sim.files["AtlasX/configs/Default.json"] = "{broken"
-    Sim.files["AtlasX/configs/Default.json.bak"] = Json.encode({ ui = { theme = "Rose" } })
+    Sim.folders["AtlasX/backups"] = true
+    Sim.files["atlas/Atlas X.json"] = "{broken"
+    Sim.files["AtlasX/backups/Atlas X.json.bak"] = Json.encode({ atlasx = { ui = { theme = "Rose" } } })
     local handle = boot(Sim)
     check(handle.Config.get("ui.theme") == "Rose", "backup not used")
     check(handle.Config.get("autofarm.field1") == "Sunflower Field", "defaults not merged")
@@ -503,7 +593,7 @@ test("unit: helpers", function(Sim)
     check(#names == 3 and names[1] == "bee attack" and names[3] == "x", "rbc list parse")
     local Config = require("Configuration/ConfigManager")
     check(not Config.validateName("bad/name"), "bad name accepted")
-    check(select(2, Config.validateName(string.rep("a", 40))) == "Config name too long", "long name")
+    check(select(2, Config.validateName(string.rep("a", 51))) == "Config name too long", "long name")
 end)
 
 
@@ -602,26 +692,58 @@ test("puffshrooms are filtered, found and farmed down", function(Sim)
     check(hasLog(handle, "cleared"), "no cleared log")
 end)
 
-test("auto progression buys the route in order and equips", function(Sim)
+test("auto progression follows an Atlas route", function(Sim)
     Sim.owner.Value = Sim.player
     local handle = boot(Sim)
-    handle.Config.set("progression.bestfield", true)
+    handle.Config.set("progression.route", {
+        { Type = "Purchase", Data = { "Jar", "Rake" } },
+        { Type = "Field", Data = { "Sunflower Field", "Strawberry Field", "Pineapple Patch" } },
+        { Type = "Bees", Data = 7 },
+        { Type = "Purchase", Data = { "Clippers" }, Bees = 7 },
+        { Type = "Purchase", Data = "Basic Boots" },
+        { Type = "Present", Data = { "Black Bear" } },
+    })
+    handle.Config.set("progression.interval", 5)
     handle.Config.set("progression.enabled", true)
-    Sim.advance(30)
+    Sim.advance(60)
     local bought = table.concat(Sim.purchases, ",")
     check(bought == "Jar,Rake,Clippers", "purchases: " .. bought)
     check(Sim.equipped.Collector == "Clippers" and Sim.equipped.Accessory == "Jar", "not equipped")
+    check(beeCount(Sim) == 7, "bees: " .. beeCount(Sim))
+    check(Sim.eggs == 1, "eggs left: " .. Sim.eggs)
+    check(handle.Config.get("autofarm.field1") == "Strawberry Field", "Field step: " .. tostring(handle.Config.get("autofarm.field1")))
     check(hasLog(handle, "Saving for Basic Boots"), "not waiting for Basic Boots")
     check(Sim.files["AtlasX/cache/progression-TestPlayer.json"] ~= nil, "progress not saved")
-    -- farm best field for 5 bees while saving up
-    Sim.advance(30)
-    check((Sim.fieldsVisited["Strawberry Field"] or 0) > 3, "did not farm the best field")
+    check(toast(Sim, "Step 5/6: Purchase: Basic Boots"), "status label not showing the current step")
     Sim.honey.Value += 5000
-    Sim.advance(40)
+    Sim.advance(20)
     check(table.find(Sim.purchases, "Basic Boots") ~= nil, "Basic Boots not bought")
+    Sim.advance(10)
+    check(hasLog(handle, "'Present' steps are kept"), "event step not reported")
+    check(toast(Sim, "Route complete"), "route not complete")
 end)
 
-test("progression route import, export and skipping", function(Sim)
+test("auto progression: Bees steps buy basic eggs and hive slots", function(Sim)
+    Sim.owner.Value = Sim.player
+    Sim.eggs = 0
+    local handle = boot(Sim)
+    for y = 2, 5 do
+        for x = 1, 5 do
+            Sim.cell(x, y).CellType.Value = "BasicBee"
+        end
+    end
+    Sim.cell(5, 5).CellType.Value = "Empty" -- 24 bees, one empty unlocked cell
+    Sim.honey.Value = 3000
+    handle.Config.set("progression.route", { { Type = "Bees", Data = 26 } })
+    handle.Config.set("progression.interval", 5)
+    handle.Config.set("progression.enabled", true)
+    Sim.advance(40)
+    check(hasLog(handle, "Buying basic eggs"), "no basic egg purchase")
+    check(hasLog(handle, "Purchasing hive slot"), "no hive slot purchase")
+    check(beeCount(Sim) >= 25, "bees: " .. beeCount(Sim))
+end)
+
+test("progression route import, export and unknown items", function(Sim)
     Sim.owner.Value = Sim.player
     local handle = boot(Sim)
     local box = textboxByPlaceholder(Sim, "Quests", "Paste route JSON here")
@@ -629,19 +751,40 @@ test("progression route import, export and skipping", function(Sim)
     click(findControl(Sim, "Quests", "Button", "Import"))
     Sim.advance(0.5)
     check(toast(Sim, "Invalid route data"), "invalid route accepted")
-    typeInto(box, '[{"Type":"Rake","Category":"Collector"},{"Type":"Mystery","Category":"Collector","Honey":10},{"Type":"Jar","Category":"Accessory"}]')
+    typeInto(box, "{broken}") -- has "{" and "}" (Atlas's check) but does not decode
+    click(findControl(Sim, "Quests", "Button", "Import"))
+    Sim.advance(0.5)
+    check(toast(Sim, "Failed to import route"), "undecodable route not reported")
+
+    -- an older Atlas X route is converted to Atlas's step format
+    typeInto(box, '[{"Type":"Rake","Category":"Collector"},{"Type":"Jar","Category":"Accessory"},{"Type":"Hive Slot","Category":"HiveSlot","Until":10}]')
+    click(findControl(Sim, "Quests", "Button", "Import"))
+    Sim.advance(0.5)
+    local route = handle.Config.get("progression.route")
+    check(#route == 2 and route[1].Type == "Purchase" and route[1].Data[2] == "Jar" and route[2].Type == "Bees" and route[2].Data == 10, "legacy route not converted")
+
+    typeInto(box, '[{"Type":"Purchase","Data":["Rake","Mystery","Jar"]}]')
     click(findControl(Sim, "Quests", "Button", "Import"))
     Sim.advance(0.5)
     check(toast(Sim, "Route imported"), "route not imported")
-    check(#handle.Config.get("progression.route") == 3, "route not stored")
     click(findControl(Sim, "Quests", "Button", "Export"))
     Sim.advance(0.5)
-    check(Sim.clipboard and string.find(Sim.clipboard, "Mystery", 1, true), "export missing")
+    check(Sim.clipboard and string.find(Sim.clipboard, '"Mystery"', 1, true) and string.find(Sim.clipboard, '"Purchase"', 1, true), "export missing")
     handle.Config.set("progression.interval", 5)
     handle.Config.set("progression.enabled", true)
-    Sim.advance(40)
-    check(hasLog(handle, "skipped Mystery"), "Mystery not skipped")
-    check(table.concat(Sim.purchases, ",") == "Rake,Jar", "purchases: " .. table.concat(Sim.purchases, ","))
+    Sim.advance(30)
+    check(hasLog(handle, "Unknown progression item: Mystery"), "unknown item not reported")
+    check(handle.Config.get("progression.enabled") == false, "Auto Progression not turned off (Atlas behaviour)")
+    check(table.concat(Sim.purchases, ",") == "Rake", "purchases: " .. table.concat(Sim.purchases, ","))
+
+    -- the route is stored as Atlas's toys.route; Reset Route writes false
+    Sim.advance(3)
+    local saved = Json.decode(Sim.files["atlas/Atlas X.json"])
+    check(type(saved.toys.route) == "table" and saved.toys.route[1].Data[2] == "Mystery", "route not saved as toys.route")
+    click(findControl(Sim, "Quests", "Button", "Reset Route"))
+    Sim.advance(3)
+    saved = Json.decode(Sim.files["atlas/Atlas X.json"])
+    check(saved.toys.route == false, "reset route not saved as false")
 end)
 
 test("robo bear challenge: start, fight, upgrade", function(Sim)
@@ -698,7 +841,7 @@ test("unit: formatNumber boundaries", function(Sim)
     check(string.sub(huge, -1) == "N" and not string.find(huge, "?", 1, true), "largest suffix: " .. huge)
 end)
 
-test("unit: config names are validated before touching files", function(Sim)
+test("unit: config names follow Atlas's rules and are checked before touching files", function(Sim)
     local Config = sourceRequire()("Configuration/ConfigManager")
     Sim.files["AtlasX/secret.json"] = "{}"
     local ok, err = Config.delete("../secret")
@@ -706,33 +849,253 @@ test("unit: config names are validated before touching files", function(Sim)
     check(Sim.files["AtlasX/secret.json"] ~= nil, "file outside configs was deleted")
     check(not Config.delete(nil), "nil name accepted")
     check(not Config.load({}), "table name accepted")
+    check(not Config.validateName("default") and not Config.validateName("DEFAULT"), "Atlas's reserved name accepted")
+    check(Config.validateName(string.rep("a", 50)), "50 characters rejected")
+    check(select(2, Config.validateName(string.rep("a", 51))) == "Config name too long", "51 characters accepted")
+    check(Config.validateName("Preset 1"), "Atlas preset name rejected")
 
     local okSet = Config.setAutoload("Player1", "../../evil")
     check(not okSet, "invalid autoload name stored")
-    Sim.files["AtlasX/autoload.json"] = Json.encode({ Player1 = "../../evil", Player2 = " Farm " })
+    check(Config.setAutoload("Player2", " Farm "), "autoload not written")
+    check(Sim.files["atlas-Player2.json"] == "Farm.json", "autoload not in Atlas's format: " .. tostring(Sim.files["atlas-Player2.json"]))
+    check(Config.getAutoload("Player2") == "Farm", "autoload not read back")
+    Sim.files["atlas-Player1.json"] = "../../evil.json"
     check(Config.getAutoload("Player1") == nil, "invalid stored autoload name returned")
-    check(Config.getAutoload("Player2") == "Farm", "valid autoload name not trimmed")
     check(Config.setAutoload("Player2", nil), "clearing autoload failed")
     check(Config.getAutoload("Player2") == nil, "autoload not cleared")
 end)
 
 test("missing config file is restored from its backup", function(Sim)
     Sim.folders["AtlasX"] = true
-    Sim.folders["AtlasX/configs"] = true
-    Sim.files["AtlasX/configs/Default.json.bak"] = Json.encode({ ui = { theme = "Rose" } })
+    Sim.folders["AtlasX/backups"] = true
+    Sim.files["AtlasX/backups/Atlas X.json.bak"] = Json.encode({ atlasx = { ui = { theme = "Rose" } } })
     local handle = boot(Sim)
     check(handle.Config.get("ui.theme") == "Rose", "backup not used when the main file is missing")
-    check(handle.Config.currentName() == "Default", "wrong profile name")
+    check(handle.Config.currentName() == "Atlas X", "wrong config name")
 end)
 
-test("invalid autoload entry falls back to Default", function(Sim)
-    Sim.folders["AtlasX"] = true
-    Sim.files["AtlasX/autoload.json"] = Json.encode({ [Sim.player.Name] = "../../outside" })
+test("invalid autoload entry falls back to the Atlas X config", function(Sim)
+    Sim.files["atlas-" .. Sim.player.Name .. ".json"] = "../../outside.json"
     local handle = boot(Sim)
-    check(handle.Config.currentName() == "Default", "invalid autoload profile was used: " .. handle.Config.currentName())
+    check(handle.Config.currentName() == "Atlas X", "invalid autoload config was used: " .. handle.Config.currentName())
     for path in pairs(Sim.files) do
         check(not string.find(path, "outside", 1, true), "wrote outside the configs folder: " .. path)
     end
+end)
+
+-------------------------------------------------------------------------------
+-- Atlas formats (configs in atlas/, autoload, import, route)
+-------------------------------------------------------------------------------
+
+-- An Atlas config as Atlas writes it (keys from the readable Atlas handlers).
+local function atlasConfig()
+    return {
+        autofarm = { enabled = false, field1 = "Pine Tree Forest", farmfires = true, pattern = "Snake", patternstart = "Top Left" },
+        convert = { convertHoneyAt = 80, convertHoney = true, instantType = "Micro-Converter" },
+        toys = {
+            stackmethod = "Tickets",
+            stackselect = { Bee = true },
+            wealthclock = false,
+            honeystorm = true,
+            shrineitem = "Snowflake",
+            shrineamount = 25,
+            route = { { Type = "Purchase", Data = { "Rake" } }, { Type = "Bees", Data = 10 } },
+        },
+        dispensers = { treat = true, glue = false },
+        beesmas = { snowbear = true },
+        face = { method = "Shift Lock" },
+        rbc = { materials = { Gear = true } },
+        webhook = { enabled = true, url = "https://discord.com/api/webhooks/1/abc" },
+        vars = { movement = "Walk", tweenspeed = 18 },
+    }
+end
+
+test("loads an Atlas config and writes its Atlas keys back", function(Sim)
+    Sim.folders["atlas"] = true
+    Sim.files["atlas/Main.json"] = Json.encode(atlasConfig())
+    Sim.files["atlas-" .. Sim.player.Name .. ".json"] = "Main.json"
+    local handle = boot(Sim)
+    local Config = handle.Config
+    check(Config.currentName() == "Main", "autoload not followed: " .. Config.currentName())
+    check(Config.get("autofarm.field1") == "Pine Tree Forest", "field1")
+    check(Config.get("autofarm.farmflames") == true, "autofarm.farmfires -> farmflames")
+    check(Config.get("convert.convertHoneyAt") == 80, "convertHoneyAt")
+    check(Config.get("toys.stackselect") == "Tickets", "toys.stackmethod -> stackselect")
+    check(Config.get("toys.windshrineitem") == "Snowflake" and Config.get("toys.windshrineamount") == 25, "wind shrine keys")
+    check(Config.get("vars.movement") == "Walk" and Config.get("vars.tweenspeed") == 18, "vars")
+    local toys = Config.get("toys.list")
+    check(toys["Wealth Clock"] == nil and toys["Treat Dispenser"] == true and toys["Honeystorm"] == true, "toy booleans")
+    check(toys["Honey Dispenser"] == true, "default toy without an Atlas key lost")
+    check(Config.get("rbc.materials") == "", "Atlas table value must not replace an Atlas X string")
+    local route = Config.get("progression.route")
+    check(#route == 2 and route[1].Type == "Purchase" and route[2].Data == 10, "route from toys.route")
+
+    Config.set("autofarm.field1", "Rose Field")
+    Config.set("toys.list", { ["Wealth Clock"] = true })
+    Config.set("ui.theme", "Mint")
+    Sim.advance(3)
+    local saved = Json.decode(Sim.files["atlas/Main.json"])
+    check(saved.autofarm.field1 == "Rose Field", "changed Atlas key not written")
+    check(saved.autofarm.patternstart == "Top Left", "Atlas-only key lost")
+    check(saved.beesmas.snowbear == true and saved.face.method == "Shift Lock", "Atlas-only categories lost")
+    check(saved.convert.convertHoney == true, "Atlas-only convert key lost")
+    check(saved.toys.stackselect.Bee == true, "Atlas's sticker set lost")
+    check(type(saved.rbc.materials) == "table" and saved.rbc.materials.Gear == true, "Atlas value type changed")
+    check(saved.toys.wealthclock == true and saved.dispensers.treat == false and saved.toys.honeystorm == false, "toy booleans not written")
+    check(saved.toys.route[1].Data[1] == "Rake", "route not written back")
+    check(saved.webhook.url == "https://discord.com/api/webhooks/1/abc", "webhook lost")
+    check(saved.atlasx.ui.theme == "Mint", "Atlas X-only setting not in atlasx")
+    check(saved.atlasx.autofarm.field1 == nil, "mapped key duplicated in atlasx")
+    check(Sim.files["AtlasX/backups/Main.json.bak"] ~= nil, "backup not kept outside atlas/")
+end)
+
+test("config tab: import as Preset N, create preset, delete needs a second click", function(Sim)
+    local handle = boot(Sim)
+    Sim.advance(1)
+    check(Sim.files["atlas/Atlas X.json"] ~= nil, "a new config must be written once startup has finished")
+    local box = textboxByPlaceholder(Sim, "Config", "Paste config JSON here")
+    typeInto(box, "nothing here")
+    click(findControl(Sim, "Config", "Button", "Import"))
+    Sim.advance(0.5)
+    check(toast(Sim, "Invalid config data"), "invalid config accepted")
+    typeInto(box, "{not json}")
+    click(findControl(Sim, "Config", "Button", "Import"))
+    Sim.advance(0.5)
+    check(toast(Sim, "Failed to import config"), "undecodable config not reported")
+
+    typeInto(box, Json.encode(atlasConfig()))
+    click(findControl(Sim, "Config", "Button", "Import"))
+    Sim.advance(0.5)
+    check(toast(Sim, "Imported config as Preset 1"), "import message")
+    local imported = Json.decode(Sim.files["atlas/Preset 1.json"])
+    check(imported.webhook == nil and imported.toys.stackselect == nil, "Atlas import must drop webhook and toys.stackselect")
+    check(imported.autofarm.field1 == "Pine Tree Forest", "imported data")
+    check(handle.Config.currentName() == "Atlas X", "import must not switch the loaded config")
+
+    -- an Atlas X export (Atlas format with an atlasx block) imports too
+    typeInto(box, handle.Config.encode())
+    click(findControl(Sim, "Config", "Button", "Import"))
+    Sim.advance(0.5)
+    check(Sim.files["atlas/Preset 2.json"] ~= nil, "second import not Preset 2")
+
+    -- Create Preset copies Atlas's atlas/default.json when it exists
+    Sim.files["atlas/default.json"] = Json.encode({ autofarm = { field1 = "Clover Field" }, misc = { console = true } })
+    click(findControl(Sim, "Config", "Button", "Create Preset"))
+    Sim.advance(0.5)
+    local preset = Json.decode(Sim.files["atlas/Preset 3.json"])
+    check(preset.autofarm.field1 == "Clover Field" and preset.misc.console == true, "preset not copied from default.json")
+    check(not table.find(handle.Config.list(), "default"), "Atlas's template listed as a config")
+
+    handle.Config.load("Preset 3")
+    check(handle.Config.get("autofarm.field1") == "Clover Field", "preset not loadable")
+    handle.Config.load("Atlas X")
+    local dropdown = findControl(Sim, "Config", "Dropdown", "Config")
+    check(dropdown, "config dropdown")
+    local function pick(name)
+        click(dropdown.Header)
+        for _, option in ipairs(dropdown.Panel.List:GetChildren()) do
+            if option.Name == "Option" and option:GetAttribute("Option") == name then
+                click(option)
+                Sim.advance(0.1)
+                return true
+            end
+        end
+        return false
+    end
+    local deleteButton = findControl(Sim, "Config", "Button", "Delete")
+
+    -- the loaded config cannot be deleted (Atlas's message)
+    check(pick("Atlas X"), "Atlas X not in the config dropdown")
+    click(deleteButton)
+    Sim.advance(0.1)
+    check(toast(Sim, "Cannot delete currently loaded config"), "loaded config delete not refused")
+    check(Sim.files["atlas/Atlas X.json"] ~= nil, "loaded config was deleted")
+    check(not handle.Config.delete("Atlas X"), "Config.delete must refuse the loaded config")
+
+    -- first click only warns; a second click more than 5 s later warns again
+    check(pick("Preset 1"), "Preset 1 not in the config dropdown")
+    click(deleteButton)
+    Sim.advance(0.1)
+    check(toast(Sim, "Click Delete again to delete Preset 1"), "first click did not warn")
+    check(Sim.files["atlas/Preset 1.json"] ~= nil, "first click deleted the config")
+    Sim.advance(6)
+    click(deleteButton)
+    Sim.advance(0.1)
+    check(Sim.files["atlas/Preset 1.json"] ~= nil, "a click after 5 s must only warn again")
+
+    -- a second click within 5 s deletes it
+    Sim.advance(1)
+    click(deleteButton)
+    Sim.advance(0.1)
+    check(Sim.files["atlas/Preset 1.json"] == nil, "second click did not delete the config")
+    check(toast(Sim, "Deleted config Preset 1"), "delete message")
+    check(not table.find(handle.Config.list(), "Preset 1"), "deleted config still listed")
+end)
+
+test("old Atlas X profiles are copied into atlas/ in Atlas format", function(Sim)
+    Sim.folders["AtlasX"] = true
+    Sim.folders["AtlasX/configs"] = true
+    Sim.files["AtlasX/configs/Default.json"] = Json.encode({
+        ui = { theme = "Rose" },
+        autofarm = { field1 = "Rose Field" },
+        progression = { enabled = false, route = { { Type = "Rake", Category = "Collector" }, { Type = "Hive Slot", Category = "HiveSlot", Until = 12 } } },
+    })
+    Sim.files["AtlasX/configs/Farm.json"] = Json.encode({ ui = { theme = "Mint" } })
+    Sim.files["AtlasX/autoload.json"] = Json.encode({ [Sim.player.Name] = "Farm" })
+    local handle = boot(Sim)
+    check(handle.Config.currentName() == "Farm", "old autoload not carried over: " .. handle.Config.currentName())
+    check(handle.Config.get("ui.theme") == "Mint", "old profile not loaded")
+    check(Sim.files["atlas-" .. Sim.player.Name .. ".json"] == "Farm.json", "autoload not written in Atlas's format")
+    local converted = Json.decode(Sim.files["atlas/Atlas X.json"])
+    check(converted.autofarm.field1 == "Rose Field", "Default profile not copied as 'Atlas X'")
+    check(converted.toys.route[1].Type == "Purchase" and converted.toys.route[2].Type == "Bees" and converted.toys.route[2].Data == 12, "old route not converted to Atlas steps")
+    check(converted.atlasx.ui.theme == "Rose", "Atlas X-only settings not kept")
+    check(Sim.files["AtlasX/configs/Default.json"] ~= nil, "old profile was deleted")
+end)
+
+test("unit: Atlas format mapping and route helpers", function(Sim)
+    local require = sourceRequire()
+    local AtlasFormat = require("Configuration/AtlasFormat")
+    local Defaults = require("Configuration/Defaults")
+    local Util = require("Core/Util")
+    local Route = require("Features/Progression/Route")
+    local Data = require("Game/Data")
+
+    -- round trip: Atlas X settings -> Atlas file -> Atlas X settings
+    local internal = Util.deepCopy(Defaults)
+    internal.autofarm.farmflames = true
+    internal.toys.list = { ["Glue Dispenser"] = true, ["Honey Dispenser"] = true }
+    internal.progression.route = { { Type = "Bees", Data = 5 } }
+    local file = AtlasFormat.encode(internal, nil)
+    check(file.autofarm.farmfires == true and file.autofarm.farmflames == nil, "renamed key")
+    check(file.dispensers.glue == true and file.dispensers.treat == false and file.toys.wealthclock == false, "set members")
+    check(file.toys.route[1].Data == 5, "route")
+    local back = Util.merge(Defaults, AtlasFormat.decode(file))
+    for _, path in ipairs({ "autofarm.farmflames", "autofarm.field1", "toys.stackselect", "hive.maxuses", "ui.theme" }) do
+        check(Util.valuesEqual(Util.getPath(back, path), Util.getPath(internal, path)), "round trip changed " .. path)
+    end
+    check(Util.valuesEqual(back.toys.list, internal.toys.list), "toy set round trip")
+    check(Util.valuesEqual(back.progression.route, internal.progression.route), "route round trip")
+
+    -- Atlas's import cleanup and autoload text
+    local stripped = AtlasFormat.stripImported({ webhook = {}, detected = {}, toys = { stackselect = {}, discardselect = {}, route = false } })
+    check(stripped.webhook == nil and stripped.detected == nil and stripped.toys.stackselect == nil and stripped.toys.discardselect == nil and stripped.toys.route == false, "strip")
+    check(AtlasFormat.parseAutoload("Preset 2.json\n") == "Preset 2", "autoload parse")
+    check(AtlasFormat.parseAutoload("default.json") == nil, "reserved autoload")
+    check(AtlasFormat.nextPresetName(function(name) return name == "Preset 1" end) == "Preset 2", "preset name")
+
+    -- routes
+    check(Route.validate(Data.DefaultRoute) == nil, "built-in route invalid: " .. tostring(Route.validate(Data.DefaultRoute)))
+    check(Route.validate({ { Type = "Bees", Data = "ten" } }) ~= nil, "Bees without a number accepted")
+    check(Route.validate({}) ~= nil, "empty route accepted")
+    check(#Route.dataList("Rake") == 1 and #Route.dataList({ "a", "b" }) == 2, "dataList")
+    check(Data.progressionCategory("Rake") == "Collector" and Data.progressionCategory("Jar") == "Accessory"
+        and Data.progressionCategory("Paper Planter") == "Eggs" and Data.progressionCategory("Silver Soakers") == "Sprinkler", "categories")
+    local AutoProgression = require("Features/Progression/AutoProgression")
+    check(AutoProgression.fieldFor({ Type = "Field", Data = { "Sunflower Field", "Rose Field", "Pine Tree Forest" } }, 15) == "Pine Tree Forest", "field 15 bees")
+    check(AutoProgression.fieldFor({ Type = "Field", Data = { "Sunflower Field", "Rose Field" } }, 5) == "Sunflower Field", "field 5 bees")
+    check(AutoProgression.owns({ Eggs = { PaperPlanter = 1 } }, "Paper Planter", "Eggs") == true, "planter ownership")
+    check(AutoProgression.owns({ Accessories = { "Jar" } }, "Jar", "Accessory") == true, "accessory ownership")
 end)
 
 test("unit: a loop survives an interval function that errors", function(Sim)

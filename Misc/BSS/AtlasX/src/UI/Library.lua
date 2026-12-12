@@ -2,16 +2,25 @@
     UI/Library.lua
     The Atlas X interface library.
 
-    Layout follows the recovered Atlas UI (tab handler 236 and its section
-    factory):
-      * 30 px top bar, 95 px tab sidebar on the left.
-      * Each tab is a scrolling page to the right of the sidebar; a tab can be
-        split into two columns (Atlas "<tab>2" second pane).
-      * A tab holds collapsible sections ("folders": header button + box).
-      * Controls: Label, Button, Switch, Slider, Textbox, Dropdown, Modal and
+    Layout and behaviour follow the readable Atlas UI code (tab handler 236,
+    tooltip handler 233 and the editable UI factories):
+      * 30 px top bar, 95 px tab sidebar on the left; tab content at
+        (0, 95, 0, 30) sized (1, -95, 1, -30). A split tab has two panes,
+        (0.5, -47) wide, the second starting at (0.5, 48) (Atlas "<tab>2").
+        Panes scroll with a hidden 5 px scroll bar and 5 px bottom padding.
+      * Tab buttons are white at 0.96 transparency, 0.93 on hover and 0.85
+        when selected (0.15 s Linear tweens); the name is indented by 8
+        spaces with the icon in front.
+      * A tab holds collapsible sections ("folders": "   " .. name header,
+        a 25 px collapsed height, an arrow that turns between 90 and 180
+        degrees in 0.1 s); _G.uicolor and _G.background work as in Atlas.
+      * Controls are 20 px high and 25 px apart: Label (17 px), Button,
+        check-mark toggle (Switch), Slider, Textbox, Dropdown, Modal and
         horizontal rows (AddHorizontalAlignment).
-      * Tab buttons fade on hover and use 0.85 background transparency when
-        selected, like Atlas.
+      * Hovering a control with a description shows Atlas's tooltip box in
+        the bottom-right corner for 4 s.
+      * The window can be resized from the bottom-right corner (Atlas
+        "resize" drag, clamped to a minimum size).
 
     API
         local window = Library.new({ Title = "Atlas X", Version = "1.0.0" })
@@ -57,7 +66,7 @@ local Section = {}
 Section.__index = Section
 
 local function tween(instance, properties, duration)
-    local info = TweenInfo.new(duration or Theme.TweenTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local info = Theme.tweenInfo(duration) -- [Atlas] Linear, In
     local animation = Services.TweenService:Create(instance, info, properties)
     animation:Play()
     return animation
@@ -137,9 +146,10 @@ function Library.new(options)
         ClipsDescendants = true,
         Parent = gui,
     }, {
-        Create.corner(7),
+        Create.corner(6),
         Create.stroke(Theme.Colors.Stroke),
     })
+    self.Size = sizes.Window
     self.Main = main
     self.Scale = Create("UIScale", { Scale = 1, Parent = main })
 
@@ -237,8 +247,8 @@ function Library.new(options)
         ScrollBarThickness = 0,
         Parent = main,
     }, {
-        Create.list(2),
-        Create.padding(6, 6, 6, 6),
+        Create.list(3),
+        Create.padding(5, 5, 5, 5),
     })
     self.Sidebar = sidebar
 
@@ -262,23 +272,46 @@ function Library.new(options)
         Parent = main,
     })
 
-    -- Tooltip.
-    self.Tooltip = Create.text({
-        Name = "Tooltip",
-        BackgroundColor3 = Theme.Colors.SectionHeader,
-        BackgroundTransparency = 0,
-        TextColor3 = Theme.Colors.Text,
-        TextSize = sizes.SmallTextSize + 1,
-        TextWrapped = true,
-        AutomaticSize = Enum.AutomaticSize.Y,
-        Size = UDim2.fromOffset(220, 0),
-        Visible = false,
-        ZIndex = 50,
-        Parent = gui,
-    }, nil)
-    Create.corner(4).Parent = self.Tooltip
-    Create.padding(5, 7, 5, 7).Parent = self.Tooltip
-    Create.stroke(Theme.Colors.Stroke).Parent = self.Tooltip
+    -- Resize grip (bottom-right corner) ----------------------------------
+    local grip = Create("TextButton", {
+        Name = "Resize",
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, 0, 1, 0),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundTransparency = 1,
+        Font = Theme.Fonts.Bold,
+        Text = "//",
+        TextColor3 = Theme.Colors.Disabled,
+        TextSize = 10,
+        AutoButtonColor = false,
+        ZIndex = 30,
+        Parent = main,
+    })
+    do
+        local resizing, startMouse, startSize
+        self.Maid:Give(grip.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                resizing = true
+                startMouse = input.Position
+                startSize = self.Size
+            end
+        end))
+        self.Maid:Give(Services.UserInputService.InputChanged:Connect(function(input)
+            if resizing and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                local delta = input.Position - startMouse
+                local scale = self.Scale.Scale > 0 and self.Scale.Scale or 1
+                self:SetSize(Vector2.new(startSize.X + delta.X / scale, startSize.Y + delta.Y / scale))
+            end
+        end))
+        self.Maid:Give(Services.UserInputService.InputEnded:Connect(function(input)
+            if resizing and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+                resizing = false
+                if self.OnResized then
+                    task.spawn(self.OnResized, self.Size)
+                end
+            end
+        end))
+    end
 
     Notify.attach(gui)
 
@@ -346,7 +379,7 @@ function Window:UpdateScale()
     local fit = 1
     if camera then
         local viewport = camera.ViewportSize
-        local size = Theme.Sizes.Window
+        local size = self.Size or Theme.Sizes.Window
         if viewport.X > 0 and viewport.Y > 0 then
             fit = math.min(1, (viewport.X - 20) / size.X, (viewport.Y - 20) / size.Y)
         end
@@ -362,13 +395,24 @@ end
 function Window:SetVisible(visible)
     self.Visible = visible
     self.Main.Visible = visible
-    self.Tooltip.Visible = false
+    self:HideTooltip()
 end
 
 function Window:SetMinimized(minimized)
     self.Minimized = minimized
-    local height = minimized and Theme.Sizes.TopBarHeight or Theme.Sizes.Window.Y
-    tween(self.Main, { Size = UDim2.fromOffset(Theme.Sizes.Window.X, height) }, 0.2)
+    local height = minimized and Theme.Sizes.TopBarHeight or self.Size.Y
+    tween(self.Main, { Size = UDim2.fromOffset(self.Size.X, height) }, 0.2)
+end
+
+-- Window size in pixels (before UI scale), clamped to Theme.Sizes.MinWindow.
+function Window:SetSize(size)
+    local minimum = Theme.Sizes.MinWindow
+    size = Vector2.new(math.max(math.floor(size.X), minimum.X), math.max(math.floor(size.Y), minimum.Y))
+    self.Size = size
+    if not self.Minimized then
+        self.Main.Size = UDim2.fromOffset(size.X, size.Y)
+    end
+    self:UpdateScale()
 end
 
 function Window:SetToggleKey(keyName)
@@ -394,19 +438,73 @@ function Window:Notify(title, text, duration)
     Notify.show(title, text, duration)
 end
 
-function Window:ShowTooltip(text)
+--[[
+    [Atlas] tooltip (handler 233): a dark box in the bottom-right corner of
+    the window with the control's name and its description. A new tooltip
+    replaces the old one; each disappears after 4 s.
+]]
+function Window:ShowTooltip(title, text)
+    if text == nil then
+        title, text = "", title -- ShowTooltip(text)
+    end
     if not text or text == "" then
-        self.Tooltip.Visible = false
         return
     end
-    local mouse = Services.UserInputService:GetMouseLocation()
-    self.Tooltip.Text = text
-    self.Tooltip.Position = UDim2.fromOffset(mouse.X + 14, mouse.Y + 4)
-    self.Tooltip.Visible = true
+    self:HideTooltip()
+    text = tostring(text)
+    local _, lines = string.gsub(text, "\n", " ")
+    local box = Create("Frame", {
+        Name = "Tooltip",
+        BackgroundColor3 = Theme.Colors.Tooltip,
+        BackgroundTransparency = 0.3,
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, -8, 1, -8),
+        Size = UDim2.fromOffset(lines ~= 2 and 250 or 270, lines == 2 and 80 or 60),
+        AutomaticSize = Enum.AutomaticSize.Y, -- long Atlas X descriptions wrap instead of overflowing
+        ZIndex = 40,
+        Parent = self.Main,
+    }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 0, 8, 7) })
+    Create.text({
+        Name = "Title",
+        Text = tostring(title or ""),
+        Font = Theme.Fonts.Bold,
+        TextSize = 14,
+        TextColor3 = Theme.Colors.Text,
+        Position = UDim2.fromOffset(10, lines > 0 and 7.5 or 10),
+        Size = UDim2.fromOffset(230, 20),
+        ZIndex = 41,
+        Parent = box,
+    })
+    Create.text({
+        Name = "Description",
+        Text = text,
+        Font = Theme.Fonts.Regular,
+        TextSize = 13,
+        TextColor3 = Theme.Colors.Text,
+        TextWrapped = true,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        Position = UDim2.fromOffset(10, lines == 2 and 37.5 or (lines == 1 and 27.5 or 30)),
+        Size = UDim2.fromOffset(230, 20),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        ZIndex = 41,
+        Parent = box,
+    })
+    self.Tooltip = box
+    task.delay(4, function()
+        if box.Parent then
+            box:Destroy()
+        end
+        if self.Tooltip == box then
+            self.Tooltip = nil
+        end
+    end)
 end
 
 function Window:HideTooltip()
-    self.Tooltip.Visible = false
+    if self.Tooltip then
+        self.Tooltip:Destroy()
+        self.Tooltip = nil
+    end
 end
 
 -- Hides every control whose label does not contain `query`.
@@ -442,6 +540,8 @@ end
 -- Tabs
 -------------------------------------------------------------------------------
 
+-- [Atlas] tab page: ScrollingFrame with a hidden 5 px scroll bar,
+-- automatic canvas height and 5 px bottom padding.
 local function makeColumn(name, position, size, parent)
     return Create("ScrollingFrame", {
         Name = name,
@@ -451,13 +551,14 @@ local function makeColumn(name, position, size, parent)
         Size = size,
         CanvasSize = UDim2.new(),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollBarThickness = 3,
-        ScrollBarImageColor3 = Theme.Colors.Stroke,
+        ScrollBarThickness = 5,
+        ScrollBarImageTransparency = 1,
         ScrollingDirection = Enum.ScrollingDirection.Y,
+        VerticalScrollBarInset = Enum.ScrollBarInset.None,
         Parent = parent,
     }, {
-        Create.list(6),
-        Create.padding(6, 5, 6, 6),
+        Create.list(Theme.Sizes.ControlGap),
+        Create.padding(5, 5, 5, 5),
     })
 end
 
@@ -479,38 +580,31 @@ function Window:AddTab(options)
     local button = Create("TextButton", {
         Name = options.Name,
         BackgroundColor3 = Theme.Colors.TabSelected,
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 26),
-        Font = Theme.Fonts.Medium,
-        Text = "",
+        BackgroundTransparency = Theme.TabTransparency.Normal,
+        Size = UDim2.new(1, 0, 0, 25),
+        Font = Theme.Fonts.Bold,
+        Text = Theme.Sizes.TabIndent .. options.Name, -- [Atlas] "        " .. name
+        TextColor3 = Theme.Colors.Text,
+        TextSize = Theme.Sizes.TextSize,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
         AutoButtonColor = false,
         LayoutOrder = #self.Tabs + 1,
         Parent = self.Sidebar,
-    }, { Create.corner(4) })
+    }, { Create.corner(Theme.Sizes.Corner) })
     local icon = Create.text({
         Name = "TabIcon",
         Text = options.Icon or string.sub(options.Name, 1, 1),
         Font = Theme.Fonts.Bold,
         TextSize = 12,
         TextXAlignment = Enum.TextXAlignment.Center,
-        Position = UDim2.fromOffset(4, 4),
-        Size = UDim2.fromOffset(18, 18),
+        Position = UDim2.fromOffset(4, 0),
+        Size = UDim2.new(0, 18, 1, 0),
         Parent = button,
     })
     Theme.bind(icon, "TextColor3", "Accent")
-    local label = Create.text({
-        Name = "Label",
-        Text = options.Name,
-        Font = Theme.Fonts.Medium,
-        TextColor3 = Theme.Colors.SubText,
-        TextSize = 12,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(26, 0),
-        Size = UDim2.new(1, -28, 1, 0),
-        Parent = button,
-    })
     tab.Button = button
-    tab.Label = label
+    tab.Label = button
 
     local frame = Create("Frame", {
         Name = "Tab_" .. options.Name,
@@ -523,22 +617,26 @@ function Window:AddTab(options)
 
     if not options.Custom then
         if options.Split then
-            tab.Left = makeColumn("Left", UDim2.new(), UDim2.new(0.5, 0, 1, 0), frame)
-            tab.Right = makeColumn("Right", UDim2.new(0.5, 0, 0, 0), UDim2.new(0.5, 0, 1, 0), frame)
+            -- [Atlas] panes (0.5, -47) wide at x = 95 and x = (0.5, 48) of the
+            -- window; inside the content area (which starts at x = 95) that is
+            -- (0.5, 0.5) wide at x = 0 and x = (0.5, 0.5).
+            tab.Left = makeColumn("Left", UDim2.new(), UDim2.new(0.5, 0.5, 1, 0), frame)
+            tab.Right = makeColumn("Right", UDim2.new(0.5, 0.5, 0, 0), UDim2.new(0.5, 0.5, 1, 0), frame)
         else
             tab.Left = makeColumn("Page", UDim2.new(), UDim2.fromScale(1, 1), frame)
         end
         tab.Page = tab.Left
     end
 
+    -- [Atlas] atlasCreateHoverHighlightHandler / atlasCreateHoverFadeHandler
     self.Maid:Give(button.MouseEnter:Connect(function()
         if self.SelectedTab ~= tab then
-            tween(button, { BackgroundTransparency = 0.95 })
+            tween(button, { BackgroundTransparency = Theme.TabTransparency.Hover })
         end
     end))
     self.Maid:Give(button.MouseLeave:Connect(function()
         if self.SelectedTab ~= tab then
-            tween(button, { BackgroundTransparency = 1 })
+            tween(button, { BackgroundTransparency = Theme.TabTransparency.Normal })
         end
     end))
     self.Maid:Give(button.MouseButton1Click:Connect(function()
@@ -552,13 +650,19 @@ function Window:AddTab(options)
     return tab
 end
 
+-- [Atlas] atlasSwitchSelectedTab: hide the old page, fade the old button
+-- to 0.96, highlight the new one at 0.85 and show its page.
 function Tab:Select()
     local window = self.Window
+    if window.SelectedTab == self then
+        return
+    end
     for _, other in ipairs(window.Tabs) do
         local selected = other == self
         other.Frame.Visible = selected
-        tween(other.Button, { BackgroundTransparency = selected and 0.85 or 1 })
-        other.Label.TextColor3 = selected and Theme.Colors.Text or Theme.Colors.SubText
+        if selected or other == window.SelectedTab then
+            tween(other.Button, { BackgroundTransparency = selected and Theme.TabTransparency.Selected or Theme.TabTransparency.Normal })
+        end
     end
     window.SelectedTab = self
 end
@@ -573,42 +677,59 @@ function Tab:AddSection(name, right)
     section.Window = self.Window
     section.Collapsed = false
 
+    -- [Atlas] folder: _G.background gives it 0.4 transparency, _G.uicolor
+    -- recolours its bar ("Frame") and header ("TextButton").
+    local uicolor, background = Theme.atlasOverrides()
     local frame = Create("Frame", {
         Name = "Section_" .. name,
         BackgroundColor3 = Theme.Colors.Section,
+        BackgroundTransparency = background and 0.4 or 0,
         Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
         Parent = column,
     }, {
-        Create.corner(6),
-        Create.stroke(Theme.Colors.Stroke, 1, 0.3),
+        Create.corner(Theme.Sizes.Corner),
         Create.list(0),
     })
     section.Frame = frame
 
     local header = Create("TextButton", {
-        Name = "Header",
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 26),
+        Name = "TextButton",
+        BackgroundColor3 = uicolor or Theme.Colors.SectionHeader,
+        Size = UDim2.new(1, 0, 0, Theme.Sizes.SectionHeaderHeight),
         Font = Theme.Fonts.Bold,
-        Text = "   " .. name,
+        Text = Theme.Sizes.TextIndent .. name, -- [Atlas] "   " .. name
         TextColor3 = Theme.Colors.Text,
-        TextSize = Theme.Sizes.TextSize,
+        TextSize = Theme.Sizes.LabelTextSize,
         TextXAlignment = Enum.TextXAlignment.Left,
         AutoButtonColor = false,
         LayoutOrder = 1,
         Parent = frame,
+    }, { Create.corner(Theme.Sizes.Corner) })
+    section.Header = header
+    local bar = Create("Frame", {
+        Name = "Frame",
+        BorderSizePixel = 0,
+        BackgroundColor3 = uicolor or Theme.Colors.Accent,
+        Size = UDim2.new(1, 0, 0, 2),
+        LayoutOrder = 2,
+        Parent = frame,
     })
+    if not uicolor then
+        Theme.bind(bar, "BackgroundColor3", "Accent")
+    end
     local arrow = Create.text({
         Name = "Arrow",
-        Text = "-",
+        Text = ">",
         Font = Theme.Fonts.Bold,
-        TextColor3 = Theme.Colors.SubText,
+        TextSize = 14,
+        TextColor3 = Theme.Colors.Text,
         TextXAlignment = Enum.TextXAlignment.Center,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -4, 0, 0),
-        Size = UDim2.fromOffset(20, 26),
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -6, 0.5, 0),
+        Size = UDim2.fromOffset(16, 16),
+        Rotation = 90, -- [Atlas] 90 = open, 180 = collapsed
         Parent = header,
     })
     section.Arrow = arrow
@@ -618,11 +739,11 @@ function Tab:AddSection(name, right)
         BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
-        LayoutOrder = 2,
+        LayoutOrder = 3,
         Parent = frame,
     }, {
-        Create.list(4),
-        Create.padding(0, 8, 8, 8),
+        Create.list(Theme.Sizes.ControlGap),
+        Create.padding(5, 8, 6, 8),
     })
     section.Box = box
 
@@ -639,10 +760,12 @@ Tab.AddFolder = Tab.AddSection -- Atlas name
 -- Sections
 -------------------------------------------------------------------------------
 
+-- [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the
+-- arrow (90 open, 180 collapsed) in 0.1 s; a collapsed folder is 25 px high.
 function Section:SetCollapsed(collapsed)
     self.Collapsed = collapsed
     self.Box.Visible = not collapsed
-    self.Arrow.Text = collapsed and "+" or "-"
+    tween(self.Arrow, { Rotation = collapsed and 180 or 90 }, Theme.SectionTweenTime)
 end
 
 -- Registers a control for search and tooltips (used by UI/Controls/*).
@@ -651,10 +774,7 @@ function Section:_register(frame, text, tooltip)
     if tooltip then
         local window = self.Window
         window.Maid:Give(frame.MouseEnter:Connect(function()
-            window:ShowTooltip(tooltip)
-        end))
-        window.Maid:Give(frame.MouseLeave:Connect(function()
-            window:HideTooltip()
+            window:ShowTooltip(tostring(text or ""), tooltip)
         end))
     end
 end
