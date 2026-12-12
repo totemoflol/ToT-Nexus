@@ -88,7 +88,19 @@ Done earlier, not re-tested live:
 - Boss timers and fights (Commando Chick, Coconut Crab, Tunnel Bear, King
   Beetle, Stump Snail), Follow Player, Anti Lag, sprout farming.
 
-Pushed to main but NOT yet tested live (commit f9b166d; test these first):
+Tested live 2026-12-12 (commit f9b166d, main bundle, Pepper Patch):
+- Sprinklers: `[Sprinkler OK] placed 1 The Supreme Saturator`, model seen in
+  `workspace.Gadgets`.
+- Farm Settings targets: autofarm moves token to token in the field (often
+  within ~2 studs). Individual target types not checked one by one.
+- Face: Face Center with BodyGyro and with Shift Lock both turn the
+  character to the field centre (LeftShift press set LockCenter on Delta).
+  The Shift Lock switch + direction (on field arrival) not yet checked.
+- AX badge shows on the toggle button and title bar.
+- Note: the dev loader (`AtlasX_Dev/`) is no longer in the executor
+  workspace; recreate it if needed.
+
+Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
   handler 291 layouts around the field centre; Sprinkler Position for one
