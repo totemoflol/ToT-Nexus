@@ -27,6 +27,8 @@ local Movement = require("Game/Movement")
 local Tokens = require("Game/Tokens")
 local Remotes = require("Game/Remotes")
 local FarmState = require("Features/Farming/FarmState")
+local Binder = require("Features/Binder")
+local Face = require("Features/Farming/Face")
 
 local Autofarm = {}
 
@@ -71,6 +73,9 @@ local function startDigging()
         return
     end
     TaskManager:Loop("autofarm.dig", 0.12, function()
+        if FarmState.stopDig then
+            return -- Face Refresh: let fresh flames be
+        end
         local tool = Player.tool()
         if tool then
             pcall(function()
@@ -88,31 +93,35 @@ end
 Autofarm.startDigging = startDigging
 Autofarm.stopDigging = stopDigging
 
+-- Target kinds enabled in Farm Settings (Game/Tokens.lua SettingKeys).
 local function targetKinds()
     local kinds = {}
-    if Config.get("autofarm.farmtokens") then
-        table.insert(kinds, "tokens")
+    for _, entry in ipairs(Tokens.SettingKeys) do
+        if Config.get("autofarm." .. entry.key) then
+            table.insert(kinds, entry.kind)
+        end
     end
-    if Config.get("autofarm.farmbubbles") then
-        table.insert(kinds, "bubbles")
-    end
-    if Config.get("autofarm.farmflames") then
-        table.insert(kinds, "flames")
-    end
-    if Config.get("autofarm.farmclouds") then
-        table.insert(kinds, "clouds")
-    end
+    Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     return kinds
 end
 
--- Collects nearby targets in the field. Returns false if the job must stop.
--- Also used by Puffshrooms and Robo Bear Challenge (radius override).
+-- Stands on a HOLD target (a falling coconut, a shower, a crosshair) until
+-- it is gone or its time is up.
+local function holdOn(part, seconds, shouldContinue)
+    local deadline = os.clock() + seconds
+    while part.Parent and os.clock() < deadline and shouldContinue() do
+        task.wait(0.1)
+    end
+end
+
+-- Collects targets anywhere in the field (no radius). Returns false if the
+-- job must stop. Puffshrooms and Robo Bear Challenge pass a radius.
 local function collectTargets(job, field, radiusOverride)
     local kinds = targetKinds()
     if #kinds == 0 then
         return true
     end
-    local radius = radiusOverride or Config.get("autofarm.tokenradius")
+    local radius = radiusOverride or math.huge
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
@@ -121,19 +130,24 @@ local function collectTargets(job, field, radiusOverride)
         if not position then
             return false
         end
-        local target = Tokens.nearest(kinds, field, position, radius)
+        local target, _, kind = Tokens.nearest(kinds, field, position, radius)
         if not target then
             return true
         end
         Tokens.markVisited(target)
-        Movement.to(target.Position, {
+        local continue = function()
+            return Runner.shouldContinue(job)
+        end
+        local arrived = Movement.to(target.Position, {
             mode = "Walk",
             tolerance = 2,
             timeout = 3,
-            shouldContinue = function()
-                return Runner.shouldContinue(job)
-            end,
+            shouldContinue = continue,
         })
+        local hold = Tokens.HOLD[kind]
+        if arrived and hold then
+            holdOn(target, hold, continue)
+        end
     end
     return true
 end
@@ -191,6 +205,7 @@ function Autofarm.run(job)
             end
             return
         end
+        Face.applyShiftLock() -- [Atlas] on reaching the field
     end
 
     if Config.get("autofarm.autosprinkler") and Sprinklers.needsPlacement(field) then
@@ -233,6 +248,9 @@ function Autofarm.init()
         end,
         Run = Autofarm.run,
     })
+
+    -- Leaves are found with events on workspace.Flowers, only while needed.
+    Binder.toggle("autofarm.farmleaves", Tokens.watchLeaves, Tokens.unwatchLeaves)
 
     -- Restart rotation and sprinklers when the field selection changes.
     for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "autofarm.rotate" }) do

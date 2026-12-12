@@ -71,7 +71,7 @@ local function rollerSwitch(section, text, mode)
 end
 
 return function(window)
-    local tab = window:AddTab({ Name = "Toys", Icon = "T", Split = true })
+    local tab = window:AddTab({ Name = "Toys", Split = true })
 
     -- Left column ------------------------------------------------------------
     local toys = tab:AddSection("Dispensers", false, true)

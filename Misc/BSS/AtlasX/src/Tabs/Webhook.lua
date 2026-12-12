@@ -10,7 +10,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Webhook = require("Features/Webhook/Webhook")
 
 return function(window)
-    local tab = window:AddTab({ Name = "Webhook", Icon = "W", Split = true })
+    local tab = window:AddTab({ Name = "Webhook", Split = true })
 
     local webhook = tab:AddSection("Webhook")
     webhook:AddSwitch({ Text = "Enable Webhook", Flag = "webhook.enabled" })

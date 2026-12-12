@@ -32,7 +32,7 @@ local function giverSwitch(section, name, tooltip)
 end
 
 return function(window)
-    local tab = window:AddTab({ Name = "Quests", Icon = "Q", Split = true })
+    local tab = window:AddTab({ Name = "Quests", Split = true })
 
     -- Left column ------------------------------------------------------------
     -- [Atlas shot] Auto Quest and the "Auto Claim Quests" list

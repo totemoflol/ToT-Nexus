@@ -32,7 +32,7 @@
       * every other Atlas X setting goes into one "atlasx" block, which
         Atlas does not read;
       * every key Atlas X does not know (Atlas-only settings such as
-        beesmas, face or planters.method) is written back unchanged.
+        beesmas or planters.method) is written back unchanged.
     A value is never written over an Atlas value of another type.
 ]]
 
@@ -149,6 +149,33 @@ AtlasFormat.SAME = {
     "autofarm.farmbubbles",
     "autofarm.farmclouds",
     "autofarm.autosprinkler",
+    "autofarm.sprinklerpos",
+    "autofarm.farmballoons2",
+    "autofarm.farmleaves",
+    "autofarm.farmmarks",
+    "autofarm.farmprecise",
+    "autofarm.farmprecisemark",
+    "autofarm.farmfuzzbombs",
+    "autofarm.farmfireflies",
+    "autofarm.farmblooms",
+    "autofarm.farmpetals",
+    "autofarm.farmtriangulate",
+    "autofarm.farmcoconuts",
+    "autofarm.farmcombococonuts",
+    "autofarm.comboamount",
+    "autofarm.farmshowers",
+    "autofarm.farmmeteorshowers",
+    "face.method",
+    "face.shiftlock",
+    "face.sldirection",
+    "face.center",
+    "face.balloons",
+    "face.gballoons",
+    "face.bubbles",
+    "face.gbubbles",
+    "face.blooms",
+    "face.fires",
+    "face.refresh",
     "convert.convertHoneyAt",
     "convert.convertHiveBalloon",
     "convert.convertHiveBalloonAt",

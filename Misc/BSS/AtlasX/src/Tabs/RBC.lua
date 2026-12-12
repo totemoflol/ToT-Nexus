@@ -13,7 +13,7 @@ local Data = require("Game/Data")
 local RoboChallenge = require("Features/Combat/RoboChallenge")
 
 return function(window)
-    local tab = window:AddTab({ Name = "RBC", Icon = "R", Split = true })
+    local tab = window:AddTab({ Name = "RBC", Split = true })
 
     local challenge = tab:AddSection("Robo Bear Challenge")
     challenge:AddSwitch({ Text = "Auto RBC", Flag = "rbc.enabled", Tooltip = "Fight the challenge mobs while a Robo Bear Challenge runs" })

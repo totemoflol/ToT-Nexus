@@ -14,7 +14,7 @@ local Fields = require("Game/Fields")
 local AutoPlanters = require("Features/Planters/AutoPlanters")
 
 return function(window)
-    local tab = window:AddTab({ Name = "Planters", Icon = "P", Split = true })
+    local tab = window:AddTab({ Name = "Planters", Split = true })
 
     local main = tab:AddSection("Planters")
     main:AddSwitch({ Text = "Auto Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })

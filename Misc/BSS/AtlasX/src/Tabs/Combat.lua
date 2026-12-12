@@ -13,7 +13,7 @@ local BugRun = require("Features/Combat/BugRun")
 local Bosses = require("Game/Bosses")
 
 return function(window)
-    local tab = window:AddTab({ Name = "Combat", Icon = "C", Split = true })
+    local tab = window:AddTab({ Name = "Combat", Split = true })
 
     -- Left column ------------------------------------------------------------
     -- [Atlas shot] in this order

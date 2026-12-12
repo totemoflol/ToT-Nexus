@@ -86,7 +86,7 @@ local function buildConsoleWindow(window)
 end
 
 return function(window)
-    local tab = window:AddTab({ Name = "Debug", Icon = "D", Split = true })
+    local tab = window:AddTab({ Name = "Debug", Split = true })
 
     local consoleWindow = buildConsoleWindow(window)
     Binder.watch("ui.console", function(visible)

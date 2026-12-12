@@ -17,6 +17,10 @@ local FarmState = {}
 
 local overrides = {} -- source -> { field, priority, reason }
 
+-- Set by Face Settings (Face Refresh): while true the collector does not
+-- swing, so fresh flames are left alone.
+FarmState.stopDig = false
+
 function FarmState.setOverride(source, field, priority, reason)
     overrides[source] = { field = field, priority = priority or 0, reason = reason }
 end

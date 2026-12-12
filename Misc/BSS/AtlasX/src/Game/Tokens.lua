@@ -1,17 +1,76 @@
 --[[
     Game/Tokens.lua
-    Collectible targets on a field: tokens, bubbles, flames and clouds.
+    Collectible targets on a field.
 
-    Each provider returns a list of BaseParts. Add a provider to `Providers`
-    to farm a new kind of target; Autofarm checks the providers enabled by
-    its settings (autofarm.farmtokens, farmbubbles, ...).
+    Each provider returns a list of BaseParts to walk to. Autofarm asks for
+    the providers its settings enable (Farming > Farm Settings). Where to
+    find each kind is taken from Atlas's readable watchers (original.lua.txt
+    v687, handlers 212-220):
+
+      kind            Atlas key                  game object
+      tokens          (Atlas X)                  workspace.Collectibles
+      bubbles         autofarm.farmbubbles       Particles "Bubble"
+      flames          autofarm.farmfires         workspace.PlayerFlames
+      clouds          autofarm.farmclouds        workspace.Clouds
+      balloons        autofarm.farmballoons2     Balloons.FieldBalloons, own
+                                                 balloon (PlayerName), BalloonBody
+      leaves          autofarm.farmleaves        Flowers: a flower with a
+                                                 LeafBurst or Sparkles child
+      marks           autofarm.farmmarks         Particles "AreaRing"
+      precise         autofarm.farmprecise       Particles "Crosshair"
+      precisemark     autofarm.farmprecisemark   Stations whose Sign.FrontDecal
+                                                 is asset 8173559749
+      fuzzbombs       autofarm.farmfuzzbombs     Particles "DustBunnyInstance"
+      fireflies       autofarm.farmfireflies     NPCBees "Firefly"
+      blooms          autofarm.farmblooms        Happenings.PoppablePlants (Stem)
+      petals          autofarm.farmpetals        Particles "PetalPart"
+      triangulate     autofarm.farmtriangulate   Particles "Triangle"
+      coconuts        autofarm.farmcoconuts      Particles "WarningDisk", 20-40
+                                                 wide, no GuiAttach
+      combococonuts   autofarm.farmcombococonuts the same with a GuiAttach
+      showers         autofarm.farmshowers       Particles "WarningDisk" under
+                                                 10 wide (not purple)
+      meteorshowers   autofarm.farmmeteorshowers Particles "WarningDisk",
+                                                 BrickColor Royal purple
+
+    Kinds in URGENT are picked before anything else (something is about to
+    land there); HOLD kinds are stood on until they are gone. Both are Atlas
+    X's choice: Atlas's own target order is in its protected part.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Fields = require("Game/Fields")
+local Player = require("Game/Player")
 
 local Tokens = {}
+
+local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atlas] handler 217
+
+Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true }
+Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, precise = 3 } -- max seconds
+
+-- Settings key (autofarm.<key>) for each kind, in Farm Settings order.
+Tokens.SettingKeys = {
+    { kind = "tokens", key = "farmtokens" },
+    { kind = "bubbles", key = "farmbubbles" },
+    { kind = "balloons", key = "farmballoons2" },
+    { kind = "flames", key = "farmflames" },
+    { kind = "clouds", key = "farmclouds" },
+    { kind = "leaves", key = "farmleaves" },
+    { kind = "marks", key = "farmmarks" },
+    { kind = "precise", key = "farmprecise" },
+    { kind = "precisemark", key = "farmprecisemark" },
+    { kind = "fuzzbombs", key = "farmfuzzbombs" },
+    { kind = "fireflies", key = "farmfireflies" },
+    { kind = "blooms", key = "farmblooms" },
+    { kind = "petals", key = "farmpetals" },
+    { kind = "triangulate", key = "farmtriangulate" },
+    { kind = "coconuts", key = "farmcoconuts" },
+    { kind = "combococonuts", key = "farmcombococonuts" },
+    { kind = "showers", key = "farmshowers" },
+    { kind = "meteorshowers", key = "farmmeteorshowers" },
+}
 
 local function visible(part)
     if not part:IsA("BasePart") or not part.Parent then
@@ -27,38 +86,217 @@ local function visible(part)
     return true
 end
 
-local function partsIn(container, filter)
+local function partOf(instance)
+    if instance:IsA("BasePart") then
+        return instance
+    end
+    if instance:IsA("Model") and instance.PrimaryPart then
+        return instance.PrimaryPart
+    end
+    return instance:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- Parts of the children of `container` that pass `filter(child)`.
+-- checkVisible: skip see-through parts (tokens fading after pickup).
+local function partsIn(container, filter, checkVisible)
     local parts = {}
     if not container then
         return parts
     end
     for _, child in ipairs(container:GetChildren()) do
-        local part = child:IsA("BasePart") and child or child:FindFirstChildWhichIsA("BasePart")
-        if part and (not filter or filter(child)) and visible(part) then
-            table.insert(parts, part)
+        if not filter or filter(child) then
+            local part = partOf(child)
+            if part and part.Parent and (not checkVisible or visible(part)) then
+                table.insert(parts, part)
+            end
         end
     end
     return parts
 end
 
+local function particles(name)
+    return partsIn(workspace:FindFirstChild("Particles"), function(child)
+        return child.Name == name
+    end)
+end
+
+local function isDisk(child)
+    return child.Name == "WarningDisk" and child:IsA("BasePart")
+end
+
+local function isPurple(disk)
+    return disk.BrickColor.Name == "Royal purple"
+end
+
+-- Combo coconuts: the number on the disk's GuiAttach (best guess at where
+-- the game shows the combo), or nil when none can be read.
+local function comboNumber(disk)
+    local attach = disk:FindFirstChild("GuiAttach")
+    if not attach then
+        return nil
+    end
+    for _, label in ipairs(attach:GetDescendants()) do
+        if label:IsA("TextLabel") then
+            local number = tonumber((string.gsub(label.Text, "%D", "")))
+            if number then
+                return number
+            end
+        end
+    end
+    return nil
+end
+
+-- Leaves: flowers that get a LeafBurst / Sparkles child (Atlas handler 214).
+-- Watched with events because scanning every flower would be slow.
+local leafFlowers = setmetatable({}, { __mode = "k" })
+local leafConnections = {}
+
+local function isLeafMarker(instance)
+    return instance.Name == "LeafBurst" or instance.Name == "Sparkles"
+end
+
+function Tokens.watchLeaves()
+    if #leafConnections > 0 then
+        return
+    end
+    local flowers = workspace:FindFirstChild("Flowers")
+    if not flowers then
+        return
+    end
+    table.insert(leafConnections, flowers.DescendantAdded:Connect(function(instance)
+        if isLeafMarker(instance) and instance.Parent then
+            leafFlowers[instance.Parent] = true
+        end
+    end))
+    table.insert(leafConnections, flowers.DescendantRemoving:Connect(function(instance)
+        if isLeafMarker(instance) and instance.Parent then
+            leafFlowers[instance.Parent] = nil
+        end
+    end))
+end
+
+function Tokens.unwatchLeaves()
+    for _, connection in ipairs(leafConnections) do
+        connection:Disconnect()
+    end
+    table.clear(leafConnections)
+    table.clear(leafFlowers)
+end
+
+-- Options read by providers (set by Autofarm from the settings).
+Tokens.comboAmount = 0
+
 Tokens.Providers = {
-    -- Tokens dropped by bees and abilities.
     tokens = function()
-        return partsIn(workspace:FindFirstChild("Collectibles"))
+        return partsIn(workspace:FindFirstChild("Collectibles"), nil, true)
     end,
-    -- Bubbles on the field (Bubble Bee / Bubble Bloat).
     bubbles = function()
         return partsIn(workspace:FindFirstChild("Particles"), function(child)
             return child.Name == "Bubble"
-        end)
+        end, true)
     end,
-    -- Flames left by Fire bees.
     flames = function()
         return partsIn(workspace:FindFirstChild("PlayerFlames"))
     end,
-    -- Clouds (stand under them).
     clouds = function()
         return partsIn(workspace:FindFirstChild("Clouds"))
+    end,
+    balloons = function()
+        local balloons = workspace:FindFirstChild("Balloons")
+        local field = balloons and balloons:FindFirstChild("FieldBalloons")
+        local name = Player.get().Name
+        local parts = {}
+        if not field then
+            return parts
+        end
+        for _, balloon in ipairs(field:GetChildren()) do
+            local owner = balloon:FindFirstChild("PlayerName")
+            local body = balloon:FindFirstChild("BalloonBody")
+            if body and owner and owner.Value == name then
+                table.insert(parts, body)
+            end
+        end
+        return parts
+    end,
+    leaves = function()
+        local parts = {}
+        for flower in pairs(leafFlowers) do
+            if flower.Parent and flower:IsA("BasePart") then
+                table.insert(parts, flower)
+            end
+        end
+        return parts
+    end,
+    marks = function()
+        return particles("AreaRing")
+    end,
+    precise = function()
+        return particles("Crosshair")
+    end,
+    precisemark = function()
+        return partsIn(workspace:FindFirstChild("Stations"), function(station)
+            local sign = station:FindFirstChild("Sign")
+            local decal = sign and sign:FindFirstChild("FrontDecal")
+            return decal ~= nil and decal.Texture == PRECISE_MARK_DECAL
+        end)
+    end,
+    fuzzbombs = function()
+        return particles("DustBunnyInstance")
+    end,
+    fireflies = function()
+        return partsIn(workspace:FindFirstChild("NPCBees"), function(child)
+            return child.Name == "Firefly"
+        end)
+    end,
+    blooms = function()
+        local happenings = workspace:FindFirstChild("Happenings")
+        local plants = happenings and happenings:FindFirstChild("PoppablePlants")
+        local parts = {}
+        if not plants then
+            return parts
+        end
+        for _, plant in ipairs(plants:GetChildren()) do
+            local stem = plant:FindFirstChild("Stem")
+            local part = (stem and stem:IsA("BasePart")) and stem or partOf(plant)
+            if part then
+                table.insert(parts, part)
+            end
+        end
+        return parts
+    end,
+    petals = function()
+        return particles("PetalPart")
+    end,
+    triangulate = function()
+        return particles("Triangle")
+    end,
+    coconuts = function()
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            return isDisk(child) and child.Size.X > 20 and child.Size.X < 40 and not child:FindFirstChild("GuiAttach")
+        end)
+    end,
+    combococonuts = function()
+        local amount = tonumber(Tokens.comboAmount) or 0
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            if not (isDisk(child) and child.Size.X > 20 and child.Size.X < 40 and child:FindFirstChild("GuiAttach")) then
+                return false
+            end
+            if amount <= 0 then
+                return true
+            end
+            local combo = comboNumber(child)
+            return combo == nil or combo >= amount
+        end)
+    end,
+    showers = function()
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            return isDisk(child) and child.Size.X < 10 and not isPurple(child)
+        end)
+    end,
+    meteorshowers = function()
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            return isDisk(child) and isPurple(child)
+        end)
     end,
 }
 
@@ -77,29 +315,39 @@ local function recentlyVisited(part)
 end
 
 --[[
-    Nearest target inside `fieldName` within `radius` of `origin`.
+    The target to go to next inside `fieldName`: an URGENT kind first, else
+    the nearest of any kind, within `radius` studs of `origin` (math.huge =
+    the whole field). Returns part, distance, kind.
     kinds: list of provider names, e.g. { "tokens", "bubbles" }.
 ]]
 function Tokens.nearest(kinds, fieldName, origin, radius)
-    local best, bestDistance = nil, radius or math.huge
+    local best, bestDistance, bestKind = nil, radius or math.huge, nil
+    local bestUrgent = false
     for _, kind in ipairs(kinds) do
         local provider = Tokens.Providers[kind]
         if provider then
             local ok, parts = pcall(provider)
             if ok then
+                local urgent = Tokens.URGENT[kind] == true
                 for _, part in ipairs(parts) do
                     if not recentlyVisited(part) and Fields.contains(fieldName, part.Position, 2) then
                         local flat = Vector3.new(part.Position.X - origin.X, 0, part.Position.Z - origin.Z)
                         local distance = flat.Magnitude
-                        if distance < bestDistance then
-                            best, bestDistance = part, distance
+                        local better
+                        if urgent ~= bestUrgent then
+                            better = urgent and distance <= (radius or math.huge)
+                        else
+                            better = distance < bestDistance
+                        end
+                        if better then
+                            best, bestDistance, bestKind, bestUrgent = part, distance, kind, urgent
                         end
                     end
                 end
             end
         end
     end
-    return best, bestDistance
+    return best, bestDistance, bestKind
 end
 
 function Tokens.count(kind, fieldName)

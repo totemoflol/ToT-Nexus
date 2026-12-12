@@ -14,7 +14,7 @@ local Convert = require("Features/Farming/Convert")
 local Autofarm = require("Features/Farming/Autofarm")
 
 return function(window)
-    local tab = window:AddTab({ Name = "Home", Icon = "H", Split = true })
+    local tab = window:AddTab({ Name = "Home", Split = true })
 
     local status = tab:AddSection("Status")
     local taskLabel = status:AddLabel("Task: Idle")

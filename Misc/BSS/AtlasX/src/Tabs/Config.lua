@@ -23,7 +23,7 @@ local Notify = require("UI/Notify")
 local CREATE_OPTIONS = { "Default", "Copy Current", "Blue !", "Red !" }
 
 return function(window, app)
-    local tab = window:AddTab({ Name = "Config", Icon = "S", Split = true })
+    local tab = window:AddTab({ Name = "Config", Split = true })
     local playerName = Player.get().Name
 
     -- Movement (left) ------------------------------------------------------------

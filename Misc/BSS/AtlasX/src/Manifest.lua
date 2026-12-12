@@ -24,6 +24,7 @@ return {
     "Features/Combat/RoboChallenge",
     "Features/Farming/Autofarm",
     "Features/Farming/Convert",
+    "Features/Farming/Face",
     "Features/Farming/FarmState",
     "Features/Farming/Patterns",
     "Features/Farming/Sprinklers",
@@ -92,6 +93,7 @@ return {
     "UI/Controls/Textbox",
     "UI/Create",
     "UI/Library",
+    "UI/Logo",
     "UI/Notify",
     "UI/Theme",
 }

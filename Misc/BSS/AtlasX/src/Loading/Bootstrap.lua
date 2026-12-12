@@ -178,7 +178,7 @@ function Bootstrap.start(launcher)
 
     local entries = {}
     for _, entry in ipairs(TabOrder) do
-        local tab = window:ReserveTab({ Name = entry.Name, Icon = entry.Icon, Split = entry.Split ~= false })
+        local tab = window:ReserveTab({ Name = entry.Name, Split = entry.Split ~= false })
         table.insert(entries, { Module = entry.Module, Name = entry.Name, Tab = tab })
     end
 

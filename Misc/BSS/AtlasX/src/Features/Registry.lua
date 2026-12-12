@@ -12,6 +12,7 @@ return {
     "Features/Hive/ClaimHive",
     "Features/Farming/Convert",
     "Features/Farming/Autofarm",
+    "Features/Farming/Face",
     "Features/Farming/Sprouts",
     "Features/Toys/Dispensers",
     "Features/Toys/WindShrine",

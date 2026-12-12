@@ -25,14 +25,45 @@ return {
         pattern = "Snake",
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
-        tokenradius = 40, -- studs
         farmbubbles = true,
         farmflames = false,
         farmclouds = false,
         autodig = true, -- swing the collector while farming
         autosprinkler = true,
-        sprinkler = "Basic Sprinkler",
+        sprinklerpos = "Center", -- one-sprinkler spot: Top / Center / Bottom (Atlas)
         movement = "Walk", -- how to move inside the field: Walk / Tween
+        -- Farm Settings target types (Game/Tokens.lua); defaults are Atlas's
+        -- default.json values
+        farmballoons2 = false,
+        farmleaves = false,
+        farmmarks = false,
+        farmprecise = true,
+        farmprecisemark = true,
+        farmfuzzbombs = false,
+        farmfireflies = false,
+        farmblooms = false,
+        farmpetals = true,
+        farmtriangulate = false,
+        farmcoconuts = true,
+        farmcombococonuts = true,
+        comboamount = 0, -- combo coconuts: only this combo or higher (0 = any)
+        farmshowers = true,
+        farmmeteorshowers = false,
+    },
+
+    -- Farming > Face Settings (Features/Farming/Face.lua); Atlas's defaults
+    face = {
+        method = "Shift Lock", -- "Shift Lock" or "BodyGyro"
+        shiftlock = false,
+        sldirection = "South",
+        center = false,
+        balloons = false,
+        gballoons = false,
+        bubbles = false,
+        gbubbles = false,
+        blooms = false,
+        fires = false,
+        refresh = false,
     },
 
     convert = {

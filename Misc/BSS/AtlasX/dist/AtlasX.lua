@@ -72,7 +72,7 @@ BUNDLED_MODULES["Configuration/AtlasFormat"] = function(...)
       * every other Atlas X setting goes into one "atlasx" block, which
         Atlas does not read;
       * every key Atlas X does not know (Atlas-only settings such as
-        beesmas, face or planters.method) is written back unchanged.
+        beesmas or planters.method) is written back unchanged.
     A value is never written over an Atlas value of another type.
 ]]
 
@@ -189,6 +189,33 @@ AtlasFormat.SAME = {
     "autofarm.farmbubbles",
     "autofarm.farmclouds",
     "autofarm.autosprinkler",
+    "autofarm.sprinklerpos",
+    "autofarm.farmballoons2",
+    "autofarm.farmleaves",
+    "autofarm.farmmarks",
+    "autofarm.farmprecise",
+    "autofarm.farmprecisemark",
+    "autofarm.farmfuzzbombs",
+    "autofarm.farmfireflies",
+    "autofarm.farmblooms",
+    "autofarm.farmpetals",
+    "autofarm.farmtriangulate",
+    "autofarm.farmcoconuts",
+    "autofarm.farmcombococonuts",
+    "autofarm.comboamount",
+    "autofarm.farmshowers",
+    "autofarm.farmmeteorshowers",
+    "face.method",
+    "face.shiftlock",
+    "face.sldirection",
+    "face.center",
+    "face.balloons",
+    "face.gballoons",
+    "face.bubbles",
+    "face.gbubbles",
+    "face.blooms",
+    "face.fires",
+    "face.refresh",
     "convert.convertHoneyAt",
     "convert.convertHiveBalloon",
     "convert.convertHiveBalloonAt",
@@ -1111,14 +1138,45 @@ return {
         pattern = "Snake",
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
-        tokenradius = 40, -- studs
         farmbubbles = true,
         farmflames = false,
         farmclouds = false,
         autodig = true, -- swing the collector while farming
         autosprinkler = true,
-        sprinkler = "Basic Sprinkler",
+        sprinklerpos = "Center", -- one-sprinkler spot: Top / Center / Bottom (Atlas)
         movement = "Walk", -- how to move inside the field: Walk / Tween
+        -- Farm Settings target types (Game/Tokens.lua); defaults are Atlas's
+        -- default.json values
+        farmballoons2 = false,
+        farmleaves = false,
+        farmmarks = false,
+        farmprecise = true,
+        farmprecisemark = true,
+        farmfuzzbombs = false,
+        farmfireflies = false,
+        farmblooms = false,
+        farmpetals = true,
+        farmtriangulate = false,
+        farmcoconuts = true,
+        farmcombococonuts = true,
+        comboamount = 0, -- combo coconuts: only this combo or higher (0 = any)
+        farmshowers = true,
+        farmmeteorshowers = false,
+    },
+
+    -- Farming > Face Settings (Features/Farming/Face.lua); Atlas's defaults
+    face = {
+        method = "Shift Lock", -- "Shift Lock" or "BodyGyro"
+        shiftlock = false,
+        sldirection = "South",
+        center = false,
+        balloons = false,
+        gballoons = false,
+        bubbles = false,
+        gbubbles = false,
+        blooms = false,
+        fires = false,
+        refresh = false,
     },
 
     convert = {
@@ -3324,6 +3382,8 @@ local Movement = require("Game/Movement")
 local Tokens = require("Game/Tokens")
 local Remotes = require("Game/Remotes")
 local FarmState = require("Features/Farming/FarmState")
+local Binder = require("Features/Binder")
+local Face = require("Features/Farming/Face")
 
 local Autofarm = {}
 
@@ -3368,6 +3428,9 @@ local function startDigging()
         return
     end
     TaskManager:Loop("autofarm.dig", 0.12, function()
+        if FarmState.stopDig then
+            return -- Face Refresh: let fresh flames be
+        end
         local tool = Player.tool()
         if tool then
             pcall(function()
@@ -3385,31 +3448,35 @@ end
 Autofarm.startDigging = startDigging
 Autofarm.stopDigging = stopDigging
 
+-- Target kinds enabled in Farm Settings (Game/Tokens.lua SettingKeys).
 local function targetKinds()
     local kinds = {}
-    if Config.get("autofarm.farmtokens") then
-        table.insert(kinds, "tokens")
+    for _, entry in ipairs(Tokens.SettingKeys) do
+        if Config.get("autofarm." .. entry.key) then
+            table.insert(kinds, entry.kind)
+        end
     end
-    if Config.get("autofarm.farmbubbles") then
-        table.insert(kinds, "bubbles")
-    end
-    if Config.get("autofarm.farmflames") then
-        table.insert(kinds, "flames")
-    end
-    if Config.get("autofarm.farmclouds") then
-        table.insert(kinds, "clouds")
-    end
+    Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     return kinds
 end
 
--- Collects nearby targets in the field. Returns false if the job must stop.
--- Also used by Puffshrooms and Robo Bear Challenge (radius override).
+-- Stands on a HOLD target (a falling coconut, a shower, a crosshair) until
+-- it is gone or its time is up.
+local function holdOn(part, seconds, shouldContinue)
+    local deadline = os.clock() + seconds
+    while part.Parent and os.clock() < deadline and shouldContinue() do
+        task.wait(0.1)
+    end
+end
+
+-- Collects targets anywhere in the field (no radius). Returns false if the
+-- job must stop. Puffshrooms and Robo Bear Challenge pass a radius.
 local function collectTargets(job, field, radiusOverride)
     local kinds = targetKinds()
     if #kinds == 0 then
         return true
     end
-    local radius = radiusOverride or Config.get("autofarm.tokenradius")
+    local radius = radiusOverride or math.huge
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
@@ -3418,19 +3485,24 @@ local function collectTargets(job, field, radiusOverride)
         if not position then
             return false
         end
-        local target = Tokens.nearest(kinds, field, position, radius)
+        local target, _, kind = Tokens.nearest(kinds, field, position, radius)
         if not target then
             return true
         end
         Tokens.markVisited(target)
-        Movement.to(target.Position, {
+        local continue = function()
+            return Runner.shouldContinue(job)
+        end
+        local arrived = Movement.to(target.Position, {
             mode = "Walk",
             tolerance = 2,
             timeout = 3,
-            shouldContinue = function()
-                return Runner.shouldContinue(job)
-            end,
+            shouldContinue = continue,
         })
+        local hold = Tokens.HOLD[kind]
+        if arrived and hold then
+            holdOn(target, hold, continue)
+        end
     end
     return true
 end
@@ -3488,6 +3560,7 @@ function Autofarm.run(job)
             end
             return
         end
+        Face.applyShiftLock() -- [Atlas] on reaching the field
     end
 
     if Config.get("autofarm.autosprinkler") and Sprinklers.needsPlacement(field) then
@@ -3530,6 +3603,9 @@ function Autofarm.init()
         end,
         Run = Autofarm.run,
     })
+
+    -- Leaves are found with events on workspace.Flowers, only while needed.
+    Binder.toggle("autofarm.farmleaves", Tokens.watchLeaves, Tokens.unwatchLeaves)
 
     -- Restart rotation and sprinklers when the field selection changes.
     for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "autofarm.rotate" }) do
@@ -3743,6 +3819,315 @@ end
 
 return Convert
 end
+BUNDLED_MODULES["Features/Farming/Face"] = function(...)
+--[[
+    Features/Farming/Face.lua
+    Farming > Face Settings: turns the character toward something while it
+    farms, like Atlas's "face" loop (original.lua.txt, the handler that
+    starts u1:Add("face", ...)) and its shift-lock handler (202).
+
+    Every frame while Autofarm is on, not stopped, and the character is in a
+    field, one target in that field is chosen:
+      Face Bubbles / Gold Bubbles   farthest (gold = BrickColor Fire Yellow)
+      Face Balloons / Gold Balloons farthest own field balloon (gold = Gold)
+      Face Blooms                   farthest bloom stem
+      Face Fires                    nearest bright flame (its "PF" emitter
+                                    larger than 1.4 with green above 0.2) more
+                                    than 4 studs away, if nearer than the above
+      Face Refresh (with Fires)     prefer flames older than 3 s within 30
+                                    studs; while it is not facing one and a
+                                    fresh flame is within 30 studs, the
+                                    collector stops swinging (Atlas stopdig)
+      Face Center                   the field centre when nothing else is
+                                    chosen and it is more than 6 studs away
+    Targets nearer than 6 studs (4 for fires) are ignored, as in Atlas.
+
+    Face Method:
+      "Shift Lock"  turns shift lock on (LeftShift) and points the camera at
+                    the target, so the character faces it (Atlas default)
+      "BodyGyro"    a BodyGyro on the root part turns the character (yaw only,
+                    P 5000, D 0), the camera stays free
+
+    Shift Lock (switch) with Shift Lock Direction: when Autofarm reaches its
+    field, shift lock is turned on and the camera turned to face North,
+    South, East or West, 30 degrees down (Atlas handler 202).
+
+    Atlas also checks a "Tidal Surge" value before facing balloons; what it
+    reads is in its protected part, so Atlas X faces balloons whenever the
+    switch is on.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Services = require("Core/Services")
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Runner = require("Features/Runner")
+local FarmState = require("Features/Farming/FarmState")
+local Fields = require("Game/Fields")
+local Player = require("Game/Player")
+local Input = require("Game/Input")
+local Tokens = require("Game/Tokens")
+
+local Face = {}
+
+local MIN_DISTANCE = 6 -- [Atlas] targets nearer than this are ignored
+local MIN_FIRE_DISTANCE = 4 -- [Atlas] fires
+local REFRESH_RANGE = 30 -- [Atlas] fires within this range count for Face Refresh
+local REFRESH_AGE = 3 -- [Atlas] seconds before a flame wants refreshing
+local CAMERA_DROP = 30 -- [Atlas] the camera looks 30 studs below its own height
+local SHIFT_PRESS_COOLDOWN = 1 -- seconds between LeftShift presses
+local LOCKED_ICON = "rbxasset://textures/MouseLockedCursor.png"
+
+local FLAGS = {
+    "face.bubbles",
+    "face.gbubbles",
+    "face.balloons",
+    "face.gballoons",
+    "face.blooms",
+    "face.fires",
+    "face.center",
+}
+
+-- [Atlas] face.sldirection -> Vector2 used as atan2(x, y) for the camera yaw
+local DIRECTIONS = {
+    North = Vector2.new(1, 0),
+    South = Vector2.new(-1, 0),
+    East = Vector2.new(0, 1),
+    West = Vector2.new(0, -1),
+}
+Face.Directions = { "North", "South", "East", "West" }
+Face.Methods = { "Shift Lock", "BodyGyro" }
+
+local connection = nil
+local gyro = nil
+local lastShiftPress = 0
+local flameSeen = setmetatable({}, { __mode = "k" }) -- flame -> os.clock() first seen
+
+local function flat(a, b)
+    return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude
+end
+
+local function anyEnabled()
+    for _, flag in ipairs(FLAGS) do
+        if Config.get(flag) then
+            return true
+        end
+    end
+    return false
+end
+
+local function shiftLocked()
+    local UserInputService = Services.UserInputService
+    if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
+        return true
+    end
+    local ok, icon = pcall(function()
+        return Player.get():GetMouse().Icon
+    end)
+    return ok and icon == LOCKED_ICON
+end
+
+-- Presses LeftShift (the game's shift-lock key) at most once a second.
+local function ensureShiftLock()
+    if shiftLocked() or os.clock() - lastShiftPress < SHIFT_PRESS_COOLDOWN then
+        return
+    end
+    lastShiftPress = os.clock()
+    task.spawn(Input.pressKey, Enum.KeyCode.LeftShift)
+end
+
+local function releaseGyro()
+    if gyro then
+        gyro:Destroy()
+        gyro = nil
+    end
+end
+
+-- [Atlas] bright flames only: emitter "PF" bigger than 1.4 and green > 0.2.
+local function brightFlame(flame)
+    local emitter = flame:FindFirstChild("PF")
+    if not emitter or not emitter:IsA("ParticleEmitter") then
+        return true -- no emitter to judge by: count it
+    end
+    local ok, bright = pcall(function()
+        return emitter.Size.Keypoints[1].Value > 1.4 and emitter.Color.Keypoints[1].Value.G > 0.2
+    end)
+    return not ok or bright
+end
+
+local function considerFarthest(best, part, origin, field)
+    if not part or not part.Parent or not Fields.contains(field, part.Position) then
+        return best
+    end
+    local distance = flat(part.Position, origin)
+    if distance <= MIN_DISTANCE then
+        return best
+    end
+    if not best or distance > best.d then
+        return { d = distance, v = part }
+    end
+    return best
+end
+
+local function chooseTarget(field, origin)
+    local best = nil
+    if Config.get("face.bubbles") or Config.get("face.gbubbles") then
+        for _, bubble in ipairs(Tokens.Providers.bubbles()) do
+            local gold = bubble.BrickColor.Name == "Fire Yellow"
+            if Config.get("face.bubbles") or gold then
+                best = considerFarthest(best, bubble, origin, field)
+            end
+        end
+    end
+    if Config.get("face.balloons") or Config.get("face.gballoons") then
+        for _, body in ipairs(Tokens.Providers.balloons()) do
+            local gold = body.BrickColor.Name == "Gold"
+            if Config.get("face.balloons") or gold then
+                best = considerFarthest(best, body, origin, field)
+            end
+        end
+    end
+    if Config.get("face.blooms") then
+        for _, stem in ipairs(Tokens.Providers.blooms()) do
+            best = considerFarthest(best, stem, origin, field)
+        end
+    end
+
+    local stopDig = false
+    if Config.get("face.fires") then
+        local refresh = Config.get("face.refresh") == true
+        local freshNearby = false
+        local flames = workspace:FindFirstChild("PlayerFlames")
+        for _, flame in ipairs(flames and flames:GetChildren() or {}) do
+            local part = flame:IsA("BasePart") and flame or flame:FindFirstChildWhichIsA("BasePart")
+            if part and brightFlame(flame) and Fields.contains(field, part.Position) then
+                flameSeen[flame] = flameSeen[flame] or os.clock()
+                local age = os.clock() - flameSeen[flame]
+                local distance = flat(part.Position, origin)
+                if refresh and age < REFRESH_AGE and distance < REFRESH_RANGE then
+                    freshNearby = true
+                end
+                local wantsRefresh = refresh and age > REFRESH_AGE and distance > MIN_FIRE_DISTANCE and distance < REFRESH_RANGE
+                if wantsRefresh and (not best or not best.flame or distance < best.d) then
+                    best = { d = distance, v = part, flame = true }
+                elseif distance > MIN_FIRE_DISTANCE and (not best or (not best.flame and distance < best.d)) then
+                    best = { d = distance, v = part }
+                end
+            end
+        end
+        if refresh then
+            stopDig = freshNearby and not (best and best.flame)
+        end
+    end
+
+    if not best and Config.get("face.center") then
+        local center = Fields.center(field)
+        if center and flat(center, origin) > MIN_DISTANCE then
+            best = { d = flat(center, origin), position = center }
+        end
+    end
+    return best, stopDig
+end
+
+local function step()
+    local root = Player.root()
+    local active = root ~= nil
+        and Config.get("autofarm.enabled") == true
+        and not Runner.isPaused()
+        and FarmState.farming()
+    local field = active and Fields.at(root.Position) or nil
+    if not field then
+        FarmState.stopDig = false
+        releaseGyro()
+        return
+    end
+
+    local target, stopDig = chooseTarget(field, root.Position)
+    FarmState.stopDig = stopDig
+    local position = target and (target.position or target.v.Position)
+
+    if Config.get("face.method") == "BodyGyro" then
+        if not gyro or gyro.Parent ~= root then
+            releaseGyro()
+            gyro = Instance.new("BodyGyro")
+            gyro.Name = "AtlasXFace"
+            gyro.D = 0
+            gyro.P = 5000
+            gyro.MaxTorque = Vector3.new()
+            gyro.Parent = root
+        end
+        if position then
+            gyro.MaxTorque = Vector3.new(0, math.huge, 0)
+            gyro.CFrame = CFrame.lookAt(root.Position, Vector3.new(position.X, root.Position.Y, position.Z))
+        else
+            gyro.MaxTorque = Vector3.new()
+        end
+    else
+        releaseGyro()
+        if position then
+            ensureShiftLock()
+            local camera = workspace.CurrentCamera
+            local from = camera.CFrame.Position
+            camera.CFrame = CFrame.lookAt(from, Vector3.new(position.X, from.Y - CAMERA_DROP, position.Z))
+        end
+    end
+end
+
+local function stop()
+    if connection then
+        connection:Disconnect()
+        connection = nil
+    end
+    FarmState.stopDig = false
+    releaseGyro()
+end
+
+local function start()
+    if connection then
+        return
+    end
+    connection = Services.RunService.Heartbeat:Connect(function()
+        local ok, err = pcall(step)
+        if not ok then
+            Logger.debug("Face: " .. tostring(err))
+        end
+    end)
+    -- Unload cancels every task, which runs stop().
+    TaskManager:Add("face", stop)
+end
+
+-- [Atlas handler 202] Shift lock on, camera turned to face.sldirection.
+function Face.applyShiftLock()
+    if not Config.get("face.shiftlock") then
+        return
+    end
+    ensureShiftLock()
+    local direction = DIRECTIONS[Config.get("face.sldirection")] or DIRECTIONS.North
+    local camera = workspace.CurrentCamera
+    camera.CFrame = CFrame.new(camera.CFrame.Position)
+        * CFrame.Angles(0, math.atan2(direction.X, direction.Y), 0)
+        * CFrame.Angles(math.rad(-CAMERA_DROP), 0, 0)
+end
+
+function Face.init()
+    local function refresh()
+        if anyEnabled() and not Runner.isPaused() then
+            start()
+        elseif connection then
+            TaskManager:Cancel("face") -- runs stop()
+        end
+    end
+    for _, flag in ipairs(FLAGS) do
+        Config.onChanged(flag, refresh)
+    end
+    Runner.onPause(refresh)
+    refresh()
+end
+
+return Face
+end
 BUNDLED_MODULES["Features/Farming/FarmState"] = function(...)
 --[[
     Features/Farming/FarmState.lua
@@ -3762,6 +4147,10 @@ local Config = require("Configuration/ConfigManager")
 local FarmState = {}
 
 local overrides = {} -- source -> { field, priority, reason }
+
+-- Set by Face Settings (Face Refresh): while true the collector does not
+-- swing, so fresh flames are left alone.
+FarmState.stopDig = false
 
 function FarmState.setOverride(source, field, priority, reason)
     overrides[source] = { field = field, priority = priority or 0, reason = reason }
@@ -4008,37 +4397,134 @@ BUNDLED_MODULES["Features/Farming/Sprinklers"] = function(...)
     Features/Farming/Sprinklers.lua
     Places sprinklers in the farmed field.
 
-    Uses PlayerActivesCommand { Name = "Sprinkler Builder" } like Atlas's
-    Sprinkler Builder handler. The number of placements comes from the
-    selected sprinkler (Game/Data.lua Sprinklers table).
+    The sprinkler is detected from the game, not chosen in a dropdown: the
+    player's stats (ClientStatCache) hold EquippedSprinkler, the same value
+    Atlas reads (its sprinkler handler, u1:Cache("EquippedSprinkler")).
+
+    Layout [Atlas handler 291], offsets in studs from the field centre:
+      Basic Sprinkler / The Supreme Saturator  one, in the centre; Sprinkler
+                                               Position Top / Bottom moves it
+                                               a quarter of the field along Z
+      Silver Soakers     (-12, -12) and (12, 12)
+      Golden Gushers     (12, -12), (-16, -12) and (0, 12)
+      Diamond Drenchers  (-16, 0), (16, 0), (0, 16) and (0, -16)
+    so every sprinkler of a multi-sprinkler set sits within 16 studs of the
+    middle.
+
+    Each sprinkler: stand on the spot, jump, use "Sprinkler Builder"
+    (PlayerActivesCommand), then check workspace.Gadgets for a model named
+    after the sprinkler with a "Base" part near the spot (Atlas checks the
+    same Name + Base). The result is logged as [Sprinkler OK] / [Sprinkler
+    FAIL].
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
-local Data = require("Game/Data")
 local Fields = require("Game/Fields")
+local GameModules = require("Game/GameModules")
 local Movement = require("Game/Movement")
 local Remotes = require("Game/Remotes")
 local Input = require("Game/Input")
 
 local Sprinklers = {}
 
--- Offsets (studs, field-relative) for 1..4 sprinklers.
+-- [Atlas handler 291] studs from the field centre (world X, Z).
 local LAYOUTS = {
-    [1] = { { 0, 0 } },
-    [2] = { { -7, 0 }, { 7, 0 } },
-    [3] = { { 0, -7 }, { -7, 6 }, { 7, 6 } },
-    [4] = { { -7, -7 }, { 7, -7 }, { -7, 7 }, { 7, 7 } },
+    ["Basic Sprinkler"] = { { 0, 0 } },
+    ["The Supreme Saturator"] = { { 0, 0 } },
+    ["Silver Soakers"] = { { -12, -12 }, { 12, 12 } },
+    ["Golden Gushers"] = { { 12, -12 }, { -16, -12 }, { 0, 12 } },
+    ["Diamond Drenchers"] = { { -16, 0 }, { 16, 0 }, { 0, 16 }, { 0, -16 } },
 }
 
-local lastField = nil
-local lastPlaced = 0
 local REPLACE_AFTER = 20 * 60 -- re-place in the same field after 20 minutes
+local PLACED_RADIUS = 8 -- studs: a gadget this close to the spot counts as placed
+local CONFIRM_SECONDS = 2 -- how long to wait for the gadget to appear
+
+local lastField = nil
+local lastSprinkler = nil
+local lastPlaced = 0
+local warnedNone = false
+
+-- The equipped sprinkler's name from the game, or nil when none is equipped
+-- or the stats cannot be read.
+function Sprinklers.equipped()
+    local stats = GameModules.stats()
+    local name = stats and stats.EquippedSprinkler
+    if type(name) ~= "string" or name == "" or name == "None" then
+        return nil
+    end
+    return name
+end
+
+-- World positions for `sprinkler` in `field`.
+function Sprinklers.layout(field, sprinkler)
+    local center = Fields.center(field)
+    local size = Fields.size(field)
+    if not center or not size then
+        return {}
+    end
+    local offsets = LAYOUTS[sprinkler] or LAYOUTS["Basic Sprinkler"]
+    local shiftZ = 0
+    if #offsets == 1 then
+        -- [Atlas] autofarm.sprinklerpos: Top = -Z/4, Bottom = +Z/4
+        local position = Config.get("autofarm.sprinklerpos")
+        if position == "Top" then
+            shiftZ = -size.Z / 4
+        elseif position == "Bottom" then
+            shiftZ = size.Z / 4
+        end
+    end
+    local points = {}
+    for _, offset in ipairs(offsets) do
+        table.insert(points, Vector3.new(center.X + offset[1], center.Y + 3, center.Z + offset[2] + shiftZ))
+    end
+    return points
+end
+
+local function gadgetNear(sprinkler, point)
+    local gadgets = workspace:FindFirstChild("Gadgets")
+    if not gadgets then
+        return false
+    end
+    for _, gadget in ipairs(gadgets:GetChildren()) do
+        if gadget.Name == sprinkler then
+            local base = gadget:FindFirstChild("Base")
+            if base and base:IsA("BasePart") then
+                local offset = base.Position - point
+                if Vector3.new(offset.X, 0, offset.Z).Magnitude <= PLACED_RADIUS then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function waitForGadget(sprinkler, point)
+    local deadline = os.clock() + CONFIRM_SECONDS
+    repeat
+        if gadgetNear(sprinkler, point) then
+            return true
+        end
+        task.wait(0.2)
+    until os.clock() > deadline
+    return false
+end
 
 function Sprinklers.needsPlacement(field)
-    return field ~= lastField or os.clock() - lastPlaced > REPLACE_AFTER
+    local sprinkler = Sprinklers.equipped()
+    if not sprinkler then
+        if not warnedNone then
+            warnedNone = true
+            Logger.warn("[Sprinkler FAIL] no sprinkler equipped (EquippedSprinkler is None); equip one in the game")
+        end
+        return false
+    end
+    warnedNone = false
+    return field ~= lastField or sprinkler ~= lastSprinkler or os.clock() - lastPlaced > REPLACE_AFTER
 end
 
 function Sprinklers.reset()
@@ -4046,31 +4532,40 @@ function Sprinklers.reset()
 end
 
 function Sprinklers.place(field, shouldContinue)
-    local sprinkler = Config.get("autofarm.sprinkler")
-    local count = Data.Sprinklers[sprinkler] or 1
-    local layout = LAYOUTS[math.clamp(count, 1, 4)]
+    local sprinkler = Sprinklers.equipped()
+    if not sprinkler then
+        return false
+    end
 
-    for _, offset in ipairs(layout) do
+    local points = Sprinklers.layout(field, sprinkler)
+    local placed = 0
+    for index, point in ipairs(points) do
         if shouldContinue and not shouldContinue() then
             return false
         end
-        local target = Fields.toWorld(field, offset[1], offset[2])
-        if target then
-            Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 5, fallbackTween = true, shouldContinue = shouldContinue })
-            Input.jump()
-            task.wait(0.35)
-            local ok, err = Remotes.useItem("Sprinkler Builder")
-            if not ok then
-                Logger.warn("Sprinkler placement failed: " .. tostring(err))
-                return false
-            end
-            task.wait(1)
+        Movement.to(point, { mode = "Walk", tolerance = 2, timeout = 5, fallbackTween = true, shouldContinue = shouldContinue })
+        Input.jump()
+        task.wait(0.35)
+        local ok, err = Remotes.useItem("Sprinkler Builder")
+        if not ok then
+            Logger.warn(("[Sprinkler FAIL] %s %d/%d in %s: %s"):format(sprinkler, index, #points, field, tostring(err)))
+            return false
         end
+        if waitForGadget(sprinkler, point) then
+            placed += 1
+        end
+        task.wait(0.4)
     end
+
     lastField = field
+    lastSprinkler = sprinkler
     lastPlaced = os.clock()
-    Logger.debug(("Placed %d sprinkler(s) in %s"):format(#layout, field))
-    return true
+    if placed == #points then
+        Logger.success(("[Sprinkler OK] placed %d %s in %s"):format(placed, sprinkler, field))
+    else
+        Logger.warn(("[Sprinkler FAIL] %s: %d of %d seen in %s (cooldown, or not enough sprinklers)"):format(sprinkler, placed, #points, field))
+    end
+    return placed > 0
 end
 
 return Sprinklers
@@ -6700,6 +7195,7 @@ return {
     "Features/Hive/ClaimHive",
     "Features/Farming/Convert",
     "Features/Farming/Autofarm",
+    "Features/Farming/Face",
     "Features/Farming/Sprouts",
     "Features/Toys/Dispensers",
     "Features/Toys/WindShrine",
@@ -9682,18 +10178,77 @@ end
 BUNDLED_MODULES["Game/Tokens"] = function(...)
 --[[
     Game/Tokens.lua
-    Collectible targets on a field: tokens, bubbles, flames and clouds.
+    Collectible targets on a field.
 
-    Each provider returns a list of BaseParts. Add a provider to `Providers`
-    to farm a new kind of target; Autofarm checks the providers enabled by
-    its settings (autofarm.farmtokens, farmbubbles, ...).
+    Each provider returns a list of BaseParts to walk to. Autofarm asks for
+    the providers its settings enable (Farming > Farm Settings). Where to
+    find each kind is taken from Atlas's readable watchers (original.lua.txt
+    v687, handlers 212-220):
+
+      kind            Atlas key                  game object
+      tokens          (Atlas X)                  workspace.Collectibles
+      bubbles         autofarm.farmbubbles       Particles "Bubble"
+      flames          autofarm.farmfires         workspace.PlayerFlames
+      clouds          autofarm.farmclouds        workspace.Clouds
+      balloons        autofarm.farmballoons2     Balloons.FieldBalloons, own
+                                                 balloon (PlayerName), BalloonBody
+      leaves          autofarm.farmleaves        Flowers: a flower with a
+                                                 LeafBurst or Sparkles child
+      marks           autofarm.farmmarks         Particles "AreaRing"
+      precise         autofarm.farmprecise       Particles "Crosshair"
+      precisemark     autofarm.farmprecisemark   Stations whose Sign.FrontDecal
+                                                 is asset 8173559749
+      fuzzbombs       autofarm.farmfuzzbombs     Particles "DustBunnyInstance"
+      fireflies       autofarm.farmfireflies     NPCBees "Firefly"
+      blooms          autofarm.farmblooms        Happenings.PoppablePlants (Stem)
+      petals          autofarm.farmpetals        Particles "PetalPart"
+      triangulate     autofarm.farmtriangulate   Particles "Triangle"
+      coconuts        autofarm.farmcoconuts      Particles "WarningDisk", 20-40
+                                                 wide, no GuiAttach
+      combococonuts   autofarm.farmcombococonuts the same with a GuiAttach
+      showers         autofarm.farmshowers       Particles "WarningDisk" under
+                                                 10 wide (not purple)
+      meteorshowers   autofarm.farmmeteorshowers Particles "WarningDisk",
+                                                 BrickColor Royal purple
+
+    Kinds in URGENT are picked before anything else (something is about to
+    land there); HOLD kinds are stood on until they are gone. Both are Atlas
+    X's choice: Atlas's own target order is in its protected part.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Fields = require("Game/Fields")
+local Player = require("Game/Player")
 
 local Tokens = {}
+
+local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atlas] handler 217
+
+Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true }
+Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, precise = 3 } -- max seconds
+
+-- Settings key (autofarm.<key>) for each kind, in Farm Settings order.
+Tokens.SettingKeys = {
+    { kind = "tokens", key = "farmtokens" },
+    { kind = "bubbles", key = "farmbubbles" },
+    { kind = "balloons", key = "farmballoons2" },
+    { kind = "flames", key = "farmflames" },
+    { kind = "clouds", key = "farmclouds" },
+    { kind = "leaves", key = "farmleaves" },
+    { kind = "marks", key = "farmmarks" },
+    { kind = "precise", key = "farmprecise" },
+    { kind = "precisemark", key = "farmprecisemark" },
+    { kind = "fuzzbombs", key = "farmfuzzbombs" },
+    { kind = "fireflies", key = "farmfireflies" },
+    { kind = "blooms", key = "farmblooms" },
+    { kind = "petals", key = "farmpetals" },
+    { kind = "triangulate", key = "farmtriangulate" },
+    { kind = "coconuts", key = "farmcoconuts" },
+    { kind = "combococonuts", key = "farmcombococonuts" },
+    { kind = "showers", key = "farmshowers" },
+    { kind = "meteorshowers", key = "farmmeteorshowers" },
+}
 
 local function visible(part)
     if not part:IsA("BasePart") or not part.Parent then
@@ -9709,38 +10264,217 @@ local function visible(part)
     return true
 end
 
-local function partsIn(container, filter)
+local function partOf(instance)
+    if instance:IsA("BasePart") then
+        return instance
+    end
+    if instance:IsA("Model") and instance.PrimaryPart then
+        return instance.PrimaryPart
+    end
+    return instance:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- Parts of the children of `container` that pass `filter(child)`.
+-- checkVisible: skip see-through parts (tokens fading after pickup).
+local function partsIn(container, filter, checkVisible)
     local parts = {}
     if not container then
         return parts
     end
     for _, child in ipairs(container:GetChildren()) do
-        local part = child:IsA("BasePart") and child or child:FindFirstChildWhichIsA("BasePart")
-        if part and (not filter or filter(child)) and visible(part) then
-            table.insert(parts, part)
+        if not filter or filter(child) then
+            local part = partOf(child)
+            if part and part.Parent and (not checkVisible or visible(part)) then
+                table.insert(parts, part)
+            end
         end
     end
     return parts
 end
 
+local function particles(name)
+    return partsIn(workspace:FindFirstChild("Particles"), function(child)
+        return child.Name == name
+    end)
+end
+
+local function isDisk(child)
+    return child.Name == "WarningDisk" and child:IsA("BasePart")
+end
+
+local function isPurple(disk)
+    return disk.BrickColor.Name == "Royal purple"
+end
+
+-- Combo coconuts: the number on the disk's GuiAttach (best guess at where
+-- the game shows the combo), or nil when none can be read.
+local function comboNumber(disk)
+    local attach = disk:FindFirstChild("GuiAttach")
+    if not attach then
+        return nil
+    end
+    for _, label in ipairs(attach:GetDescendants()) do
+        if label:IsA("TextLabel") then
+            local number = tonumber((string.gsub(label.Text, "%D", "")))
+            if number then
+                return number
+            end
+        end
+    end
+    return nil
+end
+
+-- Leaves: flowers that get a LeafBurst / Sparkles child (Atlas handler 214).
+-- Watched with events because scanning every flower would be slow.
+local leafFlowers = setmetatable({}, { __mode = "k" })
+local leafConnections = {}
+
+local function isLeafMarker(instance)
+    return instance.Name == "LeafBurst" or instance.Name == "Sparkles"
+end
+
+function Tokens.watchLeaves()
+    if #leafConnections > 0 then
+        return
+    end
+    local flowers = workspace:FindFirstChild("Flowers")
+    if not flowers then
+        return
+    end
+    table.insert(leafConnections, flowers.DescendantAdded:Connect(function(instance)
+        if isLeafMarker(instance) and instance.Parent then
+            leafFlowers[instance.Parent] = true
+        end
+    end))
+    table.insert(leafConnections, flowers.DescendantRemoving:Connect(function(instance)
+        if isLeafMarker(instance) and instance.Parent then
+            leafFlowers[instance.Parent] = nil
+        end
+    end))
+end
+
+function Tokens.unwatchLeaves()
+    for _, connection in ipairs(leafConnections) do
+        connection:Disconnect()
+    end
+    table.clear(leafConnections)
+    table.clear(leafFlowers)
+end
+
+-- Options read by providers (set by Autofarm from the settings).
+Tokens.comboAmount = 0
+
 Tokens.Providers = {
-    -- Tokens dropped by bees and abilities.
     tokens = function()
-        return partsIn(workspace:FindFirstChild("Collectibles"))
+        return partsIn(workspace:FindFirstChild("Collectibles"), nil, true)
     end,
-    -- Bubbles on the field (Bubble Bee / Bubble Bloat).
     bubbles = function()
         return partsIn(workspace:FindFirstChild("Particles"), function(child)
             return child.Name == "Bubble"
-        end)
+        end, true)
     end,
-    -- Flames left by Fire bees.
     flames = function()
         return partsIn(workspace:FindFirstChild("PlayerFlames"))
     end,
-    -- Clouds (stand under them).
     clouds = function()
         return partsIn(workspace:FindFirstChild("Clouds"))
+    end,
+    balloons = function()
+        local balloons = workspace:FindFirstChild("Balloons")
+        local field = balloons and balloons:FindFirstChild("FieldBalloons")
+        local name = Player.get().Name
+        local parts = {}
+        if not field then
+            return parts
+        end
+        for _, balloon in ipairs(field:GetChildren()) do
+            local owner = balloon:FindFirstChild("PlayerName")
+            local body = balloon:FindFirstChild("BalloonBody")
+            if body and owner and owner.Value == name then
+                table.insert(parts, body)
+            end
+        end
+        return parts
+    end,
+    leaves = function()
+        local parts = {}
+        for flower in pairs(leafFlowers) do
+            if flower.Parent and flower:IsA("BasePart") then
+                table.insert(parts, flower)
+            end
+        end
+        return parts
+    end,
+    marks = function()
+        return particles("AreaRing")
+    end,
+    precise = function()
+        return particles("Crosshair")
+    end,
+    precisemark = function()
+        return partsIn(workspace:FindFirstChild("Stations"), function(station)
+            local sign = station:FindFirstChild("Sign")
+            local decal = sign and sign:FindFirstChild("FrontDecal")
+            return decal ~= nil and decal.Texture == PRECISE_MARK_DECAL
+        end)
+    end,
+    fuzzbombs = function()
+        return particles("DustBunnyInstance")
+    end,
+    fireflies = function()
+        return partsIn(workspace:FindFirstChild("NPCBees"), function(child)
+            return child.Name == "Firefly"
+        end)
+    end,
+    blooms = function()
+        local happenings = workspace:FindFirstChild("Happenings")
+        local plants = happenings and happenings:FindFirstChild("PoppablePlants")
+        local parts = {}
+        if not plants then
+            return parts
+        end
+        for _, plant in ipairs(plants:GetChildren()) do
+            local stem = plant:FindFirstChild("Stem")
+            local part = (stem and stem:IsA("BasePart")) and stem or partOf(plant)
+            if part then
+                table.insert(parts, part)
+            end
+        end
+        return parts
+    end,
+    petals = function()
+        return particles("PetalPart")
+    end,
+    triangulate = function()
+        return particles("Triangle")
+    end,
+    coconuts = function()
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            return isDisk(child) and child.Size.X > 20 and child.Size.X < 40 and not child:FindFirstChild("GuiAttach")
+        end)
+    end,
+    combococonuts = function()
+        local amount = tonumber(Tokens.comboAmount) or 0
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            if not (isDisk(child) and child.Size.X > 20 and child.Size.X < 40 and child:FindFirstChild("GuiAttach")) then
+                return false
+            end
+            if amount <= 0 then
+                return true
+            end
+            local combo = comboNumber(child)
+            return combo == nil or combo >= amount
+        end)
+    end,
+    showers = function()
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            return isDisk(child) and child.Size.X < 10 and not isPurple(child)
+        end)
+    end,
+    meteorshowers = function()
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            return isDisk(child) and isPurple(child)
+        end)
     end,
 }
 
@@ -9759,29 +10493,39 @@ local function recentlyVisited(part)
 end
 
 --[[
-    Nearest target inside `fieldName` within `radius` of `origin`.
+    The target to go to next inside `fieldName`: an URGENT kind first, else
+    the nearest of any kind, within `radius` studs of `origin` (math.huge =
+    the whole field). Returns part, distance, kind.
     kinds: list of provider names, e.g. { "tokens", "bubbles" }.
 ]]
 function Tokens.nearest(kinds, fieldName, origin, radius)
-    local best, bestDistance = nil, radius or math.huge
+    local best, bestDistance, bestKind = nil, radius or math.huge, nil
+    local bestUrgent = false
     for _, kind in ipairs(kinds) do
         local provider = Tokens.Providers[kind]
         if provider then
             local ok, parts = pcall(provider)
             if ok then
+                local urgent = Tokens.URGENT[kind] == true
                 for _, part in ipairs(parts) do
                     if not recentlyVisited(part) and Fields.contains(fieldName, part.Position, 2) then
                         local flat = Vector3.new(part.Position.X - origin.X, 0, part.Position.Z - origin.Z)
                         local distance = flat.Magnitude
-                        if distance < bestDistance then
-                            best, bestDistance = part, distance
+                        local better
+                        if urgent ~= bestUrgent then
+                            better = urgent and distance <= (radius or math.huge)
+                        else
+                            better = distance < bestDistance
+                        end
+                        if better then
+                            best, bestDistance, bestKind, bestUrgent = part, distance, kind, urgent
                         end
                     end
                 end
             end
         end
     end
-    return best, bestDistance
+    return best, bestDistance, bestKind
 end
 
 function Tokens.count(kind, fieldName)
@@ -10058,7 +10802,7 @@ function Bootstrap.start(launcher)
 
     local entries = {}
     for _, entry in ipairs(TabOrder) do
-        local tab = window:ReserveTab({ Name = entry.Name, Icon = entry.Icon, Split = entry.Split ~= false })
+        local tab = window:ReserveTab({ Name = entry.Name, Split = entry.Split ~= false })
         table.insert(entries, { Module = entry.Module, Name = entry.Name, Tab = tab })
     end
 
@@ -10281,7 +11025,7 @@ local BugRun = require("Features/Combat/BugRun")
 local Bosses = require("Game/Bosses")
 
 return function(window)
-    local tab = window:AddTab({ Name = "Combat", Icon = "C", Split = true })
+    local tab = window:AddTab({ Name = "Combat", Split = true })
 
     -- Left column ------------------------------------------------------------
     -- [Atlas shot] in this order
@@ -10391,7 +11135,7 @@ local Notify = require("UI/Notify")
 local CREATE_OPTIONS = { "Default", "Copy Current", "Blue !", "Red !" }
 
 return function(window, app)
-    local tab = window:AddTab({ Name = "Config", Icon = "S", Split = true })
+    local tab = window:AddTab({ Name = "Config", Split = true })
     local playerName = Player.get().Name
 
     -- Movement (left) ------------------------------------------------------------
@@ -10755,7 +11499,7 @@ local function buildConsoleWindow(window)
 end
 
 return function(window)
-    local tab = window:AddTab({ Name = "Debug", Icon = "D", Split = true })
+    local tab = window:AddTab({ Name = "Debug", Split = true })
 
     local consoleWindow = buildConsoleWindow(window)
     Binder.watch("ui.console", function(visible)
@@ -10851,9 +11595,10 @@ local Convert = require("Features/Farming/Convert")
 local Config = require("Configuration/ConfigManager")
 local FollowPlayer = require("Features/Misc/FollowPlayer")
 local Sprouts = require("Features/Farming/Sprouts")
+local Face = require("Features/Farming/Face")
 
 return function(window)
-    local tab = window:AddTab({ Name = "Farming", Icon = "F", Split = true })
+    local tab = window:AddTab({ Name = "Farming", Split = true })
 
     -- Left column ------------------------------------------------------------
     -- [Atlas shot] Field, Autofarm, Auto Sprinkler, Auto Dig
@@ -10867,37 +11612,38 @@ return function(window)
     local farmSettings = tab:AddSection("Farm Settings", false, true)
     farmSettings:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
     farmSettings:AddMissing("Dropdown", "Pattern Start")
-    farmSettings:AddMissing("Dropdown", "Sprinkler Position")
+    farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
     farmSettings:AddDropdown({ Text = "Field 2", Flag = "autofarm.field2", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
     farmSettings:AddDropdown({ Text = "Field 3", Flag = "autofarm.field3", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
     farmSettings:AddSlider({ Text = "Field Interval", Flag = "autofarm.fieldinterval", Min = 1, Max = 60, Suffix = "m" })
     farmSettings:AddMissing("Switch", "Priority Tokens")
     farmSettings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
-    farmSettings:AddMissing("Switch", "Farm Balloons")
+    farmSettings:AddSwitch({ Text = "Farm Balloons", Flag = "autofarm.farmballoons2", Tooltip = "Stand under your field balloons" })
     farmSettings:AddSwitch({ Text = "Farm Fires", Flag = "autofarm.farmflames" })
     farmSettings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
-    farmSettings:AddMissing("Switch", "Farm Leaves")
-    farmSettings:AddMissing("Switch", "Farm Marks")
-    farmSettings:AddMissing("Switch", "Farm Precise")
-    farmSettings:AddMissing("Switch", "Farm Precise Mark")
-    farmSettings:AddMissing("Switch", "Farm Fuzz Bombs")
-    farmSettings:AddMissing("Switch", "Farm Fireflies")
+    farmSettings:AddSwitch({ Text = "Farm Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walk to flowers with a leaf on them" })
+    farmSettings:AddSwitch({ Text = "Farm Marks", Flag = "autofarm.farmmarks" })
+    farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Stand in Precise crosshairs" })
+    farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
+    farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
+    farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
     farmSettings:AddMissing("Switch", "Farm Duped Tokens")
-    farmSettings:AddMissing("Switch", "Farm Blooms")
-    farmSettings:AddMissing("Switch", "Farm Petals")
-    farmSettings:AddMissing("Switch", "Farm Triangulate")
-    farmSettings:AddMissing("Switch", "Farm Coconuts")
-    farmSettings:AddMissing("Switch", "Farm Combo Coconuts")
-    farmSettings:AddMissing("Slider", "Combo Amount")
-    farmSettings:AddMissing("Switch", "Farm Showers")
-    farmSettings:AddMissing("Switch", "Farm Meteor Showers")
-    farmSettings:AddMissing("Switch", "Use Red Cannon")
+    farmSettings:AddSwitch({ Text = "Farm Blooms", Flag = "autofarm.farmblooms" })
+    farmSettings:AddSwitch({ Text = "Farm Petals", Flag = "autofarm.farmpetals" })
+    farmSettings:AddSwitch({ Text = "Farm Triangulate", Flag = "autofarm.farmtriangulate" })
+    farmSettings:AddSwitch({ Text = "Farm Coconuts", Flag = "autofarm.farmcoconuts", Tooltip = "Stand where a coconut is about to land" })
+    farmSettings:AddSwitch({ Text = "Farm Combo Coconuts", Flag = "autofarm.farmcombococonuts" })
+    farmSettings:AddSlider({ Text = "Combo Amount", Flag = "autofarm.comboamount", Min = 0, Max = 50, Tooltip = "Only combo coconuts at this combo or higher (0 = any)" })
+    farmSettings:AddSwitch({ Text = "Farm Showers", Flag = "autofarm.farmshowers" })
+    farmSettings:AddSwitch({ Text = "Farm Meteor Showers", Flag = "autofarm.farmmeteorshowers" })
     -- Atlas X
     farmSettings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
     farmSettings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
     farmSettings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
-    farmSettings:AddSlider({ Text = "Token Radius", Flag = "autofarm.tokenradius", Min = 10, Max = 100, Suffix = " studs" })
-    farmSettings:AddDropdown({ Text = "Sprinkler", Flag = "autofarm.sprinkler", Options = Data.SprinklerNames })
+    local sprinklerLabel = farmSettings:AddLabel({ Text = "Sprinkler: ...", Sub = true })
+    tab:Loop("farming.sprinkler", 2, function()
+        sprinklerLabel:Set("Sprinkler: " .. (Sprinklers.equipped() or "none equipped") .. " (detected)")
+    end)
     farmSettings:AddButton({
         Text = "Place Sprinklers Again",
         Tooltip = "Sprinklers are placed again when Autofarm next reaches the field",
@@ -10981,18 +11727,18 @@ return function(window)
     })
 
     -- Atlas face.* keys
-    local face = tab:AddSection("Face Settings", false, true, { Missing = true })
-    face:AddMissing("Dropdown", "Face Method")
-    face:AddMissing("Switch", "Shift Lock")
-    face:AddMissing("Dropdown", "Shift Lock Direction")
-    face:AddMissing("Switch", "Face Center")
-    face:AddMissing("Switch", "Face Balloons")
-    face:AddMissing("Switch", "Face Gifted Balloons")
-    face:AddMissing("Switch", "Face Bubbles")
-    face:AddMissing("Switch", "Face Gifted Bubbles")
-    face:AddMissing("Switch", "Face Blooms")
-    face:AddMissing("Switch", "Face Fires")
-    face:AddMissing("Slider", "Face Refresh")
+    local face = tab:AddSection("Face Settings", false, true)
+    face:AddDropdown({ Text = "Face Method", Flag = "face.method", Options = Face.Methods, Tooltip = "Shift Lock turns the camera; BodyGyro turns the character" })
+    face:AddSwitch({ Text = "Shift Lock", Flag = "face.shiftlock", Tooltip = "Shift lock on when Autofarm reaches the field" })
+    face:AddDropdown({ Text = "Shift Lock Direction", Flag = "face.sldirection", Options = Face.Directions })
+    face:AddSwitch({ Text = "Face Center", Flag = "face.center", Tooltip = "Face the field centre when there is nothing else to face" })
+    face:AddSwitch({ Text = "Face Balloons", Flag = "face.balloons" })
+    face:AddSwitch({ Text = "Face Gifted Balloons", Flag = "face.gballoons" })
+    face:AddSwitch({ Text = "Face Bubbles", Flag = "face.bubbles" })
+    face:AddSwitch({ Text = "Face Gifted Bubbles", Flag = "face.gbubbles" })
+    face:AddSwitch({ Text = "Face Blooms", Flag = "face.blooms" })
+    face:AddSwitch({ Text = "Face Fires", Flag = "face.fires" })
+    face:AddSwitch({ Text = "Face Refresh", Flag = "face.refresh", Tooltip = "With Face Fires: face flames older than 3 s, and stop swinging near fresh ones" })
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open, in this order
@@ -11077,7 +11823,7 @@ local Convert = require("Features/Farming/Convert")
 local Autofarm = require("Features/Farming/Autofarm")
 
 return function(window)
-    local tab = window:AddTab({ Name = "Home", Icon = "H", Split = true })
+    local tab = window:AddTab({ Name = "Home", Split = true })
 
     local status = tab:AddSection("Status")
     local taskLabel = status:AddLabel("Task: Idle")
@@ -11155,21 +11901,21 @@ BUNDLED_MODULES["Tabs/Order"] = function(...)
     Tabs/Order.lua
     Tabs in sidebar order (Atlas's order). Each entry names the module in
     Tabs/ that builds the tab (it returns function(window)), the tab name and
-    its sidebar icon. Every button appears at once; the contents are built
+    its options. Every button appears at once; the contents are built
     in this order, the open tab first (Loading/Bootstrap.lua).
 ]]
 
 return {
-    { Module = "Tabs/Home", Name = "Home", Icon = "H" },
-    { Module = "Tabs/Farming", Name = "Farming", Icon = "F" },
-    { Module = "Tabs/Combat", Name = "Combat", Icon = "C" },
-    { Module = "Tabs/Quests", Name = "Quests", Icon = "Q" },
-    { Module = "Tabs/Planters", Name = "Planters", Icon = "P" },
-    { Module = "Tabs/Toys", Name = "Toys", Icon = "T" },
-    { Module = "Tabs/RBC", Name = "RBC", Icon = "R" },
-    { Module = "Tabs/Webhook", Name = "Webhook", Icon = "W" },
-    { Module = "Tabs/Config", Name = "Config", Icon = "S" },
-    { Module = "Tabs/Debug", Name = "Debug", Icon = "D" },
+    { Module = "Tabs/Home", Name = "Home" },
+    { Module = "Tabs/Farming", Name = "Farming" },
+    { Module = "Tabs/Combat", Name = "Combat" },
+    { Module = "Tabs/Quests", Name = "Quests" },
+    { Module = "Tabs/Planters", Name = "Planters" },
+    { Module = "Tabs/Toys", Name = "Toys" },
+    { Module = "Tabs/RBC", Name = "RBC" },
+    { Module = "Tabs/Webhook", Name = "Webhook" },
+    { Module = "Tabs/Config", Name = "Config" },
+    { Module = "Tabs/Debug", Name = "Debug" },
 }
 end
 BUNDLED_MODULES["Tabs/Planters"] = function(...)
@@ -11189,7 +11935,7 @@ local Fields = require("Game/Fields")
 local AutoPlanters = require("Features/Planters/AutoPlanters")
 
 return function(window)
-    local tab = window:AddTab({ Name = "Planters", Icon = "P", Split = true })
+    local tab = window:AddTab({ Name = "Planters", Split = true })
 
     local main = tab:AddSection("Planters")
     main:AddSwitch({ Text = "Auto Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
@@ -11258,7 +12004,7 @@ local function giverSwitch(section, name, tooltip)
 end
 
 return function(window)
-    local tab = window:AddTab({ Name = "Quests", Icon = "Q", Split = true })
+    local tab = window:AddTab({ Name = "Quests", Split = true })
 
     -- Left column ------------------------------------------------------------
     -- [Atlas shot] Auto Quest and the "Auto Claim Quests" list
@@ -11346,7 +12092,7 @@ local Data = require("Game/Data")
 local RoboChallenge = require("Features/Combat/RoboChallenge")
 
 return function(window)
-    local tab = window:AddTab({ Name = "RBC", Icon = "R", Split = true })
+    local tab = window:AddTab({ Name = "RBC", Split = true })
 
     local challenge = tab:AddSection("Robo Bear Challenge")
     challenge:AddSwitch({ Text = "Auto RBC", Flag = "rbc.enabled", Tooltip = "Fight the challenge mobs while a Robo Bear Challenge runs" })
@@ -11473,7 +12219,7 @@ local function rollerSwitch(section, text, mode)
 end
 
 return function(window)
-    local tab = window:AddTab({ Name = "Toys", Icon = "T", Split = true })
+    local tab = window:AddTab({ Name = "Toys", Split = true })
 
     -- Left column ------------------------------------------------------------
     local toys = tab:AddSection("Dispensers", false, true)
@@ -11666,7 +12412,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Webhook = require("Features/Webhook/Webhook")
 
 return function(window)
-    local tab = window:AddTab({ Name = "Webhook", Icon = "W", Split = true })
+    local tab = window:AddTab({ Name = "Webhook", Split = true })
 
     local webhook = tab:AddSection("Webhook")
     webhook:AddSwitch({ Text = "Enable Webhook", Flag = "webhook.enabled" })
@@ -13434,7 +14180,7 @@ BUNDLED_MODULES["UI/Library"] = function(...)
 
     API
         local window = Library.new({ Title = "Atlas X", Version = "1.0.0" })
-        local tab = window:AddTab({ Name = "Farming", Icon = "F", Split = true })
+        local tab = window:AddTab({ Name = "Farming", Split = true })
         local section = tab:AddSection("Autofarm")              -- left column
         local other = tab:AddSection("Convert", true)           -- right column
         section:AddSwitch({ Text = "Enabled", Flag = "autofarm.enabled" })
@@ -13450,6 +14196,7 @@ local Logger = require("Core/Logger")
 local Env = require("Core/Env")
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Logo = require("UI/Logo")
 local Notify = require("UI/Notify")
 local Pacer = require("Loading/Pacer")
 local TaskManager = require("Core/TaskManager")
@@ -13580,12 +14327,19 @@ function Library.new(options)
         Parent = main,
     })
     Theme.bind(topBar, "BackgroundColor3", "TopBar")
+    Logo.create({
+        Size = 22,
+        ZIndex = 2,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 7, 0.5, 0),
+        Parent = topBar,
+    })
     Create.text({
         Name = "Title",
         Text = (options.Title or "Atlas X") .. (options.Version and (" v" .. options.Version) or ""),
         Font = Theme.Fonts.Bold,
         TextSize = sizes.TitleTextSize,
-        Position = UDim2.fromOffset(10, 0),
+        Position = UDim2.fromOffset(35, 0),
         Size = UDim2.new(0, 200, 1, 0),
         ZIndex = 2,
         Parent = topBar,
@@ -13765,25 +14519,20 @@ function Library.new(options)
 
     Notify.attach(gui)
 
-    -- Mobile toggle button ("AX"): a round button at the top of the screen,
-    -- where Atlas puts its own [Atlas shot].
+    -- Mobile toggle button: the Atlas X badge (UI/Logo.lua) at the top of
+    -- the screen, where Atlas puts its own [Atlas shot].
     self.ToggleButton = Create("TextButton", {
         Name = "ToggleButton",
         AnchorPoint = Vector2.new(0.5, 0),
         Position = UDim2.new(0.5, 0, 0, 52),
-        Size = UDim2.fromOffset(44, 44),
-        BackgroundColor3 = Color3.fromRGB(20, 20, 24),
-        Font = Theme.Fonts.Bold,
-        Text = "AX",
-        TextColor3 = Theme.Colors.Text,
-        TextSize = 15,
+        Size = UDim2.fromOffset(48, 42),
+        BackgroundTransparency = 1,
+        Text = "",
         AutoButtonColor = false,
         ZIndex = 5,
         Parent = gui,
-    }, { Create.corner(22) })
-    local toggleStroke = Create.stroke(Theme.Colors.Accent, 2)
-    toggleStroke.Parent = self.ToggleButton
-    Theme.bind(toggleStroke, "Color", "Accent")
+    })
+    Logo.create({ Size = 48, ZIndex = 5, Parent = self.ToggleButton })
     makeDraggable(self.Maid, self.ToggleButton, self.ToggleButton)
     do
         -- Only toggle on a click, not at the end of a drag.
@@ -14088,7 +14837,6 @@ end
 --[[
     options:
         Name     tab title
-        Icon     one or two characters shown in the sidebar
         Split    true = two columns (sections choose a column)
         Selected true = open this tab (first tab is selected automatically)
         Custom   true = no columns; build your own content in tab.Frame
@@ -14133,15 +14881,15 @@ function Window:_createTab(options)
     tab.Sections = {}
     tab.Refreshers = {}
 
-    -- [Atlas] / [Atlas shot] tab button: white at 0.96 transparency, the name
-    -- after 8 spaces with the icon in front, GothamBold 12.
+    -- [Atlas] / [Atlas shot] tab button: white at 0.96 transparency,
+    -- GothamBold 12. Atlas X shows the name only (no letter icon in front).
     local button = Create("TextButton", {
         Name = options.Name,
         BackgroundColor3 = Theme.Colors.TabSelected,
         BackgroundTransparency = Theme.TabTransparency.Normal,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.SidebarButtonHeight),
         Font = Theme.Fonts.Bold,
-        Text = Theme.Sizes.TabIndent .. options.Name, -- [Atlas] "        " .. name
+        Text = options.Name,
         TextColor3 = Theme.Colors.TabText,
         TextSize = Theme.Sizes.TabTextSize,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -14149,18 +14897,7 @@ function Window:_createTab(options)
         AutoButtonColor = false,
         LayoutOrder = #self.Tabs + 1,
         Parent = self.Sidebar,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    Create.text({
-        Name = "TabIcon",
-        Text = options.Icon or string.sub(options.Name, 1, 1),
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TabTextSize,
-        TextColor3 = Theme.Colors.TabText,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        Position = UDim2.fromOffset(3, 0),
-        Size = UDim2.new(0, 14, 1, 0),
-        Parent = button,
-    })
+    }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 0, 0, Theme.Sizes.TabTextInset) })
     -- [QoL] search result count
     tab.Count = Create.text({
         Name = "Count",
@@ -14462,6 +15199,127 @@ Library.Logger = Logger
 
 return Library
 end
+BUNDLED_MODULES["UI/Logo"] = function(...)
+--[[
+    UI/Logo.lua
+    The Atlas X badge: a honeycomb cell (flat-top hexagon) with a honey-gold
+    rim, a dark face and "AX" in the middle, the A white and the X gold.
+
+    Roblox has no polygon shapes, so each hexagon is three rectangles of
+    side x side*sqrt(3) rotated 0, 60 and 120 degrees about the centre:
+    their corners are the hexagon's six vertices and together they fill it.
+
+        Logo.create({ Size = 44, Parent = button, ZIndex = 5 })
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Create = require("UI/Create")
+
+local Logo = {}
+
+Logo.Colors = {
+    Rim = Color3.fromRGB(255, 190, 40), -- honey gold
+    Face = Color3.fromRGB(22, 22, 27),
+    A = Color3.fromRGB(255, 255, 255),
+    X = Color3.fromRGB(255, 190, 40),
+}
+
+local RIM = 0.12 -- rim thickness as a fraction of the badge width
+local SQRT3 = math.sqrt(3)
+
+-- A flat-top hexagon `width` px from vertex to vertex, centred in `parent`.
+local function hexagon(name, width, color, zIndex, parent)
+    local side = width / 2
+    local holder = Create("Frame", {
+        Name = name,
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(width, side * SQRT3),
+        ZIndex = zIndex,
+        Parent = parent,
+    })
+    for index, angle in ipairs({ 0, 60, 120 }) do
+        Create("Frame", {
+            Name = "Band" .. index,
+            BorderSizePixel = 0,
+            BackgroundColor3 = color,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(side, side * SQRT3),
+            Rotation = angle,
+            ZIndex = zIndex,
+            Parent = holder,
+        })
+    end
+    return holder
+end
+
+local function letter(text, color, order, size, zIndex, parent)
+    return Create("TextLabel", {
+        Name = text,
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBlack,
+        Text = text,
+        TextColor3 = color,
+        TextSize = size,
+        AutomaticSize = Enum.AutomaticSize.X,
+        Size = UDim2.fromOffset(0, size),
+        LayoutOrder = order,
+        ZIndex = zIndex,
+        Parent = parent,
+    })
+end
+
+--[[
+    options:
+        Size    badge width in px (vertex to vertex), default 44
+        Parent  where to put it (centred)
+        ZIndex  base ZIndex, default 1
+    Returns the badge Frame.
+]]
+function Logo.create(options)
+    options = options or {}
+    local width = options.Size or 44
+    local zIndex = options.ZIndex or 1
+    local badge = Create("Frame", {
+        Name = "AtlasXLogo",
+        BackgroundTransparency = 1,
+        AnchorPoint = options.AnchorPoint or Vector2.new(0.5, 0.5),
+        Position = options.Position or UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(width, width * SQRT3 / 2),
+        ZIndex = zIndex,
+        Parent = options.Parent,
+    })
+    local rim = math.max(2, math.floor(width * RIM + 0.5))
+    hexagon("Rim", width, Logo.Colors.Rim, zIndex, badge)
+    hexagon("Face", width - rim * 2, Logo.Colors.Face, zIndex + 1, badge)
+    local textSize = math.floor(width * 0.36 + 0.5)
+    local word = Create("Frame", {
+        Name = "Word",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.52),
+        Size = UDim2.fromOffset(width, textSize),
+        ZIndex = zIndex + 2,
+        Parent = badge,
+    }, {
+        Create("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Padding = UDim.new(0, 0),
+        }),
+    })
+    letter("A", Logo.Colors.A, 1, textSize, zIndex + 2, word)
+    letter("X", Logo.Colors.X, 2, textSize, zIndex + 2, word)
+    return badge
+end
+
+return Logo
+end
 BUNDLED_MODULES["UI/Notify"] = function(...)
 --[[
     UI/Notify.lua
@@ -14670,7 +15528,7 @@ Theme.Sizes = {
     TitleTextSize = 15, -- [Atlas shot] "Atlas v1.0"
     SmallTextSize = 12,
     Corner = 4, -- [Atlas] UICorner 4
-    TabIndent = "        ", -- [Atlas] tab button text: 8 spaces before the name (icon sits there)
+    TabTextInset = 8, -- px before the tab name (Atlas put a letter icon there)
     TextIndent = "   ", -- [Atlas] folder, slider and dropdown titles start with 3 spaces
     -- [Atlas shot] folder body: controls start 10 px from the left and top;
     -- text may run to 6 px from the right, sliders stop 16 px from it

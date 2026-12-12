@@ -27,7 +27,7 @@
 
     API
         local window = Library.new({ Title = "Atlas X", Version = "1.0.0" })
-        local tab = window:AddTab({ Name = "Farming", Icon = "F", Split = true })
+        local tab = window:AddTab({ Name = "Farming", Split = true })
         local section = tab:AddSection("Autofarm")              -- left column
         local other = tab:AddSection("Convert", true)           -- right column
         section:AddSwitch({ Text = "Enabled", Flag = "autofarm.enabled" })
@@ -43,6 +43,7 @@ local Logger = require("Core/Logger")
 local Env = require("Core/Env")
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Logo = require("UI/Logo")
 local Notify = require("UI/Notify")
 local Pacer = require("Loading/Pacer")
 local TaskManager = require("Core/TaskManager")
@@ -173,12 +174,19 @@ function Library.new(options)
         Parent = main,
     })
     Theme.bind(topBar, "BackgroundColor3", "TopBar")
+    Logo.create({
+        Size = 22,
+        ZIndex = 2,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 7, 0.5, 0),
+        Parent = topBar,
+    })
     Create.text({
         Name = "Title",
         Text = (options.Title or "Atlas X") .. (options.Version and (" v" .. options.Version) or ""),
         Font = Theme.Fonts.Bold,
         TextSize = sizes.TitleTextSize,
-        Position = UDim2.fromOffset(10, 0),
+        Position = UDim2.fromOffset(35, 0),
         Size = UDim2.new(0, 200, 1, 0),
         ZIndex = 2,
         Parent = topBar,
@@ -358,25 +366,20 @@ function Library.new(options)
 
     Notify.attach(gui)
 
-    -- Mobile toggle button ("AX"): a round button at the top of the screen,
-    -- where Atlas puts its own [Atlas shot].
+    -- Mobile toggle button: the Atlas X badge (UI/Logo.lua) at the top of
+    -- the screen, where Atlas puts its own [Atlas shot].
     self.ToggleButton = Create("TextButton", {
         Name = "ToggleButton",
         AnchorPoint = Vector2.new(0.5, 0),
         Position = UDim2.new(0.5, 0, 0, 52),
-        Size = UDim2.fromOffset(44, 44),
-        BackgroundColor3 = Color3.fromRGB(20, 20, 24),
-        Font = Theme.Fonts.Bold,
-        Text = "AX",
-        TextColor3 = Theme.Colors.Text,
-        TextSize = 15,
+        Size = UDim2.fromOffset(48, 42),
+        BackgroundTransparency = 1,
+        Text = "",
         AutoButtonColor = false,
         ZIndex = 5,
         Parent = gui,
-    }, { Create.corner(22) })
-    local toggleStroke = Create.stroke(Theme.Colors.Accent, 2)
-    toggleStroke.Parent = self.ToggleButton
-    Theme.bind(toggleStroke, "Color", "Accent")
+    })
+    Logo.create({ Size = 48, ZIndex = 5, Parent = self.ToggleButton })
     makeDraggable(self.Maid, self.ToggleButton, self.ToggleButton)
     do
         -- Only toggle on a click, not at the end of a drag.
@@ -681,7 +684,6 @@ end
 --[[
     options:
         Name     tab title
-        Icon     one or two characters shown in the sidebar
         Split    true = two columns (sections choose a column)
         Selected true = open this tab (first tab is selected automatically)
         Custom   true = no columns; build your own content in tab.Frame
@@ -726,15 +728,15 @@ function Window:_createTab(options)
     tab.Sections = {}
     tab.Refreshers = {}
 
-    -- [Atlas] / [Atlas shot] tab button: white at 0.96 transparency, the name
-    -- after 8 spaces with the icon in front, GothamBold 12.
+    -- [Atlas] / [Atlas shot] tab button: white at 0.96 transparency,
+    -- GothamBold 12. Atlas X shows the name only (no letter icon in front).
     local button = Create("TextButton", {
         Name = options.Name,
         BackgroundColor3 = Theme.Colors.TabSelected,
         BackgroundTransparency = Theme.TabTransparency.Normal,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.SidebarButtonHeight),
         Font = Theme.Fonts.Bold,
-        Text = Theme.Sizes.TabIndent .. options.Name, -- [Atlas] "        " .. name
+        Text = options.Name,
         TextColor3 = Theme.Colors.TabText,
         TextSize = Theme.Sizes.TabTextSize,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -742,18 +744,7 @@ function Window:_createTab(options)
         AutoButtonColor = false,
         LayoutOrder = #self.Tabs + 1,
         Parent = self.Sidebar,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    Create.text({
-        Name = "TabIcon",
-        Text = options.Icon or string.sub(options.Name, 1, 1),
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TabTextSize,
-        TextColor3 = Theme.Colors.TabText,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        Position = UDim2.fromOffset(3, 0),
-        Size = UDim2.new(0, 14, 1, 0),
-        Parent = button,
-    })
+    }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 0, 0, Theme.Sizes.TabTextInset) })
     -- [QoL] search result count
     tab.Count = Create.text({
         Name = "Count",
