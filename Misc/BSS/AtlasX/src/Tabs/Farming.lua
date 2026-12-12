@@ -18,6 +18,7 @@ local Sprinklers = require("Features/Farming/Sprinklers")
 local Convert = require("Features/Farming/Convert")
 local Config = require("Configuration/ConfigManager")
 local FollowPlayer = require("Features/Misc/FollowPlayer")
+local Sprouts = require("Features/Farming/Sprouts")
 
 return function(window)
     local tab = window:AddTab({ Name = "Farming", Icon = "F", Split = true })
@@ -163,16 +164,37 @@ return function(window)
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open, in this order
-    local sprouts = tab:AddSection("Sprout Settings", true, false, { Missing = true })
-    sprouts:AddMissing("Switch", "Farm Sprouts")
-    sprouts:AddMissing("Dropdown", "Allowed Fields")
-    sprouts:AddMissing("Dropdown", "Sprout Rarity")
-    sprouts:AddMissing("Switch", "Auto Plant Sprouts")
-    sprouts:AddMissing("Switch", "Collect Tokens")
-    sprouts:AddMissing("Switch", "Plant During Day Only")
-    sprouts:AddMissing("Switch", "Plant During Night Only")
-    sprouts:AddMissing("Textbox", "Amount To Plant", { Wide = true })
-    sprouts:AddMissing("Label", "Amount Left: ?")
+    local sprouts = tab:AddSection("Sprout Settings", true, false)
+    sprouts:AddSwitch({ Text = "Farm Sprouts", Flag = "sprouts.enabled", Tooltip = "Farm the field a sprout is in until it is gone" })
+    sprouts:AddDropdown({ Text = "Allowed Fields", Flag = "sprouts.fields", Multi = true, Options = Fields.names, Tooltip = "Fields to farm sprouts in (none ticked = all)" })
+    sprouts:AddDropdown({ Text = "Sprout Rarity", Flag = "sprouts.rarities", Multi = true, Options = Sprouts.Rarities, Tooltip = "Sprouts to farm (none ticked = all)" })
+    sprouts:AddSwitch({ Text = "Auto Plant Sprouts", Flag = "sprouts.plant", Tooltip = "Use Magic Beans in the main field while Amount Left is above 0" })
+    sprouts:AddSwitch({ Text = "Collect Tokens", Flag = "sprouts.collect", Tooltip = "Keep farming the field for 20 seconds after the sprout is gone" })
+    sprouts:AddSwitch({ Text = "Plant During Day Only", Flag = "sprouts.plantday" })
+    sprouts:AddSwitch({ Text = "Plant During Night Only", Flag = "sprouts.plantnight" })
+    sprouts:AddTextbox({
+        Text = "Amount To Plant",
+        Wide = true,
+        Placeholder = "Amount...",
+        Compute = {
+            Flags = { "sprouts.amount" },
+            Get = function()
+                local amount = tonumber(Config.get("sprouts.amount")) or 0
+                return amount > 0 and tostring(amount) or ""
+            end,
+            Set = Sprouts.setAmount,
+        },
+    })
+    local leftLabel = sprouts:AddLabel(Sprouts.leftText())
+    local function showLeft()
+        leftLabel:Set(Sprouts.leftText())
+    end
+    Config.onChanged("sprouts.left", showLeft)
+    Config.onChanged("sprouts.amount", showLeft)
+    local sproutStatus = sprouts:AddLabel({ Text = "Status: " .. Sprouts.status(), Sub = true })
+    tab:Loop("farming.sprouts", 1, function()
+        sproutStatus:Set("Status: " .. Sprouts.status())
+    end)
 
     local puffs = tab:AddSection("Puffshrooms", true, true)
     puffs:AddSwitch({ Text = "Farm Puffshrooms", Flag = "puffshrooms.enabled", Tooltip = "Find puffshrooms and farm them down" })

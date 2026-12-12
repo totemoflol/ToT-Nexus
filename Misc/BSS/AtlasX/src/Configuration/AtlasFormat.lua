@@ -169,6 +169,11 @@ AtlasFormat.SAME = {
     "combat.demonmask",
     "combat.dmwhitelist",
     "antilag.textures",
+    "sprouts.enabled",
+    "sprouts.plant",
+    "sprouts.plantday",
+    "sprouts.plantnight",
+    "sprouts.left",
     "combat.snail",
     "combat.killcommando",
     "autoquest.enabled",
@@ -189,6 +194,21 @@ AtlasFormat.SAME = {
     "vars.walkspeed",
     "webhook.enabled",
     "webhook.url",
+}
+
+-- Same key, but Atlas X keeps another type. Atlas's "Amount To Plant" is a
+-- number or false (not set); Atlas X keeps 0 for "not set" so the setting
+-- keeps one type.
+AtlasFormat.CONVERTED = {
+    ["sprouts.amount"] = {
+        encode = function(value)
+            value = tonumber(value)
+            return (value and value > 0) and value or false
+        end,
+        decode = function(value)
+            return (type(value) == "number" and value > 0) and math.floor(value) or 0
+        end,
+    },
 }
 
 -- Same setting, different key (Atlas X path -> Atlas path).
@@ -273,6 +293,9 @@ local function coveredPaths()
     for path in pairs(AtlasFormat.RENAMED) do
         covered[path] = true
     end
+    for path in pairs(AtlasFormat.CONVERTED) do
+        covered[path] = true
+    end
     covered[AtlasFormat.ROUTE_PATH] = true
     return covered
 end
@@ -308,6 +331,21 @@ function AtlasFormat.encode(internal, base)
         local value = getPath(internal, path)
         if value ~= nil then
             putPath(out, atlasPath, value)
+        end
+    end
+
+    for path, convert in pairs(AtlasFormat.CONVERTED) do
+        local value = getPath(internal, path)
+        if value ~= nil then
+            local existing = getPath(out, path)
+            if existing ~= nil and type(existing) ~= "number" and type(existing) ~= "boolean" then
+                continue -- leave an unexpected Atlas value alone
+            end
+            local parts = Util.splitPath(path)
+            if type(out[parts[1]]) == "table" or out[parts[1]] == nil then
+                out[parts[1]] = out[parts[1]] or {}
+                out[parts[1]][parts[2]] = convert.encode(value)
+            end
         end
     end
 
@@ -373,6 +411,12 @@ function AtlasFormat.decode(config)
         local value = getPath(config, atlasPath)
         if value ~= nil then
             setInternal(internal, path, value)
+        end
+    end
+    for path, convert in pairs(AtlasFormat.CONVERTED) do
+        local value = getPath(config, path)
+        if value ~= nil then
+            setInternal(internal, path, convert.decode(value))
         end
     end
 

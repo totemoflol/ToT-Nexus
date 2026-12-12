@@ -235,6 +235,18 @@ return {
         folders = {}, -- folders you opened or closed: { ["Tab/Folder"] = "open" | "closed" }
     },
 
+    sprouts = {
+        enabled = false, -- Atlas "Farm Sprouts"
+        fields = {}, -- Atlas X "Allowed Fields" (none ticked = all)
+        rarities = {}, -- Atlas X "Sprout Rarity" (none ticked = all)
+        collect = true, -- Atlas X "Collect Tokens": farm 20s more for the loot
+        plant = false, -- Atlas "Auto Plant Sprouts" (Magic Bean in Farming > Field)
+        plantday = false, -- Atlas "Plant During Day Only"
+        plantnight = false, -- Atlas "Plant During Night Only"
+        amount = 0, -- Atlas "Amount To Plant" (0 = not set; Atlas writes false)
+        left = 0, -- Atlas "Amount Left"
+    },
+
     follow = {
         enabled = false, -- Atlas "Follow Player" (Farming tab)
         player = "", -- name of the player to follow

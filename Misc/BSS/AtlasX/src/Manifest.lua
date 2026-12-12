@@ -27,6 +27,7 @@ return {
     "Features/Farming/FarmState",
     "Features/Farming/Patterns",
     "Features/Farming/Sprinklers",
+    "Features/Farming/Sprouts",
     "Features/Hive/BeeRoller",
     "Features/Hive/ClaimHive",
     "Features/Hive/EggHatcher",
