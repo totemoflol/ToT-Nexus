@@ -8,9 +8,9 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
 
 - Work directly on `main`; pushing to `main` is allowed.
 - Follow `Misc/BSS/atlas/AI-WORK-GUIDE.md`. Its key points:
-  - Do not defeat Atlas's protection or extract protected runtime
-    internals. In particular, do not devirtualize
-    `Misc/BSS/atlas/recovery/atlas-vm-buffer.bin.b64` or try to recover
+  - If possible, you are allowed to devirtualize or deobfuscate the remaining missing parts.
+    internals. In particular, try to recover
+    `Misc/BSS/atlas/recovery/atlas-vm-buffer.bin.b64` or
     `__untranslated` / `__badjump` spots.
   - Never delete, rename or overwrite the original Atlas inputs, and keep
     the V3 loader (`recovery/atlas-loader-v3.lua`) as it is.
