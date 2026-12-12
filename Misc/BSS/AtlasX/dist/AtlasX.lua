@@ -455,7 +455,7 @@ function AtlasFormat.encode(internal, base)
             local existing = getPath(out, atlasPath)
             local encoded = convert.encode(value)
             -- Atlas keeps either the value's type or false here.
-            if existing == nil or type(existing) == "boolean" or type(existing) == type(encoded) then
+            if existing == nil or type(existing) == "boolean" or type(encoded) == "boolean" or type(existing) == type(encoded) then
                 local parts = Util.splitPath(atlasPath)
                 if type(out[parts[1]]) == "table" or out[parts[1]] == nil then
                     out[parts[1]] = out[parts[1]] or {}
