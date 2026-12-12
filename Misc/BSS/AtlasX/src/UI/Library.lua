@@ -3,17 +3,20 @@
     The Atlas X interface library.
 
     Layout and behaviour follow the readable Atlas UI code (tab handler 236,
-    tooltip handler 233 and the editable UI factories):
-      * 30 px top bar, 95 px tab sidebar on the left; tab content at
+    tooltip handler 233 and the editable UI factories) and screenshots of
+    Atlas v1.0 (colours and sizes in UI/Theme.lua):
+      * blue 26 px title bar with a collapse triangle; a 95 px sidebar with
+        Search, a divider and the tab buttons; tab content at
         (0, 95, 0, 30) sized (1, -95, 1, -30). A split tab has two panes,
         (0.5, -47) wide, the second starting at (0.5, 48) (Atlas "<tab>2").
         Panes scroll with a hidden 5 px scroll bar and 5 px bottom padding.
       * Tab buttons are white at 0.96 transparency, 0.93 on hover and 0.85
         when selected (0.15 s Linear tweens); the name is indented by 8
         spaces with the icon in front.
-      * A tab holds collapsible sections ("folders": "   " .. name header,
-        a 25 px collapsed height, an arrow that turns between 90 and 180
-        degrees in 0.1 s); _G.uicolor and _G.background work as in Atlas.
+      * A tab holds collapsible sections ("folders": a grey 25 px header
+        with "   " .. name and a white triangle that points down when open
+        and left when collapsed, turned in 0.1 s); _G.uicolor and
+        _G.background work as in Atlas.
       * Controls are 20 px high and 25 px apart: Label (17 px), Button,
         check-mark toggle (Switch), Slider, Textbox, Dropdown, Modal and
         horizontal rows (AddHorizontalAlignment).
@@ -137,6 +140,7 @@ function Library.new(options)
     gui.Parent = options.Parent or Env.guiParent()
     self.Gui = self.Maid:Give(gui)
 
+    -- [Atlas shot] dark window with a blue title bar and rounded corners.
     local main = Create("Frame", {
         Name = "Main",
         AnchorPoint = Vector2.new(0.5, 0.5),
@@ -147,110 +151,144 @@ function Library.new(options)
         Parent = gui,
     }, {
         Create.corner(6),
-        Create.stroke(Theme.Colors.Stroke),
     })
     self.Size = sizes.Window
     self.Main = main
     self.Scale = Create("UIScale", { Scale = 1, Parent = main })
 
-    -- Top bar ---------------------------------------------------------------
+    -- Title bar ---------------------------------------------------------------
     local topBar = Create("Frame", {
         Name = "TopBar",
-        BackgroundColor3 = Theme.Colors.TopBar,
         BorderSizePixel = 0,
-        Size = UDim2.new(1, 0, 0, sizes.TopBarHeight),
+        Size = UDim2.new(1, 0, 0, sizes.TitleBarHeight),
+        ZIndex = 2,
         Parent = main,
     })
+    Theme.bind(topBar, "BackgroundColor3", "TopBar")
     Create.text({
         Name = "Title",
-        Text = options.Title or "Atlas X",
+        Text = (options.Title or "Atlas X") .. (options.Version and (" v" .. options.Version) or ""),
         Font = Theme.Fonts.Bold,
-        TextSize = 14,
-        Position = UDim2.fromOffset(12, 0),
-        Size = UDim2.new(0, 70, 1, 0),
+        TextSize = sizes.TitleTextSize,
+        Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(0, 200, 1, 0),
+        ZIndex = 2,
         Parent = topBar,
     })
+    -- Loading progress and the running task, right-aligned and dimmed.
     self.StatusLabel = Create.text({
         Name = "Status",
-        Text = options.Version and ("v" .. options.Version) or "",
-        TextColor3 = Theme.Colors.SubText,
-        TextSize = sizes.SmallTextSize,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(84, 0),
-        Size = UDim2.new(1, -330, 1, 0),
-        Parent = topBar,
-    })
-
-    -- Search box (filters controls by label text, Atlas "search box over control list").
-    local searchBox = Create("TextBox", {
-        Name = "Search",
-        BackgroundColor3 = Theme.Colors.Control,
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -62, 0.5, 0),
-        Size = UDim2.fromOffset(160, 20),
-        Font = Theme.Fonts.Regular,
-        PlaceholderText = "Search...",
-        PlaceholderColor3 = Theme.Colors.SubText,
         Text = "",
         TextColor3 = Theme.Colors.Text,
-        TextSize = sizes.SmallTextSize + 1,
-        ClearTextOnFocus = false,
+        TextTransparency = 0.35,
+        TextSize = sizes.SmallTextSize,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -30, 0, 0),
+        Size = UDim2.new(1, -250, 1, 0),
+        ZIndex = 2,
         Parent = topBar,
-    }, { Create.corner(4), Create.padding(0, 6, 0, 6) })
-    self.Maid:Give(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-        self:Filter(searchBox.Text)
-    end))
-
-    local function topButton(name, text, offset, callback)
-        local button = Create("TextButton", {
-            Name = name,
-            AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, offset, 0.5, 0),
-            Size = UDim2.fromOffset(22, 20),
-            BackgroundColor3 = Theme.Colors.Control,
-            BackgroundTransparency = 1,
-            Font = Theme.Fonts.Bold,
-            Text = text,
-            TextColor3 = Theme.Colors.SubText,
-            TextSize = 14,
-            AutoButtonColor = false,
-            Parent = topBar,
-        }, { Create.corner(4) })
-        self.Maid:Give(button.MouseEnter:Connect(function()
-            tween(button, { BackgroundTransparency = 0 })
-        end))
-        self.Maid:Give(button.MouseLeave:Connect(function()
-            tween(button, { BackgroundTransparency = 1 })
-        end))
-        self.Maid:Give(button.MouseButton1Click:Connect(callback))
-        return button
-    end
-    topButton("Hide", "-", -32, function()
-        self:SetVisible(false)
-        Notify.show("Atlas X", "Hidden. Press " .. self.ToggleKey.Name .. " or the AX button to reopen.", 3)
-    end)
-    topButton("Minimize", "_", -8, function()
+    })
+    -- [Atlas shot] the white triangle on the right collapses the window.
+    local collapse = Create("TextButton", {
+        Name = "Minimize",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(1, -14, 0.5, 0),
+        Size = UDim2.fromOffset(22, 22),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 2,
+        Parent = topBar,
+    })
+    -- [Atlas shot] 12 x 12, centred 14 px from the right
+    self.CollapseArrow = Create.triangle({
+        Name = "Arrow",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        ZIndex = 2,
+        Parent = collapse,
+    }, 12)
+    self.Maid:Give(collapse.MouseButton1Click:Connect(function()
         self:SetMinimized(not self.Minimized)
-    end)
+    end))
 
     makeDraggable(self.Maid, topBar, main)
 
     -- Sidebar ---------------------------------------------------------------
+    -- [Atlas shot] Search on top, a divider, then one button per tab: 85 x 24,
+    -- 4 px apart, white at 0.96 transparency on a (30, 30, 30) strip.
     local sidebar = Create("ScrollingFrame", {
         Name = "Sidebar",
         BackgroundColor3 = Theme.Colors.Sidebar,
         BorderSizePixel = 0,
-        Position = UDim2.fromOffset(0, sizes.TopBarHeight),
-        Size = UDim2.new(0, sizes.SidebarWidth, 1, -sizes.TopBarHeight),
+        Position = UDim2.fromOffset(0, sizes.TitleBarHeight),
+        Size = UDim2.new(0, sizes.SidebarWidth, 1, -sizes.TitleBarHeight),
         CanvasSize = UDim2.new(),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ScrollBarThickness = 0,
         Parent = main,
     }, {
-        Create.list(3),
-        Create.padding(5, 5, 5, 5),
+        Create.list(sizes.SidebarButtonGap),
+        Create.padding(sizes.TopBarHeight - sizes.TitleBarHeight, 5, 5, 5),
     })
     self.Sidebar = sidebar
+
+    local searchFrame = Create("Frame", {
+        Name = "SearchBox",
+        BackgroundColor3 = Theme.Colors.TabSelected,
+        BackgroundTransparency = Theme.TabTransparency.Normal,
+        Size = UDim2.new(1, 0, 0, sizes.SidebarButtonHeight),
+        LayoutOrder = -2,
+        Parent = sidebar,
+    }, { Create.corner(Theme.Sizes.Corner) })
+    -- magnifier: a ring and a short handle
+    local lens = Create("Frame", {
+        Name = "Icon",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(5, 6),
+        Size = UDim2.fromOffset(9, 9),
+        Parent = searchFrame,
+    }, { Create.corner(5), Create.stroke(Theme.Colors.TabText, 1.5) })
+    Create("Frame", {
+        Name = "Handle",
+        BorderSizePixel = 0,
+        BackgroundColor3 = Theme.Colors.TabText,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(10, 10),
+        Size = UDim2.fromOffset(5, 2),
+        Rotation = 45,
+        Parent = lens,
+    })
+    local searchBox = Create("TextBox", {
+        Name = "Search",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(21, 0),
+        Size = UDim2.new(1, -23, 1, 0),
+        Font = Theme.Fonts.Bold,
+        PlaceholderText = "Search",
+        PlaceholderColor3 = Theme.Colors.TabText,
+        Text = "",
+        TextColor3 = Theme.Colors.Text,
+        TextSize = sizes.TabTextSize,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ClearTextOnFocus = false,
+        Parent = searchFrame,
+    })
+    self.SearchBox = searchBox
+    self.Maid:Give(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        self:Filter(searchBox.Text)
+    end))
+    Create("Frame", {
+        Name = "Divider",
+        BorderSizePixel = 0,
+        BackgroundColor3 = Theme.Colors.SidebarDivider,
+        Size = UDim2.new(1, 0, 0, 2),
+        LayoutOrder = -1,
+        Parent = sidebar,
+    })
 
     -- Content area (tabs are parented here).
     self.Content = Create("Frame", {
@@ -279,10 +317,7 @@ function Library.new(options)
         Position = UDim2.new(1, 0, 1, 0),
         Size = UDim2.fromOffset(14, 14),
         BackgroundTransparency = 1,
-        Font = Theme.Fonts.Bold,
-        Text = "//",
-        TextColor3 = Theme.Colors.Disabled,
-        TextSize = 10,
+        Text = "",
         AutoButtonColor = false,
         ZIndex = 30,
         Parent = main,
@@ -315,21 +350,23 @@ function Library.new(options)
 
     Notify.attach(gui)
 
-    -- Mobile / quick toggle button ("AX").
+    -- Mobile toggle button ("AX"): a round button at the top of the screen,
+    -- where Atlas puts its own [Atlas shot].
     self.ToggleButton = Create("TextButton", {
         Name = "ToggleButton",
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 12, 0.45, 0),
-        Size = UDim2.fromOffset(42, 42),
-        BackgroundColor3 = Theme.Colors.Window,
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, 52),
+        Size = UDim2.fromOffset(44, 44),
+        BackgroundColor3 = Color3.fromRGB(20, 20, 24),
         Font = Theme.Fonts.Bold,
         Text = "AX",
-        TextSize = 14,
+        TextColor3 = Theme.Colors.Text,
+        TextSize = 15,
         AutoButtonColor = false,
+        ZIndex = 5,
         Parent = gui,
-    }, { Create.corner(21) })
-    Theme.bind(self.ToggleButton, "TextColor3", "Accent")
-    local toggleStroke = Create.stroke(Theme.Colors.Accent, 1.5)
+    }, { Create.corner(22) })
+    local toggleStroke = Create.stroke(Theme.Colors.Accent, 2)
     toggleStroke.Parent = self.ToggleButton
     Theme.bind(toggleStroke, "Color", "Accent")
     makeDraggable(self.Maid, self.ToggleButton, self.ToggleButton)
@@ -398,10 +435,13 @@ function Window:SetVisible(visible)
     self:HideTooltip()
 end
 
+-- [Atlas shot] the title bar triangle points down while open and left
+-- while the window is collapsed to its title bar.
 function Window:SetMinimized(minimized)
     self.Minimized = minimized
-    local height = minimized and Theme.Sizes.TopBarHeight or self.Size.Y
+    local height = minimized and Theme.Sizes.TitleBarHeight or self.Size.Y
     tween(self.Main, { Size = UDim2.fromOffset(self.Size.X, height) }, 0.2)
+    tween(self.CollapseArrow, { Rotation = minimized and 90 or 0 }, Theme.SectionTweenTime)
 end
 
 -- Window size in pixels (before UI scale), clamped to Theme.Sizes.MinWindow.
@@ -541,8 +581,9 @@ end
 -------------------------------------------------------------------------------
 
 -- [Atlas] tab page: ScrollingFrame with a hidden 5 px scroll bar,
--- automatic canvas height and 5 px bottom padding.
-local function makeColumn(name, position, size, parent)
+-- automatic canvas height and 5 px bottom padding. [Atlas shot] folders are
+-- 5 px apart; the left pane's folders start 5 px in, the right pane's 3 px.
+local function makeColumn(name, position, size, parent, paddingLeft, paddingRight)
     return Create("ScrollingFrame", {
         Name = name,
         BackgroundTransparency = 1,
@@ -557,8 +598,8 @@ local function makeColumn(name, position, size, parent)
         VerticalScrollBarInset = Enum.ScrollBarInset.None,
         Parent = parent,
     }, {
-        Create.list(Theme.Sizes.ControlGap),
-        Create.padding(5, 5, 5, 5),
+        Create.list(Theme.Sizes.SectionGap),
+        Create.padding(1, paddingRight or 3, 5, paddingLeft or 5),
     })
 end
 
@@ -577,32 +618,34 @@ function Window:AddTab(options)
     tab.Name = options.Name
     tab.Sections = {}
 
+    -- [Atlas] / [Atlas shot] tab button: white at 0.96 transparency, the name
+    -- after 8 spaces with the icon in front, GothamBold 12.
     local button = Create("TextButton", {
         Name = options.Name,
         BackgroundColor3 = Theme.Colors.TabSelected,
         BackgroundTransparency = Theme.TabTransparency.Normal,
-        Size = UDim2.new(1, 0, 0, 25),
+        Size = UDim2.new(1, 0, 0, Theme.Sizes.SidebarButtonHeight),
         Font = Theme.Fonts.Bold,
         Text = Theme.Sizes.TabIndent .. options.Name, -- [Atlas] "        " .. name
-        TextColor3 = Theme.Colors.Text,
-        TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.TabText,
+        TextSize = Theme.Sizes.TabTextSize,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
         AutoButtonColor = false,
         LayoutOrder = #self.Tabs + 1,
         Parent = self.Sidebar,
     }, { Create.corner(Theme.Sizes.Corner) })
-    local icon = Create.text({
+    Create.text({
         Name = "TabIcon",
         Text = options.Icon or string.sub(options.Name, 1, 1),
         Font = Theme.Fonts.Bold,
-        TextSize = 12,
+        TextSize = Theme.Sizes.TabTextSize,
+        TextColor3 = Theme.Colors.TabText,
         TextXAlignment = Enum.TextXAlignment.Center,
-        Position = UDim2.fromOffset(4, 0),
-        Size = UDim2.new(0, 18, 1, 0),
+        Position = UDim2.fromOffset(3, 0),
+        Size = UDim2.new(0, 14, 1, 0),
         Parent = button,
     })
-    Theme.bind(icon, "TextColor3", "Accent")
     tab.Button = button
     tab.Label = button
 
@@ -620,10 +663,10 @@ function Window:AddTab(options)
             -- [Atlas] panes (0.5, -47) wide at x = 95 and x = (0.5, 48) of the
             -- window; inside the content area (which starts at x = 95) that is
             -- (0.5, 0.5) wide at x = 0 and x = (0.5, 0.5).
-            tab.Left = makeColumn("Left", UDim2.new(), UDim2.new(0.5, 0.5, 1, 0), frame)
-            tab.Right = makeColumn("Right", UDim2.new(0.5, 0.5, 0, 0), UDim2.new(0.5, 0.5, 1, 0), frame)
+            tab.Left = makeColumn("Left", UDim2.new(), UDim2.new(0.5, 0.5, 1, 0), frame, 5, 3)
+            tab.Right = makeColumn("Right", UDim2.new(0.5, 0.5, 0, 0), UDim2.new(0.5, 0.5, 1, 0), frame, 3, 4)
         else
-            tab.Left = makeColumn("Page", UDim2.new(), UDim2.fromScale(1, 1), frame)
+            tab.Left = makeColumn("Page", UDim2.new(), UDim2.fromScale(1, 1), frame, 5, 4)
         end
         tab.Page = tab.Left
     end
@@ -667,8 +710,9 @@ function Tab:Select()
     window.SelectedTab = self
 end
 
--- Creates a section. `right` puts it in the right column of a split tab.
-function Tab:AddSection(name, right)
+-- Creates a section ("folder"). `right` puts it in the right column of a
+-- split tab; `collapsed` starts it closed (Atlas starts most folders closed).
+function Tab:AddSection(name, right, collapsed)
     Pacer.step() -- [load spread] pace section creation
     local column = (right and self.Right) or self.Left
     local section = setmetatable({}, Section)
@@ -678,7 +722,9 @@ function Tab:AddSection(name, right)
     section.Collapsed = false
 
     -- [Atlas] folder: _G.background gives it 0.4 transparency, _G.uicolor
-    -- recolours its bar ("Frame") and header ("TextButton").
+    -- recolours its header. [Atlas shot] a (42, 42, 42) header bar with the
+    -- title in grey GothamBold 14 and a white triangle on the right, over a
+    -- (27, 27, 29) body; no underline.
     local uicolor, background = Theme.atlasOverrides()
     local frame = Create("Frame", {
         Name = "Section_" .. name,
@@ -700,40 +746,37 @@ function Tab:AddSection(name, right)
         Size = UDim2.new(1, 0, 0, Theme.Sizes.SectionHeaderHeight),
         Font = Theme.Fonts.Bold,
         Text = Theme.Sizes.TextIndent .. name, -- [Atlas] "   " .. name
-        TextColor3 = Theme.Colors.Text,
-        TextSize = Theme.Sizes.LabelTextSize,
+        TextColor3 = Theme.Colors.SubText,
+        TextSize = Theme.Sizes.TextSize,
         TextXAlignment = Enum.TextXAlignment.Left,
         AutoButtonColor = false,
         LayoutOrder = 1,
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
     section.Header = header
-    local bar = Create("Frame", {
-        Name = "Frame",
+    -- squares off the header's bottom corners while the folder is open
+    local fill = Create("Frame", {
+        Name = "Fill",
         BorderSizePixel = 0,
-        BackgroundColor3 = uicolor or Theme.Colors.Accent,
-        Size = UDim2.new(1, 0, 0, 2),
-        LayoutOrder = 2,
-        Parent = frame,
-    })
-    if not uicolor then
-        Theme.bind(bar, "BackgroundColor3", "Accent")
-    end
-    local arrow = Create.text({
-        Name = "Arrow",
-        Text = ">",
-        Font = Theme.Fonts.Bold,
-        TextSize = 14,
-        TextColor3 = Theme.Colors.Text,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -6, 0.5, 0),
-        Size = UDim2.fromOffset(16, 16),
-        Rotation = 90, -- [Atlas] 90 = open, 180 = collapsed
+        BackgroundColor3 = header.BackgroundColor3,
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new(0, 0, 1, 0),
+        Size = UDim2.new(1, 0, 0, Theme.Sizes.Corner),
         Parent = header,
     })
+    section.HeaderFill = fill
+    -- [Atlas shot] a 12 x 12 white triangle centred 15 px from the right
+    local arrow = Create.triangle({
+        Name = "Arrow",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(1, -15, 0.5, 0),
+        Rotation = 0, -- down = open; 90 (pointing left) = collapsed
+        ZIndex = 2,
+        Parent = header,
+    }, 12)
     section.Arrow = arrow
 
+    local padding = Theme.Sizes.SectionPadding
     local box = Create("Frame", {
         Name = "Box",
         BackgroundTransparency = 1,
@@ -743,7 +786,7 @@ function Tab:AddSection(name, right)
         Parent = frame,
     }, {
         Create.list(Theme.Sizes.ControlGap),
-        Create.padding(5, 8, 6, 8),
+        Create.padding(padding.Top, padding.Right, padding.Bottom, padding.Left),
     })
     section.Box = box
 
@@ -752,6 +795,12 @@ function Tab:AddSection(name, right)
     end))
 
     table.insert(self.Sections, section)
+    if collapsed then
+        section.Collapsed = true
+        box.Visible = false
+        fill.Visible = false
+        arrow.Rotation = 90
+    end
     return section
 end
 Tab.AddFolder = Tab.AddSection -- Atlas name
@@ -761,11 +810,13 @@ Tab.AddFolder = Tab.AddSection -- Atlas name
 -------------------------------------------------------------------------------
 
 -- [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the
--- arrow (90 open, 180 collapsed) in 0.1 s; a collapsed folder is 25 px high.
+-- arrow in 0.1 s; a collapsed folder is 25 px high. [Atlas shot] the
+-- triangle points down while open and left while collapsed.
 function Section:SetCollapsed(collapsed)
     self.Collapsed = collapsed
     self.Box.Visible = not collapsed
-    tween(self.Arrow, { Rotation = collapsed and 180 or 90 }, Theme.SectionTweenTime)
+    self.HeaderFill.Visible = not collapsed
+    tween(self.Arrow, { Rotation = collapsed and 90 or 0 }, Theme.SectionTweenTime)
 end
 
 -- Registers a control for search and tooltips (used by UI/Controls/*).

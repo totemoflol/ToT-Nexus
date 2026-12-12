@@ -1,6 +1,6 @@
 --[[
     UI/Controls/Row.lua
-    Horizontal row of buttons sharing the width equally
+    Horizontal row of buttons, each as wide as its text, 5 px apart
     (Atlas AddHorizontalAlignment).
 
         local row = section:AddRow()
@@ -29,17 +29,9 @@ return function(section)
 
     local row = { Frame = frame, Section = section, Buttons = {} }
 
-    local function relayout()
-        local count = #row.Buttons
-        for _, control in ipairs(row.Buttons) do
-            control.Frame.Size = UDim2.new(1 / count, -GAP * (count - 1) / count, 1, 0)
-        end
-    end
-
     function row:AddButton(options)
         local control = Button(section, options, frame)
         table.insert(row.Buttons, control)
-        relayout()
         return control
     end
 

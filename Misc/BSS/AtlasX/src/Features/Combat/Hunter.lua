@@ -102,7 +102,6 @@ function Hunter.init()
         end,
         Run = Hunter.run,
     })
-    Runner.registerAutomationFlag("combat.killwindy")
 end
 
 return Hunter

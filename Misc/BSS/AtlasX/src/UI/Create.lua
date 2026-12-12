@@ -83,6 +83,29 @@ function Create.text(properties)
     return construct("TextLabel", defaults)
 end
 
+-- A solid triangle pointing down, `size` x `size` px, drawn as one 1 px row
+-- per line so it looks the same on every device (no font needed). Rotate the
+-- returned frame to point it elsewhere (90 = left). [Atlas shot] folder and
+-- window arrows are 12 x 12 white triangles.
+function Create.triangle(properties, size, color)
+    size = size or 12
+    local frame = construct("Frame", properties)
+    frame.BackgroundTransparency = 1
+    frame.Size = UDim2.fromOffset(size, size)
+    for row = 0, size - 1 do
+        construct("Frame", {
+            Name = "Row",
+            BorderSizePixel = 0,
+            BackgroundColor3 = color or Theme.Colors.Text,
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, row),
+            Size = UDim2.fromOffset(size - row, 1),
+            Parent = frame,
+        })
+    end
+    return frame
+end
+
 -- Monotonic layout order so controls appear in creation order.
 local order = 0
 function Create.nextOrder()

@@ -37,15 +37,22 @@ return function(window)
     TaskManager:Loop("ui.home", 1, refresh)
 
     local quick = tab:AddSection("Quick Actions", true)
-    quick:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Same switch as Farming > Autofarm" })
-    quick:AddSwitch({ Text = "Toys & Dispensers", Flag = "toys.enabled" })
-    quick:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled" })
-    quick:AddButton({
+    -- [Atlas] "Stop Everything" is a switch (runtimeFlags.stop): it pauses
+    -- everything while on and leaves every setting as it is.
+    local stopSwitch = quick:AddSwitch({
         Text = "Stop Everything",
-        Danger = true,
-        Tooltip = "Switches every automation off and stops moving",
-        Callback = Runner.stopEverything,
+        Default = Runner.isPaused(),
+        Tooltip = "Pauses everything while on: nothing moves the character and automation stops. Your settings stay as they are; turn it off to carry on.",
+        Callback = Runner.setPaused,
     })
+    Runner.onPause(function(paused)
+        if stopSwitch:Get() ~= paused then
+            stopSwitch:Set(paused)
+        end
+    end)
+    quick:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Same switch as Farming > Autofarm" })
+    quick:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled" })
+    quick:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled" })
     quick:AddButton({
         Text = "Convert Now",
         Tooltip = "Go to the hive and start making honey",

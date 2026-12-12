@@ -250,8 +250,27 @@ function Config.setAutosave(enabled)
 end
 
 -- Replaces all settings with `values` (Atlas X schema) merged over the defaults.
+-- Older Atlas X versions saved vars.tweenspeed in studs/s (default 70).
+-- Atlas's scale is 1-12 and Atlas never keeps a value above 12 unless
+-- _G.unlocktween is set, so a bigger value is an old Atlas X speed.
+local function migrateTweenSpeed(values)
+    local vars = values.vars
+    local speed = type(vars) == "table" and tonumber(vars.tweenspeed)
+    if not speed or speed <= 12 then
+        return
+    end
+    local okGlobals, globals = pcall(function()
+        return _G
+    end)
+    if okGlobals and type(globals) == "table" and rawget(globals, "unlocktween") == true then
+        return
+    end
+    vars.tweenspeed = math.clamp(math.floor(speed / 10 + 0.5), 1, 12)
+end
+
 function Config.apply(values)
     data = Util.merge(Defaults, values)
+    migrateTweenSpeed(data)
     notifyAll()
 end
 
@@ -459,7 +478,9 @@ function Config.migrateLegacy(playerName)
             local decoded = readConfigFile(LEGACY_FOLDER .. "/" .. file)
             if decoded then
                 local internal = AtlasFormat.isLegacy(decoded) and decoded or AtlasFormat.decode(decoded)
-                local json = Util.jsonEncode(AtlasFormat.encode(Util.merge(Defaults, internal), nil))
+                local merged = Util.merge(Defaults, internal)
+                migrateTweenSpeed(merged)
+                local json = Util.jsonEncode(AtlasFormat.encode(merged, nil))
                 if json and FileSystem.write(profilePath(name), json, false) then
                     migrated += 1
                 end

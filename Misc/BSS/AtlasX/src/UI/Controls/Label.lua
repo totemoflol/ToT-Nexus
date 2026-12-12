@@ -4,7 +4,7 @@
     (UDim2.new(1, 0, 0, 17)). Returns { Set(text), SetColor(color3), Frame }.
 
         section:AddLabel("Plain text")
-        section:AddLabel({ Text = "Small grey note", Sub = true })
+        section:AddLabel({ Text = "Grey note", Sub = true })
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -16,8 +16,9 @@ return function(section, options)
     local label = Create.text({
         Name = "Label",
         Text = tostring(options.Text or ""),
+        Font = Theme.Fonts.Regular, -- [Atlas shot] GothamMedium 14, white
         TextColor3 = options.Sub and Theme.Colors.SubText or Theme.Colors.Text,
-        TextSize = options.Sub and Theme.Sizes.SmallTextSize + 1 or Theme.Sizes.LabelTextSize,
+        TextSize = Theme.Sizes.LabelTextSize,
         TextWrapped = true,
         RichText = options.RichText == true,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.LabelHeight),

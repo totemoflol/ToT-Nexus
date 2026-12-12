@@ -23,11 +23,15 @@ return function(section, options)
     local window = section.Window
     local maid = window.Maid
 
+    -- [Atlas shot] looks like Atlas's multi-select dropdowns ("Allowed
+    -- Fields", "Rares List"): a grey 211 px bar with the name in grey
+    -- GothamBold 14, the count dimmed on the right and a white chevron.
+    local width = options.Wide and UDim.new(1, -Theme.Sizes.SliderInset) or UDim.new(0, options.Width or Theme.Sizes.ControlWidth)
     local button = Create("TextButton", {
         Name = "Modal",
         BackgroundColor3 = Theme.Colors.Control,
         ClipsDescendants = true,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
+        Size = UDim2.new(width.Scale, width.Offset, 0, Theme.Sizes.ControlHeight),
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
@@ -40,21 +44,43 @@ return function(section, options)
         Text = tostring(options.Text or ""),
         Font = Theme.Fonts.Bold,
         TextSize = Theme.Sizes.TextSize,
-        TextXAlignment = Enum.TextXAlignment.Center,
+        TextColor3 = Theme.Colors.SubText,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        Size = UDim2.new(0.62, 0, 1, 0),
+        Position = UDim2.fromOffset(9, 0),
+        Size = UDim2.new(0.62, -9, 1, 0),
         Parent = button,
     })
     local countLabel = Create.text({
         Name = "Count",
         Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.SmallTextSize + 1,
+        TextSize = Theme.Sizes.SmallTextSize,
         TextColor3 = Theme.Colors.SubText,
+        TextTransparency = 0.4,
         TextXAlignment = Enum.TextXAlignment.Right,
         Position = UDim2.new(0.6, 0, 0, 0),
-        Size = UDim2.new(0.4, -8, 1, 0),
+        Size = UDim2.new(0.4, -30, 1, 0),
         Parent = button,
     })
+    local chevron = Create("Frame", {
+        Name = "Arrow",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -6, 0.5, 0),
+        Size = UDim2.fromOffset(14, 8),
+        Parent = button,
+    })
+    for _, bar in ipairs({ { 4, 45 }, { 10, -45 } }) do
+        Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            BackgroundColor3 = Theme.Colors.Text,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(bar[1], 4),
+            Size = UDim2.fromOffset(9, 2),
+            Rotation = bar[2],
+            Parent = chevron,
+        }, { Create.corner(1) })
+    end
 
     local value = {}
 
@@ -94,7 +120,7 @@ return function(section, options)
             Name = "Picker",
             Position = UDim2.new(0.5, -125, 0.125, 0),
             Size = UDim2.new(0, 250, 0.75, 0),
-            BackgroundColor3 = Theme.Colors.Window,
+            BackgroundColor3 = Theme.Colors.Section,
             BorderSizePixel = 0,
             ZIndex = 21,
             Parent = overlay,

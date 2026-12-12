@@ -1,8 +1,11 @@
 --[[
     UI/Controls/Switch.lua
-    On/off toggle drawn like Atlas's: a 20 px row with the title and a box
-    that shows a check mark (utf8.char(10003)) when on (Atlas option
-    toggles: checkmark.Text = enabled and "✓" or "").
+    On/off toggle drawn like Atlas's: a 20 px row with a check box on the
+    left that shows a check mark (utf8.char(10003)) when on (Atlas option
+    toggles: checkmark.Text = enabled and "✓" or ""), and the name after it.
+    [Atlas shot] the box is 20 x 20, dark blue (the accent darkened), the
+    name GothamMedium 14 in light grey; a toggle with a description has a
+    round "i" on the right that shows it.
 
         section:AddSwitch({
             Text = "Autofarm",
@@ -26,45 +29,66 @@ return function(section, options)
 
     local frame = Create("TextButton", {
         Name = "Switch",
-        BackgroundColor3 = Theme.Colors.Control,
         BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    control.Frame = frame
-
-    Create.text({
-        Name = "Label",
-        Text = tostring(options.Text or ""),
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(2, 0),
-        Size = UDim2.new(1, -28, 1, 0),
-        Parent = frame,
     })
+    control.Frame = frame
 
     local box = Create("Frame", {
         Name = "Box",
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -2, 0.5, 0),
-        Size = UDim2.fromOffset(18, 18),
-        BackgroundColor3 = Theme.Colors.Control,
+        Size = UDim2.fromOffset(Theme.Sizes.ControlHeight, Theme.Sizes.ControlHeight),
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
+    Theme.bind(box, "BackgroundColor3", "ToggleBox")
     local checkmark = Create.text({
         Name = "Checkmark",
         Text = "",
-        Font = Theme.Fonts.Bold,
-        TextSize = 14,
+        Font = Theme.Fonts.Medium,
+        TextSize = 18,
+        TextColor3 = Theme.Colors.Text,
         TextXAlignment = Enum.TextXAlignment.Center,
         Size = UDim2.fromScale(1, 1),
         Parent = box,
     })
-    Theme.bind(checkmark, "TextColor3", "Accent")
+
+    local hasInfo = options.Tooltip ~= nil and options.Tooltip ~= ""
+    Create.text({
+        Name = "Label",
+        Text = tostring(options.Text or ""),
+        Font = Theme.Fonts.Regular,
+        TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(Theme.Sizes.ControlHeight + 5, 0),
+        Size = UDim2.new(1, -(Theme.Sizes.ControlHeight + 5) - (hasInfo and 32 or 0), 1, 0),
+        Parent = frame,
+    })
+
+    if hasInfo then
+        -- [Atlas shot] round "i" button: shows the description (touch screens
+        -- have no hover).
+        local info = Create("TextButton", {
+            Name = "Info",
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -12, 0.5, 0),
+            Size = UDim2.fromOffset(14, 14),
+            BackgroundTransparency = 1,
+            Font = Theme.Fonts.Bold,
+            Text = "i",
+            TextColor3 = Theme.Colors.SubText,
+            TextSize = 11,
+            AutoButtonColor = false,
+            ZIndex = 2,
+            Parent = frame,
+        }, { Create.corner(7), Create.stroke(Theme.Colors.SubText, 1) })
+        section.Window.Maid:Give(info.MouseButton1Click:Connect(function()
+            section.Window:ShowTooltip(tostring(options.Text or ""), options.Tooltip)
+        end))
+    end
 
     local value = false
 

@@ -1,6 +1,7 @@
 --[[
     UI/Controls/Button.lua
-    Clickable button, 20 px high, GothamBold 13 with Atlas's click ripple.
+    Clickable button: blue, as wide as its text, 20 px high, GothamBold 14,
+    with Atlas's click ripple.
     The callback runs in its own thread; errors are logged and shown as a
     notification instead of breaking the UI.
 
@@ -47,33 +48,38 @@ local function ripple(button, input)
 end
 
 return function(section, options, parent)
+    -- [Atlas shot] blue (accent) button as wide as its text plus 9 px each
+    -- side, 20 px high, white GothamBold 14, corner 4.
     local button = Create("TextButton", {
         Name = "Button",
-        BackgroundColor3 = Theme.Colors.Control,
         ClipsDescendants = true,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
-        Font = Theme.Fonts.Bold, -- [Atlas] GothamBold 13, white
+        Size = UDim2.new(0, 0, 0, Theme.Sizes.ControlHeight),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Font = Theme.Fonts.Bold,
         Text = tostring(options.Text or "Button"),
-        TextColor3 = options.Danger and Theme.Colors.Danger or Theme.Colors.Text,
+        TextColor3 = Theme.Colors.Text,
         TextSize = Theme.Sizes.TextSize,
-        TextTruncate = Enum.TextTruncate.AtEnd,
         AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
         Parent = parent or section.Box,
     }, {
         Create.corner(Theme.Sizes.Corner),
+        Create.padding(0, Theme.Sizes.ButtonPadding, 0, Theme.Sizes.ButtonPadding),
     })
+    Theme.bind(button, "BackgroundColor3", "Accent")
     if options.Width then
-        button.Size = UDim2.new(0, options.Width, 0, Theme.Sizes.ControlHeight) -- [Atlas] AddButton(text, fn, width)
+        -- [Atlas] AddButton(text, fn, width): fixed width
+        button.AutomaticSize = Enum.AutomaticSize.None
+        button.Size = UDim2.new(0, options.Width, 0, Theme.Sizes.ControlHeight)
     end
     section:_register(button, options.Text, options.Tooltip)
 
     local maid = section.Window.Maid
     maid:Give(button.MouseEnter:Connect(function()
-        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundColor3 = Theme.Colors.ControlHover }):Play()
+        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundTransparency = 0.15 }):Play()
     end))
     maid:Give(button.MouseLeave:Connect(function()
-        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundColor3 = Theme.Colors.Control }):Play()
+        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundTransparency = 0 }):Play()
     end))
     maid:Give(button.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then

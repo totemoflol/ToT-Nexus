@@ -32,17 +32,21 @@ return function(section, options)
     local multi = options.Multi == true
     local maid = section.Window.Maid
 
+    -- [Atlas shot] a grey (52, 53, 57) bar, 211 px wide (263 for long
+    -- names; Width / Wide change it), reading "Name: Value" in grey
+    -- GothamBold 14 with a white chevron on the right. A multi-select list
+    -- shows only its name, as in Atlas.
+    local width = options.Wide and UDim.new(1, -Theme.Sizes.SliderInset) or UDim.new(0, options.Width or Theme.Sizes.ControlWidth)
     local frame = Create("Frame", {
         Name = "Dropdown",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
+        Size = UDim2.new(width.Scale, width.Offset, 0, Theme.Sizes.ControlHeight),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     }, { Create.list(Theme.Sizes.ControlGap) })
     control.Frame = frame
 
-    -- [Atlas] header text "   " .. name .. "  " .. value (GothamBold).
     local header = Create("TextButton", {
         Name = "Header",
         BackgroundColor3 = Theme.Colors.Control,
@@ -54,18 +58,27 @@ return function(section, options)
         Parent = frame,
     }, {
         Create.corner(Theme.Sizes.Corner),
-        Create.padding(0, 22, 0, 10),
-        Create.list(8, Enum.FillDirection.Horizontal),
     })
+    -- the name and value sit side by side in their own frame, so the list
+    -- layout does not move the chevron
+    local textRow = Create("Frame", {
+        Name = "Content",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(9, 0),
+        Size = UDim2.new(1, -37, 1, 0),
+        ClipsDescendants = true,
+        Parent = header,
+    }, { Create.list(0, Enum.FillDirection.Horizontal) })
     Create.text({
         Name = "Label",
         Text = tostring(options.Text or ""),
         Font = Theme.Fonts.Bold,
         TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
         Size = UDim2.new(0, 0, 1, 0),
         AutomaticSize = Enum.AutomaticSize.X,
         LayoutOrder = 1,
-        Parent = header,
+        Parent = textRow,
     })
     local valueLabel = Create.text({
         Name = "Value",
@@ -74,21 +87,32 @@ return function(section, options)
         TextColor3 = Theme.Colors.SubText,
         Size = UDim2.new(0, 0, 1, 0),
         AutomaticSize = Enum.AutomaticSize.X,
+        Visible = not multi,
         LayoutOrder = 2,
-        Parent = header,
+        Parent = textRow,
     })
-    local arrow = Create.text({
+    -- chevron: two short white bars meeting at the bottom
+    local arrow = Create("Frame", {
         Name = "Arrow",
-        Text = ">",
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextXAlignment = Enum.TextXAlignment.Center,
+        BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, 16, 0.5, 0),
-        Size = UDim2.fromOffset(14, 14),
-        Rotation = 180,
+        Position = UDim2.new(1, -6, 0.5, 0), -- [Atlas shot] 14 x 8, centred 13 px from the right
+        Size = UDim2.fromOffset(14, 8),
+        Rotation = 0, -- 180 while the list is open
         Parent = header,
     })
+    for _, bar in ipairs({ { 4, 45 }, { 10, -45 } }) do
+        Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            BackgroundColor3 = Theme.Colors.Text,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(bar[1], 4),
+            Size = UDim2.fromOffset(9, 2),
+            Rotation = bar[2],
+            Parent = arrow,
+        }, { Create.corner(1) })
+    end
 
     local panel = Create("Frame", {
         Name = "Panel",
@@ -143,16 +167,16 @@ return function(section, options)
     end
 
     local function summary()
-        if multi then
-            local selected = Util.setToList(value)
-            if #selected == 0 then
-                return "None"
-            elseif #selected <= 2 then
-                return table.concat(selected, ", ")
-            end
-            return #selected .. " selected"
+        if not multi then
+            return ": " .. (value ~= nil and tostring(value) or "None") -- [Atlas shot] "Field: Dandelion Field"
         end
-        return value ~= nil and tostring(value) or "None"
+        local selected = Util.setToList(value)
+        if #selected == 0 then
+            return "None"
+        elseif #selected <= 2 then
+            return table.concat(selected, ", ")
+        end
+        return #selected .. " selected"
     end
 
     local function isSelected(option)
@@ -220,14 +244,14 @@ return function(section, options)
         search.Text = ""
         open = true
         panel.Visible = true
-        arrow.Rotation = 90
+        arrow.Rotation = 180
         buildList()
     end
 
     function control:Close()
         open = false
         panel.Visible = false
-        arrow.Rotation = 180
+        arrow.Rotation = 0
     end
 
     function control:Refresh()

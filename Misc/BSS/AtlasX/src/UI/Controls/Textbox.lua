@@ -1,11 +1,13 @@
 --[[
     UI/Controls/Textbox.lua
-    Text input (Atlas AddTextbox). The value is committed when focus is lost.
+    Text input (Atlas AddTextbox), a fixed-width grey box. The value is
+    committed when focus is lost.
 
         section:AddTextbox({
             Text = "Webhook URL", Flag = "webhook.url",
             Placeholder = "https://discord.com/api/webhooks/...",
             Numeric = false,        -- true: only numbers are accepted
+            Wide = false,           -- true: the whole row instead of 211 px
             Secret = false,         -- true: shows dots while not focused
             Callback = function(text) end,
         })
@@ -21,44 +23,49 @@ return function(section, options)
     local control = { Section = section }
     local hasLabel = options.Text ~= nil and options.Text ~= ""
 
+    -- [Atlas shot] a grey (52, 53, 57) box, 211 px wide (or the whole row
+    -- with Wide = true), grey GothamBold 14 text after a 3-space indent. A
+    -- named box shows its name on the left and the value on the right.
+    local width = options.Wide and UDim.new(1, -Theme.Sizes.SliderInset) or UDim.new(0, options.Width or Theme.Sizes.ControlWidth)
     local frame = Create("Frame", {
         Name = "Textbox",
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
+        BackgroundColor3 = Theme.Colors.Control,
+        Size = UDim2.new(width.Scale, width.Offset, 0, Theme.Sizes.ControlHeight),
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    })
+    }, { Create.corner(Theme.Sizes.Corner) })
     control.Frame = frame
 
     if hasLabel then
         Create.text({
             Name = "Label",
-            Text = tostring(options.Text),
+            Text = Theme.Sizes.TextIndent .. tostring(options.Text),
             Font = Theme.Fonts.Bold,
+            TextSize = Theme.Sizes.TextSize,
+            TextColor3 = Theme.Colors.SubText,
             TextTruncate = Enum.TextTruncate.AtEnd,
-            Position = UDim2.fromOffset(2, 0),
-            Size = UDim2.new(0.45, -4, 1, 0),
+            Size = UDim2.new(options.Wide and 0.35 or 0.55, 0, 1, 0),
             Parent = frame,
         })
     end
 
     local box = Create("TextBox", {
         Name = "Input",
-        BackgroundColor3 = Theme.Colors.Control,
+        BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, 0, 0, 0),
-        Size = hasLabel and UDim2.new(0.55, 0, 1, 0) or UDim2.fromScale(1, 1),
-        Font = Theme.Fonts.Regular,
+        Size = hasLabel and UDim2.new(options.Wide and 0.65 or 0.45, 0, 1, 0) or UDim2.fromScale(1, 1),
+        Font = Theme.Fonts.Bold,
         PlaceholderText = options.Placeholder or "",
         PlaceholderColor3 = Theme.Colors.SubText,
         Text = "",
         TextColor3 = Theme.Colors.Text,
         TextSize = Theme.Sizes.TextSize,
-        TextXAlignment = Enum.TextXAlignment.Left,
+        TextXAlignment = hasLabel and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ClearTextOnFocus = options.ClearOnFocus == true,
         Parent = frame,
-    }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 6, 0, 6) })
+    }, { Create.padding(0, 9, 0, hasLabel and 4 or 9) })
 
     local value = ""
 

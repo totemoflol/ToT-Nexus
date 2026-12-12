@@ -693,8 +693,27 @@ function Config.setAutosave(enabled)
 end
 
 -- Replaces all settings with `values` (Atlas X schema) merged over the defaults.
+-- Older Atlas X versions saved vars.tweenspeed in studs/s (default 70).
+-- Atlas's scale is 1-12 and Atlas never keeps a value above 12 unless
+-- _G.unlocktween is set, so a bigger value is an old Atlas X speed.
+local function migrateTweenSpeed(values)
+    local vars = values.vars
+    local speed = type(vars) == "table" and tonumber(vars.tweenspeed)
+    if not speed or speed <= 12 then
+        return
+    end
+    local okGlobals, globals = pcall(function()
+        return _G
+    end)
+    if okGlobals and type(globals) == "table" and rawget(globals, "unlocktween") == true then
+        return
+    end
+    vars.tweenspeed = math.clamp(math.floor(speed / 10 + 0.5), 1, 12)
+end
+
 function Config.apply(values)
     data = Util.merge(Defaults, values)
+    migrateTweenSpeed(data)
     notifyAll()
 end
 
@@ -902,7 +921,9 @@ function Config.migrateLegacy(playerName)
             local decoded = readConfigFile(LEGACY_FOLDER .. "/" .. file)
             if decoded then
                 local internal = AtlasFormat.isLegacy(decoded) and decoded or AtlasFormat.decode(decoded)
-                local json = Util.jsonEncode(AtlasFormat.encode(Util.merge(Defaults, internal), nil))
+                local merged = Util.merge(Defaults, internal)
+                migrateTweenSpeed(merged)
+                local json = Util.jsonEncode(AtlasFormat.encode(merged, nil))
                 if json and FileSystem.write(profilePath(name), json, false) then
                     migrated += 1
                 end
@@ -1169,7 +1190,7 @@ return {
 
     vars = {
         movement = "Tween", -- travel between places: Tween / Walk
-        tweenspeed = 70, -- studs per second
+        tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
         walkspeedenabled = false,
         walkspeed = 70,
         jumpenabled = false,
@@ -1190,9 +1211,10 @@ return {
         mobilebutton = true,
         notifications = true,
         scale = 100, -- %
-        width = 620, -- window size in pixels (resize from the bottom-right corner)
-        height = 400,
+        width = 790, -- window size in pixels, Atlas's size (resize from the bottom-right corner)
+        height = 420,
         debuglog = false,
+        console = false, -- show the floating Atlas X Console window (Debug tab)
     },
 }
 end
@@ -2095,8 +2117,13 @@ BUNDLED_MODULES["Features/Binder"] = function(...)
 
     `start()` runs when the setting becomes true (and at load if it is
     already true); `stop()` runs when it becomes false and on unload. Because
-    this listens to the config (not the UI), loading a profile or pressing
-    Stop Everything starts/stops features exactly like the switches do.
+    this listens to the config (not the UI), loading a config starts/stops
+    features exactly like the switches do.
+
+    Stop Everything (Runner.setPaused) stops every automation feature too and
+    starts the enabled ones again when it is turned off; settings stay as
+    they are. Pass { automation = false } for things that should keep running
+    while paused (anti-AFK, auto rejoin, the webhook, performance options).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -2108,6 +2135,7 @@ local Runner = require("Features/Runner")
 local Binder = {}
 
 local stops = {}
+local pausable = {}
 
 local function safe(label, fn)
     local ok, err = pcall(fn)
@@ -2118,16 +2146,15 @@ end
 
 function Binder.toggle(flag, start, stop, options)
     options = options or {}
-    if options.automation ~= false then
-        Runner.registerAutomationFlag(flag)
-    end
+    local automation = options.automation ~= false
     local active = false
 
     local function update(value)
-        if value == true and not active then
+        local wanted = value == true and not (automation and Runner.isPaused())
+        if wanted and not active then
             active = true
             safe("start " .. flag, start)
-        elseif value ~= true and active then
+        elseif not wanted and active then
             active = false
             if stop then
                 safe("stop " .. flag, stop)
@@ -2137,6 +2164,11 @@ function Binder.toggle(flag, start, stop, options)
 
     Config.onChanged(flag, update)
     update(Config.get(flag))
+    if automation then
+        table.insert(pausable, function()
+            update(Config.get(flag))
+        end)
+    end
 
     table.insert(stops, function()
         if active and stop then
@@ -2145,6 +2177,12 @@ function Binder.toggle(flag, start, stop, options)
         end
     end)
 end
+
+Runner.onPause(function()
+    for _, refresh in ipairs(pausable) do
+        refresh()
+    end
+end)
 
 -- Runs `apply(value)` now and whenever the setting changes (non-boolean settings).
 function Binder.watch(flag, apply)
@@ -2164,6 +2202,7 @@ function Binder.stopAll()
         stop()
     end
     table.clear(stops)
+    table.clear(pausable)
 end
 
 return Binder
@@ -2366,7 +2405,6 @@ function Hunter.init()
         end,
         Run = Hunter.run,
     })
-    Runner.registerAutomationFlag("combat.killwindy")
 end
 
 return Hunter
@@ -2976,6 +3014,9 @@ function RoboChallenge.init()
         Run = RoboChallenge.run,
     })
     TaskManager:Loop("rbc.watch", 1, function()
+        if Runner.isPaused() then
+            return -- Stop Everything
+        end
         if Config.get("rbc.enabled") then
             watch()
         elseif inChallengeBefore then
@@ -5599,19 +5640,23 @@ BUNDLED_MODULES["Features/Runner"] = function(...)
     Job fields:
         Name      shown in the status bar
         Priority  higher runs first
-        Flag      optional setting that enables the job (used by Stop Everything)
+        Flag      optional setting that enables the job
         Ready()   returns true when the job wants to run
         Run(job)  does the work; may yield; should return reasonably often
 
     Features that do NOT move the character (item use, hive rolling,
     webhook ...) run as TaskManager loops instead.
+
+    Stop Everything (Atlas runtimeFlags.stop, pass5 handlers 16, 45 and 53)
+    is a pause switch: while it is on no job runs, the character stops and
+    Binder stops every automation loop. Settings are not changed, so
+    turning it off carries on where things were.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local TaskManager = require("Core/TaskManager")
 local Logger = require("Core/Logger")
-local Config = require("Configuration/ConfigManager")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 
@@ -5622,14 +5667,8 @@ local running = false
 local currentJob = nil
 local statusText = "Idle"
 local statusListeners = {}
-local automationFlags = {}
-
--- Extra flags switched off by Stop Everything (features without a job).
-function Runner.registerAutomationFlag(flag)
-    if not table.find(automationFlags, flag) then
-        table.insert(automationFlags, flag)
-    end
-end
+local paused = false
+local pauseListeners = {}
 
 function Runner.register(job)
     assert(type(job.Name) == "string", "job needs a Name")
@@ -5639,9 +5678,6 @@ function Runner.register(job)
     table.sort(jobs, function(a, b)
         return a.Priority > b.Priority
     end)
-    if job.Flag then
-        Runner.registerAutomationFlag(job.Flag)
-    end
     return job
 end
 
@@ -5659,6 +5695,9 @@ local function isReady(job)
 end
 
 local function pickJob()
+    if paused then
+        return nil
+    end
     for _, job in ipairs(jobs) do
         if isReady(job) then
             return job
@@ -5695,7 +5734,7 @@ end
 
 -- Called by running jobs between steps.
 function Runner.shouldContinue(job)
-    if not running or currentJob ~= job then
+    if not running or currentJob ~= job or paused then
         return false
     end
     if not Player.alive() then
@@ -5733,8 +5772,9 @@ local function loop()
                 task.wait(0.5) -- job returned instantly; avoid a busy loop
             end
         else
-            if statusText ~= "Idle" then
-                Runner.setStatus("Idle")
+            local idleText = paused and "Stopped" or "Idle"
+            if statusText ~= idleText then
+                Runner.setStatus(idleText)
             end
             task.wait(0.5)
         end
@@ -5758,14 +5798,36 @@ function Runner.stop()
     Runner.setStatus("Stopped")
 end
 
--- Atlas "Stop Everything": switches every automation off and stops moving.
-function Runner.stopEverything()
-    for _, flag in ipairs(automationFlags) do
-        Config.set(flag, false)
+-- Atlas "Stop Everything": pauses everything while on (no job runs, the
+-- character stops, automation loops stop) without changing any setting;
+-- turning it off resumes. Features can also call it, as Atlas's own
+-- features set the switch while they need the character.
+function Runner.setPaused(value)
+    value = value == true
+    if paused == value then
+        return
     end
-    Movement.stop()
-    Runner.setStatus("Idle")
-    Logger.warn("Stopped everything")
+    paused = value
+    if value then
+        Movement.stop()
+        Runner.setStatus("Stopped")
+        Logger.warn("Stop Everything: paused")
+    else
+        Runner.setStatus("Idle")
+        Logger.info("Stop Everything: resumed")
+    end
+    for _, listener in ipairs(pauseListeners) do
+        task.spawn(listener, value)
+    end
+end
+
+function Runner.isPaused()
+    return paused
+end
+
+-- listener(paused) runs whenever Stop Everything changes.
+function Runner.onPause(listener)
+    table.insert(pauseListeners, listener)
 end
 
 return Runner
@@ -7613,8 +7675,11 @@ BUNDLED_MODULES["Game/Movement"] = function(...)
     Game/Movement.lua
     Moves the character. Two modes, like Atlas's `vars.movement`:
 
-      Tween  glides the HumanoidRootPart to the target at `vars.tweenspeed`
-             studs/s (fast travel between fields, hive and toys).
+      Tween  glides the HumanoidRootPart to the target (fast travel between
+             fields, hive and toys). `vars.tweenspeed` is Atlas's 1-12 scale
+             and the speed is that times 10 studs/s (Atlas handler 186
+             clamps it to 1-12 unless _G.unlocktween is set, then uses
+             tweenspeed * 10).
       Walk   uses Humanoid:MoveTo, re-issued every 2 s (Roblox drops MoveTo
              after 8 s) and jumps when stuck.
 
@@ -7663,6 +7728,18 @@ function Movement.isCurrent(token)
     return token == generation
 end
 
+-- [Atlas] handler 186: vars.tweenspeed is clamped to 1-12 (unless
+-- _G.unlocktween is true) and the speed is tweenspeed * 10 studs/s.
+function Movement.tweenSpeed()
+    local setting = tonumber(Config.get("vars.tweenspeed")) or 8
+    local okGlobals, globals = pcall(function()
+        return _G
+    end)
+    local unlocked = okGlobals and type(globals) == "table" and rawget(globals, "unlocktween") == true
+    setting = unlocked and math.max(setting, 1) or math.clamp(setting, 1, 12)
+    return setting * 10
+end
+
 local function distance(a, b)
     return (Vector3.new(a.X, 0, a.Z) - Vector3.new(b.X, 0, b.Z)).Magnitude
 end
@@ -7672,7 +7749,7 @@ local function tweenTo(token, target, options)
     if not root then
         return false
     end
-    local speed = math.max(tonumber(options.speed or Config.get("vars.tweenspeed")) or 70, 10)
+    local speed = tonumber(options.speed) or Movement.tweenSpeed() -- studs/s
     local travel = (root.Position - target).Magnitude
     local duration = travel / speed
     local goal = CFrame.new(target) * (root.CFrame - root.CFrame.Position) -- keep facing
@@ -8561,34 +8638,30 @@ end
 BUNDLED_MODULES["Tabs/Combat"] = function(...)
 --[[
     Tabs/Combat.lua
-    Mob avoidance, Vicious/Windy hunting and bug runs.
+    Laid out like Atlas's Combat tab: masks and stingers, bug runs, Vicious
+    Bee and Windy Bee. Puffshrooms are on the Farming tab, as in Atlas.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local BugRun = require("Features/Combat/BugRun")
-local Fields = require("Game/Fields")
 
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Icon = "C", Split = true })
 
-    local mobs = tab:AddSection("Monsters")
-    mobs:AddSwitch({ Text = "Avoid mobs", Flag = "combat.avoidmobs", Tooltip = "Jump when a chasing monster gets close" })
-    mobs:AddSwitch({ Text = "Kill Vicious Bee", Flag = "combat.killvicious" })
-    mobs:AddSlider({ Text = "Vicious min level", Flag = "combat.viciousmin", Min = 1, Max = 12 })
-    mobs:AddSlider({ Text = "Vicious max level", Flag = "combat.viciousmax", Min = 1, Max = 12 })
-    mobs:AddSwitch({ Text = "Kill Windy Bee", Flag = "combat.killwindy" })
-    mobs:AddSlider({ Text = "Windy min level", Flag = "combat.windymin", Min = 1, Max = 25 })
-    mobs:AddSlider({ Text = "Windy max level", Flag = "combat.windymax", Min = 1, Max = 25 })
-    mobs:AddSwitch({ Text = "Use Stinger on Vicious", Flag = "combat.stingers" })
-    mobs:AddSwitch({ Text = "Demon Mask while fighting", Flag = "combat.demonmask" })
+    -- [Atlas shot] "Combat" open with the masks and stingers; one closed
+    -- folder per monster.
+    local combat = tab:AddSection("Combat")
+    combat:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "Jump when a chasing monster gets close" })
+    combat:AddSwitch({ Text = "Auto Demon Mask", Flag = "combat.demonmask", Tooltip = "Wear the Demon Mask while fighting" })
+    combat:AddSwitch({ Text = "Auto Stingers", Flag = "combat.stingers", Tooltip = "Use a Stinger on Vicious Bees" })
 
-    local bugs = tab:AddSection("Bug Run", true)
-    bugs:AddSwitch({ Text = "Enabled", Flag = "combat.bugrun", Tooltip = "Visit bug fields so your bees kill the bugs" })
+    local bugs = tab:AddSection("Monsters", false, true)
+    bugs:AddSwitch({ Text = "Bug Run", Flag = "combat.bugrun", Tooltip = "Visit bug fields so your bees kill the bugs" })
     bugs:AddModal({ Text = "Fields", Flag = "combat.bugrunfields", Options = Data.BugFields })
     bugs:AddSlider({ Text = "Every", Flag = "combat.bugruninterval", Min = 1, Max = 30, Suffix = "m" })
-    bugs:AddSlider({ Text = "Max time per field", Flag = "combat.bugrunwait", Min = 3, Max = 60, Suffix = "s" })
+    bugs:AddSlider({ Text = "Max Time Per Field", Flag = "combat.bugrunwait", Min = 3, Max = 60, Suffix = "s" })
     bugs:AddButton({
         Text = "Run Now",
         Callback = function()
@@ -8597,15 +8670,15 @@ return function(window)
         end,
     })
 
-    local puffs = tab:AddSection("Puffshrooms", true)
-    puffs:AddSwitch({ Text = "Enabled", Flag = "puffshrooms.enabled", Tooltip = "Find puffshrooms and farm them down" })
-    puffs:AddModal({ Text = "Rarities", Flag = "puffshrooms.rarities", Options = Data.PuffshroomRarities })
-    puffs:AddSlider({ Text = "Min level", Flag = "puffshrooms.minlevel", Min = 1, Max = 50 })
-    puffs:AddSlider({ Text = "Max level", Flag = "puffshrooms.maxlevel", Min = 1, Max = 50 })
-    puffs:AddSwitch({ Text = "Highest level first", Flag = "puffshrooms.highlvlpriority" })
-    puffs:AddDropdown({ Text = "Priority field", Flag = "puffshrooms.priorityfield", Options = Fields.namesWithNone })
-    puffs:AddModal({ Text = "Ignore fields", Flag = "puffshrooms.blacklist", Options = Data.Fields })
-    puffs:AddSlider({ Text = "Give up after", Flag = "puffshrooms.maxtime", Min = 1, Max = 20, Suffix = "m" })
+    local vicious = tab:AddSection("Vicious Bee", false, true)
+    vicious:AddSwitch({ Text = "Kill Vicious Bee", Flag = "combat.killvicious" })
+    vicious:AddSlider({ Text = "Min Level", Flag = "combat.viciousmin", Min = 1, Max = 12 })
+    vicious:AddSlider({ Text = "Max Level", Flag = "combat.viciousmax", Min = 1, Max = 12 })
+
+    local windy = tab:AddSection("Windy Bee", true, true)
+    windy:AddSwitch({ Text = "Kill Windy Bee", Flag = "combat.killwindy" })
+    windy:AddSlider({ Text = "Min Level", Flag = "combat.windymin", Min = 1, Max = 25 })
+    windy:AddSlider({ Text = "Max Level", Flag = "combat.windymax", Min = 1, Max = 25 })
 
     return tab
 end
@@ -8613,9 +8686,10 @@ end
 BUNDLED_MODULES["Tabs/Config"] = function(...)
 --[[
     Tabs/Config.lua
-    Configs in Atlas's format and folder (create/load/save/delete/import/
-    export, autoload per player, as in Atlas's config handlers 32-39) and
-    interface settings. Also Unload / Reload.
+    Laid out like Atlas's Config tab: Movement on the left, configs on the
+    right. Configs use Atlas's format and folder (create/load/save/delete/
+    import/export, autoload per player, as in Atlas's config handlers
+    32-39). Also interface settings, Unload and Reload.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -8634,12 +8708,24 @@ return function(window, app)
     local tab = window:AddTab({ Name = "Config", Icon = "S", Split = true })
     local playerName = Player.get().Name
 
+    -- Movement (left, as in Atlas's Config tab) ---------------------------------
+    local movement = tab:AddSection("Movement")
+    movement:AddDropdown({ Text = "Movement", Flag = "vars.movement", Options = { "Tween", "Walk" }, Width = Theme.Sizes.WideControlWidth })
+    movement:AddSwitch({ Text = "Enable Walk Speed", Flag = "vars.walkspeedenabled" })
+    movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100 })
+    -- [Atlas] tween speed is 1-12 (x10 studs/s, handler 186)
+    movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
+    movement:AddLabel("Speeds above 70 and 8 are not recommended")
+    movement:AddLabel("If your character is sliding or stuck on ledges change it")
+    movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
+    movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
+
     -- Configs (atlas/<name>.json, the same files Atlas uses) -----------------
-    local profiles = tab:AddSection("Configs")
+    local profiles = tab:AddSection("Settings", true)
     local currentLabel = profiles:AddLabel("Current: " .. Config.currentName())
     local selected = Config.currentName()
     local profileDropdown = profiles:AddDropdown({
-        Text = "Config",
+        Text = "Selected Config",
         Options = Config.list,
         Default = selected,
         Callback = function(value)
@@ -8653,25 +8739,24 @@ return function(window, app)
     end
 
     local deleteArmed = nil -- { name, time }: Atlas deletes on a second click within 5 s
-    local row = profiles:AddRow()
-    row:AddButton({
-        Text = "Load",
+    -- [Atlas shot] one button per line
+    profiles:AddButton({
+        Text = "Load Config",
         Callback = function()
             local ok, err = Config.load(selected)
             window:Notify("Config", ok and ("Loaded config " .. selected) or tostring(err))
             refresh()
         end,
     })
-    row:AddButton({
-        Text = "Save",
+    profiles:AddButton({
+        Text = "Save Config",
         Callback = function()
             local ok, err = Config.save(true)
             window:Notify("Config", ok and ("Saved config " .. Config.currentName()) or ("Save failed: " .. tostring(err)))
         end,
     })
-    row:AddButton({
-        Text = "Delete",
-        Danger = true,
+    profiles:AddButton({
+        Text = "Delete Config",
         Callback = function()
             if not Config.exists(selected) then
                 window:Notify("Config", "Config not found")
@@ -8683,7 +8768,7 @@ return function(window, app)
             end
             if not (deleteArmed and deleteArmed.name == selected and os.clock() - deleteArmed.time <= 5) then
                 deleteArmed = { name = selected, time = os.clock() }
-                window:Notify("Config", "Click Delete again to delete " .. selected)
+                window:Notify("Config", "Click Delete Config again to delete " .. selected)
                 return
             end
             deleteArmed = nil
@@ -8697,7 +8782,7 @@ return function(window, app)
         end,
     })
 
-    local newName = profiles:AddTextbox({ Text = "Config name", Placeholder = "name" })
+    local newName = profiles:AddTextbox({ Text = "Config Name", Placeholder = "name" })
     local createRow = profiles:AddRow()
     createRow:AddButton({
         Text = "Create Config",
@@ -8721,7 +8806,7 @@ return function(window, app)
         end,
     })
 
-    local autoloadName = profiles:AddTextbox({ Text = "Autoload user", Default = playerName, Placeholder = playerName })
+    local autoloadName = profiles:AddTextbox({ Text = "Autoload For", Default = playerName, Placeholder = playerName })
     local autoloadRow = profiles:AddRow()
     autoloadRow:AddButton({
         Text = "Set Autoload",
@@ -8745,34 +8830,38 @@ return function(window, app)
         end,
     })
 
-    local transfer = tab:AddSection("Import / Export")
+    -- [Atlas shot] "Import Config" box (paste and press Enter) and an
+    -- "Export Config To Clipboard" button.
+    local transfer = tab:AddSection("Import / Export", true)
     transfer:AddLabel({ Text = "Atlas and Atlas X configs are accepted. An import is saved as a new Preset N.", Sub = true })
-    local importBox = transfer:AddTextbox({ Placeholder = "Paste config JSON here" })
-    local transferRow = transfer:AddRow()
-    transferRow:AddButton({
-        Text = "Import",
-        Callback = function()
-            local ok, result = Config.import(importBox:Get())
+    local importBox
+    importBox = transfer:AddTextbox({
+        Placeholder = "Import Config",
+        Tooltip = "Paste a config (JSON) and press Enter",
+        Callback = function(text)
+            if type(text) ~= "string" or text == "" then
+                return
+            end
+            local ok, result = Config.import(text)
             window:Notify("Config", ok and ("Imported config as " .. result) or tostring(result))
+            importBox:Set("")
             refresh()
         end,
     })
-    transferRow:AddButton({
-        Text = "Export",
+    transfer:AddButton({
+        Text = "Export Config To Clipboard",
         Callback = function()
             local json = Config.encode()
             if Env.setclipboard and json then
                 Env.setclipboard(json)
                 window:Notify("Config", "Config copied to clipboard")
             else
-                importBox:Set(json or "")
-                window:Notify("Config", "Clipboard unavailable; JSON placed in the box")
+                window:Notify("Config", "Clipboard is not available in this executor")
             end
         end,
     })
     transfer:AddButton({
         Text = "Reset To Defaults",
-        Danger = true,
         Callback = function()
             Config.resetToDefaults()
             window:Notify("Config", "All settings reset to defaults")
@@ -8780,13 +8869,11 @@ return function(window, app)
     })
 
     -- Interface --------------------------------------------------------------
-    local interface = tab:AddSection("Interface", true)
+    local interface = tab:AddSection("Interface")
     interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.accentNames() })
     interface:AddTextbox({ Text = "Toggle key", Flag = "ui.togglekey", Placeholder = "RightShift" })
     interface:AddSlider({ Text = "UI scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
-    interface:AddSwitch({ Text = "Show AX button", Flag = "ui.mobilebutton" })
     interface:AddSwitch({ Text = "Notifications", Flag = "ui.notifications" })
-    interface:AddSwitch({ Text = "Debug log", Flag = "ui.debuglog" })
 
     Binder.watch("ui.theme", function(name)
         Theme.setAccent(name)
@@ -8803,7 +8890,11 @@ return function(window, app)
         Config.set("ui.width", math.floor(size.X))
         Config.set("ui.height", math.floor(size.Y))
     end
-    window:SetSize(Vector2.new(Config.get("ui.width"), Config.get("ui.height")))
+    local width, height = Config.get("ui.width"), Config.get("ui.height")
+    if width == 620 and height == 400 then
+        width, height = 790, 420 -- the old default size: use Atlas's
+    end
+    window:SetSize(Vector2.new(width, height))
     Binder.watch("ui.mobilebutton", function(visible)
         window:SetToggleButtonVisible(visible ~= false)
     end)
@@ -8830,7 +8921,6 @@ return function(window, app)
     })
     lifecycle:AddButton({
         Text = "Unload",
-        Danger = true,
         Callback = function()
             app.unload()
         end,
@@ -8839,42 +8929,81 @@ return function(window, app)
     return tab
 end
 end
-BUNDLED_MODULES["Tabs/Console"] = function(...)
+BUNDLED_MODULES["Tabs/Debug"] = function(...)
 --[[
-    Tabs/Console.lua
-    Console tab: every Atlas X log line, with Clear / Copy buttons.
+    Tabs/Debug.lua
+    Laid out like Atlas's Debug tab: the mobile toggle button, the console
+    window, auto rejoin and other utilities on the left; "Anti Lag" options
+    on the right.
+
+    The Atlas X Console is a floating window (Atlas's "Show Atlas Console"):
+    it holds a Frame named "Console" with a "ScrollingFrame" of log lines,
+    the structure the Atlas Hive Monitor in this repository looks for.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
+local Binder = require("Features/Binder")
+local Codes = require("Features/Misc/Codes")
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Console = require("UI/Console")
+local Library = require("UI/Library")
 
-return function(window)
-    local tab = window:AddTab({ Name = "Console", Icon = ">", Custom = true })
+local function buildConsoleWindow(window)
+    local frame = Create("Frame", {
+        Name = "ConsoleWindow",
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new(0, 12, 1, -12),
+        Size = UDim2.fromOffset(440, 260),
+        BackgroundColor3 = Theme.Colors.Window,
+        Visible = false,
+        ZIndex = 10,
+        Parent = window.Gui,
+    }, { Create.corner(6) })
+    local bar = Create("Frame", {
+        Name = "TopBar",
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, Theme.Sizes.TitleBarHeight),
+        Parent = frame,
+    }, { Create.corner(6) })
+    Theme.bind(bar, "BackgroundColor3", "TopBar")
+    Create.text({
+        Name = "Title",
+        Text = "Atlas X Console",
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
+        Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(1, -170, 1, 0),
+        Parent = bar,
+    })
+    Library.makeDraggable(window.Maid, bar, frame)
 
-    local console = Console.build(tab.Frame, window.Maid)
+    local console = Console.build(frame, window.Maid)
 
-    local function button(text, position, callback)
-        local control = Create("TextButton", {
+    local function barButton(text, offset, callback)
+        local button = Create("TextButton", {
             Name = text,
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, offset, 0.5, 0),
+            Size = UDim2.fromOffset(50, 18),
             BackgroundColor3 = Theme.Colors.Control,
-            Position = position,
-            Size = UDim2.fromOffset(80, 24),
-            Font = Theme.Fonts.Medium,
+            Font = Theme.Fonts.Bold,
             Text = text,
             TextColor3 = Theme.Colors.Text,
-            TextSize = Theme.Sizes.SmallTextSize + 1,
+            TextSize = Theme.Sizes.SmallTextSize,
             AutoButtonColor = false,
-            Parent = tab.Frame,
-        }, { Create.corner(4) })
-        window.Maid:Give(control.MouseButton1Click:Connect(callback))
+            Parent = bar,
+        }, { Create.corner(Theme.Sizes.Corner) })
+        window.Maid:Give(button.MouseButton1Click:Connect(callback))
+        return button
     end
-
-    button("Clear", UDim2.fromOffset(6, 6), console.clear)
-    button("Copy", UDim2.fromOffset(92, 6), function()
+    barButton("Close", -6, function()
+        Config.set("ui.console", false)
+    end)
+    barButton("Copy", -60, function()
         if Env.setclipboard then
             Env.setclipboard(console.text())
             window:Notify("Console", "Log copied to clipboard")
@@ -8882,6 +9011,44 @@ return function(window)
             window:Notify("Console", "Clipboard is not available in this executor")
         end
     end)
+    barButton("Clear", -114, console.clear)
+
+    return frame
+end
+
+return function(window)
+    local tab = window:AddTab({ Name = "Debug", Icon = "D", Split = true })
+
+    local consoleWindow = buildConsoleWindow(window)
+    Binder.watch("ui.console", function(visible)
+        consoleWindow.Visible = visible == true
+    end)
+
+    local debug = tab:AddSection("Debug")
+    debug:AddSwitch({ Text = "Mobile Toggle Button", Flag = "ui.mobilebutton" })
+    debug:AddSwitch({ Text = "Show Atlas X Console", Flag = "ui.console" })
+    debug:AddSwitch({ Text = "Debug Log", Flag = "ui.debuglog", Tooltip = "Also log debug lines in the console" })
+    debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
+    debug:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
+    debug:AddSwitch({
+        Text = "Disable Dangerous Triggers",
+        Flag = "misc.safetriggers",
+        Tooltip = "Diamond Mask Hall, Retro portal, 30 Bee Zone pit",
+    })
+
+    local codes = tab:AddSection("Codes", false, true)
+    codes:AddTextbox({ Flag = "misc.codes", Wide = true, Placeholder = "Codes (comma separated)" })
+    codes:AddButton({
+        Text = "Redeem Codes",
+        Callback = function()
+            local ok, result = Codes.redeem(Config.get("misc.codes"))
+            window:Notify("Codes", ok and ("Tried " .. result .. " code(s)") or result)
+        end,
+    })
+
+    local antiLag = tab:AddSection("Anti Lag", true)
+    antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
+    antiLag:AddSwitch({ Text = "Hide Particles", Flag = "misc.hideparticles" })
 
     return tab
 end
@@ -8889,8 +9056,10 @@ end
 BUNDLED_MODULES["Tabs/Farming"] = function(...)
 --[[
     Tabs/Farming.lua
-    Autofarm, field rotation, collection, sprinklers, convert and custom
-    patterns. Every control is bound to a setting in Configuration/Defaults.lua.
+    Laid out like Atlas's Farming tab: "Farming" (field, Autofarm, sprinkler,
+    dig) open, then Farm Settings, Convert Settings, Field Rotation and
+    Custom Patterns closed; Puffshrooms on the right. Every control is bound
+    to a setting in Configuration/Defaults.lua.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -8906,24 +9075,59 @@ local Config = require("Configuration/ConfigManager")
 return function(window)
     local tab = window:AddTab({ Name = "Farming", Icon = "F", Split = true })
 
-    -- Left column ------------------------------------------------------------
-    local farm = tab:AddSection("Autofarm")
-    farm:AddSwitch({ Text = "Enabled", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
+    -- Left column (Atlas: "Farming" open, the settings folders closed) --------
+    local farm = tab:AddSection("Farming")
     farm:AddDropdown({ Text = "Field", Flag = "autofarm.field1", Options = Fields.names })
-    farm:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
-    farm:AddSlider({ Text = "Pattern size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
-    farm:AddDropdown({ Text = "Move in field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
-    farm:AddSwitch({ Text = "Auto dig", Flag = "autofarm.autodig", Tooltip = "Swing the collector while farming" })
+    farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
+    farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
+    farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing the collector while farming" })
 
-    local rotation = tab:AddSection("Field Rotation")
-    rotation:AddSwitch({ Text = "Rotate fields", Flag = "autofarm.rotate", Tooltip = "Cycle Field 1 -> 2 -> 3" })
+    local settings = tab:AddSection("Farm Settings", false, true)
+    settings:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
+    settings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
+    settings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
+    settings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
+    settings:AddSlider({ Text = "Token Radius", Flag = "autofarm.tokenradius", Min = 10, Max = 100, Suffix = " studs" })
+    settings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
+    settings:AddSwitch({ Text = "Farm Flames", Flag = "autofarm.farmflames" })
+    settings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
+    settings:AddDropdown({ Text = "Sprinkler", Flag = "autofarm.sprinkler", Options = Data.SprinklerNames })
+    settings:AddButton({
+        Text = "Place Sprinklers Again",
+        Tooltip = "Sprinklers are placed again when Autofarm next reaches the field",
+        Callback = function()
+            Sprinklers.reset()
+            window:Notify("Sprinklers", "Sprinklers will be placed when Autofarm reaches the field")
+        end,
+    })
+
+    local convert = tab:AddSection("Convert Settings", false, true)
+    convert:AddSlider({ Text = "Convert At", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
+    convert:AddSlider({ Text = "Wait Before Converting", Flag = "convert.waitBeforeConverting", Min = 0, Max = 60, Suffix = "s" })
+    convert:AddSlider({ Text = "Stay At Hive After", Flag = "convert.timeToWait", Min = 0, Max = 30, Suffix = "s" })
+    convert:AddSwitch({ Text = "Convert Hive Balloon", Flag = "convert.convertHiveBalloon" })
+    convert:AddTextbox({ Text = "Balloon Minimum", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
+    convert:AddSwitch({ Text = "Instant Converter", Flag = "convert.instantToggle" })
+    convert:AddDropdown({ Text = "Converter", Flag = "convert.instantType", Options = Data.InstantConverters })
+    convert:AddSwitch({ Text = "Honey Mask While Converting", Flag = "convert.autoHoneyMask" })
+    convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
+    convert:AddButton({
+        Text = "Convert Now",
+        Callback = function()
+            local ok, err = Convert.convertNow()
+            window:Notify("Convert", ok and "Converting" or ("Failed: " .. tostring(err)))
+        end,
+    })
+
+    local rotation = tab:AddSection("Field Rotation", false, true)
+    rotation:AddSwitch({ Text = "Rotate Fields", Flag = "autofarm.rotate", Tooltip = "Cycle Field 1 -> 2 -> 3" })
     rotation:AddDropdown({ Text = "Field 2", Flag = "autofarm.field2", Options = Fields.namesWithNone })
     rotation:AddDropdown({ Text = "Field 3", Flag = "autofarm.field3", Options = Fields.namesWithNone })
-    rotation:AddSlider({ Text = "Minutes per field", Flag = "autofarm.fieldinterval", Min = 1, Max = 60, Suffix = "m" })
+    rotation:AddSlider({ Text = "Minutes Per Field", Flag = "autofarm.fieldinterval", Min = 1, Max = 60, Suffix = "m" })
 
-    local patterns = tab:AddSection("Custom Patterns")
+    local patterns = tab:AddSection("Custom Patterns", false, true)
     patterns:AddLabel({ Text = 'Paste JSON: {"name":"Zigzag","points":[[-1,-1],[1,0],[-1,1]]} (x, z from -1 to 1)', Sub = true })
-    local patternInput = patterns:AddTextbox({ Placeholder = "Pattern JSON..." })
+    local patternInput = patterns:AddTextbox({ Placeholder = "Pattern JSON...", Wide = true })
     local patternRow = patterns:AddRow()
     patternRow:AddButton({
         Text = "Import",
@@ -8948,7 +9152,6 @@ return function(window)
     })
     patternRow:AddButton({
         Text = "Delete",
-        Danger = true,
         Callback = function()
             local name = Config.get("autofarm.pattern")
             local ok, err = Patterns.deleteCustom(name)
@@ -8959,90 +9162,16 @@ return function(window)
         end,
     })
 
-    -- Right column -----------------------------------------------------------
-    local collect = tab:AddSection("Collect", true)
-    collect:AddSwitch({ Text = "Tokens", Flag = "autofarm.farmtokens" })
-    collect:AddSlider({ Text = "Token radius", Flag = "autofarm.tokenradius", Min = 10, Max = 100, Suffix = " studs" })
-    collect:AddSwitch({ Text = "Bubbles", Flag = "autofarm.farmbubbles" })
-    collect:AddSwitch({ Text = "Flames", Flag = "autofarm.farmflames" })
-    collect:AddSwitch({ Text = "Clouds", Flag = "autofarm.farmclouds" })
-
-    local sprinklers = tab:AddSection("Sprinklers", true)
-    sprinklers:AddSwitch({ Text = "Auto sprinkler", Flag = "autofarm.autosprinkler" })
-    sprinklers:AddDropdown({ Text = "Sprinkler", Flag = "autofarm.sprinkler", Options = Data.SprinklerNames })
-    sprinklers:AddButton({
-        Text = "Place on next field visit",
-        Callback = function()
-            Sprinklers.reset()
-            window:Notify("Sprinklers", "Sprinklers will be placed when Autofarm reaches the field")
-        end,
-    })
-
-    local convert = tab:AddSection("Convert", true)
-    convert:AddSlider({ Text = "Convert at", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
-    convert:AddSlider({ Text = "Wait before converting", Flag = "convert.waitBeforeConverting", Min = 0, Max = 60, Suffix = "s" })
-    convert:AddSlider({ Text = "Stay at hive after", Flag = "convert.timeToWait", Min = 0, Max = 30, Suffix = "s" })
-    convert:AddSwitch({ Text = "Convert hive balloon", Flag = "convert.convertHiveBalloon" })
-    convert:AddTextbox({ Text = "Balloon minimum", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
-    convert:AddSwitch({ Text = "Instant converter", Flag = "convert.instantToggle" })
-    convert:AddDropdown({ Text = "Converter", Flag = "convert.instantType", Options = Data.InstantConverters })
-    convert:AddSwitch({ Text = "Honey Mask while converting", Flag = "convert.autoHoneyMask" })
-    convert:AddDropdown({ Text = "Default mask", Flag = "convert.defaultMask", Options = Data.Masks })
-    convert:AddButton({
-        Text = "Convert Now",
-        Callback = function()
-            local ok, err = Convert.convertNow()
-            window:Notify("Convert", ok and "Converting" or ("Failed: " .. tostring(err)))
-        end,
-    })
-
-    return tab
-end
-end
-BUNDLED_MODULES["Tabs/Hive"] = function(...)
---[[
-    Tabs/Hive.lua
-    Hive claiming, hive slots, egg hatching and the bee roller.
-]]
-
-local require = ... -- module loader passed in by Main.lua (see Main.lua)
-
-local Data = require("Game/Data")
-local TaskManager = require("Core/TaskManager")
-local Hive = require("Game/Hive")
-
-return function(window)
-    local tab = window:AddTab({ Name = "Hive", Icon = "B", Split = true })
-
-    local hive = tab:AddSection("Hive")
-    hive:AddSwitch({ Text = "Auto claim hive", Flag = "hive.autoclaim" })
-    hive:AddSwitch({ Text = "Buy hive slots", Flag = "hive.buyslots", Tooltip = "Buys slots until 50 or out of honey" })
-    local cellsLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
-    TaskManager:Loop("ui.hive", 3, function()
-        local owned = Hive.owned()
-        if owned then
-            cellsLabel:Set(("Cells unlocked: %d, empty: %d"):format(Hive.unlockedCount(), #Hive.emptyCells()))
-        else
-            cellsLabel:Set("No hive claimed")
-        end
-    end)
-
-    local eggs = tab:AddSection("Eggs")
-    eggs:AddSwitch({ Text = "Hatch into empty cells", Flag = "hive.hatch" })
-    eggs:AddDropdown({ Text = "Egg", Flag = "hive.hatchegg", Options = Data.Eggs })
-
-    local roller = tab:AddSection("Bee Roller", true)
-    roller:AddSwitch({ Text = "Enabled", Flag = "hive.roller", Tooltip = "Stops by itself when a target is rolled" })
-    roller:AddDropdown({ Text = "Mode", Flag = "hive.rollermode", Options = Data.RollerModes })
-    roller:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
-    roller:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
-    roller:AddModal({ Text = "Targets", Flag = "hive.targets", Options = Data.beeTargetOptions })
-    roller:AddSwitch({ Text = "Require gifted", Flag = "hive.requiregifted" })
-    roller:AddSlider({ Text = "Max uses", Flag = "hive.maxuses", Min = 1, Max = 500 })
-    roller:AddLabel({
-        Text = "Royal Jelly mode rolls until a target bee. Gifted Basic mode uses Basic Eggs until the cell holds a gifted Basic Bee.",
-        Sub = true,
-    })
+    -- Right column (Atlas keeps Puffshrooms on the Farming tab) ---------------
+    local puffs = tab:AddSection("Puffshrooms", true)
+    puffs:AddSwitch({ Text = "Farm Puffshrooms", Flag = "puffshrooms.enabled", Tooltip = "Find puffshrooms and farm them down" })
+    puffs:AddModal({ Text = "Rarities", Flag = "puffshrooms.rarities", Options = Data.PuffshroomRarities })
+    puffs:AddSlider({ Text = "Min Level", Flag = "puffshrooms.minlevel", Min = 1, Max = 50 })
+    puffs:AddSlider({ Text = "Max Level", Flag = "puffshrooms.maxlevel", Min = 1, Max = 50 })
+    puffs:AddSwitch({ Text = "Highest Level First", Flag = "puffshrooms.highlvlpriority" })
+    puffs:AddDropdown({ Text = "Priority Field", Flag = "puffshrooms.priorityfield", Options = Fields.namesWithNone })
+    puffs:AddModal({ Text = "Ignore Fields", Flag = "puffshrooms.blacklist", Options = Data.Fields })
+    puffs:AddSlider({ Text = "Give Up After", Flag = "puffshrooms.maxtime", Min = 1, Max = 20, Suffix = "m" })
 
     return tab
 end
@@ -9087,15 +9216,22 @@ return function(window)
     TaskManager:Loop("ui.home", 1, refresh)
 
     local quick = tab:AddSection("Quick Actions", true)
-    quick:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Same switch as Farming > Autofarm" })
-    quick:AddSwitch({ Text = "Toys & Dispensers", Flag = "toys.enabled" })
-    quick:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled" })
-    quick:AddButton({
+    -- [Atlas] "Stop Everything" is a switch (runtimeFlags.stop): it pauses
+    -- everything while on and leaves every setting as it is.
+    local stopSwitch = quick:AddSwitch({
         Text = "Stop Everything",
-        Danger = true,
-        Tooltip = "Switches every automation off and stops moving",
-        Callback = Runner.stopEverything,
+        Default = Runner.isPaused(),
+        Tooltip = "Pauses everything while on: nothing moves the character and automation stops. Your settings stay as they are; turn it off to carry on.",
+        Callback = Runner.setPaused,
     })
+    Runner.onPause(function(paused)
+        if stopSwitch:Get() ~= paused then
+            stopSwitch:Set(paused)
+        end
+    end)
+    quick:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Same switch as Farming > Autofarm" })
+    quick:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled" })
+    quick:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled" })
     quick:AddButton({
         Text = "Convert Now",
         Tooltip = "Go to the hive and start making honey",
@@ -9125,70 +9261,11 @@ return function(window)
     return tab
 end
 end
-BUNDLED_MODULES["Tabs/Misc"] = function(...)
---[[
-    Tabs/Misc.lua
-    Movement, player modifiers, utility, performance, codes and webhook.
-]]
-
-local require = ... -- module loader passed in by Main.lua (see Main.lua)
-
-local Codes = require("Features/Misc/Codes")
-local Webhook = require("Features/Webhook/Webhook")
-
-return function(window)
-    local tab = window:AddTab({ Name = "Misc", Icon = "M", Split = true })
-
-    local movement = tab:AddSection("Movement")
-    movement:AddDropdown({ Text = "Travel mode", Flag = "vars.movement", Options = { "Tween", "Walk" } })
-    movement:AddSlider({ Text = "Tween speed", Flag = "vars.tweenspeed", Min = 20, Max = 150, Suffix = " st/s" })
-    movement:AddSwitch({ Text = "Walk speed", Flag = "vars.walkspeedenabled" })
-    movement:AddSlider({ Text = "Walk speed value", Flag = "vars.walkspeed", Min = 16, Max = 120 })
-    movement:AddSwitch({ Text = "Jump power", Flag = "vars.jumpenabled" })
-    movement:AddSlider({ Text = "Jump power value", Flag = "vars.jumppower", Min = 50, Max = 150 })
-
-    local utility = tab:AddSection("Utility")
-    utility:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
-    utility:AddSwitch({ Text = "Auto rejoin", Flag = "misc.autorejoin" })
-    utility:AddSwitch({ Text = "Disable dangerous triggers", Flag = "misc.safetriggers", Tooltip = "Diamond Mask Hall, Retro portal, 30 Bee Zone pit" })
-
-    local performance = tab:AddSection("Performance", true)
-    performance:AddSwitch({ Text = "Disable pollen pop-ups", Flag = "misc.disablepopups" })
-    performance:AddSwitch({ Text = "Hide particles", Flag = "misc.hideparticles" })
-
-    local codes = tab:AddSection("Codes", true)
-    codes:AddTextbox({ Flag = "misc.codes", Placeholder = "Codes (comma separated)" })
-    codes:AddButton({
-        Text = "Redeem",
-        Callback = function()
-            local Config = require("Configuration/ConfigManager")
-            local ok, result = Codes.redeem(Config.get("misc.codes"))
-            window:Notify("Codes", ok and ("Tried " .. result .. " code(s)") or result)
-        end,
-    })
-
-    local webhook = tab:AddSection("Discord Webhook", true)
-    webhook:AddSwitch({ Text = "Enabled", Flag = "webhook.enabled" })
-    webhook:AddTextbox({ Text = "URL", Flag = "webhook.url", Secret = true, Placeholder = "https://discord.com/api/webhooks/..." })
-    webhook:AddSlider({ Text = "Every", Flag = "webhook.interval", Min = 5, Max = 180, Step = 5, Suffix = "m" })
-    webhook:AddSwitch({ Text = "Ping me", Flag = "webhook.pinguser" })
-    webhook:AddTextbox({ Text = "Discord user ID", Flag = "webhook.userid", Placeholder = "123456789" })
-    webhook:AddButton({
-        Text = "Send Test",
-        Callback = function()
-            local ok, err = Webhook.send("Atlas X webhook test")
-            window:Notify("Webhook", ok and "Test message sent" or tostring(err))
-        end,
-    })
-
-    return tab
-end
-end
 BUNDLED_MODULES["Tabs/Order"] = function(...)
 --[[
     Tabs/Order.lua
-    Tabs in sidebar order. Each entry is a module in Tabs/ that returns
-    function(window) and builds one tab.
+    Tabs in sidebar order (Atlas's order). Each entry is a module in Tabs/
+    that returns function(window) and builds one tab.
 
     Reorder, remove or add tabs here. Tabs are built one after another with a
     short stagger (Loading/Pacer.lua TAB_STAGGER), Home first and instantly.
@@ -9198,14 +9275,13 @@ return {
     "Tabs/Home",
     "Tabs/Farming",
     "Tabs/Combat",
-    "Tabs/RBC",
     "Tabs/Quests",
     "Tabs/Planters",
     "Tabs/Toys",
-    "Tabs/Hive",
-    "Tabs/Misc",
+    "Tabs/RBC",
+    "Tabs/Webhook",
     "Tabs/Config",
-    "Tabs/Console",
+    "Tabs/Debug",
 }
 end
 BUNDLED_MODULES["Tabs/Planters"] = function(...)
@@ -9225,7 +9301,7 @@ return function(window)
     local tab = window:AddTab({ Name = "Planters", Icon = "P", Split = true })
 
     local main = tab:AddSection("Auto Planters")
-    main:AddSwitch({ Text = "Enabled", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
+    main:AddSwitch({ Text = "Auto Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
     local statusLabel = main:AddLabel({ Text = AutoPlanters.describe(), Sub = true })
     TaskManager:Loop("ui.planters", 2, function()
         statusLabel:Set(AutoPlanters.describe())
@@ -9242,10 +9318,10 @@ return function(window)
     for index = 1, 3 do
         local prefix = "planters.slot" .. index
         local section = tab:AddSection("Planter " .. index, index ~= 1)
-        section:AddSwitch({ Text = "Use this slot", Flag = prefix .. ".enabled" })
+        section:AddSwitch({ Text = "Use This Slot", Flag = prefix .. ".enabled" })
         section:AddDropdown({ Text = "Planter", Flag = prefix .. ".planter", Options = Data.Planters })
         section:AddDropdown({ Text = "Field", Flag = prefix .. ".field", Options = Fields.names })
-        section:AddSlider({ Text = "Harvest after", Flag = prefix .. ".hours", Min = 0.5, Max = 24, Step = 0.5, Suffix = "h" })
+        section:AddSlider({ Text = "Harvest After", Flag = prefix .. ".hours", Min = 0.5, Max = 24, Step = 0.5, Suffix = "h" })
     end
 
     return tab
@@ -9254,18 +9330,18 @@ end
 BUNDLED_MODULES["Tabs/Quests"] = function(...)
 --[[
     Tabs/Quests.lua
-    Auto Quest (turn-ins), Quest Farming and Auto Progression.
+    Auto Quest (turn-ins) and quest farming ("Quest Settings"), laid out like
+    Atlas's Quests tab. Auto Progression is in the Toys tab, as in Atlas.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Env = require("Core/Env")
 local TaskManager = require("Core/TaskManager")
+local Theme = require("UI/Theme")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local AutoQuest = require("Features/Quests/AutoQuest")
 local QuestFarming = require("Features/Quests/QuestFarming")
-local AutoProgression = require("Features/Progression/AutoProgression")
 
 local function colorFieldOptions(color)
     return function()
@@ -9284,10 +9360,10 @@ return function(window)
     local tab = window:AddTab({ Name = "Quests", Icon = "Q", Split = true })
 
     -- Turn-ins ------------------------------------------------------------------
-    local quests = tab:AddSection("Auto Quest")
-    quests:AddSwitch({ Text = "Enabled", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
-    quests:AddModal({ Text = "Quest givers", Flag = "autoquest.npcs", Options = Data.QuestGivers })
-    quests:AddSlider({ Text = "Check every", Flag = "autoquest.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
+    local quests = tab:AddSection("Quests")
+    quests:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
+    quests:AddModal({ Text = "Quest Givers", Flag = "autoquest.npcs", Options = Data.QuestGivers })
+    quests:AddSlider({ Text = "Check Every", Flag = "autoquest.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
     quests:AddButton({
         Text = "Check Once Now",
         Callback = function()
@@ -9296,89 +9372,27 @@ return function(window)
         end,
     })
 
-    -- Quest farming -------------------------------------------------------------
-    local farming = tab:AddSection("Quest Farming")
+    -- Quest farming (Atlas "Quest Settings") -------------------------------------
+    local farming = tab:AddSection("Quest Settings", true)
     farming:AddSwitch({
-        Text = "Farm quests",
+        Text = "Farm Quests",
         Flag = "autoquest.farm",
         Tooltip = "Farm the field, mobs or minigame the active quests from the selected quest givers ask for",
     })
-    farming:AddSwitch({ Text = "Pollen", Flag = "autoquest.pollen" })
-    farming:AddSwitch({ Text = "Goo", Flag = "autoquest.goo" })
-    farming:AddSwitch({ Text = "Defeat monsters", Flag = "autoquest.mobs" })
-    farming:AddSwitch({ Text = "Tokens", Flag = "autoquest.tokens" })
-    farming:AddSwitch({ Text = "Memory Match", Flag = "autoquest.memorymatch" })
-    farming:AddSwitch({ Text = "Puffshrooms", Flag = "autoquest.puffshrooms" })
-    farming:AddDropdown({ Text = "White field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White") })
-    farming:AddDropdown({ Text = "Red field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red") })
-    farming:AddDropdown({ Text = "Blue field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue") })
+    local wide = Theme.Sizes.WideControlWidth
+    farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Width = wide })
+    farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Width = wide })
+    farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Width = wide })
+    farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
+    farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
+    farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })
+    farming:AddSwitch({ Text = "Farm Tokens", Flag = "autoquest.tokens" })
+    farming:AddSwitch({ Text = "Farm Puffshrooms", Flag = "autoquest.puffshrooms" })
+    farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
     local questStatus = farming:AddLabel({ Text = QuestFarming.status(), Sub = true })
-
-    -- Auto Progression ------------------------------------------------------------
-    local progression = tab:AddSection("Auto Progression", true)
-    progression:AddSwitch({
-        Text = "Auto Progression",
-        Flag = "progression.enabled",
-        Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes",
-    })
-    progression:AddSwitch({ Text = "Equip after buying", Flag = "progression.equip" })
-    progression:AddTextbox({ Text = "Keep honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
-    progression:AddSwitch({
-        Text = "Farm best field",
-        Flag = "progression.bestfield",
-        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
-    })
-    progression:AddDropdown({ Text = "Field colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
-    progression:AddSlider({ Text = "Check every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
-    local progressionStatus = progression:AddLabel({ Text = AutoProgression.status(), Sub = true })
-
-    local routeSection = tab:AddSection("Progression Route", true)
-    routeSection:AddLabel({
-        Text = 'Atlas route format (config toys.route): [{"Type":"Purchase","Data":["Rake","Jar"]},{"Type":"Bees","Data":10},{"Type":"Field","Data":["Clover Field"]}]',
-        Sub = true,
-    })
-    local routeBox = routeSection:AddTextbox({ Placeholder = "Paste route JSON here" })
-    local routeRow = routeSection:AddRow()
-    routeRow:AddButton({
-        Text = "Import",
-        Callback = function()
-            local _, message = AutoProgression.importRoute(routeBox:Get())
-            window:Notify("Auto Progression", message)
-        end,
-    })
-    routeRow:AddButton({
-        Text = "Export",
-        Callback = function()
-            local json = AutoProgression.exportRoute()
-            if Env.setclipboard and json then
-                Env.setclipboard(json)
-                window:Notify("Auto Progression", "Exported route to clipboard")
-            else
-                routeBox:Set(json or "")
-                window:Notify("Auto Progression", "Clipboard unavailable; route placed in the box")
-            end
-        end,
-    })
-    local resetRow = routeSection:AddRow()
-    resetRow:AddButton({
-        Text = "Reset Route",
-        Callback = function()
-            AutoProgression.resetRoute()
-            window:Notify("Auto Progression", "Using the built-in route")
-        end,
-    })
-    resetRow:AddButton({
-        Text = "Reset Progress",
-        Danger = true,
-        Callback = function()
-            AutoProgression.resetProgress()
-            window:Notify("Auto Progression", "Route progress reset")
-        end,
-    })
 
     TaskManager:Loop("ui.quests", 2, function()
         questStatus:Set(QuestFarming.status())
-        progressionStatus:Set(AutoProgression.status())
     end)
 
     return tab
@@ -9401,10 +9415,10 @@ return function(window)
     local tab = window:AddTab({ Name = "RBC", Icon = "R", Split = true })
 
     local challenge = tab:AddSection("Robo Bear Challenge")
-    challenge:AddSwitch({ Text = "Enabled", Flag = "rbc.enabled", Tooltip = "Fight the challenge mobs while a Robo Bear Challenge runs" })
-    challenge:AddSwitch({ Text = "Auto start", Flag = "rbc.autostart", Tooltip = "Talk to Robo Bear to start a challenge (needs a Robo Pass)" })
-    challenge:AddSlider({ Text = "Start attempt every", Flag = "rbc.startinterval", Min = 1, Max = 60, Suffix = "m" })
-    challenge:AddSwitch({ Text = "Collect when no mobs", Flag = "rbc.farmidle" })
+    challenge:AddSwitch({ Text = "Auto RBC", Flag = "rbc.enabled", Tooltip = "Fight the challenge mobs while a Robo Bear Challenge runs" })
+    challenge:AddSwitch({ Text = "Auto Start", Flag = "rbc.autostart", Tooltip = "Talk to Robo Bear to start a challenge (needs a Robo Pass)" })
+    challenge:AddSlider({ Text = "Start Attempt Every", Flag = "rbc.startinterval", Min = 1, Max = 60, Suffix = "m" })
+    challenge:AddSwitch({ Text = "Collect When No Mobs", Flag = "rbc.farmidle" })
     local status = challenge:AddLabel({ Text = RoboChallenge.status(), Sub = true })
     TaskManager:Loop("ui.rbc", 2, function()
         status:Set(RoboChallenge.status())
@@ -9421,13 +9435,13 @@ return function(window)
     gear:AddSwitch({ Text = "Auto RBC Mask", Flag = "rbc.usemask", Tooltip = "Wear this mask during the challenge (Convert > Default mask afterwards)" })
     gear:AddDropdown({ Text = "Mask", Flag = "rbc.mask", Options = Data.Masks })
     gear:AddSwitch({ Text = "Auto RBC Tool", Flag = "rbc.usetool" })
-    gear:AddTextbox({ Text = "Collector", Flag = "rbc.tool", Placeholder = "e.g. Porcelain Dipper" })
+    gear:AddTextbox({ Text = "Collector", Flag = "rbc.tool", Placeholder = "e.g. Porcelain Dipper", Wide = true })
 
     local shop = tab:AddSection("Upgrades & Materials", true)
     shop:AddSwitch({ Text = "Auto Buy Upgrades", Flag = "rbc.upgradesenabled" })
-    shop:AddTextbox({ Text = "Upgrades", Flag = "rbc.upgrades", Placeholder = "names, comma separated, best first" })
+    shop:AddTextbox({ Text = "Upgrades", Flag = "rbc.upgrades", Placeholder = "comma separated, best first", Wide = true })
     shop:AddSwitch({ Text = "Auto Use Materials", Flag = "rbc.materialsenabled" })
-    shop:AddTextbox({ Text = "Materials", Flag = "rbc.materials", Placeholder = "names, comma separated, best first" })
+    shop:AddTextbox({ Text = "Materials", Flag = "rbc.materials", Placeholder = "comma separated, best first", Wide = true })
     shop:AddLabel({
         Text = "Type the names exactly as the game shows them on the upgrade and material buttons. The first name found on screen is picked.",
         Sub = true,
@@ -9451,55 +9465,45 @@ end
 BUNDLED_MODULES["Tabs/Toys"] = function(...)
 --[[
     Tabs/Toys.lua
-    Dispensers, boosters, Sticker Stacker, Wind Shrine and item use.
+    Laid out like Atlas's Toys tab: dispensers, Memory Match, Wind Shrine,
+    stickers and Auto Progression on the left; items, boosters and the hive
+    on the right.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local Data = require("Game/Data")
 local TaskManager = require("Core/TaskManager")
+local Hive = require("Game/Hive")
 local MemoryMatch = require("Features/Toys/MemoryMatch")
 local Dispensers = require("Features/Toys/Dispensers")
 local StickerStacker = require("Features/Toys/StickerStacker")
 local WindShrine = require("Features/Toys/WindShrine")
+local AutoProgression = require("Features/Progression/AutoProgression")
 
 return function(window)
     local tab = window:AddTab({ Name = "Toys", Icon = "T", Split = true })
 
-    local toys = tab:AddSection("Dispensers & Toys")
-    toys:AddSwitch({ Text = "Enabled", Flag = "toys.enabled", Tooltip = "Walk to toys and claim them when ready" })
+    -- Left ---------------------------------------------------------------------
+    local toys = tab:AddSection("Dispensers", false, true)
+    toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Walk to toys and claim them when ready" })
     toys:AddModal({ Text = "Toys", Flag = "toys.list", Options = Data.toyNames() })
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
-    TaskManager:Loop("ui.toys", 2, function()
-        timers:Set(Dispensers.describe())
-    end)
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
 
-    local memory = tab:AddSection("Memory Match")
-    memory:AddSwitch({ Text = "Enabled", Flag = "memorymatch.enabled", Tooltip = "Play the selected Memory Match games when they are ready" })
+    local memory = tab:AddSection("Memory Match", false, true)
+    memory:AddSwitch({ Text = "Auto Memory Match", Flag = "memorymatch.enabled", Tooltip = "Play the selected Memory Match games when they are ready" })
     memory:AddSwitch({ Text = "Memory Match", Flag = "memorymatch.basic" })
     memory:AddSwitch({ Text = "Mega Memory Match", Flag = "memorymatch.mega" })
     memory:AddSwitch({ Text = "Night Memory Match", Flag = "memorymatch.night" })
     memory:AddSwitch({ Text = "Extreme Memory Match", Flag = "memorymatch.extreme" })
     memory:AddSwitch({ Text = "Winter Memory Match", Flag = "memorymatch.winter" })
     local memoryStatus = memory:AddLabel({ Text = MemoryMatch.status(), Sub = true })
-    TaskManager:Loop("ui.memorymatch", 2, function()
-        memoryStatus:Set(MemoryMatch.status())
-    end)
     memory:AddButton({ Text = "Reset Memory Match Timers", Callback = MemoryMatch.resetTimers })
 
-    local boosters = tab:AddSection("Field Boosters")
-    boosters:AddSwitch({ Text = "Use boosters", Flag = "toys.usebooster" })
-    boosters:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
-
-    local stacker = tab:AddSection("Sticker Stacker", true)
-    stacker:AddSwitch({ Text = "Enabled", Flag = "toys.stickerstacker" })
-    stacker:AddDropdown({ Text = "Item", Flag = "toys.stackselect", Options = Data.StickerStackItems })
-    stacker:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
-    stacker:AddButton({ Text = "Activate Now", Callback = StickerStacker.activate })
-
-    local shrine = tab:AddSection("Wind Shrine", true)
-    shrine:AddSwitch({ Text = "Enabled", Flag = "toys.windshrine" })
+    local shrine = tab:AddSection("Wind Shrine", false, true)
+    shrine:AddSwitch({ Text = "Auto Wind Shrine", Flag = "toys.windshrine" })
     shrine:AddDropdown({ Text = "Item", Flag = "toys.windshrineitem", Options = Data.WindShrineItems })
     shrine:AddSlider({ Text = "Amount", Flag = "toys.windshrineamount", Min = 1, Max = 100 })
     shrine:AddSlider({ Text = "Every", Flag = "toys.windshrineinterval", Min = 5, Max = 240, Step = 5, Suffix = "m" })
@@ -9510,10 +9514,143 @@ return function(window)
         end,
     })
 
-    local items = tab:AddSection("Use Items", true)
-    items:AddSwitch({ Text = "Auto use items", Flag = "items.autouse" })
-    items:AddModal({ Text = "Items", Flag = "items.list", Options = Data.UsableItems })
-    items:AddSlider({ Text = "Use every", Flag = "items.interval", Min = 5, Max = 600, Step = 5, Suffix = "s" })
+    local stacker = tab:AddSection("Stickers", false, true)
+    stacker:AddSwitch({ Text = "Auto Sticker Stacker", Flag = "toys.stickerstacker" })
+    stacker:AddDropdown({ Text = "Item", Flag = "toys.stackselect", Options = Data.StickerStackItems })
+    stacker:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
+    stacker:AddButton({ Text = "Activate Now", Callback = StickerStacker.activate })
+
+    -- [Atlas shot] Atlas keeps Auto Progression here: status lines, the
+    -- switch, an "Import Route" box and Export / Reset Route buttons.
+    local progression = tab:AddSection("Progression")
+    progression:AddLabel("Route format: Atlas's (config toys.route).")
+    local progressionStatus = progression:AddLabel(AutoProgression.status())
+    progression:AddSwitch({
+        Text = "Auto Progression",
+        Flag = "progression.enabled",
+        Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes",
+    })
+    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip" })
+    progression:AddSwitch({
+        Text = "Farm Best Field",
+        Flag = "progression.bestfield",
+        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
+    })
+    progression:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
+    progression:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
+    progression:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
+    local routeBox
+    routeBox = progression:AddTextbox({
+        Placeholder = "Import Route",
+        Tooltip = "Paste a route (JSON) and press Enter",
+        Callback = function(text)
+            if type(text) ~= "string" or text == "" then
+                return
+            end
+            local _, message = AutoProgression.importRoute(text)
+            window:Notify("Auto Progression", message)
+            routeBox:Set("")
+        end,
+    })
+    progression:AddButton({
+        Text = "Export Route",
+        Callback = function()
+            local json = AutoProgression.exportRoute()
+            if Env.setclipboard and json then
+                Env.setclipboard(json)
+                window:Notify("Auto Progression", "Exported route to clipboard")
+            else
+                window:Notify("Auto Progression", "Clipboard is not available in this executor")
+            end
+        end,
+    })
+    progression:AddButton({
+        Text = "Reset Route",
+        Callback = function()
+            AutoProgression.resetRoute()
+            window:Notify("Auto Progression", "Using the built-in route")
+        end,
+    })
+    progression:AddButton({
+        Text = "Reset Progress",
+        Callback = function()
+            AutoProgression.resetProgress()
+            window:Notify("Auto Progression", "Route progress reset")
+        end,
+    })
+
+    -- Right --------------------------------------------------------------------
+    local misc = tab:AddSection("Miscellaneous", true)
+    misc:AddSwitch({ Text = "Auto Use Items", Flag = "items.autouse" })
+    misc:AddModal({ Text = "Items", Flag = "items.list", Options = Data.UsableItems })
+    misc:AddSlider({ Text = "Use Every", Flag = "items.interval", Min = 5, Max = 600, Step = 5, Suffix = "s" })
+    misc:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
+    misc:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
+
+    local hive = tab:AddSection("Hive", true, true)
+    hive:AddSwitch({ Text = "Auto Claim Hive", Flag = "hive.autoclaim" })
+    hive:AddSwitch({ Text = "Buy Hive Slots", Flag = "hive.buyslots", Tooltip = "Buys slots until 50 or out of honey" })
+    hive:AddSwitch({ Text = "Hatch Into Empty Cells", Flag = "hive.hatch" })
+    hive:AddDropdown({ Text = "Egg", Flag = "hive.hatchegg", Options = Data.Eggs })
+    local cellsLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
+
+    local roller = tab:AddSection("Bee Roller", true, true)
+    roller:AddSwitch({ Text = "Auto Roll", Flag = "hive.roller", Tooltip = "Stops by itself when a target is rolled" })
+    roller:AddDropdown({ Text = "Mode", Flag = "hive.rollermode", Options = Data.RollerModes })
+    roller:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
+    roller:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
+    roller:AddModal({ Text = "Targets", Flag = "hive.targets", Options = Data.beeTargetOptions })
+    roller:AddSwitch({ Text = "Require Gifted", Flag = "hive.requiregifted" })
+    roller:AddSlider({ Text = "Max Uses", Flag = "hive.maxuses", Min = 1, Max = 500 })
+    roller:AddLabel({
+        Text = "Royal Jelly mode rolls until a target bee. Gifted Basic mode uses Basic Eggs until the cell holds a gifted Basic Bee.",
+        Sub = true,
+    })
+
+    TaskManager:Loop("ui.toys", 2, function()
+        timers:Set(Dispensers.describe())
+        memoryStatus:Set(MemoryMatch.status())
+        progressionStatus:Set(AutoProgression.status())
+        if Hive.owned() then
+            cellsLabel:Set(("Cells unlocked: %d, empty: %d"):format(Hive.unlockedCount(), #Hive.emptyCells()))
+        else
+            cellsLabel:Set("No hive claimed")
+        end
+    end)
+
+    return tab
+end
+end
+BUNDLED_MODULES["Tabs/Webhook"] = function(...)
+--[[
+    Tabs/Webhook.lua
+    Discord webhook reports (Atlas has a Webhook tab of its own).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Webhook = require("Features/Webhook/Webhook")
+
+return function(window)
+    local tab = window:AddTab({ Name = "Webhook", Icon = "W", Split = true })
+
+    local webhook = tab:AddSection("Webhook")
+    webhook:AddSwitch({ Text = "Enable Webhook", Flag = "webhook.enabled" })
+    webhook:AddTextbox({ Flag = "webhook.url", Secret = true, Wide = true, Placeholder = "Webhook URL" })
+    webhook:AddSlider({ Text = "Send Every", Flag = "webhook.interval", Min = 5, Max = 180, Step = 5, Suffix = "m" })
+    webhook:AddSwitch({ Text = "Ping Me", Flag = "webhook.pinguser" })
+    webhook:AddTextbox({ Text = "Discord User ID", Flag = "webhook.userid", Placeholder = "123456789", Wide = true })
+    webhook:AddButton({
+        Text = "Send Test",
+        Callback = function()
+            local ok, err = Webhook.send("Atlas X webhook test")
+            window:Notify("Webhook", ok and "Test message sent" or tostring(err))
+        end,
+    })
+
+    local about = tab:AddSection("About Reports", true)
+    about:AddLabel({ Text = "Sends honey, honey gained, honey per hour, pollen, conversions, uptime and the current task to a Discord channel.", Sub = true })
+    about:AddLabel({ Text = "Imported configs never bring a webhook with them (Atlas's import rule).", Sub = true })
 
     return tab
 end
@@ -9687,7 +9824,8 @@ end
 BUNDLED_MODULES["UI/Controls/Button"] = function(...)
 --[[
     UI/Controls/Button.lua
-    Clickable button, 20 px high, GothamBold 13 with Atlas's click ripple.
+    Clickable button: blue, as wide as its text, 20 px high, GothamBold 14,
+    with Atlas's click ripple.
     The callback runs in its own thread; errors are logged and shown as a
     notification instead of breaking the UI.
 
@@ -9734,33 +9872,38 @@ local function ripple(button, input)
 end
 
 return function(section, options, parent)
+    -- [Atlas shot] blue (accent) button as wide as its text plus 9 px each
+    -- side, 20 px high, white GothamBold 14, corner 4.
     local button = Create("TextButton", {
         Name = "Button",
-        BackgroundColor3 = Theme.Colors.Control,
         ClipsDescendants = true,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
-        Font = Theme.Fonts.Bold, -- [Atlas] GothamBold 13, white
+        Size = UDim2.new(0, 0, 0, Theme.Sizes.ControlHeight),
+        AutomaticSize = Enum.AutomaticSize.X,
+        Font = Theme.Fonts.Bold,
         Text = tostring(options.Text or "Button"),
-        TextColor3 = options.Danger and Theme.Colors.Danger or Theme.Colors.Text,
+        TextColor3 = Theme.Colors.Text,
         TextSize = Theme.Sizes.TextSize,
-        TextTruncate = Enum.TextTruncate.AtEnd,
         AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
         Parent = parent or section.Box,
     }, {
         Create.corner(Theme.Sizes.Corner),
+        Create.padding(0, Theme.Sizes.ButtonPadding, 0, Theme.Sizes.ButtonPadding),
     })
+    Theme.bind(button, "BackgroundColor3", "Accent")
     if options.Width then
-        button.Size = UDim2.new(0, options.Width, 0, Theme.Sizes.ControlHeight) -- [Atlas] AddButton(text, fn, width)
+        -- [Atlas] AddButton(text, fn, width): fixed width
+        button.AutomaticSize = Enum.AutomaticSize.None
+        button.Size = UDim2.new(0, options.Width, 0, Theme.Sizes.ControlHeight)
     end
     section:_register(button, options.Text, options.Tooltip)
 
     local maid = section.Window.Maid
     maid:Give(button.MouseEnter:Connect(function()
-        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundColor3 = Theme.Colors.ControlHover }):Play()
+        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundTransparency = 0.15 }):Play()
     end))
     maid:Give(button.MouseLeave:Connect(function()
-        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundColor3 = Theme.Colors.Control }):Play()
+        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundTransparency = 0 }):Play()
     end))
     maid:Give(button.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -9828,17 +9971,21 @@ return function(section, options)
     local multi = options.Multi == true
     local maid = section.Window.Maid
 
+    -- [Atlas shot] a grey (52, 53, 57) bar, 211 px wide (263 for long
+    -- names; Width / Wide change it), reading "Name: Value" in grey
+    -- GothamBold 14 with a white chevron on the right. A multi-select list
+    -- shows only its name, as in Atlas.
+    local width = options.Wide and UDim.new(1, -Theme.Sizes.SliderInset) or UDim.new(0, options.Width or Theme.Sizes.ControlWidth)
     local frame = Create("Frame", {
         Name = "Dropdown",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
+        Size = UDim2.new(width.Scale, width.Offset, 0, Theme.Sizes.ControlHeight),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     }, { Create.list(Theme.Sizes.ControlGap) })
     control.Frame = frame
 
-    -- [Atlas] header text "   " .. name .. "  " .. value (GothamBold).
     local header = Create("TextButton", {
         Name = "Header",
         BackgroundColor3 = Theme.Colors.Control,
@@ -9850,18 +9997,27 @@ return function(section, options)
         Parent = frame,
     }, {
         Create.corner(Theme.Sizes.Corner),
-        Create.padding(0, 22, 0, 10),
-        Create.list(8, Enum.FillDirection.Horizontal),
     })
+    -- the name and value sit side by side in their own frame, so the list
+    -- layout does not move the chevron
+    local textRow = Create("Frame", {
+        Name = "Content",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(9, 0),
+        Size = UDim2.new(1, -37, 1, 0),
+        ClipsDescendants = true,
+        Parent = header,
+    }, { Create.list(0, Enum.FillDirection.Horizontal) })
     Create.text({
         Name = "Label",
         Text = tostring(options.Text or ""),
         Font = Theme.Fonts.Bold,
         TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
         Size = UDim2.new(0, 0, 1, 0),
         AutomaticSize = Enum.AutomaticSize.X,
         LayoutOrder = 1,
-        Parent = header,
+        Parent = textRow,
     })
     local valueLabel = Create.text({
         Name = "Value",
@@ -9870,21 +10026,32 @@ return function(section, options)
         TextColor3 = Theme.Colors.SubText,
         Size = UDim2.new(0, 0, 1, 0),
         AutomaticSize = Enum.AutomaticSize.X,
+        Visible = not multi,
         LayoutOrder = 2,
-        Parent = header,
+        Parent = textRow,
     })
-    local arrow = Create.text({
+    -- chevron: two short white bars meeting at the bottom
+    local arrow = Create("Frame", {
         Name = "Arrow",
-        Text = ">",
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextXAlignment = Enum.TextXAlignment.Center,
+        BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, 16, 0.5, 0),
-        Size = UDim2.fromOffset(14, 14),
-        Rotation = 180,
+        Position = UDim2.new(1, -6, 0.5, 0), -- [Atlas shot] 14 x 8, centred 13 px from the right
+        Size = UDim2.fromOffset(14, 8),
+        Rotation = 0, -- 180 while the list is open
         Parent = header,
     })
+    for _, bar in ipairs({ { 4, 45 }, { 10, -45 } }) do
+        Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            BackgroundColor3 = Theme.Colors.Text,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(bar[1], 4),
+            Size = UDim2.fromOffset(9, 2),
+            Rotation = bar[2],
+            Parent = arrow,
+        }, { Create.corner(1) })
+    end
 
     local panel = Create("Frame", {
         Name = "Panel",
@@ -9939,16 +10106,16 @@ return function(section, options)
     end
 
     local function summary()
-        if multi then
-            local selected = Util.setToList(value)
-            if #selected == 0 then
-                return "None"
-            elseif #selected <= 2 then
-                return table.concat(selected, ", ")
-            end
-            return #selected .. " selected"
+        if not multi then
+            return ": " .. (value ~= nil and tostring(value) or "None") -- [Atlas shot] "Field: Dandelion Field"
         end
-        return value ~= nil and tostring(value) or "None"
+        local selected = Util.setToList(value)
+        if #selected == 0 then
+            return "None"
+        elseif #selected <= 2 then
+            return table.concat(selected, ", ")
+        end
+        return #selected .. " selected"
     end
 
     local function isSelected(option)
@@ -10016,14 +10183,14 @@ return function(section, options)
         search.Text = ""
         open = true
         panel.Visible = true
-        arrow.Rotation = 90
+        arrow.Rotation = 180
         buildList()
     end
 
     function control:Close()
         open = false
         panel.Visible = false
-        arrow.Rotation = 180
+        arrow.Rotation = 0
     end
 
     function control:Refresh()
@@ -10086,7 +10253,7 @@ BUNDLED_MODULES["UI/Controls/Label"] = function(...)
     (UDim2.new(1, 0, 0, 17)). Returns { Set(text), SetColor(color3), Frame }.
 
         section:AddLabel("Plain text")
-        section:AddLabel({ Text = "Small grey note", Sub = true })
+        section:AddLabel({ Text = "Grey note", Sub = true })
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -10098,8 +10265,9 @@ return function(section, options)
     local label = Create.text({
         Name = "Label",
         Text = tostring(options.Text or ""),
+        Font = Theme.Fonts.Regular, -- [Atlas shot] GothamMedium 14, white
         TextColor3 = options.Sub and Theme.Colors.SubText or Theme.Colors.Text,
-        TextSize = options.Sub and Theme.Sizes.SmallTextSize + 1 or Theme.Sizes.LabelTextSize,
+        TextSize = Theme.Sizes.LabelTextSize,
         TextWrapped = true,
         RichText = options.RichText == true,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.LabelHeight),
@@ -10148,11 +10316,15 @@ return function(section, options)
     local window = section.Window
     local maid = window.Maid
 
+    -- [Atlas shot] looks like Atlas's multi-select dropdowns ("Allowed
+    -- Fields", "Rares List"): a grey 211 px bar with the name in grey
+    -- GothamBold 14, the count dimmed on the right and a white chevron.
+    local width = options.Wide and UDim.new(1, -Theme.Sizes.SliderInset) or UDim.new(0, options.Width or Theme.Sizes.ControlWidth)
     local button = Create("TextButton", {
         Name = "Modal",
         BackgroundColor3 = Theme.Colors.Control,
         ClipsDescendants = true,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
+        Size = UDim2.new(width.Scale, width.Offset, 0, Theme.Sizes.ControlHeight),
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
@@ -10165,21 +10337,43 @@ return function(section, options)
         Text = tostring(options.Text or ""),
         Font = Theme.Fonts.Bold,
         TextSize = Theme.Sizes.TextSize,
-        TextXAlignment = Enum.TextXAlignment.Center,
+        TextColor3 = Theme.Colors.SubText,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        Size = UDim2.new(0.62, 0, 1, 0),
+        Position = UDim2.fromOffset(9, 0),
+        Size = UDim2.new(0.62, -9, 1, 0),
         Parent = button,
     })
     local countLabel = Create.text({
         Name = "Count",
         Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.SmallTextSize + 1,
+        TextSize = Theme.Sizes.SmallTextSize,
         TextColor3 = Theme.Colors.SubText,
+        TextTransparency = 0.4,
         TextXAlignment = Enum.TextXAlignment.Right,
         Position = UDim2.new(0.6, 0, 0, 0),
-        Size = UDim2.new(0.4, -8, 1, 0),
+        Size = UDim2.new(0.4, -30, 1, 0),
         Parent = button,
     })
+    local chevron = Create("Frame", {
+        Name = "Arrow",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -6, 0.5, 0),
+        Size = UDim2.fromOffset(14, 8),
+        Parent = button,
+    })
+    for _, bar in ipairs({ { 4, 45 }, { 10, -45 } }) do
+        Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            BackgroundColor3 = Theme.Colors.Text,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(bar[1], 4),
+            Size = UDim2.fromOffset(9, 2),
+            Rotation = bar[2],
+            Parent = chevron,
+        }, { Create.corner(1) })
+    end
 
     local value = {}
 
@@ -10219,7 +10413,7 @@ return function(section, options)
             Name = "Picker",
             Position = UDim2.new(0.5, -125, 0.125, 0),
             Size = UDim2.new(0, 250, 0.75, 0),
-            BackgroundColor3 = Theme.Colors.Window,
+            BackgroundColor3 = Theme.Colors.Section,
             BorderSizePixel = 0,
             ZIndex = 21,
             Parent = overlay,
@@ -10363,7 +10557,7 @@ end
 BUNDLED_MODULES["UI/Controls/Row"] = function(...)
 --[[
     UI/Controls/Row.lua
-    Horizontal row of buttons sharing the width equally
+    Horizontal row of buttons, each as wide as its text, 5 px apart
     (Atlas AddHorizontalAlignment).
 
         local row = section:AddRow()
@@ -10392,17 +10586,9 @@ return function(section)
 
     local row = { Frame = frame, Section = section, Buttons = {} }
 
-    local function relayout()
-        local count = #row.Buttons
-        for _, control in ipairs(row.Buttons) do
-            control.Frame.Size = UDim2.new(1 / count, -GAP * (count - 1) / count, 1, 0)
-        end
-    end
-
     function row:AddButton(options)
         local control = Button(section, options, frame)
         table.insert(row.Buttons, control)
-        relayout()
         return control
     end
 
@@ -10412,7 +10598,8 @@ end
 BUNDLED_MODULES["UI/Controls/Slider"] = function(...)
 --[[
     UI/Controls/Slider.lua
-    Numeric slider (Atlas AddSlider): one 20 px bar with the title inside.
+    Numeric slider (Atlas AddSlider): one grey 20 px bar with the title and
+    the value inside and a lighter fill.
     Drag with mouse or touch.
 
         section:AddSlider({
@@ -10455,7 +10642,7 @@ return function(section, options)
     local frame = Create("Frame", {
         Name = "Slider",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
+        Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, Theme.Sizes.ControlHeight),
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     })
@@ -10470,22 +10657,24 @@ return function(section, options)
         Size = UDim2.fromScale(1, 1),
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
+    -- [Atlas shot] (52, 53, 57) bar with a (66, 67, 71) fill; the name and
+    -- the value in grey GothamBold 14.
     local fill = Create("Frame", {
         Name = "Indicator",
         BorderSizePixel = 0,
-        BackgroundTransparency = 0.35,
+        BackgroundColor3 = Theme.Colors.SliderFill,
         Size = UDim2.fromScale(0, 1),
         Parent = bar,
     }, { Create.corner(Theme.Sizes.Corner) })
-    Theme.bind(fill, "BackgroundColor3", "Accent")
 
     Create.text({
         Name = "Label",
-        Text = tostring(options.Text or ""),
+        Text = Theme.Sizes.TextIndent .. tostring(options.Text or ""), -- [Atlas] "   " .. name
         Font = Theme.Fonts.Bold,
         TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.new(0, 10, 0.5, -10), -- [Atlas] "   " indent, (0, 0, 0.5, -10)
+        Position = UDim2.new(0, 0, 0.5, -10), -- [Atlas] (0, 0, 0.5, -10)
         Size = UDim2.new(1, -70, 0, 20),
         ZIndex = 2,
         Parent = bar,
@@ -10494,10 +10683,11 @@ return function(section, options)
         Name = "Value",
         Font = Theme.Fonts.Bold,
         TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
         TextXAlignment = Enum.TextXAlignment.Right,
         AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -8, 0, 0),
-        Size = UDim2.new(0, 60, 1, 0),
+        Position = UDim2.new(1, -15, 0, 0),
+        Size = UDim2.new(0, 70, 1, 0),
         ZIndex = 2,
         Parent = bar,
     })
@@ -10566,9 +10756,12 @@ end
 BUNDLED_MODULES["UI/Controls/Switch"] = function(...)
 --[[
     UI/Controls/Switch.lua
-    On/off toggle drawn like Atlas's: a 20 px row with the title and a box
-    that shows a check mark (utf8.char(10003)) when on (Atlas option
-    toggles: checkmark.Text = enabled and "✓" or "").
+    On/off toggle drawn like Atlas's: a 20 px row with a check box on the
+    left that shows a check mark (utf8.char(10003)) when on (Atlas option
+    toggles: checkmark.Text = enabled and "✓" or ""), and the name after it.
+    [Atlas shot] the box is 20 x 20, dark blue (the accent darkened), the
+    name GothamMedium 14 in light grey; a toggle with a description has a
+    round "i" on the right that shows it.
 
         section:AddSwitch({
             Text = "Autofarm",
@@ -10592,45 +10785,66 @@ return function(section, options)
 
     local frame = Create("TextButton", {
         Name = "Switch",
-        BackgroundColor3 = Theme.Colors.Control,
         BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    control.Frame = frame
-
-    Create.text({
-        Name = "Label",
-        Text = tostring(options.Text or ""),
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(2, 0),
-        Size = UDim2.new(1, -28, 1, 0),
-        Parent = frame,
     })
+    control.Frame = frame
 
     local box = Create("Frame", {
         Name = "Box",
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -2, 0.5, 0),
-        Size = UDim2.fromOffset(18, 18),
-        BackgroundColor3 = Theme.Colors.Control,
+        Size = UDim2.fromOffset(Theme.Sizes.ControlHeight, Theme.Sizes.ControlHeight),
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
+    Theme.bind(box, "BackgroundColor3", "ToggleBox")
     local checkmark = Create.text({
         Name = "Checkmark",
         Text = "",
-        Font = Theme.Fonts.Bold,
-        TextSize = 14,
+        Font = Theme.Fonts.Medium,
+        TextSize = 18,
+        TextColor3 = Theme.Colors.Text,
         TextXAlignment = Enum.TextXAlignment.Center,
         Size = UDim2.fromScale(1, 1),
         Parent = box,
     })
-    Theme.bind(checkmark, "TextColor3", "Accent")
+
+    local hasInfo = options.Tooltip ~= nil and options.Tooltip ~= ""
+    Create.text({
+        Name = "Label",
+        Text = tostring(options.Text or ""),
+        Font = Theme.Fonts.Regular,
+        TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(Theme.Sizes.ControlHeight + 5, 0),
+        Size = UDim2.new(1, -(Theme.Sizes.ControlHeight + 5) - (hasInfo and 32 or 0), 1, 0),
+        Parent = frame,
+    })
+
+    if hasInfo then
+        -- [Atlas shot] round "i" button: shows the description (touch screens
+        -- have no hover).
+        local info = Create("TextButton", {
+            Name = "Info",
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -12, 0.5, 0),
+            Size = UDim2.fromOffset(14, 14),
+            BackgroundTransparency = 1,
+            Font = Theme.Fonts.Bold,
+            Text = "i",
+            TextColor3 = Theme.Colors.SubText,
+            TextSize = 11,
+            AutoButtonColor = false,
+            ZIndex = 2,
+            Parent = frame,
+        }, { Create.corner(7), Create.stroke(Theme.Colors.SubText, 1) })
+        section.Window.Maid:Give(info.MouseButton1Click:Connect(function()
+            section.Window:ShowTooltip(tostring(options.Text or ""), options.Tooltip)
+        end))
+    end
 
     local value = false
 
@@ -10669,12 +10883,14 @@ end
 BUNDLED_MODULES["UI/Controls/Textbox"] = function(...)
 --[[
     UI/Controls/Textbox.lua
-    Text input (Atlas AddTextbox). The value is committed when focus is lost.
+    Text input (Atlas AddTextbox), a fixed-width grey box. The value is
+    committed when focus is lost.
 
         section:AddTextbox({
             Text = "Webhook URL", Flag = "webhook.url",
             Placeholder = "https://discord.com/api/webhooks/...",
             Numeric = false,        -- true: only numbers are accepted
+            Wide = false,           -- true: the whole row instead of 211 px
             Secret = false,         -- true: shows dots while not focused
             Callback = function(text) end,
         })
@@ -10690,44 +10906,49 @@ return function(section, options)
     local control = { Section = section }
     local hasLabel = options.Text ~= nil and options.Text ~= ""
 
+    -- [Atlas shot] a grey (52, 53, 57) box, 211 px wide (or the whole row
+    -- with Wide = true), grey GothamBold 14 text after a 3-space indent. A
+    -- named box shows its name on the left and the value on the right.
+    local width = options.Wide and UDim.new(1, -Theme.Sizes.SliderInset) or UDim.new(0, options.Width or Theme.Sizes.ControlWidth)
     local frame = Create("Frame", {
         Name = "Textbox",
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
+        BackgroundColor3 = Theme.Colors.Control,
+        Size = UDim2.new(width.Scale, width.Offset, 0, Theme.Sizes.ControlHeight),
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    })
+    }, { Create.corner(Theme.Sizes.Corner) })
     control.Frame = frame
 
     if hasLabel then
         Create.text({
             Name = "Label",
-            Text = tostring(options.Text),
+            Text = Theme.Sizes.TextIndent .. tostring(options.Text),
             Font = Theme.Fonts.Bold,
+            TextSize = Theme.Sizes.TextSize,
+            TextColor3 = Theme.Colors.SubText,
             TextTruncate = Enum.TextTruncate.AtEnd,
-            Position = UDim2.fromOffset(2, 0),
-            Size = UDim2.new(0.45, -4, 1, 0),
+            Size = UDim2.new(options.Wide and 0.35 or 0.55, 0, 1, 0),
             Parent = frame,
         })
     end
 
     local box = Create("TextBox", {
         Name = "Input",
-        BackgroundColor3 = Theme.Colors.Control,
+        BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, 0, 0, 0),
-        Size = hasLabel and UDim2.new(0.55, 0, 1, 0) or UDim2.fromScale(1, 1),
-        Font = Theme.Fonts.Regular,
+        Size = hasLabel and UDim2.new(options.Wide and 0.65 or 0.45, 0, 1, 0) or UDim2.fromScale(1, 1),
+        Font = Theme.Fonts.Bold,
         PlaceholderText = options.Placeholder or "",
         PlaceholderColor3 = Theme.Colors.SubText,
         Text = "",
         TextColor3 = Theme.Colors.Text,
         TextSize = Theme.Sizes.TextSize,
-        TextXAlignment = Enum.TextXAlignment.Left,
+        TextXAlignment = hasLabel and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ClearTextOnFocus = options.ClearOnFocus == true,
         Parent = frame,
-    }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 6, 0, 6) })
+    }, { Create.padding(0, 9, 0, hasLabel and 4 or 9) })
 
     local value = ""
 
@@ -10879,6 +11100,29 @@ function Create.text(properties)
     return construct("TextLabel", defaults)
 end
 
+-- A solid triangle pointing down, `size` x `size` px, drawn as one 1 px row
+-- per line so it looks the same on every device (no font needed). Rotate the
+-- returned frame to point it elsewhere (90 = left). [Atlas shot] folder and
+-- window arrows are 12 x 12 white triangles.
+function Create.triangle(properties, size, color)
+    size = size or 12
+    local frame = construct("Frame", properties)
+    frame.BackgroundTransparency = 1
+    frame.Size = UDim2.fromOffset(size, size)
+    for row = 0, size - 1 do
+        construct("Frame", {
+            Name = "Row",
+            BorderSizePixel = 0,
+            BackgroundColor3 = color or Theme.Colors.Text,
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, row),
+            Size = UDim2.fromOffset(size - row, 1),
+            Parent = frame,
+        })
+    end
+    return frame
+end
+
 -- Monotonic layout order so controls appear in creation order.
 local order = 0
 function Create.nextOrder()
@@ -10894,17 +11138,20 @@ BUNDLED_MODULES["UI/Library"] = function(...)
     The Atlas X interface library.
 
     Layout and behaviour follow the readable Atlas UI code (tab handler 236,
-    tooltip handler 233 and the editable UI factories):
-      * 30 px top bar, 95 px tab sidebar on the left; tab content at
+    tooltip handler 233 and the editable UI factories) and screenshots of
+    Atlas v1.0 (colours and sizes in UI/Theme.lua):
+      * blue 26 px title bar with a collapse triangle; a 95 px sidebar with
+        Search, a divider and the tab buttons; tab content at
         (0, 95, 0, 30) sized (1, -95, 1, -30). A split tab has two panes,
         (0.5, -47) wide, the second starting at (0.5, 48) (Atlas "<tab>2").
         Panes scroll with a hidden 5 px scroll bar and 5 px bottom padding.
       * Tab buttons are white at 0.96 transparency, 0.93 on hover and 0.85
         when selected (0.15 s Linear tweens); the name is indented by 8
         spaces with the icon in front.
-      * A tab holds collapsible sections ("folders": "   " .. name header,
-        a 25 px collapsed height, an arrow that turns between 90 and 180
-        degrees in 0.1 s); _G.uicolor and _G.background work as in Atlas.
+      * A tab holds collapsible sections ("folders": a grey 25 px header
+        with "   " .. name and a white triangle that points down when open
+        and left when collapsed, turned in 0.1 s); _G.uicolor and
+        _G.background work as in Atlas.
       * Controls are 20 px high and 25 px apart: Label (17 px), Button,
         check-mark toggle (Switch), Slider, Textbox, Dropdown, Modal and
         horizontal rows (AddHorizontalAlignment).
@@ -11028,6 +11275,7 @@ function Library.new(options)
     gui.Parent = options.Parent or Env.guiParent()
     self.Gui = self.Maid:Give(gui)
 
+    -- [Atlas shot] dark window with a blue title bar and rounded corners.
     local main = Create("Frame", {
         Name = "Main",
         AnchorPoint = Vector2.new(0.5, 0.5),
@@ -11038,110 +11286,144 @@ function Library.new(options)
         Parent = gui,
     }, {
         Create.corner(6),
-        Create.stroke(Theme.Colors.Stroke),
     })
     self.Size = sizes.Window
     self.Main = main
     self.Scale = Create("UIScale", { Scale = 1, Parent = main })
 
-    -- Top bar ---------------------------------------------------------------
+    -- Title bar ---------------------------------------------------------------
     local topBar = Create("Frame", {
         Name = "TopBar",
-        BackgroundColor3 = Theme.Colors.TopBar,
         BorderSizePixel = 0,
-        Size = UDim2.new(1, 0, 0, sizes.TopBarHeight),
+        Size = UDim2.new(1, 0, 0, sizes.TitleBarHeight),
+        ZIndex = 2,
         Parent = main,
     })
+    Theme.bind(topBar, "BackgroundColor3", "TopBar")
     Create.text({
         Name = "Title",
-        Text = options.Title or "Atlas X",
+        Text = (options.Title or "Atlas X") .. (options.Version and (" v" .. options.Version) or ""),
         Font = Theme.Fonts.Bold,
-        TextSize = 14,
-        Position = UDim2.fromOffset(12, 0),
-        Size = UDim2.new(0, 70, 1, 0),
+        TextSize = sizes.TitleTextSize,
+        Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(0, 200, 1, 0),
+        ZIndex = 2,
         Parent = topBar,
     })
+    -- Loading progress and the running task, right-aligned and dimmed.
     self.StatusLabel = Create.text({
         Name = "Status",
-        Text = options.Version and ("v" .. options.Version) or "",
-        TextColor3 = Theme.Colors.SubText,
-        TextSize = sizes.SmallTextSize,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(84, 0),
-        Size = UDim2.new(1, -330, 1, 0),
-        Parent = topBar,
-    })
-
-    -- Search box (filters controls by label text, Atlas "search box over control list").
-    local searchBox = Create("TextBox", {
-        Name = "Search",
-        BackgroundColor3 = Theme.Colors.Control,
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -62, 0.5, 0),
-        Size = UDim2.fromOffset(160, 20),
-        Font = Theme.Fonts.Regular,
-        PlaceholderText = "Search...",
-        PlaceholderColor3 = Theme.Colors.SubText,
         Text = "",
         TextColor3 = Theme.Colors.Text,
-        TextSize = sizes.SmallTextSize + 1,
-        ClearTextOnFocus = false,
+        TextTransparency = 0.35,
+        TextSize = sizes.SmallTextSize,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -30, 0, 0),
+        Size = UDim2.new(1, -250, 1, 0),
+        ZIndex = 2,
         Parent = topBar,
-    }, { Create.corner(4), Create.padding(0, 6, 0, 6) })
-    self.Maid:Give(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-        self:Filter(searchBox.Text)
-    end))
-
-    local function topButton(name, text, offset, callback)
-        local button = Create("TextButton", {
-            Name = name,
-            AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, offset, 0.5, 0),
-            Size = UDim2.fromOffset(22, 20),
-            BackgroundColor3 = Theme.Colors.Control,
-            BackgroundTransparency = 1,
-            Font = Theme.Fonts.Bold,
-            Text = text,
-            TextColor3 = Theme.Colors.SubText,
-            TextSize = 14,
-            AutoButtonColor = false,
-            Parent = topBar,
-        }, { Create.corner(4) })
-        self.Maid:Give(button.MouseEnter:Connect(function()
-            tween(button, { BackgroundTransparency = 0 })
-        end))
-        self.Maid:Give(button.MouseLeave:Connect(function()
-            tween(button, { BackgroundTransparency = 1 })
-        end))
-        self.Maid:Give(button.MouseButton1Click:Connect(callback))
-        return button
-    end
-    topButton("Hide", "-", -32, function()
-        self:SetVisible(false)
-        Notify.show("Atlas X", "Hidden. Press " .. self.ToggleKey.Name .. " or the AX button to reopen.", 3)
-    end)
-    topButton("Minimize", "_", -8, function()
+    })
+    -- [Atlas shot] the white triangle on the right collapses the window.
+    local collapse = Create("TextButton", {
+        Name = "Minimize",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(1, -14, 0.5, 0),
+        Size = UDim2.fromOffset(22, 22),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 2,
+        Parent = topBar,
+    })
+    -- [Atlas shot] 12 x 12, centred 14 px from the right
+    self.CollapseArrow = Create.triangle({
+        Name = "Arrow",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        ZIndex = 2,
+        Parent = collapse,
+    }, 12)
+    self.Maid:Give(collapse.MouseButton1Click:Connect(function()
         self:SetMinimized(not self.Minimized)
-    end)
+    end))
 
     makeDraggable(self.Maid, topBar, main)
 
     -- Sidebar ---------------------------------------------------------------
+    -- [Atlas shot] Search on top, a divider, then one button per tab: 85 x 24,
+    -- 4 px apart, white at 0.96 transparency on a (30, 30, 30) strip.
     local sidebar = Create("ScrollingFrame", {
         Name = "Sidebar",
         BackgroundColor3 = Theme.Colors.Sidebar,
         BorderSizePixel = 0,
-        Position = UDim2.fromOffset(0, sizes.TopBarHeight),
-        Size = UDim2.new(0, sizes.SidebarWidth, 1, -sizes.TopBarHeight),
+        Position = UDim2.fromOffset(0, sizes.TitleBarHeight),
+        Size = UDim2.new(0, sizes.SidebarWidth, 1, -sizes.TitleBarHeight),
         CanvasSize = UDim2.new(),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ScrollBarThickness = 0,
         Parent = main,
     }, {
-        Create.list(3),
-        Create.padding(5, 5, 5, 5),
+        Create.list(sizes.SidebarButtonGap),
+        Create.padding(sizes.TopBarHeight - sizes.TitleBarHeight, 5, 5, 5),
     })
     self.Sidebar = sidebar
+
+    local searchFrame = Create("Frame", {
+        Name = "SearchBox",
+        BackgroundColor3 = Theme.Colors.TabSelected,
+        BackgroundTransparency = Theme.TabTransparency.Normal,
+        Size = UDim2.new(1, 0, 0, sizes.SidebarButtonHeight),
+        LayoutOrder = -2,
+        Parent = sidebar,
+    }, { Create.corner(Theme.Sizes.Corner) })
+    -- magnifier: a ring and a short handle
+    local lens = Create("Frame", {
+        Name = "Icon",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(5, 6),
+        Size = UDim2.fromOffset(9, 9),
+        Parent = searchFrame,
+    }, { Create.corner(5), Create.stroke(Theme.Colors.TabText, 1.5) })
+    Create("Frame", {
+        Name = "Handle",
+        BorderSizePixel = 0,
+        BackgroundColor3 = Theme.Colors.TabText,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(10, 10),
+        Size = UDim2.fromOffset(5, 2),
+        Rotation = 45,
+        Parent = lens,
+    })
+    local searchBox = Create("TextBox", {
+        Name = "Search",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(21, 0),
+        Size = UDim2.new(1, -23, 1, 0),
+        Font = Theme.Fonts.Bold,
+        PlaceholderText = "Search",
+        PlaceholderColor3 = Theme.Colors.TabText,
+        Text = "",
+        TextColor3 = Theme.Colors.Text,
+        TextSize = sizes.TabTextSize,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ClearTextOnFocus = false,
+        Parent = searchFrame,
+    })
+    self.SearchBox = searchBox
+    self.Maid:Give(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        self:Filter(searchBox.Text)
+    end))
+    Create("Frame", {
+        Name = "Divider",
+        BorderSizePixel = 0,
+        BackgroundColor3 = Theme.Colors.SidebarDivider,
+        Size = UDim2.new(1, 0, 0, 2),
+        LayoutOrder = -1,
+        Parent = sidebar,
+    })
 
     -- Content area (tabs are parented here).
     self.Content = Create("Frame", {
@@ -11170,10 +11452,7 @@ function Library.new(options)
         Position = UDim2.new(1, 0, 1, 0),
         Size = UDim2.fromOffset(14, 14),
         BackgroundTransparency = 1,
-        Font = Theme.Fonts.Bold,
-        Text = "//",
-        TextColor3 = Theme.Colors.Disabled,
-        TextSize = 10,
+        Text = "",
         AutoButtonColor = false,
         ZIndex = 30,
         Parent = main,
@@ -11206,21 +11485,23 @@ function Library.new(options)
 
     Notify.attach(gui)
 
-    -- Mobile / quick toggle button ("AX").
+    -- Mobile toggle button ("AX"): a round button at the top of the screen,
+    -- where Atlas puts its own [Atlas shot].
     self.ToggleButton = Create("TextButton", {
         Name = "ToggleButton",
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 12, 0.45, 0),
-        Size = UDim2.fromOffset(42, 42),
-        BackgroundColor3 = Theme.Colors.Window,
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, 52),
+        Size = UDim2.fromOffset(44, 44),
+        BackgroundColor3 = Color3.fromRGB(20, 20, 24),
         Font = Theme.Fonts.Bold,
         Text = "AX",
-        TextSize = 14,
+        TextColor3 = Theme.Colors.Text,
+        TextSize = 15,
         AutoButtonColor = false,
+        ZIndex = 5,
         Parent = gui,
-    }, { Create.corner(21) })
-    Theme.bind(self.ToggleButton, "TextColor3", "Accent")
-    local toggleStroke = Create.stroke(Theme.Colors.Accent, 1.5)
+    }, { Create.corner(22) })
+    local toggleStroke = Create.stroke(Theme.Colors.Accent, 2)
     toggleStroke.Parent = self.ToggleButton
     Theme.bind(toggleStroke, "Color", "Accent")
     makeDraggable(self.Maid, self.ToggleButton, self.ToggleButton)
@@ -11289,10 +11570,13 @@ function Window:SetVisible(visible)
     self:HideTooltip()
 end
 
+-- [Atlas shot] the title bar triangle points down while open and left
+-- while the window is collapsed to its title bar.
 function Window:SetMinimized(minimized)
     self.Minimized = minimized
-    local height = minimized and Theme.Sizes.TopBarHeight or self.Size.Y
+    local height = minimized and Theme.Sizes.TitleBarHeight or self.Size.Y
     tween(self.Main, { Size = UDim2.fromOffset(self.Size.X, height) }, 0.2)
+    tween(self.CollapseArrow, { Rotation = minimized and 90 or 0 }, Theme.SectionTweenTime)
 end
 
 -- Window size in pixels (before UI scale), clamped to Theme.Sizes.MinWindow.
@@ -11432,8 +11716,9 @@ end
 -------------------------------------------------------------------------------
 
 -- [Atlas] tab page: ScrollingFrame with a hidden 5 px scroll bar,
--- automatic canvas height and 5 px bottom padding.
-local function makeColumn(name, position, size, parent)
+-- automatic canvas height and 5 px bottom padding. [Atlas shot] folders are
+-- 5 px apart; the left pane's folders start 5 px in, the right pane's 3 px.
+local function makeColumn(name, position, size, parent, paddingLeft, paddingRight)
     return Create("ScrollingFrame", {
         Name = name,
         BackgroundTransparency = 1,
@@ -11448,8 +11733,8 @@ local function makeColumn(name, position, size, parent)
         VerticalScrollBarInset = Enum.ScrollBarInset.None,
         Parent = parent,
     }, {
-        Create.list(Theme.Sizes.ControlGap),
-        Create.padding(5, 5, 5, 5),
+        Create.list(Theme.Sizes.SectionGap),
+        Create.padding(1, paddingRight or 3, 5, paddingLeft or 5),
     })
 end
 
@@ -11468,32 +11753,34 @@ function Window:AddTab(options)
     tab.Name = options.Name
     tab.Sections = {}
 
+    -- [Atlas] / [Atlas shot] tab button: white at 0.96 transparency, the name
+    -- after 8 spaces with the icon in front, GothamBold 12.
     local button = Create("TextButton", {
         Name = options.Name,
         BackgroundColor3 = Theme.Colors.TabSelected,
         BackgroundTransparency = Theme.TabTransparency.Normal,
-        Size = UDim2.new(1, 0, 0, 25),
+        Size = UDim2.new(1, 0, 0, Theme.Sizes.SidebarButtonHeight),
         Font = Theme.Fonts.Bold,
         Text = Theme.Sizes.TabIndent .. options.Name, -- [Atlas] "        " .. name
-        TextColor3 = Theme.Colors.Text,
-        TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.TabText,
+        TextSize = Theme.Sizes.TabTextSize,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
         AutoButtonColor = false,
         LayoutOrder = #self.Tabs + 1,
         Parent = self.Sidebar,
     }, { Create.corner(Theme.Sizes.Corner) })
-    local icon = Create.text({
+    Create.text({
         Name = "TabIcon",
         Text = options.Icon or string.sub(options.Name, 1, 1),
         Font = Theme.Fonts.Bold,
-        TextSize = 12,
+        TextSize = Theme.Sizes.TabTextSize,
+        TextColor3 = Theme.Colors.TabText,
         TextXAlignment = Enum.TextXAlignment.Center,
-        Position = UDim2.fromOffset(4, 0),
-        Size = UDim2.new(0, 18, 1, 0),
+        Position = UDim2.fromOffset(3, 0),
+        Size = UDim2.new(0, 14, 1, 0),
         Parent = button,
     })
-    Theme.bind(icon, "TextColor3", "Accent")
     tab.Button = button
     tab.Label = button
 
@@ -11511,10 +11798,10 @@ function Window:AddTab(options)
             -- [Atlas] panes (0.5, -47) wide at x = 95 and x = (0.5, 48) of the
             -- window; inside the content area (which starts at x = 95) that is
             -- (0.5, 0.5) wide at x = 0 and x = (0.5, 0.5).
-            tab.Left = makeColumn("Left", UDim2.new(), UDim2.new(0.5, 0.5, 1, 0), frame)
-            tab.Right = makeColumn("Right", UDim2.new(0.5, 0.5, 0, 0), UDim2.new(0.5, 0.5, 1, 0), frame)
+            tab.Left = makeColumn("Left", UDim2.new(), UDim2.new(0.5, 0.5, 1, 0), frame, 5, 3)
+            tab.Right = makeColumn("Right", UDim2.new(0.5, 0.5, 0, 0), UDim2.new(0.5, 0.5, 1, 0), frame, 3, 4)
         else
-            tab.Left = makeColumn("Page", UDim2.new(), UDim2.fromScale(1, 1), frame)
+            tab.Left = makeColumn("Page", UDim2.new(), UDim2.fromScale(1, 1), frame, 5, 4)
         end
         tab.Page = tab.Left
     end
@@ -11558,8 +11845,9 @@ function Tab:Select()
     window.SelectedTab = self
 end
 
--- Creates a section. `right` puts it in the right column of a split tab.
-function Tab:AddSection(name, right)
+-- Creates a section ("folder"). `right` puts it in the right column of a
+-- split tab; `collapsed` starts it closed (Atlas starts most folders closed).
+function Tab:AddSection(name, right, collapsed)
     Pacer.step() -- [load spread] pace section creation
     local column = (right and self.Right) or self.Left
     local section = setmetatable({}, Section)
@@ -11569,7 +11857,9 @@ function Tab:AddSection(name, right)
     section.Collapsed = false
 
     -- [Atlas] folder: _G.background gives it 0.4 transparency, _G.uicolor
-    -- recolours its bar ("Frame") and header ("TextButton").
+    -- recolours its header. [Atlas shot] a (42, 42, 42) header bar with the
+    -- title in grey GothamBold 14 and a white triangle on the right, over a
+    -- (27, 27, 29) body; no underline.
     local uicolor, background = Theme.atlasOverrides()
     local frame = Create("Frame", {
         Name = "Section_" .. name,
@@ -11591,40 +11881,37 @@ function Tab:AddSection(name, right)
         Size = UDim2.new(1, 0, 0, Theme.Sizes.SectionHeaderHeight),
         Font = Theme.Fonts.Bold,
         Text = Theme.Sizes.TextIndent .. name, -- [Atlas] "   " .. name
-        TextColor3 = Theme.Colors.Text,
-        TextSize = Theme.Sizes.LabelTextSize,
+        TextColor3 = Theme.Colors.SubText,
+        TextSize = Theme.Sizes.TextSize,
         TextXAlignment = Enum.TextXAlignment.Left,
         AutoButtonColor = false,
         LayoutOrder = 1,
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
     section.Header = header
-    local bar = Create("Frame", {
-        Name = "Frame",
+    -- squares off the header's bottom corners while the folder is open
+    local fill = Create("Frame", {
+        Name = "Fill",
         BorderSizePixel = 0,
-        BackgroundColor3 = uicolor or Theme.Colors.Accent,
-        Size = UDim2.new(1, 0, 0, 2),
-        LayoutOrder = 2,
-        Parent = frame,
-    })
-    if not uicolor then
-        Theme.bind(bar, "BackgroundColor3", "Accent")
-    end
-    local arrow = Create.text({
-        Name = "Arrow",
-        Text = ">",
-        Font = Theme.Fonts.Bold,
-        TextSize = 14,
-        TextColor3 = Theme.Colors.Text,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -6, 0.5, 0),
-        Size = UDim2.fromOffset(16, 16),
-        Rotation = 90, -- [Atlas] 90 = open, 180 = collapsed
+        BackgroundColor3 = header.BackgroundColor3,
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new(0, 0, 1, 0),
+        Size = UDim2.new(1, 0, 0, Theme.Sizes.Corner),
         Parent = header,
     })
+    section.HeaderFill = fill
+    -- [Atlas shot] a 12 x 12 white triangle centred 15 px from the right
+    local arrow = Create.triangle({
+        Name = "Arrow",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(1, -15, 0.5, 0),
+        Rotation = 0, -- down = open; 90 (pointing left) = collapsed
+        ZIndex = 2,
+        Parent = header,
+    }, 12)
     section.Arrow = arrow
 
+    local padding = Theme.Sizes.SectionPadding
     local box = Create("Frame", {
         Name = "Box",
         BackgroundTransparency = 1,
@@ -11634,7 +11921,7 @@ function Tab:AddSection(name, right)
         Parent = frame,
     }, {
         Create.list(Theme.Sizes.ControlGap),
-        Create.padding(5, 8, 6, 8),
+        Create.padding(padding.Top, padding.Right, padding.Bottom, padding.Left),
     })
     section.Box = box
 
@@ -11643,6 +11930,12 @@ function Tab:AddSection(name, right)
     end))
 
     table.insert(self.Sections, section)
+    if collapsed then
+        section.Collapsed = true
+        box.Visible = false
+        fill.Visible = false
+        arrow.Rotation = 90
+    end
     return section
 end
 Tab.AddFolder = Tab.AddSection -- Atlas name
@@ -11652,11 +11945,13 @@ Tab.AddFolder = Tab.AddSection -- Atlas name
 -------------------------------------------------------------------------------
 
 -- [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the
--- arrow (90 open, 180 collapsed) in 0.1 s; a collapsed folder is 25 px high.
+-- arrow in 0.1 s; a collapsed folder is 25 px high. [Atlas shot] the
+-- triangle points down while open and left while collapsed.
 function Section:SetCollapsed(collapsed)
     self.Collapsed = collapsed
     self.Box.Visible = not collapsed
-    tween(self.Arrow, { Rotation = collapsed and 180 or 90 }, Theme.SectionTweenTime)
+    self.HeaderFill.Visible = not collapsed
+    tween(self.Arrow, { Rotation = collapsed and 90 or 0 }, Theme.SectionTweenTime)
 end
 
 -- Registers a control for search and tooltips (used by UI/Controls/*).
@@ -11855,63 +12150,86 @@ BUNDLED_MODULES["UI/Theme"] = function(...)
 local Theme = {}
 
 --[[
-    Values marked [Atlas] were read from the readable Atlas UI code
-    (Misc/BSS/atlas/recovery-work/named/pass5-named.lua, handlers 233-236
-    and the editable UI factories). Atlas builds most controls by cloning
-    templates from its protected UI library, so the remaining colours are
-    Atlas X's closest match and are marked [Atlas X].
+    Where the values come from:
+      [Atlas]       read from the readable Atlas UI code
+                    (Misc/BSS/atlas/recovery-work/named/pass5-named.lua,
+                    handlers 233-236 and the editable UI factories);
+      [Atlas shot]  measured from screenshots of Atlas v1.0 running in
+                    Roblox (colours sampled from the pixels; sizes measured
+                    against the 95 px sidebar and 30 px content offset);
+      [Atlas X]     Atlas X's own choice where neither shows the value.
 ]]
 Theme.Colors = {
-    Window = Color3.fromRGB(27, 27, 29), -- [Atlas] modal / panel background (0.1059, 0.1059, 0.1137)
-    TopBar = Color3.fromRGB(22, 22, 24), -- [Atlas X]
-    Sidebar = Color3.fromRGB(22, 22, 24), -- [Atlas X]
-    Section = Color3.fromRGB(33, 33, 36), -- [Atlas X] folder background
-    SectionHeader = Color3.fromRGB(38, 38, 42), -- [Atlas X]
-    Control = Color3.fromRGB(45, 45, 50), -- [Atlas X] button / dropdown button background
-    ControlHover = Color3.fromRGB(55, 55, 61), -- [Atlas X]
-    Stroke = Color3.fromRGB(50, 50, 56), -- [Atlas X]
-    Text = Color3.fromRGB(255, 255, 255), -- [Atlas] titles, buttons, notifications: Color3.new(1, 1, 1)
-    SubText = Color3.fromRGB(200, 200, 200), -- [Atlas] dropdown items: Color3.new(0.784314, ...)
+    Window = Color3.fromRGB(21, 22, 24), -- [Atlas shot] window background between folders
+    TopBar = Color3.fromRGB(42, 74, 123), -- [Atlas shot] blue title bar (follows the accent)
+    Sidebar = Color3.fromRGB(30, 30, 30), -- [Atlas shot] tab sidebar
+    SidebarDivider = Color3.fromRGB(56, 56, 56), -- [Atlas shot] line under the Search button
+    Section = Color3.fromRGB(27, 27, 29), -- [Atlas] / [Atlas shot] folder body (0.1059, 0.1059, 0.1137)
+    SectionHeader = Color3.fromRGB(42, 42, 42), -- [Atlas shot] folder header bar
+    Control = Color3.fromRGB(52, 53, 57), -- [Atlas shot] dropdown, textbox and slider background
+    ControlHover = Color3.fromRGB(60, 61, 66), -- [Atlas X]
+    SliderFill = Color3.fromRGB(66, 67, 71), -- [Atlas shot] slider indicator
+    Stroke = Color3.fromRGB(45, 46, 50), -- [Atlas X]
+    Text = Color3.fromRGB(255, 255, 255), -- [Atlas] / [Atlas shot] labels, buttons, title
+    SubText = Color3.fromRGB(207, 207, 209), -- [Atlas shot] folder titles, toggle names, dropdown and textbox text
+    TabText = Color3.fromRGB(245, 245, 245), -- [Atlas shot] sidebar tab names and icons
     Disabled = Color3.fromRGB(110, 110, 118), -- [Atlas X]
     TabSelected = Color3.fromRGB(255, 255, 255), -- [Atlas] tab buttons are white at 0.96 / 0.93 / 0.85 transparency
     Danger = Color3.fromRGB(255, 0, 0), -- [Atlas] console error colour Color3.new(1, 0, 0)
     Warning = Color3.fromRGB(255, 230, 30), -- [Atlas] console warn colour (1, 0.902, 0.118)
     Tooltip = Color3.fromRGB(1, 1, 1), -- [Atlas] tooltip box ImageColor3 (0.0039, 0.0039, 0.0039)
-    Accent = Color3.fromRGB(86, 132, 255), -- [Atlas X] default; Atlas's _G.uicolor overrides it
+    Accent = Color3.fromRGB(42, 74, 123), -- [Atlas shot] title bar and buttons; Atlas's _G.uicolor overrides it
+    ToggleBox = Color3.fromRGB(36, 57, 86), -- [Atlas shot] check box (the accent 40% of the way to the folder colour)
 }
 
--- Accent presets (Config > Interface > Theme).
+-- Accent presets (Config > Interface > Theme). The accent colours the title
+-- bar, the buttons and (darkened) the check boxes.
 Theme.Accents = {
-    ["Atlas Blue"] = Color3.fromRGB(86, 132, 255),
-    ["Honey"] = Color3.fromRGB(245, 180, 40),
-    ["Mint"] = Color3.fromRGB(70, 200, 140),
-    ["Rose"] = Color3.fromRGB(235, 90, 130),
-    ["Violet"] = Color3.fromRGB(150, 105, 255),
-    ["Ember"] = Color3.fromRGB(245, 110, 60),
+    ["Atlas Blue"] = Color3.fromRGB(42, 74, 123),
+    ["Honey"] = Color3.fromRGB(150, 105, 25),
+    ["Mint"] = Color3.fromRGB(35, 120, 85),
+    ["Rose"] = Color3.fromRGB(140, 50, 80),
+    ["Violet"] = Color3.fromRGB(85, 60, 150),
+    ["Ember"] = Color3.fromRGB(150, 65, 35),
 }
 
+-- Fonts. Roblox draws Gotham with Montserrat.
 Theme.Fonts = {
-    Regular = Enum.Font.GothamSemibold, -- [Atlas] descriptions
-    Medium = Enum.Font.GothamSemibold,
-    Bold = Enum.Font.GothamBold, -- [Atlas] titles, buttons, dropdowns, modal buttons
+    Regular = Enum.Font.GothamMedium, -- [Atlas shot] labels and toggle names
+    Medium = Enum.Font.GothamMedium,
+    Bold = Enum.Font.GothamBold, -- [Atlas] / [Atlas shot] title, folder titles, buttons, dropdowns, sliders, tabs
     Console = Enum.Font.Ubuntu, -- [Atlas] console lines, TextSize 14
 }
 
 Theme.Sizes = {
-    Window = Vector2.new(620, 400), -- [Atlas X] default; the window can be resized like Atlas's
-    MinWindow = Vector2.new(470, 300), -- [Atlas X] smallest size when resizing
+    Window = Vector2.new(790, 420), -- [Atlas shot] about 790 x 420
+    MinWindow = Vector2.new(560, 300), -- [Atlas X] smallest size when resizing
+    TitleBarHeight = 26, -- [Atlas shot] blue title bar
     TopBarHeight = 30, -- [Atlas] tab content starts 30 px from the top
     SidebarWidth = 95, -- [Atlas] tab content starts 95 px from the left
-    ControlHeight = 20, -- [Atlas] buttons, sliders, dropdown buttons, textboxes: height 20
+    SidebarButtonHeight = 24, -- [Atlas shot] Search and tab buttons
+    SidebarButtonGap = 4, -- [Atlas shot] 28 px from one tab to the next
+    ControlHeight = 20, -- [Atlas] buttons, sliders, dropdowns, textboxes, toggles: height 20
     ControlGap = 5, -- [Atlas] controls are stacked 25 px apart (y = 0, 25, 50)
     LabelHeight = 17, -- [Atlas] AddLabel: UDim2.new(1, 0, 0, 17)
     SectionHeaderHeight = 25, -- [Atlas] a collapsed folder is 25 px high
-    TextSize = 13, -- [Atlas] buttons
+    SectionGap = 5, -- [Atlas shot] space between folders
+    ControlWidth = 211, -- [Atlas shot] dropdowns and textboxes
+    WideControlWidth = 263, -- [Atlas shot] wider dropdowns ("Movement: Tween", "Best Blue Field: ...")
+    ButtonPadding = 9, -- [Atlas shot] button text is 9 px from each edge
+    TextSize = 14, -- [Atlas shot] folder titles, labels, toggles, buttons, dropdowns
     LabelTextSize = 14, -- [Atlas] labels, titles, dropdown items
-    SmallTextSize = 11,
+    TabTextSize = 12, -- [Atlas shot] sidebar tab names
+    TitleTextSize = 15, -- [Atlas shot] "Atlas v1.0"
+    SmallTextSize = 12,
     Corner = 4, -- [Atlas] UICorner 4
     TabIndent = "        ", -- [Atlas] tab button text: 8 spaces before the name (icon sits there)
-    TextIndent = "   ", -- [Atlas] section, slider and dropdown titles start with 3 spaces
+    TextIndent = "   ", -- [Atlas] folder, slider and dropdown titles start with 3 spaces
+    -- [Atlas shot] folder body: controls start 10 px from the left and top;
+    -- text may run to 6 px from the right, sliders stop 16 px from it
+    -- (SliderInset); 9 px below the last control.
+    SectionPadding = { Top = 10, Right = 6, Bottom = 9, Left = 10 },
+    SliderInset = 10,
 }
 
 Theme.TweenTime = 0.15 -- [Atlas] tab buttons: TweenInfo.new(0.15, Linear, In)
@@ -11919,7 +12237,9 @@ Theme.SectionTweenTime = 0.1 -- [Atlas] folder collapse / arrow rotation
 Theme.SliderTweenTime = 0.08 -- [Atlas] slider indicator
 
 -- [Atlas] tab button BackgroundTransparency (atlasCreateHoverFadeHandler,
--- atlasCreateHoverHighlightHandler, atlasSwitchSelectedTab).
+-- atlasCreateHoverHighlightHandler, atlasSwitchSelectedTab); on the
+-- (30, 30, 30) sidebar these give the (39, 39, 39) and (64, 64, 64) seen in
+-- screenshots.
 Theme.TabTransparency = { Normal = 0.96, Hover = 0.93, Selected = 0.85 }
 
 Theme.CheckMark = utf8.char(10003) -- [Atlas] toggles and list items show a check mark
@@ -11927,6 +12247,11 @@ Theme.CheckMark = utf8.char(10003) -- [Atlas] toggles and list items show a chec
 -- [Atlas] TweenInfo used for every recovered UI tween: Linear, In.
 function Theme.tweenInfo(duration)
     return TweenInfo.new(duration or Theme.TweenTime, Enum.EasingStyle.Linear, Enum.EasingDirection.In)
+end
+
+-- Mixes two colours: alpha 0 = a, 1 = b.
+function Theme.mix(a, b, alpha)
+    return Color3.new(a.R + (b.R - a.R) * alpha, a.G + (b.G - a.G) * alpha, a.B + (b.B - a.B) * alpha)
 end
 
 -- Atlas's UI overrides: _G.uicolor (Color3: folder bar and header colour)
@@ -11959,6 +12284,8 @@ function Theme.setAccent(name)
         return false
     end
     Theme.Colors.Accent = color
+    Theme.Colors.TopBar = color
+    Theme.Colors.ToggleBox = Theme.mix(color, Theme.Colors.Section, 0.4)
     for instance, properties in pairs(bound) do
         if instance.Parent then
             for property, colorKey in pairs(properties) do

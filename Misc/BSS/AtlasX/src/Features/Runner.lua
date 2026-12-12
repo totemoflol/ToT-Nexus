@@ -13,19 +13,23 @@
     Job fields:
         Name      shown in the status bar
         Priority  higher runs first
-        Flag      optional setting that enables the job (used by Stop Everything)
+        Flag      optional setting that enables the job
         Ready()   returns true when the job wants to run
         Run(job)  does the work; may yield; should return reasonably often
 
     Features that do NOT move the character (item use, hive rolling,
     webhook ...) run as TaskManager loops instead.
+
+    Stop Everything (Atlas runtimeFlags.stop, pass5 handlers 16, 45 and 53)
+    is a pause switch: while it is on no job runs, the character stops and
+    Binder stops every automation loop. Settings are not changed, so
+    turning it off carries on where things were.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local TaskManager = require("Core/TaskManager")
 local Logger = require("Core/Logger")
-local Config = require("Configuration/ConfigManager")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 
@@ -36,14 +40,8 @@ local running = false
 local currentJob = nil
 local statusText = "Idle"
 local statusListeners = {}
-local automationFlags = {}
-
--- Extra flags switched off by Stop Everything (features without a job).
-function Runner.registerAutomationFlag(flag)
-    if not table.find(automationFlags, flag) then
-        table.insert(automationFlags, flag)
-    end
-end
+local paused = false
+local pauseListeners = {}
 
 function Runner.register(job)
     assert(type(job.Name) == "string", "job needs a Name")
@@ -53,9 +51,6 @@ function Runner.register(job)
     table.sort(jobs, function(a, b)
         return a.Priority > b.Priority
     end)
-    if job.Flag then
-        Runner.registerAutomationFlag(job.Flag)
-    end
     return job
 end
 
@@ -73,6 +68,9 @@ local function isReady(job)
 end
 
 local function pickJob()
+    if paused then
+        return nil
+    end
     for _, job in ipairs(jobs) do
         if isReady(job) then
             return job
@@ -109,7 +107,7 @@ end
 
 -- Called by running jobs between steps.
 function Runner.shouldContinue(job)
-    if not running or currentJob ~= job then
+    if not running or currentJob ~= job or paused then
         return false
     end
     if not Player.alive() then
@@ -147,8 +145,9 @@ local function loop()
                 task.wait(0.5) -- job returned instantly; avoid a busy loop
             end
         else
-            if statusText ~= "Idle" then
-                Runner.setStatus("Idle")
+            local idleText = paused and "Stopped" or "Idle"
+            if statusText ~= idleText then
+                Runner.setStatus(idleText)
             end
             task.wait(0.5)
         end
@@ -172,14 +171,36 @@ function Runner.stop()
     Runner.setStatus("Stopped")
 end
 
--- Atlas "Stop Everything": switches every automation off and stops moving.
-function Runner.stopEverything()
-    for _, flag in ipairs(automationFlags) do
-        Config.set(flag, false)
+-- Atlas "Stop Everything": pauses everything while on (no job runs, the
+-- character stops, automation loops stop) without changing any setting;
+-- turning it off resumes. Features can also call it, as Atlas's own
+-- features set the switch while they need the character.
+function Runner.setPaused(value)
+    value = value == true
+    if paused == value then
+        return
     end
-    Movement.stop()
-    Runner.setStatus("Idle")
-    Logger.warn("Stopped everything")
+    paused = value
+    if value then
+        Movement.stop()
+        Runner.setStatus("Stopped")
+        Logger.warn("Stop Everything: paused")
+    else
+        Runner.setStatus("Idle")
+        Logger.info("Stop Everything: resumed")
+    end
+    for _, listener in ipairs(pauseListeners) do
+        task.spawn(listener, value)
+    end
+end
+
+function Runner.isPaused()
+    return paused
+end
+
+-- listener(paused) runs whenever Stop Everything changes.
+function Runner.onPause(listener)
+    table.insert(pauseListeners, listener)
 end
 
 return Runner

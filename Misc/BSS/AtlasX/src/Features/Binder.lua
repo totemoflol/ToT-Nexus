@@ -6,8 +6,13 @@
 
     `start()` runs when the setting becomes true (and at load if it is
     already true); `stop()` runs when it becomes false and on unload. Because
-    this listens to the config (not the UI), loading a profile or pressing
-    Stop Everything starts/stops features exactly like the switches do.
+    this listens to the config (not the UI), loading a config starts/stops
+    features exactly like the switches do.
+
+    Stop Everything (Runner.setPaused) stops every automation feature too and
+    starts the enabled ones again when it is turned off; settings stay as
+    they are. Pass { automation = false } for things that should keep running
+    while paused (anti-AFK, auto rejoin, the webhook, performance options).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -19,6 +24,7 @@ local Runner = require("Features/Runner")
 local Binder = {}
 
 local stops = {}
+local pausable = {}
 
 local function safe(label, fn)
     local ok, err = pcall(fn)
@@ -29,16 +35,15 @@ end
 
 function Binder.toggle(flag, start, stop, options)
     options = options or {}
-    if options.automation ~= false then
-        Runner.registerAutomationFlag(flag)
-    end
+    local automation = options.automation ~= false
     local active = false
 
     local function update(value)
-        if value == true and not active then
+        local wanted = value == true and not (automation and Runner.isPaused())
+        if wanted and not active then
             active = true
             safe("start " .. flag, start)
-        elseif value ~= true and active then
+        elseif not wanted and active then
             active = false
             if stop then
                 safe("stop " .. flag, stop)
@@ -48,6 +53,11 @@ function Binder.toggle(flag, start, stop, options)
 
     Config.onChanged(flag, update)
     update(Config.get(flag))
+    if automation then
+        table.insert(pausable, function()
+            update(Config.get(flag))
+        end)
+    end
 
     table.insert(stops, function()
         if active and stop then
@@ -56,6 +66,12 @@ function Binder.toggle(flag, start, stop, options)
         end
     end)
 end
+
+Runner.onPause(function()
+    for _, refresh in ipairs(pausable) do
+        refresh()
+    end
+end)
 
 -- Runs `apply(value)` now and whenever the setting changes (non-boolean settings).
 function Binder.watch(flag, apply)
@@ -75,6 +91,7 @@ function Binder.stopAll()
         stop()
     end
     table.clear(stops)
+    table.clear(pausable)
 end
 
 return Binder

@@ -1,8 +1,9 @@
 --[[
     Tabs/Config.lua
-    Configs in Atlas's format and folder (create/load/save/delete/import/
-    export, autoload per player, as in Atlas's config handlers 32-39) and
-    interface settings. Also Unload / Reload.
+    Laid out like Atlas's Config tab: Movement on the left, configs on the
+    right. Configs use Atlas's format and folder (create/load/save/delete/
+    import/export, autoload per player, as in Atlas's config handlers
+    32-39). Also interface settings, Unload and Reload.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -21,12 +22,24 @@ return function(window, app)
     local tab = window:AddTab({ Name = "Config", Icon = "S", Split = true })
     local playerName = Player.get().Name
 
+    -- Movement (left, as in Atlas's Config tab) ---------------------------------
+    local movement = tab:AddSection("Movement")
+    movement:AddDropdown({ Text = "Movement", Flag = "vars.movement", Options = { "Tween", "Walk" }, Width = Theme.Sizes.WideControlWidth })
+    movement:AddSwitch({ Text = "Enable Walk Speed", Flag = "vars.walkspeedenabled" })
+    movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100 })
+    -- [Atlas] tween speed is 1-12 (x10 studs/s, handler 186)
+    movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
+    movement:AddLabel("Speeds above 70 and 8 are not recommended")
+    movement:AddLabel("If your character is sliding or stuck on ledges change it")
+    movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
+    movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
+
     -- Configs (atlas/<name>.json, the same files Atlas uses) -----------------
-    local profiles = tab:AddSection("Configs")
+    local profiles = tab:AddSection("Settings", true)
     local currentLabel = profiles:AddLabel("Current: " .. Config.currentName())
     local selected = Config.currentName()
     local profileDropdown = profiles:AddDropdown({
-        Text = "Config",
+        Text = "Selected Config",
         Options = Config.list,
         Default = selected,
         Callback = function(value)
@@ -40,25 +53,24 @@ return function(window, app)
     end
 
     local deleteArmed = nil -- { name, time }: Atlas deletes on a second click within 5 s
-    local row = profiles:AddRow()
-    row:AddButton({
-        Text = "Load",
+    -- [Atlas shot] one button per line
+    profiles:AddButton({
+        Text = "Load Config",
         Callback = function()
             local ok, err = Config.load(selected)
             window:Notify("Config", ok and ("Loaded config " .. selected) or tostring(err))
             refresh()
         end,
     })
-    row:AddButton({
-        Text = "Save",
+    profiles:AddButton({
+        Text = "Save Config",
         Callback = function()
             local ok, err = Config.save(true)
             window:Notify("Config", ok and ("Saved config " .. Config.currentName()) or ("Save failed: " .. tostring(err)))
         end,
     })
-    row:AddButton({
-        Text = "Delete",
-        Danger = true,
+    profiles:AddButton({
+        Text = "Delete Config",
         Callback = function()
             if not Config.exists(selected) then
                 window:Notify("Config", "Config not found")
@@ -70,7 +82,7 @@ return function(window, app)
             end
             if not (deleteArmed and deleteArmed.name == selected and os.clock() - deleteArmed.time <= 5) then
                 deleteArmed = { name = selected, time = os.clock() }
-                window:Notify("Config", "Click Delete again to delete " .. selected)
+                window:Notify("Config", "Click Delete Config again to delete " .. selected)
                 return
             end
             deleteArmed = nil
@@ -84,7 +96,7 @@ return function(window, app)
         end,
     })
 
-    local newName = profiles:AddTextbox({ Text = "Config name", Placeholder = "name" })
+    local newName = profiles:AddTextbox({ Text = "Config Name", Placeholder = "name" })
     local createRow = profiles:AddRow()
     createRow:AddButton({
         Text = "Create Config",
@@ -108,7 +120,7 @@ return function(window, app)
         end,
     })
 
-    local autoloadName = profiles:AddTextbox({ Text = "Autoload user", Default = playerName, Placeholder = playerName })
+    local autoloadName = profiles:AddTextbox({ Text = "Autoload For", Default = playerName, Placeholder = playerName })
     local autoloadRow = profiles:AddRow()
     autoloadRow:AddButton({
         Text = "Set Autoload",
@@ -132,34 +144,38 @@ return function(window, app)
         end,
     })
 
-    local transfer = tab:AddSection("Import / Export")
+    -- [Atlas shot] "Import Config" box (paste and press Enter) and an
+    -- "Export Config To Clipboard" button.
+    local transfer = tab:AddSection("Import / Export", true)
     transfer:AddLabel({ Text = "Atlas and Atlas X configs are accepted. An import is saved as a new Preset N.", Sub = true })
-    local importBox = transfer:AddTextbox({ Placeholder = "Paste config JSON here" })
-    local transferRow = transfer:AddRow()
-    transferRow:AddButton({
-        Text = "Import",
-        Callback = function()
-            local ok, result = Config.import(importBox:Get())
+    local importBox
+    importBox = transfer:AddTextbox({
+        Placeholder = "Import Config",
+        Tooltip = "Paste a config (JSON) and press Enter",
+        Callback = function(text)
+            if type(text) ~= "string" or text == "" then
+                return
+            end
+            local ok, result = Config.import(text)
             window:Notify("Config", ok and ("Imported config as " .. result) or tostring(result))
+            importBox:Set("")
             refresh()
         end,
     })
-    transferRow:AddButton({
-        Text = "Export",
+    transfer:AddButton({
+        Text = "Export Config To Clipboard",
         Callback = function()
             local json = Config.encode()
             if Env.setclipboard and json then
                 Env.setclipboard(json)
                 window:Notify("Config", "Config copied to clipboard")
             else
-                importBox:Set(json or "")
-                window:Notify("Config", "Clipboard unavailable; JSON placed in the box")
+                window:Notify("Config", "Clipboard is not available in this executor")
             end
         end,
     })
     transfer:AddButton({
         Text = "Reset To Defaults",
-        Danger = true,
         Callback = function()
             Config.resetToDefaults()
             window:Notify("Config", "All settings reset to defaults")
@@ -167,13 +183,11 @@ return function(window, app)
     })
 
     -- Interface --------------------------------------------------------------
-    local interface = tab:AddSection("Interface", true)
+    local interface = tab:AddSection("Interface")
     interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.accentNames() })
     interface:AddTextbox({ Text = "Toggle key", Flag = "ui.togglekey", Placeholder = "RightShift" })
     interface:AddSlider({ Text = "UI scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
-    interface:AddSwitch({ Text = "Show AX button", Flag = "ui.mobilebutton" })
     interface:AddSwitch({ Text = "Notifications", Flag = "ui.notifications" })
-    interface:AddSwitch({ Text = "Debug log", Flag = "ui.debuglog" })
 
     Binder.watch("ui.theme", function(name)
         Theme.setAccent(name)
@@ -190,7 +204,11 @@ return function(window, app)
         Config.set("ui.width", math.floor(size.X))
         Config.set("ui.height", math.floor(size.Y))
     end
-    window:SetSize(Vector2.new(Config.get("ui.width"), Config.get("ui.height")))
+    local width, height = Config.get("ui.width"), Config.get("ui.height")
+    if width == 620 and height == 400 then
+        width, height = 790, 420 -- the old default size: use Atlas's
+    end
+    window:SetSize(Vector2.new(width, height))
     Binder.watch("ui.mobilebutton", function(visible)
         window:SetToggleButtonVisible(visible ~= false)
     end)
@@ -217,7 +235,6 @@ return function(window, app)
     })
     lifecycle:AddButton({
         Text = "Unload",
-        Danger = true,
         Callback = function()
             app.unload()
         end,

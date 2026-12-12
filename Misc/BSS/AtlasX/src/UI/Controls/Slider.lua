@@ -1,6 +1,7 @@
 --[[
     UI/Controls/Slider.lua
-    Numeric slider (Atlas AddSlider): one 20 px bar with the title inside.
+    Numeric slider (Atlas AddSlider): one grey 20 px bar with the title and
+    the value inside and a lighter fill.
     Drag with mouse or touch.
 
         section:AddSlider({
@@ -43,7 +44,7 @@ return function(section, options)
     local frame = Create("Frame", {
         Name = "Slider",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
+        Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, Theme.Sizes.ControlHeight),
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     })
@@ -58,22 +59,24 @@ return function(section, options)
         Size = UDim2.fromScale(1, 1),
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
+    -- [Atlas shot] (52, 53, 57) bar with a (66, 67, 71) fill; the name and
+    -- the value in grey GothamBold 14.
     local fill = Create("Frame", {
         Name = "Indicator",
         BorderSizePixel = 0,
-        BackgroundTransparency = 0.35,
+        BackgroundColor3 = Theme.Colors.SliderFill,
         Size = UDim2.fromScale(0, 1),
         Parent = bar,
     }, { Create.corner(Theme.Sizes.Corner) })
-    Theme.bind(fill, "BackgroundColor3", "Accent")
 
     Create.text({
         Name = "Label",
-        Text = tostring(options.Text or ""),
+        Text = Theme.Sizes.TextIndent .. tostring(options.Text or ""), -- [Atlas] "   " .. name
         Font = Theme.Fonts.Bold,
         TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.new(0, 10, 0.5, -10), -- [Atlas] "   " indent, (0, 0, 0.5, -10)
+        Position = UDim2.new(0, 0, 0.5, -10), -- [Atlas] (0, 0, 0.5, -10)
         Size = UDim2.new(1, -70, 0, 20),
         ZIndex = 2,
         Parent = bar,
@@ -82,10 +85,11 @@ return function(section, options)
         Name = "Value",
         Font = Theme.Fonts.Bold,
         TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
         TextXAlignment = Enum.TextXAlignment.Right,
         AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -8, 0, 0),
-        Size = UDim2.new(0, 60, 1, 0),
+        Position = UDim2.new(1, -15, 0, 0),
+        Size = UDim2.new(0, 70, 1, 0),
         ZIndex = 2,
         Parent = bar,
     })

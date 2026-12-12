@@ -2,8 +2,11 @@
     Game/Movement.lua
     Moves the character. Two modes, like Atlas's `vars.movement`:
 
-      Tween  glides the HumanoidRootPart to the target at `vars.tweenspeed`
-             studs/s (fast travel between fields, hive and toys).
+      Tween  glides the HumanoidRootPart to the target (fast travel between
+             fields, hive and toys). `vars.tweenspeed` is Atlas's 1-12 scale
+             and the speed is that times 10 studs/s (Atlas handler 186
+             clamps it to 1-12 unless _G.unlocktween is set, then uses
+             tweenspeed * 10).
       Walk   uses Humanoid:MoveTo, re-issued every 2 s (Roblox drops MoveTo
              after 8 s) and jumps when stuck.
 
@@ -52,6 +55,18 @@ function Movement.isCurrent(token)
     return token == generation
 end
 
+-- [Atlas] handler 186: vars.tweenspeed is clamped to 1-12 (unless
+-- _G.unlocktween is true) and the speed is tweenspeed * 10 studs/s.
+function Movement.tweenSpeed()
+    local setting = tonumber(Config.get("vars.tweenspeed")) or 8
+    local okGlobals, globals = pcall(function()
+        return _G
+    end)
+    local unlocked = okGlobals and type(globals) == "table" and rawget(globals, "unlocktween") == true
+    setting = unlocked and math.max(setting, 1) or math.clamp(setting, 1, 12)
+    return setting * 10
+end
+
 local function distance(a, b)
     return (Vector3.new(a.X, 0, a.Z) - Vector3.new(b.X, 0, b.Z)).Magnitude
 end
@@ -61,7 +76,7 @@ local function tweenTo(token, target, options)
     if not root then
         return false
     end
-    local speed = math.max(tonumber(options.speed or Config.get("vars.tweenspeed")) or 70, 10)
+    local speed = tonumber(options.speed) or Movement.tweenSpeed() -- studs/s
     local travel = (root.Position - target).Magnitude
     local duration = travel / speed
     local goal = CFrame.new(target) * (root.CFrame - root.CFrame.Position) -- keep facing

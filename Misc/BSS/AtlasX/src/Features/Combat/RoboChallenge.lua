@@ -336,6 +336,9 @@ function RoboChallenge.init()
         Run = RoboChallenge.run,
     })
     TaskManager:Loop("rbc.watch", 1, function()
+        if Runner.isPaused() then
+            return -- Stop Everything
+        end
         if Config.get("rbc.enabled") then
             watch()
         elseif inChallengeBefore then

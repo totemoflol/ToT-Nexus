@@ -202,7 +202,7 @@ return {
 
     vars = {
         movement = "Tween", -- travel between places: Tween / Walk
-        tweenspeed = 70, -- studs per second
+        tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
         walkspeedenabled = false,
         walkspeed = 70,
         jumpenabled = false,
@@ -223,8 +223,9 @@ return {
         mobilebutton = true,
         notifications = true,
         scale = 100, -- %
-        width = 620, -- window size in pixels (resize from the bottom-right corner)
-        height = 400,
+        width = 790, -- window size in pixels, Atlas's size (resize from the bottom-right corner)
+        height = 420,
         debuglog = false,
+        console = false, -- show the floating Atlas X Console window (Debug tab)
     },
 }

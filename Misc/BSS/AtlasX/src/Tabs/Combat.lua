@@ -1,33 +1,29 @@
 --[[
     Tabs/Combat.lua
-    Mob avoidance, Vicious/Windy hunting and bug runs.
+    Laid out like Atlas's Combat tab: masks and stingers, bug runs, Vicious
+    Bee and Windy Bee. Puffshrooms are on the Farming tab, as in Atlas.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local BugRun = require("Features/Combat/BugRun")
-local Fields = require("Game/Fields")
 
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Icon = "C", Split = true })
 
-    local mobs = tab:AddSection("Monsters")
-    mobs:AddSwitch({ Text = "Avoid mobs", Flag = "combat.avoidmobs", Tooltip = "Jump when a chasing monster gets close" })
-    mobs:AddSwitch({ Text = "Kill Vicious Bee", Flag = "combat.killvicious" })
-    mobs:AddSlider({ Text = "Vicious min level", Flag = "combat.viciousmin", Min = 1, Max = 12 })
-    mobs:AddSlider({ Text = "Vicious max level", Flag = "combat.viciousmax", Min = 1, Max = 12 })
-    mobs:AddSwitch({ Text = "Kill Windy Bee", Flag = "combat.killwindy" })
-    mobs:AddSlider({ Text = "Windy min level", Flag = "combat.windymin", Min = 1, Max = 25 })
-    mobs:AddSlider({ Text = "Windy max level", Flag = "combat.windymax", Min = 1, Max = 25 })
-    mobs:AddSwitch({ Text = "Use Stinger on Vicious", Flag = "combat.stingers" })
-    mobs:AddSwitch({ Text = "Demon Mask while fighting", Flag = "combat.demonmask" })
+    -- [Atlas shot] "Combat" open with the masks and stingers; one closed
+    -- folder per monster.
+    local combat = tab:AddSection("Combat")
+    combat:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "Jump when a chasing monster gets close" })
+    combat:AddSwitch({ Text = "Auto Demon Mask", Flag = "combat.demonmask", Tooltip = "Wear the Demon Mask while fighting" })
+    combat:AddSwitch({ Text = "Auto Stingers", Flag = "combat.stingers", Tooltip = "Use a Stinger on Vicious Bees" })
 
-    local bugs = tab:AddSection("Bug Run", true)
-    bugs:AddSwitch({ Text = "Enabled", Flag = "combat.bugrun", Tooltip = "Visit bug fields so your bees kill the bugs" })
+    local bugs = tab:AddSection("Monsters", false, true)
+    bugs:AddSwitch({ Text = "Bug Run", Flag = "combat.bugrun", Tooltip = "Visit bug fields so your bees kill the bugs" })
     bugs:AddModal({ Text = "Fields", Flag = "combat.bugrunfields", Options = Data.BugFields })
     bugs:AddSlider({ Text = "Every", Flag = "combat.bugruninterval", Min = 1, Max = 30, Suffix = "m" })
-    bugs:AddSlider({ Text = "Max time per field", Flag = "combat.bugrunwait", Min = 3, Max = 60, Suffix = "s" })
+    bugs:AddSlider({ Text = "Max Time Per Field", Flag = "combat.bugrunwait", Min = 3, Max = 60, Suffix = "s" })
     bugs:AddButton({
         Text = "Run Now",
         Callback = function()
@@ -36,15 +32,15 @@ return function(window)
         end,
     })
 
-    local puffs = tab:AddSection("Puffshrooms", true)
-    puffs:AddSwitch({ Text = "Enabled", Flag = "puffshrooms.enabled", Tooltip = "Find puffshrooms and farm them down" })
-    puffs:AddModal({ Text = "Rarities", Flag = "puffshrooms.rarities", Options = Data.PuffshroomRarities })
-    puffs:AddSlider({ Text = "Min level", Flag = "puffshrooms.minlevel", Min = 1, Max = 50 })
-    puffs:AddSlider({ Text = "Max level", Flag = "puffshrooms.maxlevel", Min = 1, Max = 50 })
-    puffs:AddSwitch({ Text = "Highest level first", Flag = "puffshrooms.highlvlpriority" })
-    puffs:AddDropdown({ Text = "Priority field", Flag = "puffshrooms.priorityfield", Options = Fields.namesWithNone })
-    puffs:AddModal({ Text = "Ignore fields", Flag = "puffshrooms.blacklist", Options = Data.Fields })
-    puffs:AddSlider({ Text = "Give up after", Flag = "puffshrooms.maxtime", Min = 1, Max = 20, Suffix = "m" })
+    local vicious = tab:AddSection("Vicious Bee", false, true)
+    vicious:AddSwitch({ Text = "Kill Vicious Bee", Flag = "combat.killvicious" })
+    vicious:AddSlider({ Text = "Min Level", Flag = "combat.viciousmin", Min = 1, Max = 12 })
+    vicious:AddSlider({ Text = "Max Level", Flag = "combat.viciousmax", Min = 1, Max = 12 })
+
+    local windy = tab:AddSection("Windy Bee", true, true)
+    windy:AddSwitch({ Text = "Kill Windy Bee", Flag = "combat.killwindy" })
+    windy:AddSlider({ Text = "Min Level", Flag = "combat.windymin", Min = 1, Max = 25 })
+    windy:AddSlider({ Text = "Max Level", Flag = "combat.windymax", Min = 1, Max = 25 })
 
     return tab
 end
