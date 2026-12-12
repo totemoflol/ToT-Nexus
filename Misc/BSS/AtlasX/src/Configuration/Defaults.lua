@@ -57,6 +57,13 @@ return {
         windymax = 25,
         stingers = false, -- use a Stinger when a Vicious Bee fight starts
         demonmask = false, -- wear Demon Mask while fighting
+        dmwhitelist = {}, -- bosses to wear it for (empty = all), Atlas combat.dmwhitelist
+        -- timed bosses (Features/Combat/BossKiller.lua)
+        snail = false, -- Stump Snail (Atlas combat.snail)
+        killcommando = false, -- Commando Chick (Atlas combat.killcommando)
+        killcrab = false, -- Coconut Crab
+        killtunnelbear = false, -- Tunnel Bear
+        killkingbeetle = false, -- King Beetle
         bugrun = false,
         bugrunfields = {
             ["Strawberry Field"] = true,
@@ -237,6 +244,12 @@ return {
 
     antilag = {
         enabled = false, -- Atlas "Anti Lag": low graphics, no shadows / fog
+        hidetokens = false, -- Atlas "Hide Tokens"
+        hidebees = false, -- Atlas "Hide Bees"
+        hideflowers = false, -- Atlas "Hide Flowers"
+        hideballoons = false, -- Atlas "Destroy Balloons" (hidden, not destroyed)
+        hidedecorations = false, -- Atlas "Destroy Decorations" (hidden, not destroyed)
+        textures = false, -- Atlas "Destroy Textures" (antilag.textures)
         disable3d = false, -- Atlas "Disable 3D Rendering"
         hideplayers = false, -- Atlas "Hide Other Players"
         hidebssui = false, -- Atlas "Hide BSS UI"

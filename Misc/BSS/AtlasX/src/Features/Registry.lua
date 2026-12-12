@@ -20,6 +20,7 @@ return {
     "Features/Combat/BugRun",
     "Features/Combat/RoboChallenge",
     "Features/Combat/Puffshrooms",
+    "Features/Combat/BossKiller",
     "Features/Misc/FollowPlayer",
     "Features/Toys/MemoryMatch",
     "Features/Combat/MobAvoidance",

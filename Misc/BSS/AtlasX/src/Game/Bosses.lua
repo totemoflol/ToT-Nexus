@@ -10,22 +10,50 @@
         MonsterSpawners["King Beetle Cave"].Attachment.TimerGui.TimerLabel
         MonsterSpawners.StumpSnail.TimerAttachment.TimerGui.TimerLabel
 
-    The time left is read from the label's ContentText, its Text, or a
-    "Text" / "ContentText" attribute, whichever has it. A label with no
-    time in it means the boss is up.
+    The time left is the label's ContentText (listed under "Text" in the
+    property view: the text with rich-text tags removed); Text and a
+    "ContentText" / "Text" attribute are fallbacks. A label with no time in
+    it means the boss is up.
 ]]
 
 local Bosses = {}
 
 Bosses.READY = utf8.char(9989) -- ✅, as Atlas shows
 
+-- Flag: the Combat switch that fights it; Field: where it spawns (else the
+-- spawner's own position is used).
 Bosses.List = {
-    { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment" },
-    { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment" },
-    { Name = "Tunnel Bear", Spawner = "TunnelBear", Attachment = "TimerAttachment" },
-    { Name = "King Beetle", Spawner = "King Beetle Cave", Attachment = "Attachment" },
-    { Name = "Stump Snail", Spawner = "StumpSnail", Attachment = "TimerAttachment" },
+    { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment", Flag = "combat.killcommando" },
+    { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment", Flag = "combat.killcrab", Field = "Coconut Field" },
+    { Name = "Tunnel Bear", Spawner = "TunnelBear", Attachment = "TimerAttachment", Flag = "combat.killtunnelbear" },
+    { Name = "King Beetle", Spawner = "King Beetle Cave", Attachment = "Attachment", Flag = "combat.killkingbeetle" },
+    { Name = "Stump Snail", Spawner = "StumpSnail", Attachment = "TimerAttachment", Flag = "combat.snail", Field = "Stump Field" },
 }
+
+function Bosses.byName(name)
+    for _, boss in ipairs(Bosses.List) do
+        if boss.Name == name then
+            return boss
+        end
+    end
+    return nil
+end
+
+-- Where the boss spawner is (its part, or the pivot of a model), or nil.
+function Bosses.spawnerPosition(boss)
+    local spawners = workspace:FindFirstChild("MonsterSpawners")
+    local spawner = spawners and spawners:FindFirstChild(boss.Spawner)
+    if not spawner then
+        return nil
+    end
+    if spawner:IsA("BasePart") then
+        return spawner.Position
+    end
+    local ok, pivot = pcall(function()
+        return spawner:GetPivot().Position
+    end)
+    return ok and pivot or nil
+end
 
 local function timerLabel(boss)
     local spawners = workspace:FindFirstChild("MonsterSpawners")
@@ -47,10 +75,10 @@ local function readText(label)
             return label.Text
         end,
         function()
-            return label:GetAttribute("Text")
+            return label:GetAttribute("ContentText")
         end,
         function()
-            return label:GetAttribute("ContentText")
+            return label:GetAttribute("Text")
         end,
     }) do
         local ok, value = pcall(read)
@@ -73,6 +101,10 @@ function Bosses.status(boss)
         return Bosses.READY
     end
     return (string.gsub(text, "^%s+", ""))
+end
+
+function Bosses.isUp(boss)
+    return Bosses.status(boss) == Bosses.READY
 end
 
 -- { { name, status }, ... } in Atlas's order.

@@ -13,6 +13,16 @@
                           LocalTransparencyModifier 1 (only for you).
       antilag.hidebssui   Atlas "Hide BSS UI": the game's own ScreenGuis are
                           disabled; Atlas X's window stays.
+      antilag.hidetokens / hidebees / hideflowers / hideballoons /
+      hidedecorations     Atlas "Hide Tokens", "Hide Bees", "Hide Flowers",
+                          "Destroy Balloons", "Destroy Decorations": the
+                          parts and decals in workspace.Collectibles / Bees /
+                          Flowers / Balloons / Decorations are made
+                          invisible for you only (LocalTransparencyModifier).
+                          They are hidden rather than destroyed so switching
+                          off brings them back; features still see them.
+      antilag.textures    Atlas "Destroy Textures": every Texture and Decal
+                          outside the token folder is made transparent.
       antilag.enabled     Atlas "Anti Lag" (readable handler 18): rendering
                           quality Level01, still water, no shadows, no fog,
                           brightness 0, kept that way while on.
@@ -76,6 +86,70 @@ local function applyLighting(lighting)
     end
 end
 
+-- Hides everything under workspace[folderName] for the local player and
+-- keeps hiding what is added; returns start, stop for Binder.toggle.
+local function folderHider(key, folderName)
+    local hidden = setmetatable({}, { __mode = "k" })
+    local function hide(instance)
+        if instance:IsA("BasePart") or instance:IsA("Decal") then
+            pcall(function()
+                if instance.LocalTransparencyModifier < 1 then
+                    instance.LocalTransparencyModifier = 1
+                    hidden[instance] = true
+                end
+            end)
+        end
+    end
+    local function start()
+        local folder = workspace:FindFirstChild(folderName)
+        if not folder then
+            return
+        end
+        task.spawn(function()
+            for index, instance in ipairs(folder:GetDescendants()) do
+                hide(instance)
+                if index % 2000 == 0 then
+                    task.wait()
+                end
+            end
+        end)
+        TaskManager:Add(key, folder.DescendantAdded:Connect(hide))
+    end
+    local function stop()
+        TaskManager:Cancel(key)
+        for instance in pairs(hidden) do
+            if instance.Parent then
+                pcall(function()
+                    instance.LocalTransparencyModifier = 0
+                end)
+            end
+        end
+        table.clear(hidden)
+    end
+    return start, stop
+end
+
+local HIDERS = {
+    { "antilag.hidetokens", "Collectibles" },
+    { "antilag.hidebees", "Bees" },
+    { "antilag.hideflowers", "Flowers" },
+    { "antilag.hideballoons", "Balloons" },
+    { "antilag.hidedecorations", "Decorations" },
+}
+
+local clearedTextures = setmetatable({}, { __mode = "k" })
+
+local function clearTexture(instance)
+    if (instance:IsA("Texture") or instance:IsA("Decal")) and instance.Transparency < 1 then
+        local tokens = workspace:FindFirstChild("Collectibles")
+        if tokens and instance:IsDescendantOf(tokens) then
+            return
+        end
+        clearedTextures[instance] = instance.Transparency
+        instance.Transparency = 1
+    end
+end
+
 function Performance.init()
     Binder.toggle("misc.disablepopups", function()
         Remotes.setPlayerSetting("PollenPopUps", false)
@@ -101,6 +175,33 @@ function Performance.init()
             end
         end
         table.clear(disabledEmitters)
+    end, { automation = false })
+
+    for _, hider in ipairs(HIDERS) do
+        local start, stop = folderHider(hider[1], hider[2])
+        Binder.toggle(hider[1], start, stop, { automation = false })
+    end
+
+    Binder.toggle("antilag.textures", function()
+        task.spawn(function()
+            for index, instance in ipairs(workspace:GetDescendants()) do
+                pcall(clearTexture, instance)
+                if index % 2000 == 0 then
+                    task.wait()
+                end
+            end
+        end)
+        TaskManager:Add("antilag.textures", workspace.DescendantAdded:Connect(function(instance)
+            pcall(clearTexture, instance)
+        end))
+    end, function()
+        TaskManager:Cancel("antilag.textures")
+        for instance, transparency in pairs(clearedTextures) do
+            if instance.Parent then
+                instance.Transparency = transparency
+            end
+        end
+        table.clear(clearedTextures)
     end, { automation = false })
 
     Binder.toggle("antilag.enabled", function()

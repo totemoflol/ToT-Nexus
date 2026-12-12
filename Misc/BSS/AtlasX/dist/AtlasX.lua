@@ -207,6 +207,10 @@ AtlasFormat.SAME = {
     "combat.windymax",
     "combat.stingers",
     "combat.demonmask",
+    "combat.dmwhitelist",
+    "antilag.textures",
+    "combat.snail",
+    "combat.killcommando",
     "autoquest.enabled",
     "puffshrooms.enabled",
     "memorymatch.mega",
@@ -1095,6 +1099,13 @@ return {
         windymax = 25,
         stingers = false, -- use a Stinger when a Vicious Bee fight starts
         demonmask = false, -- wear Demon Mask while fighting
+        dmwhitelist = {}, -- bosses to wear it for (empty = all), Atlas combat.dmwhitelist
+        -- timed bosses (Features/Combat/BossKiller.lua)
+        snail = false, -- Stump Snail (Atlas combat.snail)
+        killcommando = false, -- Commando Chick (Atlas combat.killcommando)
+        killcrab = false, -- Coconut Crab
+        killtunnelbear = false, -- Tunnel Bear
+        killkingbeetle = false, -- King Beetle
         bugrun = false,
         bugrunfields = {
             ["Strawberry Field"] = true,
@@ -1275,6 +1286,12 @@ return {
 
     antilag = {
         enabled = false, -- Atlas "Anti Lag": low graphics, no shadows / fog
+        hidetokens = false, -- Atlas "Hide Tokens"
+        hidebees = false, -- Atlas "Hide Bees"
+        hideflowers = false, -- Atlas "Hide Flowers"
+        hideballoons = false, -- Atlas "Destroy Balloons" (hidden, not destroyed)
+        hidedecorations = false, -- Atlas "Destroy Decorations" (hidden, not destroyed)
+        textures = false, -- Atlas "Destroy Textures" (antilag.textures)
         disable3d = false, -- Atlas "Disable 3D Rendering"
         hideplayers = false, -- Atlas "Hide Other Players"
         hidebssui = false, -- Atlas "Hide BSS UI"
@@ -2269,6 +2286,137 @@ function Binder.stopAll()
 end
 
 return Binder
+end
+BUNDLED_MODULES["Features/Combat/BossKiller"] = function(...)
+--[[
+    Features/Combat/BossKiller.lua
+    Fights the timed bosses (Combat tab): Stump Snail, Coconut Crab, Tunnel
+    Bear, King Beetle and Commando Chick.
+
+    Follows the outline of Atlas's readable boss handlers (Stump Snail
+    handler 108, Tunnel Bear 106): skip a boss while its spawner's timer is
+    counting (Game/Bosses.lua), put on the Demon Mask when "Auto Demon Mask"
+    is on and the boss is in the Demon Mask Whitelist (an empty whitelist
+    means every boss), go to where it spawns and stay there, moving around
+    and jumping, while the bees fight it. The fight ends when the timer
+    starts counting again (the boss is down) or after MAX_FIGHT seconds;
+    a boss that did not go down is left alone for RETRY_AFTER seconds.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Runner = require("Features/Runner")
+local Bosses = require("Game/Bosses")
+local Fields = require("Game/Fields")
+local Input = require("Game/Input")
+local Movement = require("Game/Movement")
+local Remotes = require("Game/Remotes")
+
+local BossKiller = {}
+
+BossKiller.MAX_FIGHT = 360
+BossKiller.RETRY_AFTER = 600
+local CIRCLE_RADIUS = 12
+
+local retryAt = {}
+
+local function wanted(boss)
+    return Config.get(boss.Flag) == true and Bosses.isUp(boss) and os.clock() >= (retryAt[boss.Name] or 0)
+end
+
+function BossKiller.next()
+    for _, boss in ipairs(Bosses.List) do
+        if wanted(boss) then
+            return boss
+        end
+    end
+    return nil
+end
+
+local function wearDemonMask(boss)
+    if not Config.get("combat.demonmask") then
+        return false
+    end
+    local whitelist = Config.get("combat.dmwhitelist")
+    local listed = type(whitelist) ~= "table" or next(whitelist) == nil or whitelist[boss.Name] == true
+    if listed then
+        Remotes.equip("Demon Mask", "Accessory")
+    end
+    return listed
+end
+
+local function arena(boss)
+    if boss.Field and Fields.zone(boss.Field) then
+        return Fields.center(boss.Field), boss.Field
+    end
+    return Bosses.spawnerPosition(boss), nil
+end
+
+function BossKiller.run(job)
+    local boss = BossKiller.next()
+    if not boss then
+        return
+    end
+    local center, field = arena(boss)
+    if not center then
+        Logger.warn(boss.Name .. ": spawner not found")
+        retryAt[boss.Name] = os.clock() + BossKiller.RETRY_AFTER
+        return
+    end
+    Logger.info("Fighting " .. boss.Name)
+    Runner.setStatus("Fighting " .. boss.Name)
+    local masked = wearDemonMask(boss)
+
+    local started = os.clock()
+    local continue = function()
+        return Runner.shouldContinue(job) and Bosses.isUp(boss)
+    end
+    local angle = 0
+    while continue() and os.clock() - started < BossKiller.MAX_FIGHT do
+        local target
+        if field then
+            target = Fields.randomPoint(field, 6) or center
+        else
+            angle += math.pi / 3
+            target = center + Vector3.new(math.cos(angle) * CIRCLE_RADIUS, 0, math.sin(angle) * CIRCLE_RADIUS)
+        end
+        if Movement.distanceTo(center) > 60 then
+            Movement.to(target, { tolerance = 6, shouldContinue = continue })
+        else
+            Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 3, shouldContinue = continue })
+        end
+        Input.jump()
+        task.wait(0.3)
+    end
+
+    if not Bosses.isUp(boss) then
+        Logger.success("Defeated " .. boss.Name)
+    elseif os.clock() - started >= BossKiller.MAX_FIGHT then
+        Logger.warn(boss.Name .. " was not defeated; trying again later")
+        retryAt[boss.Name] = os.clock() + BossKiller.RETRY_AFTER
+    end
+    if masked then
+        local mask = Config.get("convert.defaultMask")
+        if mask and mask ~= "None" then
+            Remotes.equip(mask, "Accessory")
+        end
+    end
+end
+
+function BossKiller.init()
+    Runner.register({
+        Name = "Boss",
+        Priority = 68,
+        Ready = function()
+            return BossKiller.next() ~= nil
+        end,
+        Run = BossKiller.run,
+    })
+end
+
+return BossKiller
 end
 BUNDLED_MODULES["Features/Combat/BugRun"] = function(...)
 --[[
@@ -4527,6 +4675,16 @@ BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
                           LocalTransparencyModifier 1 (only for you).
       antilag.hidebssui   Atlas "Hide BSS UI": the game's own ScreenGuis are
                           disabled; Atlas X's window stays.
+      antilag.hidetokens / hidebees / hideflowers / hideballoons /
+      hidedecorations     Atlas "Hide Tokens", "Hide Bees", "Hide Flowers",
+                          "Destroy Balloons", "Destroy Decorations": the
+                          parts and decals in workspace.Collectibles / Bees /
+                          Flowers / Balloons / Decorations are made
+                          invisible for you only (LocalTransparencyModifier).
+                          They are hidden rather than destroyed so switching
+                          off brings them back; features still see them.
+      antilag.textures    Atlas "Destroy Textures": every Texture and Decal
+                          outside the token folder is made transparent.
       antilag.enabled     Atlas "Anti Lag" (readable handler 18): rendering
                           quality Level01, still water, no shadows, no fog,
                           brightness 0, kept that way while on.
@@ -4590,6 +4748,70 @@ local function applyLighting(lighting)
     end
 end
 
+-- Hides everything under workspace[folderName] for the local player and
+-- keeps hiding what is added; returns start, stop for Binder.toggle.
+local function folderHider(key, folderName)
+    local hidden = setmetatable({}, { __mode = "k" })
+    local function hide(instance)
+        if instance:IsA("BasePart") or instance:IsA("Decal") then
+            pcall(function()
+                if instance.LocalTransparencyModifier < 1 then
+                    instance.LocalTransparencyModifier = 1
+                    hidden[instance] = true
+                end
+            end)
+        end
+    end
+    local function start()
+        local folder = workspace:FindFirstChild(folderName)
+        if not folder then
+            return
+        end
+        task.spawn(function()
+            for index, instance in ipairs(folder:GetDescendants()) do
+                hide(instance)
+                if index % 2000 == 0 then
+                    task.wait()
+                end
+            end
+        end)
+        TaskManager:Add(key, folder.DescendantAdded:Connect(hide))
+    end
+    local function stop()
+        TaskManager:Cancel(key)
+        for instance in pairs(hidden) do
+            if instance.Parent then
+                pcall(function()
+                    instance.LocalTransparencyModifier = 0
+                end)
+            end
+        end
+        table.clear(hidden)
+    end
+    return start, stop
+end
+
+local HIDERS = {
+    { "antilag.hidetokens", "Collectibles" },
+    { "antilag.hidebees", "Bees" },
+    { "antilag.hideflowers", "Flowers" },
+    { "antilag.hideballoons", "Balloons" },
+    { "antilag.hidedecorations", "Decorations" },
+}
+
+local clearedTextures = setmetatable({}, { __mode = "k" })
+
+local function clearTexture(instance)
+    if (instance:IsA("Texture") or instance:IsA("Decal")) and instance.Transparency < 1 then
+        local tokens = workspace:FindFirstChild("Collectibles")
+        if tokens and instance:IsDescendantOf(tokens) then
+            return
+        end
+        clearedTextures[instance] = instance.Transparency
+        instance.Transparency = 1
+    end
+end
+
 function Performance.init()
     Binder.toggle("misc.disablepopups", function()
         Remotes.setPlayerSetting("PollenPopUps", false)
@@ -4615,6 +4837,33 @@ function Performance.init()
             end
         end
         table.clear(disabledEmitters)
+    end, { automation = false })
+
+    for _, hider in ipairs(HIDERS) do
+        local start, stop = folderHider(hider[1], hider[2])
+        Binder.toggle(hider[1], start, stop, { automation = false })
+    end
+
+    Binder.toggle("antilag.textures", function()
+        task.spawn(function()
+            for index, instance in ipairs(workspace:GetDescendants()) do
+                pcall(clearTexture, instance)
+                if index % 2000 == 0 then
+                    task.wait()
+                end
+            end
+        end)
+        TaskManager:Add("antilag.textures", workspace.DescendantAdded:Connect(function(instance)
+            pcall(clearTexture, instance)
+        end))
+    end, function()
+        TaskManager:Cancel("antilag.textures")
+        for instance, transparency in pairs(clearedTextures) do
+            if instance.Parent then
+                instance.Transparency = transparency
+            end
+        end
+        table.clear(clearedTextures)
     end, { automation = false })
 
     Binder.toggle("antilag.enabled", function()
@@ -5938,6 +6187,7 @@ return {
     "Features/Combat/BugRun",
     "Features/Combat/RoboChallenge",
     "Features/Combat/Puffshrooms",
+    "Features/Combat/BossKiller",
     "Features/Misc/FollowPlayer",
     "Features/Toys/MemoryMatch",
     "Features/Combat/MobAvoidance",
@@ -6914,22 +7164,50 @@ BUNDLED_MODULES["Game/Bosses"] = function(...)
         MonsterSpawners["King Beetle Cave"].Attachment.TimerGui.TimerLabel
         MonsterSpawners.StumpSnail.TimerAttachment.TimerGui.TimerLabel
 
-    The time left is read from the label's ContentText, its Text, or a
-    "Text" / "ContentText" attribute, whichever has it. A label with no
-    time in it means the boss is up.
+    The time left is the label's ContentText (listed under "Text" in the
+    property view: the text with rich-text tags removed); Text and a
+    "ContentText" / "Text" attribute are fallbacks. A label with no time in
+    it means the boss is up.
 ]]
 
 local Bosses = {}
 
 Bosses.READY = utf8.char(9989) -- ✅, as Atlas shows
 
+-- Flag: the Combat switch that fights it; Field: where it spawns (else the
+-- spawner's own position is used).
 Bosses.List = {
-    { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment" },
-    { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment" },
-    { Name = "Tunnel Bear", Spawner = "TunnelBear", Attachment = "TimerAttachment" },
-    { Name = "King Beetle", Spawner = "King Beetle Cave", Attachment = "Attachment" },
-    { Name = "Stump Snail", Spawner = "StumpSnail", Attachment = "TimerAttachment" },
+    { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment", Flag = "combat.killcommando" },
+    { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment", Flag = "combat.killcrab", Field = "Coconut Field" },
+    { Name = "Tunnel Bear", Spawner = "TunnelBear", Attachment = "TimerAttachment", Flag = "combat.killtunnelbear" },
+    { Name = "King Beetle", Spawner = "King Beetle Cave", Attachment = "Attachment", Flag = "combat.killkingbeetle" },
+    { Name = "Stump Snail", Spawner = "StumpSnail", Attachment = "TimerAttachment", Flag = "combat.snail", Field = "Stump Field" },
 }
+
+function Bosses.byName(name)
+    for _, boss in ipairs(Bosses.List) do
+        if boss.Name == name then
+            return boss
+        end
+    end
+    return nil
+end
+
+-- Where the boss spawner is (its part, or the pivot of a model), or nil.
+function Bosses.spawnerPosition(boss)
+    local spawners = workspace:FindFirstChild("MonsterSpawners")
+    local spawner = spawners and spawners:FindFirstChild(boss.Spawner)
+    if not spawner then
+        return nil
+    end
+    if spawner:IsA("BasePart") then
+        return spawner.Position
+    end
+    local ok, pivot = pcall(function()
+        return spawner:GetPivot().Position
+    end)
+    return ok and pivot or nil
+end
 
 local function timerLabel(boss)
     local spawners = workspace:FindFirstChild("MonsterSpawners")
@@ -6951,10 +7229,10 @@ local function readText(label)
             return label.Text
         end,
         function()
-            return label:GetAttribute("Text")
+            return label:GetAttribute("ContentText")
         end,
         function()
-            return label:GetAttribute("ContentText")
+            return label:GetAttribute("Text")
         end,
     }) do
         local ok, value = pcall(read)
@@ -6977,6 +7255,10 @@ function Bosses.status(boss)
         return Bosses.READY
     end
     return (string.gsub(text, "^%s+", ""))
+end
+
+function Bosses.isUp(boss)
+    return Bosses.status(boss) == Bosses.READY
 end
 
 -- { { name, status }, ... } in Atlas's order.
@@ -9303,15 +9585,16 @@ return function(window)
     -- [Atlas shot] in this order
     local combat = tab:AddSection("Combat")
     combat:AddSwitch({ Text = "Auto Demon Mask", Flag = "combat.demonmask", Tooltip = "Wear the Demon Mask while fighting" })
-    combat:AddMissing("Dropdown", "Demon Mask Whitelist")
+    combat:AddModal({ Text = "Demon Mask Whitelist", Flag = "combat.dmwhitelist", Options = { "Commando Chick", "Coconut Crab", "Tunnel Bear", "King Beetle", "Stump Snail" }, Tooltip = "Bosses to wear the Demon Mask for (none ticked = all)" })
     combat:AddSwitch({ Text = "Auto Stingers", Flag = "combat.stingers", Tooltip = "Use a Stinger on Vicious Bees" })
     combat:AddMissing("Dropdown", "Stingers Whitelist")
     combat:AddMissing("Switch", "Auto Star Saw")
     combat:AddMissing("Dropdown", "Star Saw Whitelist")
 
-    local bosses = tab:AddSection("Bosses", false, true, { Missing = true })
-    bosses:AddMissing("Switch", "Kill King Beetle")
-    bosses:AddMissing("Switch", "Kill Tunnel Bear")
+    -- Features/Combat/BossKiller.lua: fights a boss when its timer says it is up
+    local bosses = tab:AddSection("Bosses", false, true)
+    bosses:AddSwitch({ Text = "Kill King Beetle", Flag = "combat.killkingbeetle" })
+    bosses:AddSwitch({ Text = "Kill Tunnel Bear", Flag = "combat.killtunnelbear" })
 
     local monsters = tab:AddSection("Monsters", false, true)
     monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "Jump when a chasing monster gets close" })
@@ -9335,8 +9618,8 @@ return function(window)
     vicious:AddMissing("Switch", "Gifted Vicious Only")
     vicious:AddMissing("Switch", "Donate Vials")
 
-    local crab = tab:AddSection("Coconut Crab", false, true, { Missing = true })
-    crab:AddMissing("Switch", "Kill Coconut Crab")
+    local crab = tab:AddSection("Coconut Crab", false, true)
+    crab:AddSwitch({ Text = "Kill Coconut Crab", Flag = "combat.killcrab" })
 
     local mondo = tab:AddSection("Mondo Chick", false, true, { Missing = true })
     mondo:AddMissing("Switch", "Kill Mondo Chick")
@@ -9364,11 +9647,11 @@ return function(window)
     ants:AddMissing("Switch", "Auto Ant Challenge")
     ants:AddMissing("Switch", "Use Ant Pass")
 
-    local snail = tab:AddSection("Stump Snail", true, true, { Missing = true })
-    snail:AddMissing("Switch", "Kill Stump Snail")
+    local snail = tab:AddSection("Stump Snail", true, true)
+    snail:AddSwitch({ Text = "Kill Stump Snail", Flag = "combat.snail" })
 
-    local commando = tab:AddSection("Commando Chick", true, true, { Missing = true })
-    commando:AddMissing("Switch", "Kill Commando Chick")
+    local commando = tab:AddSection("Commando Chick", true, true)
+    commando:AddSwitch({ Text = "Kill Commando Chick", Flag = "combat.killcommando" })
     commando:AddMissing("Dropdown", "Commando Method")
     commando:AddMissing("Switch", "Help Others")
     commando:AddMissing("Switch", "Use Shell")
@@ -9820,16 +10103,16 @@ return function(window)
 
     -- [Atlas shot] in this order
     local antiLag = tab:AddSection("Anti Lag", true)
-    antiLag:AddMissing("Switch", "Hide Tokens")
+    antiLag:AddSwitch({ Text = "Hide Tokens", Flag = "antilag.hidetokens" })
     antiLag:AddSwitch({ Text = "Hide Particles", Flag = "misc.hideparticles" })
     antiLag:AddMissing("Switch", "Hide Precise Targets")
     antiLag:AddMissing("Switch", "Hide Duped Tokens")
     antiLag:AddMissing("Switch", "Hide Marks")
-    antiLag:AddMissing("Switch", "Hide Bees")
-    antiLag:AddMissing("Switch", "Hide Flowers")
-    antiLag:AddMissing("Switch", "Destroy Balloons")
-    antiLag:AddMissing("Switch", "Destroy Textures")
-    antiLag:AddMissing("Switch", "Destroy Decorations")
+    antiLag:AddSwitch({ Text = "Hide Bees", Flag = "antilag.hidebees" })
+    antiLag:AddSwitch({ Text = "Hide Flowers", Flag = "antilag.hideflowers" })
+    antiLag:AddSwitch({ Text = "Destroy Balloons", Flag = "antilag.hideballoons", Tooltip = "Hidden for you rather than destroyed, so switching off brings them back" })
+    antiLag:AddSwitch({ Text = "Destroy Textures", Flag = "antilag.textures", Tooltip = "Textures and decals become transparent (tokens keep theirs)" })
+    antiLag:AddSwitch({ Text = "Destroy Decorations", Flag = "antilag.hidedecorations", Tooltip = "Hidden for you rather than destroyed, so switching off brings them back" })
     antiLag:AddSwitch({ Text = "Disable 3D Rendering", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
     antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = "Makes other players invisible for you only" })
     antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; Atlas X stays" })

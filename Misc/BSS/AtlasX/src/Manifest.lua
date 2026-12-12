@@ -16,6 +16,7 @@ return {
     "Core/TaskManager",
     "Core/Util",
     "Features/Binder",
+    "Features/Combat/BossKiller",
     "Features/Combat/BugRun",
     "Features/Combat/Hunter",
     "Features/Combat/MobAvoidance",
