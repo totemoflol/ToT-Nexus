@@ -54,13 +54,15 @@ end
 
 --[[
     launcher = {
-        reload = function() ... end,  -- re-runs Main.lua's launch (fresh modules)
+        reload = function() ... end,  -- re-runs Main.lua (fresh modules, same guard)
         source = "bundle" | "remote" | "local",
+        token = {},                   -- identifies the Main.lua run that owns the handle
+        startedAt = number,           -- os.clock() when that run began
     }
 ]]
 function Bootstrap.start(launcher)
     launcher = launcher or {}
-    local startedAt = os.clock()
+    local startedAt = tonumber(launcher.startedAt) or os.clock()
     local globals = Env.globals()
     local maid = Maid.new()
     local unloaded = false
@@ -70,6 +72,8 @@ function Bootstrap.start(launcher)
         Name = Info.Name,
         Version = Info.Version,
         Loading = true,
+        LoadingStartedAt = startedAt,
+        LaunchToken = launcher.token,
         Config = Config,
         Logger = Logger,
     }
@@ -114,6 +118,10 @@ function Bootstrap.start(launcher)
     while not player do
         task.wait(0.1)
         player = Services.Players.LocalPlayer
+    end
+    if unloaded then
+        -- A newer run took over while this one waited for the game.
+        return
     end
 
     local placeOk = table.find(Info.PlaceIds, game.PlaceId) ~= nil

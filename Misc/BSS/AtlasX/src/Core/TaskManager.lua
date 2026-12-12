@@ -108,6 +108,25 @@ function TaskManager:Spawn(name, fn, ...)
     return thread
 end
 
+-- Seconds to wait between loop steps. A failing or invalid interval falls
+-- back to 1 second instead of ending the loop.
+local function readInterval(name, interval)
+    local delay = interval
+    if type(interval) == "function" then
+        local ok, result = pcall(interval)
+        if not ok then
+            Logger.error(("Loop '%s' interval error: %s"):format(tostring(name), tostring(result)))
+            result = nil
+        end
+        delay = result
+    end
+    delay = tonumber(delay)
+    if delay == nil or delay ~= delay then
+        return 1
+    end
+    return math.max(delay, 0)
+end
+
 --[[
     Runs `step()` repeatedly until cancelled.
     `interval` is a number of seconds or a function returning one (read every
@@ -126,8 +145,7 @@ function TaskManager:Loop(name, interval, step)
             elseif result == false then
                 break
             end
-            local delay = type(interval) == "function" and interval() or interval
-            task.wait(math.max(tonumber(delay) or 1, 0))
+            task.wait(readInterval(name, interval))
         end
         if token and self:IsCurrent(name, token) then
             registry[name] = nil

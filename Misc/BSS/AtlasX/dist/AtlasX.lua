@@ -28,7 +28,10 @@
 
     Duplicate protection
         Running Atlas X while it is loading does nothing; running it while it
-        is loaded unloads the old copy first (clean reload).
+        is loaded unloads the old copy first (clean reload). A load that has
+        been stuck for STALE_LOAD_SECONDS (for example a download that never
+        answered) no longer blocks new runs: the new run takes over and the
+        stuck one stops at its next checkpoint.
 ]]
 
 -- Replaced by tools/build.py with a table of embedded modules in dist/AtlasX.lua.
@@ -182,7 +185,10 @@ local function profilePath(name)
 end
 
 function Config.validateName(name)
-    name = Util.trim(name or "")
+    if type(name) ~= "string" then
+        return false, "Invalid config name"
+    end
+    name = Util.trim(name)
     if name == "" or not string.match(name, "^[%w _%-]+$") then
         return false, "Invalid config name"
     end
@@ -264,14 +270,18 @@ function Config.load(name)
     if not okName then
         return false, cleanName
     end
-    local ok, content = FileSystem.read(profilePath(cleanName))
-    if not ok then
+    local path = profilePath(cleanName)
+    local ok, content = FileSystem.read(path)
+    if not ok and not FileSystem.exists(path .. ".bak") then
         return false, "Config not found"
     end
-    local decoded, err = Util.jsonDecode(content)
+    local decoded, err = nil, "missing"
+    if ok then
+        decoded, err = Util.jsonDecode(content)
+    end
     if type(decoded) ~= "table" then
         -- Fall back to the backup copy written before the last save.
-        local okBackup, backup = FileSystem.read(profilePath(cleanName) .. ".bak")
+        local okBackup, backup = FileSystem.read(path .. ".bak")
         decoded = okBackup and Util.jsonDecode(backup) or nil
         if type(decoded) ~= "table" then
             return false, "Invalid config data (" .. tostring(err) .. ")"
@@ -297,13 +307,18 @@ function Config.create(name)
 end
 
 function Config.delete(name)
-    if name == currentName then
+    -- Validate first: the name becomes a file path, so "../x" must never reach delfile.
+    local okName, cleanName = Config.validateName(name)
+    if not okName then
+        return false, cleanName
+    end
+    if cleanName == currentName then
         return false, "Cannot delete currently loaded config"
     end
-    if not FileSystem.exists(profilePath(name)) then
+    if not FileSystem.exists(profilePath(cleanName)) then
         return false, "Config not found"
     end
-    return FileSystem.delete(profilePath(name))
+    return FileSystem.delete(profilePath(cleanName))
 end
 
 function Config.resetToDefaults()
@@ -332,11 +347,30 @@ local function readAutoload()
     return type(decoded) == "table" and decoded or {}
 end
 
+-- Returns the autoload profile for `playerName`, or nil when none is set or
+-- the stored name is not a valid profile name (hand-edited autoload.json).
 function Config.getAutoload(playerName)
-    return readAutoload()[playerName]
+    local stored = readAutoload()[playerName]
+    if stored == nil then
+        return nil
+    end
+    local okName, cleanName = Config.validateName(stored)
+    if not okName then
+        Logger.warn("Ignoring invalid autoload profile for " .. tostring(playerName))
+        return nil
+    end
+    return cleanName
 end
 
+-- profileName nil clears the autoload entry.
 function Config.setAutoload(playerName, profileName)
+    if profileName ~= nil then
+        local okName, cleanName = Config.validateName(profileName)
+        if not okName then
+            return false, cleanName
+        end
+        profileName = cleanName
+    end
     local map = readAutoload()
     map[playerName] = profileName
     local json = Util.jsonEncode(map)
@@ -351,7 +385,8 @@ function Config.initialize(playerName)
     destroyed = false
     FileSystem.ensureFolder(CONFIG_FOLDER)
     local profile = Config.getAutoload(playerName) or "Default"
-    if FileSystem.exists(profilePath(profile)) then
+    local path = profilePath(profile)
+    if FileSystem.exists(path) or FileSystem.exists(path .. ".bak") then
         local ok, err = Config.load(profile)
         if ok then
             Logger.info("Loaded config " .. profile)
@@ -1193,6 +1228,25 @@ function TaskManager:Spawn(name, fn, ...)
     return thread
 end
 
+-- Seconds to wait between loop steps. A failing or invalid interval falls
+-- back to 1 second instead of ending the loop.
+local function readInterval(name, interval)
+    local delay = interval
+    if type(interval) == "function" then
+        local ok, result = pcall(interval)
+        if not ok then
+            Logger.error(("Loop '%s' interval error: %s"):format(tostring(name), tostring(result)))
+            result = nil
+        end
+        delay = result
+    end
+    delay = tonumber(delay)
+    if delay == nil or delay ~= delay then
+        return 1
+    end
+    return math.max(delay, 0)
+end
+
 --[[
     Runs `step()` repeatedly until cancelled.
     `interval` is a number of seconds or a function returning one (read every
@@ -1211,8 +1265,7 @@ function TaskManager:Loop(name, interval, step)
             elseif result == false then
                 break
             end
-            local delay = type(interval) == "function" and interval() or interval
-            task.wait(math.max(tonumber(delay) or 1, 0))
+            task.wait(readInterval(name, interval))
         end
         if token and self:IsCurrent(name, token) then
             registry[name] = nil
@@ -1260,14 +1313,14 @@ function Util.formatNumber(value)
         return (negative and "-" or "") .. tostring(magnitude)
     end
 
+    -- Divide while the value is at least 1000 (999.5k stays "999.5k" instead
+    -- of becoming "0.99M"), but stop at the largest known suffix.
     local index = 0
-    local text = ""
-    while magnitude > 999 do
+    while magnitude >= 1000 and index < #SUFFIXES do
         index += 1
         magnitude /= 1000
-        text = tostring(math.floor(magnitude * 100) / 100) .. (SUFFIXES[index] or "?")
     end
-    return (negative and "-" or "") .. text
+    return (negative and "-" or "") .. tostring(math.floor(magnitude * 100) / 100) .. SUFFIXES[index]
 end
 
 -- 3725 -> "1h 2m 5s"
@@ -7446,13 +7499,15 @@ end
 
 --[[
     launcher = {
-        reload = function() ... end,  -- re-runs Main.lua's launch (fresh modules)
+        reload = function() ... end,  -- re-runs Main.lua (fresh modules, same guard)
         source = "bundle" | "remote" | "local",
+        token = {},                   -- identifies the Main.lua run that owns the handle
+        startedAt = number,           -- os.clock() when that run began
     }
 ]]
 function Bootstrap.start(launcher)
     launcher = launcher or {}
-    local startedAt = os.clock()
+    local startedAt = tonumber(launcher.startedAt) or os.clock()
     local globals = Env.globals()
     local maid = Maid.new()
     local unloaded = false
@@ -7462,6 +7517,8 @@ function Bootstrap.start(launcher)
         Name = Info.Name,
         Version = Info.Version,
         Loading = true,
+        LoadingStartedAt = startedAt,
+        LaunchToken = launcher.token,
         Config = Config,
         Logger = Logger,
     }
@@ -7506,6 +7563,10 @@ function Bootstrap.start(launcher)
     while not player do
         task.wait(0.1)
         player = Services.Players.LocalPlayer
+    end
+    if unloaded then
+        -- A newer run took over while this one waited for the game.
+        return
     end
 
     local placeOk = table.find(Info.PlaceIds, game.PlaceId) ~= nil
@@ -7583,9 +7644,13 @@ BUNDLED_MODULES["Loading/Pacer"] = function(...)
     atlasStartupComplete watcher):
 
       * Every UI creation calls Pacer.step(). While Atlas X is still
-        loading, every OPS_PER_FRAME-th call yields one frame, so a single
-        frame never builds more than a handful of controls (no freeze on
-        execute, no CPU spike that makes the executor kill the script).
+        loading, a call yields one frame once the current frame has used
+        FRAME_BUDGET seconds of CPU time or built MAX_OPS_PER_FRAME
+        controls, whichever comes first. At least OPS_PER_FRAME controls
+        are built per frame. Fast devices therefore build several times
+        more per frame than the old fixed count, while slow devices still
+        never spend long in one frame (no freeze on execute, no CPU spike
+        that makes the executor kill the script).
       * Pacer.complete() flips the latch: pacing stops (runtime UI building
         is instant) and config saving is unblocked.
       * A watchdog flips the latch after MAX_STARTUP_SECONDS no matter what,
@@ -7594,19 +7659,42 @@ BUNDLED_MODULES["Loading/Pacer"] = function(...)
 
 local Pacer = {}
 
--- Knobs (same meaning as the Pass 5 knobs).
-Pacer.OPS_PER_FRAME = 6 -- raise to build faster, lower to pace harder
+-- Knobs.
+Pacer.OPS_PER_FRAME = 6 -- minimum controls per frame (the old fixed count)
+Pacer.MAX_OPS_PER_FRAME = 24 -- hard cap per frame, whatever the time budget says
+Pacer.FRAME_BUDGET = 0.004 -- seconds of CPU time one frame may spend building UI
 Pacer.TAB_STAGGER = 0.12 -- seconds between tabs (Pass 5 used 0.25)
 Pacer.MAX_STARTUP_SECONDS = 60
 
 local opsBuilt = 0
+local opsThisFrame = 0
+local frameStartedAt = nil
 local startupComplete = false
 local completeCallbacks = {}
 
+local function frameIsFull()
+    if opsThisFrame >= Pacer.MAX_OPS_PER_FRAME then
+        return true
+    end
+    if opsThisFrame < Pacer.OPS_PER_FRAME then
+        return false
+    end
+    return os.clock() - frameStartedAt >= Pacer.FRAME_BUDGET
+end
+
 function Pacer.step()
     opsBuilt += 1
-    if not startupComplete and opsBuilt % Pacer.OPS_PER_FRAME == 0 then
+    if startupComplete then
+        return
+    end
+    if frameStartedAt == nil then
+        frameStartedAt = os.clock()
+    end
+    opsThisFrame += 1
+    if frameIsFull() then
         task.wait()
+        opsThisFrame = 0
+        frameStartedAt = os.clock()
     end
 end
 
@@ -7786,8 +7874,12 @@ return function(window, app)
         Default = Config.getAutoload(playerName) == Config.currentName(),
         Callback = function(enabled)
             local profile = enabled and Config.currentName() or nil
-            Config.setAutoload(playerName, profile)
-            window:Notify("Config", "Set autoload for " .. playerName .. " to " .. tostring(profile or "none"))
+            local ok, err = Config.setAutoload(playerName, profile)
+            if ok then
+                window:Notify("Config", "Set autoload for " .. playerName .. " to " .. tostring(profile or "none"))
+            else
+                window:Notify("Config", "Autoload not saved: " .. tostring(err))
+            end
         end,
     })
 
@@ -10778,6 +10870,8 @@ local DEFAULT_OPTIONS = {
 }
 
 local MAX_PARALLEL_DOWNLOADS = 8
+local DOWNLOAD_TIMEOUT_SECONDS = 60 -- whole remote prefetch, all modules
+local STALE_LOAD_SECONDS = 120 -- a load older than this may be taken over
 local ENTRY_MODULE = "Loading/Bootstrap"
 
 local globals = (type(getgenv) == "function" and getgenv()) or _G
@@ -10802,6 +10896,14 @@ local function readOptions()
         for key, value in pairs(globals.AtlasXOptions) do
             options[key] = value
         end
+    end
+    for _, key in ipairs({ "Source", "BaseUrl", "LocalFolder" }) do
+        if type(options[key]) ~= "string" or options[key] == "" then
+            error(("AtlasXOptions.%s must be a non-empty string"):format(key), 0)
+        end
+    end
+    if options.Source ~= "remote" and options.Source ~= "local" then
+        error('AtlasXOptions.Source must be "remote" or "local", got "' .. options.Source .. '"', 0)
     end
     if string.sub(options.BaseUrl, -1) ~= "/" then
         options.BaseUrl = options.BaseUrl .. "/"
@@ -10849,6 +10951,9 @@ local function makeRemoteReader(options)
             error("bad manifest: " .. tostring(err), 0)
         end
         local names = manifestChunk()
+        if type(names) ~= "table" or #names == 0 then
+            error("bad manifest: expected a list of module names", 0)
+        end
         local index, failures = 0, {}
         local finished = 0
         local function worker()
@@ -10870,7 +10975,11 @@ local function makeRemoteReader(options)
         for _ = 1, math.min(MAX_PARALLEL_DOWNLOADS, #names) do
             task.spawn(worker)
         end
+        local deadline = os.clock() + DOWNLOAD_TIMEOUT_SECONDS
         while finished < #names do
+            if os.clock() > deadline then
+                error(("download timed out after %d s (%d of %d modules)"):format(DOWNLOAD_TIMEOUT_SECONDS, finished, #names), 0)
+            end
             task.wait()
         end
         if #failures > 0 then
@@ -10958,7 +11067,10 @@ local function createRequire(reader)
     return require
 end
 
-local function launch()
+-- `placeholder` is this run's entry in getgenv().AtlasX until Bootstrap
+-- replaces it with the real handle. If another run has taken over in the
+-- meantime, this run stops before building anything.
+local function launch(placeholder, run)
     local options = readOptions()
     local sourceName = BUNDLED_MODULES and "bundle" or options.Source
     local reader = nil
@@ -10968,27 +11080,59 @@ local function launch()
     end
     local require = createRequire(reader)
     local Bootstrap = require(ENTRY_MODULE)
-    return Bootstrap.start({ reload = launch, source = sourceName })
+    if globals.AtlasX ~= placeholder then
+        warn("[Atlas X] a newer run took over; this run stops")
+        return nil
+    end
+    return Bootstrap.start({
+        reload = run,
+        source = sourceName,
+        token = placeholder.LaunchToken,
+        startedAt = placeholder.LoadingStartedAt,
+    })
 end
 
--- Duplicate-load guard -------------------------------------------------------
-local existing = globals.AtlasX
-if type(existing) == "table" then
-    if existing.Loading then
-        notifyFailure("Atlas X is already loading")
-        return
-    end
-    if type(existing.Unload) == "function" then
-        pcall(existing.Unload)
-    end
+-- True when `handle` belongs to the run that owns `token`.
+local function ownedBy(handle, token)
+    return type(handle) == "table" and handle.LaunchToken == token
 end
-globals.AtlasX = { Loading = true }
 
-local ok, err = xpcall(launch, debug.traceback)
-if not ok then
-    if type(globals.AtlasX) == "table" and type(globals.AtlasX.Unload) == "function" then
-        pcall(globals.AtlasX.Unload)
+local function run()
+    -- Duplicate-load guard ---------------------------------------------------
+    local existing = globals.AtlasX
+    if type(existing) == "table" then
+        if existing.Loading then
+            local startedAt = tonumber(existing.LoadingStartedAt)
+            local stale = startedAt ~= nil and os.clock() - startedAt > STALE_LOAD_SECONDS
+            if not stale then
+                notifyFailure("Atlas X is already loading")
+                return
+            end
+            warn("[Atlas X] previous load is stuck; starting a new one")
+        end
+        if type(existing.Unload) == "function" then
+            pcall(existing.Unload)
+        end
     end
-    globals.AtlasX = nil
-    notifyFailure("failed to start: " .. tostring(err))
+
+    local token = {}
+    local placeholder = { Loading = true, LoadingStartedAt = os.clock(), LaunchToken = token }
+    globals.AtlasX = placeholder
+
+    local ok, err = xpcall(launch, debug.traceback, placeholder, run)
+    if not ok then
+        -- Clean up only what this run created; a newer run may own the handle.
+        local current = globals.AtlasX
+        if ownedBy(current, token) then
+            if type(current.Unload) == "function" then
+                pcall(current.Unload)
+            end
+            if globals.AtlasX == current then
+                globals.AtlasX = nil
+            end
+        end
+        notifyFailure("failed to start: " .. tostring(err))
+    end
 end
+
+run()

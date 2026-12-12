@@ -81,8 +81,12 @@ return function(window, app)
         Default = Config.getAutoload(playerName) == Config.currentName(),
         Callback = function(enabled)
             local profile = enabled and Config.currentName() or nil
-            Config.setAutoload(playerName, profile)
-            window:Notify("Config", "Set autoload for " .. playerName .. " to " .. tostring(profile or "none"))
+            local ok, err = Config.setAutoload(playerName, profile)
+            if ok then
+                window:Notify("Config", "Set autoload for " .. playerName .. " to " .. tostring(profile or "none"))
+            else
+                window:Notify("Config", "Autoload not saved: " .. tostring(err))
+            end
         end,
     })
 

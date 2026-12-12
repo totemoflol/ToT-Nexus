@@ -6,9 +6,13 @@
     atlasStartupComplete watcher):
 
       * Every UI creation calls Pacer.step(). While Atlas X is still
-        loading, every OPS_PER_FRAME-th call yields one frame, so a single
-        frame never builds more than a handful of controls (no freeze on
-        execute, no CPU spike that makes the executor kill the script).
+        loading, a call yields one frame once the current frame has used
+        FRAME_BUDGET seconds of CPU time or built MAX_OPS_PER_FRAME
+        controls, whichever comes first. At least OPS_PER_FRAME controls
+        are built per frame. Fast devices therefore build several times
+        more per frame than the old fixed count, while slow devices still
+        never spend long in one frame (no freeze on execute, no CPU spike
+        that makes the executor kill the script).
       * Pacer.complete() flips the latch: pacing stops (runtime UI building
         is instant) and config saving is unblocked.
       * A watchdog flips the latch after MAX_STARTUP_SECONDS no matter what,
@@ -17,19 +21,42 @@
 
 local Pacer = {}
 
--- Knobs (same meaning as the Pass 5 knobs).
-Pacer.OPS_PER_FRAME = 6 -- raise to build faster, lower to pace harder
+-- Knobs.
+Pacer.OPS_PER_FRAME = 6 -- minimum controls per frame (the old fixed count)
+Pacer.MAX_OPS_PER_FRAME = 24 -- hard cap per frame, whatever the time budget says
+Pacer.FRAME_BUDGET = 0.004 -- seconds of CPU time one frame may spend building UI
 Pacer.TAB_STAGGER = 0.12 -- seconds between tabs (Pass 5 used 0.25)
 Pacer.MAX_STARTUP_SECONDS = 60
 
 local opsBuilt = 0
+local opsThisFrame = 0
+local frameStartedAt = nil
 local startupComplete = false
 local completeCallbacks = {}
 
+local function frameIsFull()
+    if opsThisFrame >= Pacer.MAX_OPS_PER_FRAME then
+        return true
+    end
+    if opsThisFrame < Pacer.OPS_PER_FRAME then
+        return false
+    end
+    return os.clock() - frameStartedAt >= Pacer.FRAME_BUDGET
+end
+
 function Pacer.step()
     opsBuilt += 1
-    if not startupComplete and opsBuilt % Pacer.OPS_PER_FRAME == 0 then
+    if startupComplete then
+        return
+    end
+    if frameStartedAt == nil then
+        frameStartedAt = os.clock()
+    end
+    opsThisFrame += 1
+    if frameIsFull() then
         task.wait()
+        opsThisFrame = 0
+        frameStartedAt = os.clock()
     end
 end
 

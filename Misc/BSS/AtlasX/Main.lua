@@ -27,7 +27,10 @@
 
     Duplicate protection
         Running Atlas X while it is loading does nothing; running it while it
-        is loaded unloads the old copy first (clean reload).
+        is loaded unloads the old copy first (clean reload). A load that has
+        been stuck for STALE_LOAD_SECONDS (for example a download that never
+        answered) no longer blocks new runs: the new run takes over and the
+        stuck one stops at its next checkpoint.
 ]]
 
 -- Replaced by tools/build.py with a table of embedded modules in dist/AtlasX.lua.
@@ -40,6 +43,8 @@ local DEFAULT_OPTIONS = {
 }
 
 local MAX_PARALLEL_DOWNLOADS = 8
+local DOWNLOAD_TIMEOUT_SECONDS = 60 -- whole remote prefetch, all modules
+local STALE_LOAD_SECONDS = 120 -- a load older than this may be taken over
 local ENTRY_MODULE = "Loading/Bootstrap"
 
 local globals = (type(getgenv) == "function" and getgenv()) or _G
@@ -64,6 +69,14 @@ local function readOptions()
         for key, value in pairs(globals.AtlasXOptions) do
             options[key] = value
         end
+    end
+    for _, key in ipairs({ "Source", "BaseUrl", "LocalFolder" }) do
+        if type(options[key]) ~= "string" or options[key] == "" then
+            error(("AtlasXOptions.%s must be a non-empty string"):format(key), 0)
+        end
+    end
+    if options.Source ~= "remote" and options.Source ~= "local" then
+        error('AtlasXOptions.Source must be "remote" or "local", got "' .. options.Source .. '"', 0)
     end
     if string.sub(options.BaseUrl, -1) ~= "/" then
         options.BaseUrl = options.BaseUrl .. "/"
@@ -111,6 +124,9 @@ local function makeRemoteReader(options)
             error("bad manifest: " .. tostring(err), 0)
         end
         local names = manifestChunk()
+        if type(names) ~= "table" or #names == 0 then
+            error("bad manifest: expected a list of module names", 0)
+        end
         local index, failures = 0, {}
         local finished = 0
         local function worker()
@@ -132,7 +148,11 @@ local function makeRemoteReader(options)
         for _ = 1, math.min(MAX_PARALLEL_DOWNLOADS, #names) do
             task.spawn(worker)
         end
+        local deadline = os.clock() + DOWNLOAD_TIMEOUT_SECONDS
         while finished < #names do
+            if os.clock() > deadline then
+                error(("download timed out after %d s (%d of %d modules)"):format(DOWNLOAD_TIMEOUT_SECONDS, finished, #names), 0)
+            end
             task.wait()
         end
         if #failures > 0 then
@@ -220,7 +240,10 @@ local function createRequire(reader)
     return require
 end
 
-local function launch()
+-- `placeholder` is this run's entry in getgenv().AtlasX until Bootstrap
+-- replaces it with the real handle. If another run has taken over in the
+-- meantime, this run stops before building anything.
+local function launch(placeholder, run)
     local options = readOptions()
     local sourceName = BUNDLED_MODULES and "bundle" or options.Source
     local reader = nil
@@ -230,27 +253,59 @@ local function launch()
     end
     local require = createRequire(reader)
     local Bootstrap = require(ENTRY_MODULE)
-    return Bootstrap.start({ reload = launch, source = sourceName })
+    if globals.AtlasX ~= placeholder then
+        warn("[Atlas X] a newer run took over; this run stops")
+        return nil
+    end
+    return Bootstrap.start({
+        reload = run,
+        source = sourceName,
+        token = placeholder.LaunchToken,
+        startedAt = placeholder.LoadingStartedAt,
+    })
 end
 
--- Duplicate-load guard -------------------------------------------------------
-local existing = globals.AtlasX
-if type(existing) == "table" then
-    if existing.Loading then
-        notifyFailure("Atlas X is already loading")
-        return
-    end
-    if type(existing.Unload) == "function" then
-        pcall(existing.Unload)
-    end
+-- True when `handle` belongs to the run that owns `token`.
+local function ownedBy(handle, token)
+    return type(handle) == "table" and handle.LaunchToken == token
 end
-globals.AtlasX = { Loading = true }
 
-local ok, err = xpcall(launch, debug.traceback)
-if not ok then
-    if type(globals.AtlasX) == "table" and type(globals.AtlasX.Unload) == "function" then
-        pcall(globals.AtlasX.Unload)
+local function run()
+    -- Duplicate-load guard ---------------------------------------------------
+    local existing = globals.AtlasX
+    if type(existing) == "table" then
+        if existing.Loading then
+            local startedAt = tonumber(existing.LoadingStartedAt)
+            local stale = startedAt ~= nil and os.clock() - startedAt > STALE_LOAD_SECONDS
+            if not stale then
+                notifyFailure("Atlas X is already loading")
+                return
+            end
+            warn("[Atlas X] previous load is stuck; starting a new one")
+        end
+        if type(existing.Unload) == "function" then
+            pcall(existing.Unload)
+        end
     end
-    globals.AtlasX = nil
-    notifyFailure("failed to start: " .. tostring(err))
+
+    local token = {}
+    local placeholder = { Loading = true, LoadingStartedAt = os.clock(), LaunchToken = token }
+    globals.AtlasX = placeholder
+
+    local ok, err = xpcall(launch, debug.traceback, placeholder, run)
+    if not ok then
+        -- Clean up only what this run created; a newer run may own the handle.
+        local current = globals.AtlasX
+        if ownedBy(current, token) then
+            if type(current.Unload) == "function" then
+                pcall(current.Unload)
+            end
+            if globals.AtlasX == current then
+                globals.AtlasX = nil
+            end
+        end
+        notifyFailure("failed to start: " .. tostring(err))
+    end
 end
+
+run()

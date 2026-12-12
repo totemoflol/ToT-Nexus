@@ -24,14 +24,14 @@ function Util.formatNumber(value)
         return (negative and "-" or "") .. tostring(magnitude)
     end
 
+    -- Divide while the value is at least 1000 (999.5k stays "999.5k" instead
+    -- of becoming "0.99M"), but stop at the largest known suffix.
     local index = 0
-    local text = ""
-    while magnitude > 999 do
+    while magnitude >= 1000 and index < #SUFFIXES do
         index += 1
         magnitude /= 1000
-        text = tostring(math.floor(magnitude * 100) / 100) .. (SUFFIXES[index] or "?")
     end
-    return (negative and "-" or "") .. text
+    return (negative and "-" or "") .. tostring(math.floor(magnitude * 100) / 100) .. SUFFIXES[index]
 end
 
 -- 3725 -> "1h 2m 5s"

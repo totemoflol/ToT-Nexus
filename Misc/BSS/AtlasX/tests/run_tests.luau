@@ -674,6 +674,192 @@ test("rbc warns when upgrades are enabled with an empty list", function(Sim)
     check(toast(Sim, "No upgrades selected"), "no warning")
 end)
 
+-------------------------------------------------------------------------------
+-- Maintenance fixes (number format, config names, loops, loader guard, pacer)
+-------------------------------------------------------------------------------
+
+test("unit: formatNumber boundaries", function(Sim)
+    local Util = sourceRequire()("Core/Util")
+    local cases = {
+        { 0, "0" },
+        { 999.4, "999" },
+        { 1000, "1k" },
+        { 999500, "999.5k" }, -- used to print "0.99M"
+        { 999999, "999.99k" },
+        { 1e6, "1M" },
+        { -999500, "-999.5k" },
+        { 2.5e12, "2.5T" },
+    }
+    for _, case in ipairs(cases) do
+        local got = Util.formatNumber(case[1])
+        check(got == case[2], ("formatNumber(%s) = %s, expected %s"):format(tostring(case[1]), got, case[2]))
+    end
+    local huge = Util.formatNumber(5e33)
+    check(string.sub(huge, -1) == "N" and not string.find(huge, "?", 1, true), "largest suffix: " .. huge)
+end)
+
+test("unit: config names are validated before touching files", function(Sim)
+    local Config = sourceRequire()("Configuration/ConfigManager")
+    Sim.files["AtlasX/secret.json"] = "{}"
+    local ok, err = Config.delete("../secret")
+    check(not ok and err == "Invalid config name", "path traversal delete accepted: " .. tostring(err))
+    check(Sim.files["AtlasX/secret.json"] ~= nil, "file outside configs was deleted")
+    check(not Config.delete(nil), "nil name accepted")
+    check(not Config.load({}), "table name accepted")
+
+    local okSet = Config.setAutoload("Player1", "../../evil")
+    check(not okSet, "invalid autoload name stored")
+    Sim.files["AtlasX/autoload.json"] = Json.encode({ Player1 = "../../evil", Player2 = " Farm " })
+    check(Config.getAutoload("Player1") == nil, "invalid stored autoload name returned")
+    check(Config.getAutoload("Player2") == "Farm", "valid autoload name not trimmed")
+    check(Config.setAutoload("Player2", nil), "clearing autoload failed")
+    check(Config.getAutoload("Player2") == nil, "autoload not cleared")
+end)
+
+test("missing config file is restored from its backup", function(Sim)
+    Sim.folders["AtlasX"] = true
+    Sim.folders["AtlasX/configs"] = true
+    Sim.files["AtlasX/configs/Default.json.bak"] = Json.encode({ ui = { theme = "Rose" } })
+    local handle = boot(Sim)
+    check(handle.Config.get("ui.theme") == "Rose", "backup not used when the main file is missing")
+    check(handle.Config.currentName() == "Default", "wrong profile name")
+end)
+
+test("invalid autoload entry falls back to Default", function(Sim)
+    Sim.folders["AtlasX"] = true
+    Sim.files["AtlasX/autoload.json"] = Json.encode({ [Sim.player.Name] = "../../outside" })
+    local handle = boot(Sim)
+    check(handle.Config.currentName() == "Default", "invalid autoload profile was used: " .. handle.Config.currentName())
+    for path in pairs(Sim.files) do
+        check(not string.find(path, "outside", 1, true), "wrote outside the configs folder: " .. path)
+    end
+end)
+
+test("unit: a loop survives an interval function that errors", function(Sim)
+    local require = sourceRequire()
+    local TaskManager = require("Core/TaskManager")
+    local Logger = require("Core/Logger")
+    local steps, calls = 0, 0
+    TaskManager:Loop("test", function()
+        calls += 1
+        if calls == 1 then
+            error("bad slider value")
+        end
+        return 0.1
+    end, function()
+        steps += 1
+    end)
+    Sim.advance(2)
+    TaskManager:Cancel("test")
+    check(steps >= 3, "loop stopped after the interval error (steps = " .. steps .. ")")
+    local logged = false
+    for _, entry in ipairs(Logger.history()) do
+        if string.find(entry.message, "interval error", 1, true) then
+            logged = true
+        end
+    end
+    check(logged, "interval error not logged")
+end)
+
+test("unit: pacer builds within the per-frame budget", function(Sim)
+    local Pacer = sourceRequire()("Loading/Pacer")
+    -- The mock clock does not move inside a frame, so the hard cap applies.
+    Mock.task.spawn(function()
+        for _ = 1, 100 do
+            Pacer.step()
+        end
+    end)
+    check(Pacer.opsBuilt() == Pacer.MAX_OPS_PER_FRAME, "first frame built " .. Pacer.opsBuilt())
+    Sim.advance(1)
+    check(Pacer.opsBuilt() == 100, "pacer did not finish")
+
+    -- A frame that has used its CPU budget yields after the minimum count.
+    local slow = sourceRequire()("Loading/Pacer")
+    slow.FRAME_BUDGET = 0
+    Mock.task.spawn(function()
+        for _ = 1, 100 do
+            slow.step()
+        end
+    end)
+    check(slow.opsBuilt() == slow.OPS_PER_FRAME, "slow frame built " .. slow.opsBuilt())
+
+    -- After loading completes, building is never paced.
+    slow.complete()
+    local before = slow.opsBuilt()
+    Mock.task.spawn(function()
+        for _ = 1, 50 do
+            slow.step()
+        end
+    end)
+    check(slow.opsBuilt() == before + 50, "pacing after completion")
+end)
+
+test("Main.lua fails cleanly when a download hangs", function(Sim)
+    local base = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Misc/BSS/AtlasX/src/"
+    for name, source in pairs(Sources.files) do
+        Sim.http[base .. name .. ".lua"] = source
+    end
+    Sim.http[base .. "Core/Util.lua"] = function()
+        Mock.task.wait(1e6) -- never answers
+        return ""
+    end
+    run(Sources.main, "Main")
+    Sim.advance(65)
+    check(Sim.genv.AtlasX == nil, "handle should be cleared after the timeout")
+    check(notified(Sim, "timed out"), "timeout not reported")
+    check(#guis(Sim) == 0, "no gui expected")
+    -- The guard is released, so running again works.
+    Sim.http[base .. "Core/Util.lua"] = Sources.files["Core/Util"]
+    run(Sources.main, "Main")
+    Sim.advance(15)
+    check(Sim.genv.AtlasX and Sim.genv.AtlasX.Loading == false, "second run did not load")
+end)
+
+test("Main.lua rejects invalid options with a clear message", function(Sim)
+    Sim.genv.AtlasXOptions = { Source = "github" }
+    run(Sources.main, "Main")
+    Sim.advance(2)
+    check(Sim.genv.AtlasX == nil, "handle should be cleared")
+    check(notified(Sim, "Source must be"), "bad Source not reported")
+end)
+
+test("a stuck load is taken over and cannot start a second copy", function(Sim)
+    local base = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Misc/BSS/AtlasX/src/"
+    for name, source in pairs(Sources.files) do
+        Sim.http[base .. name .. ".lua"] = source
+    end
+    local manifest = Sources.files["Manifest"]
+    Sim.http[base .. "Manifest.lua"] = function()
+        Mock.task.wait(200) -- the first run's manifest download stalls
+        return manifest
+    end
+    run(Sources.main, "Main")
+    Sim.advance(10)
+    run(Sources.bundle, "AtlasX")
+    Sim.advance(1)
+    check(notified(Sim, "already loading"), "a fresh load must still block new runs")
+
+    Sim.advance(125) -- the first run is now older than STALE_LOAD_SECONDS
+    run(Sources.bundle, "AtlasX")
+    Sim.advance(15)
+    local handle = Sim.genv.AtlasX
+    check(handle and handle.Loading == false, "takeover run did not load")
+
+    Sim.advance(90) -- the stalled run wakes up, downloads, and must stop
+    check(Sim.genv.AtlasX == handle, "the stalled run replaced the handle")
+    check(#guis(Sim) == 1, "expected exactly one gui, got " .. #guis(Sim))
+end)
+
+test("reload from the handle goes through the guarded entry", function(Sim)
+    local first = boot(Sim)
+    first.Reload()
+    Sim.advance(15)
+    local second = Sim.genv.AtlasX
+    check(second and second ~= first and second.Loading == false, "reload did not produce a new loaded copy")
+    check(second.LaunchToken ~= nil and second.LaunchToken ~= first.LaunchToken, "reload did not get its own launch token")
+    check(#guis(Sim) == 1, "expected exactly one gui")
+end)
+
 print(("\n%d passed, %d failed"):format(passed, failed))
 for _, failure in ipairs(failures) do
     print("\n--- " .. failure)

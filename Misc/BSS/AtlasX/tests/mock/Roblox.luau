@@ -808,6 +808,10 @@ function Mock.install(options)
         if body == nil then
             error("HTTP 404 (mock) " .. tostring(url))
         end
+        if type(body) == "function" then
+            -- Lets a test simulate a slow or hanging download (it may yield).
+            return body(url)
+        end
         return body
     end
     G.game = game

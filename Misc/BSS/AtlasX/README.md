@@ -95,11 +95,20 @@ launch, so a reload always starts clean.
 ## Loading behaviour
 
 The window appears first, with a loading status. Tabs are built one at a time
-(about 0.12 s apart). Inside a tab, every 6th control waits a frame
-(`Loading/Pacer.lua`). Features start one by one with a yield between them.
+(about 0.12 s apart). Inside a tab, controls are built until the frame has
+used about 4 ms of CPU time, then the build waits a frame
+(`Loading/Pacer.lua`: at least 6 and at most 24 controls a frame). Features
+start one by one with a yield between them.
 No configuration file is written until startup has finished, which stops a
 half-built UI from overwriting a profile. A 60 s watchdog finishes the
-startup if something stalls. Errors in a tab or feature are logged to the
+startup if something stalls. In remote mode the module downloads give up
+after 60 s and report the failure. A load that has been stuck for over
+2 minutes no longer blocks a new run: the new run takes over and the stuck
+one stops before building anything. Reload goes through the same guarded
+entry as a normal run, so a failed reload is reported and cleaned up.
+Profile names are checked before they are used as file names (load, delete,
+autoload), and a profile whose file is missing but whose `.bak` copy exists
+is restored from the backup. Errors in a tab or feature are logged to the
 Console tab and the rest keeps loading. Unload cancels every task, stops
 movement, restores walk speed and jump power, saves the config and destroys
 the GUI.
@@ -186,7 +195,7 @@ The script runs 4 steps:
 1. Checks the bundle is up to date.
 2. Compiles every file with `luau-compile` (syntax check).
 3. Lints the bundle with `luau-analyze`.
-4. Runs 32 offline tests. They load the real `dist/AtlasX.lua` (or `Main.lua`)
+4. Runs 42 offline tests. They load the real `dist/AtlasX.lua` (or `Main.lua`)
    into a mock Roblox world with simulated time.
 
 The tests cover progressive loading, claiming a hive, farming and converting,
@@ -197,6 +206,9 @@ slots, Stop Everything, the webhook, the Vicious Bee hunter, planters, quest
 farming (field tasks, colour tasks, Match Pairs), the Memory Match solver and
 its cooldown, puffshroom filtering and farming, Auto Progression (buying in
 order, equipping, best field, route import/export, skipping), the Robo Bear
-Challenge (start, fight, upgrade pick, mask), and all three `Main.lua` modes. The mock is a simulation, not Roblox. Passing
+Challenge (start, fight, upgrade pick, mask), and all three `Main.lua` modes,
+plus download timeouts, invalid options, stuck-load takeover, guarded
+reload, profile-name checks, the missing-file backup restore, loop interval
+errors, the startup pacer and number formatting. The mock is a simulation, not Roblox. Passing
 tests mean the code paths run as designed, not that every game remote
 behaves as assumed.

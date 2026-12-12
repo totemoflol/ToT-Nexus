@@ -145,7 +145,10 @@ local function profilePath(name)
 end
 
 function Config.validateName(name)
-    name = Util.trim(name or "")
+    if type(name) ~= "string" then
+        return false, "Invalid config name"
+    end
+    name = Util.trim(name)
     if name == "" or not string.match(name, "^[%w _%-]+$") then
         return false, "Invalid config name"
     end
@@ -227,14 +230,18 @@ function Config.load(name)
     if not okName then
         return false, cleanName
     end
-    local ok, content = FileSystem.read(profilePath(cleanName))
-    if not ok then
+    local path = profilePath(cleanName)
+    local ok, content = FileSystem.read(path)
+    if not ok and not FileSystem.exists(path .. ".bak") then
         return false, "Config not found"
     end
-    local decoded, err = Util.jsonDecode(content)
+    local decoded, err = nil, "missing"
+    if ok then
+        decoded, err = Util.jsonDecode(content)
+    end
     if type(decoded) ~= "table" then
         -- Fall back to the backup copy written before the last save.
-        local okBackup, backup = FileSystem.read(profilePath(cleanName) .. ".bak")
+        local okBackup, backup = FileSystem.read(path .. ".bak")
         decoded = okBackup and Util.jsonDecode(backup) or nil
         if type(decoded) ~= "table" then
             return false, "Invalid config data (" .. tostring(err) .. ")"
@@ -260,13 +267,18 @@ function Config.create(name)
 end
 
 function Config.delete(name)
-    if name == currentName then
+    -- Validate first: the name becomes a file path, so "../x" must never reach delfile.
+    local okName, cleanName = Config.validateName(name)
+    if not okName then
+        return false, cleanName
+    end
+    if cleanName == currentName then
         return false, "Cannot delete currently loaded config"
     end
-    if not FileSystem.exists(profilePath(name)) then
+    if not FileSystem.exists(profilePath(cleanName)) then
         return false, "Config not found"
     end
-    return FileSystem.delete(profilePath(name))
+    return FileSystem.delete(profilePath(cleanName))
 end
 
 function Config.resetToDefaults()
@@ -295,11 +307,30 @@ local function readAutoload()
     return type(decoded) == "table" and decoded or {}
 end
 
+-- Returns the autoload profile for `playerName`, or nil when none is set or
+-- the stored name is not a valid profile name (hand-edited autoload.json).
 function Config.getAutoload(playerName)
-    return readAutoload()[playerName]
+    local stored = readAutoload()[playerName]
+    if stored == nil then
+        return nil
+    end
+    local okName, cleanName = Config.validateName(stored)
+    if not okName then
+        Logger.warn("Ignoring invalid autoload profile for " .. tostring(playerName))
+        return nil
+    end
+    return cleanName
 end
 
+-- profileName nil clears the autoload entry.
 function Config.setAutoload(playerName, profileName)
+    if profileName ~= nil then
+        local okName, cleanName = Config.validateName(profileName)
+        if not okName then
+            return false, cleanName
+        end
+        profileName = cleanName
+    end
     local map = readAutoload()
     map[playerName] = profileName
     local json = Util.jsonEncode(map)
@@ -314,7 +345,8 @@ function Config.initialize(playerName)
     destroyed = false
     FileSystem.ensureFolder(CONFIG_FOLDER)
     local profile = Config.getAutoload(playerName) or "Default"
-    if FileSystem.exists(profilePath(profile)) then
+    local path = profilePath(profile)
+    if FileSystem.exists(path) or FileSystem.exists(path .. ".bak") then
         local ok, err = Config.load(profile)
         if ok then
             Logger.info("Loaded config " .. profile)
