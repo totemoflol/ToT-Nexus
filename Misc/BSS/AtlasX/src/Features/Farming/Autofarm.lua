@@ -174,7 +174,21 @@ function Autofarm.run(job)
     if not Fields.contains(field, Player.position(), -2) then
         Runner.setStatus("Travelling to " .. field)
         local center = Fields.center(field)
-        if not Movement.to(center + Vector3.new(0, 3, 0), { tolerance = 8, shouldContinue = continue }) then
+        local arrived, reason = Movement.to(center + Vector3.new(0, 3, 0), {
+            tolerance = 8,
+            shouldContinue = continue,
+            label = field,
+        })
+        if not arrived then
+            if reason == "sent back by the game" then
+                -- The game ejects players from bee zones they have not
+                -- unlocked; retrying at once would just loop.
+                Runner.setStatus("Can't reach " .. field .. ": the game sends you back (need more bees?)")
+                local resume = os.clock() + 15
+                while os.clock() < resume and continue() do
+                    task.wait(0.5)
+                end
+            end
             return
         end
     end

@@ -3471,7 +3471,21 @@ function Autofarm.run(job)
     if not Fields.contains(field, Player.position(), -2) then
         Runner.setStatus("Travelling to " .. field)
         local center = Fields.center(field)
-        if not Movement.to(center + Vector3.new(0, 3, 0), { tolerance = 8, shouldContinue = continue }) then
+        local arrived, reason = Movement.to(center + Vector3.new(0, 3, 0), {
+            tolerance = 8,
+            shouldContinue = continue,
+            label = field,
+        })
+        if not arrived then
+            if reason == "sent back by the game" then
+                -- The game ejects players from bee zones they have not
+                -- unlocked; retrying at once would just loop.
+                Runner.setStatus("Can't reach " .. field .. ": the game sends you back (need more bees?)")
+                local resume = os.clock() + 15
+                while os.clock() < resume and continue() do
+                    task.wait(0.5)
+                end
+            end
             return
         end
     end
@@ -8906,6 +8920,15 @@ BUNDLED_MODULES["Game/Movement"] = function(...)
 
     Only one movement runs at a time; starting a new one or calling
     Movement.stop() cancels the current one.
+
+    Result log: every trip of REPORT_DISTANCE studs or more (or with
+    options.label) logs one line, "[Tween OK]" on arrival or
+    "[Tween FAIL] <reason>" otherwise, and Movement.lastResult keeps the
+    details. A jump of SENT_BACK_JUMP studs or more away from the target in
+    one frame means the game teleported the character back (checked live:
+    a bee-gated zone such as the 10 Bee Gate's Pineapple Patch does this
+    when the hive has too few bees); the tween stops there instead of
+    flying until its timeout.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -8914,6 +8937,7 @@ local Services = require("Core/Services")
 local Config = require("Configuration/ConfigManager")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
+local Logger = require("Core/Logger")
 
 local Movement = {}
 
@@ -8922,6 +8946,13 @@ local noclipConnection = nil
 local savedCollisions = setmetatable({}, { __mode = "k" })
 
 local ARRIVE_DISTANCE = 4 -- [Atlas] handler 17: Freefall within 4 studs
+-- One-frame jump (studs) on top of the normal travel that counts as being
+-- teleported back by the game. Normal travel is at most speed * dt.
+local SENT_BACK_JUMP = 30
+-- Trips at least this long (studs) log a [Tween OK] / [Tween FAIL] line.
+local REPORT_DISTANCE = 60
+
+Movement.lastResult = nil
 
 local function humanoidState(state)
     local humanoid = Player.humanoid()
@@ -9042,10 +9073,11 @@ function Movement.caveWaypoint(from, to)
 end
 
 -- One straight AlignPosition move (Atlas handler 17 / 186).
+-- Returns ok, reason, extra (extra: where the game sent the character).
 local function glide(token, target, options, speed)
     local root = Player.root()
     if not root then
-        return false
+        return false, "no character"
     end
     clearMovers(root)
     local attachment = root:FindFirstChild("RootAttachment")
@@ -9076,21 +9108,36 @@ local function glide(token, target, options, speed)
 
     local deadline = os.clock() + (root.Position - target).Magnitude / speed * 1.5 + 3
     local settled = false
+    local lastPosition = root.Position
+    local lastRemaining = (lastPosition - target).Magnitude
+    local lastTime = os.clock()
     while os.clock() < deadline do
-        if not Movement.isCurrent(token) or not Player.alive() then
+        if not Movement.isCurrent(token) then
             clearTween()
-            return false
+            return false, "cancelled"
+        end
+        if not Player.alive() then
+            clearTween()
+            return false, "character died"
         end
         if options.shouldContinue and not options.shouldContinue() then
             clearTween()
-            return false
+            return false, "cancelled"
         end
         root = Player.root()
         if not root or not align.Parent then
             clearTween()
-            return false
+            return false, "mover removed"
         end
-        local remaining = (root.Position - target).Magnitude
+        local position = root.Position
+        local remaining = (position - target).Magnitude
+        local now = os.clock()
+        local jump = (position - lastPosition).Magnitude
+        if jump >= SENT_BACK_JUMP + speed * (now - lastTime) and remaining > lastRemaining then
+            clearTween()
+            return false, "sent back by the game", position
+        end
+        lastPosition, lastRemaining, lastTime = position, remaining, now
         if remaining <= ARRIVE_DISTANCE then
             if not settled then
                 settled = true
@@ -9104,22 +9151,24 @@ local function glide(token, target, options, speed)
     end
     clearTween()
     root = Player.root()
-    return root ~= nil and distance(root.Position, target) <= (options.tolerance or 6)
+    if root ~= nil and distance(root.Position, target) <= (options.tolerance or 6) then
+        return true
+    end
+    return false, "timed out"
 end
 
 local function tweenTo(token, target, options)
     local root = Player.root()
     if not root then
-        return false
+        return false, "no character"
     end
     local speed = tonumber(options.speed) or Movement.tweenSpeed() -- studs/s
     if not options.direct then
         local waypoint = Movement.caveWaypoint(root.Position, target)
         if waypoint then
-            if not glide(token, waypoint, { shouldContinue = options.shouldContinue, tolerance = 12, keepMoving = true }, speed) then
-                if not Movement.isCurrent(token) then
-                    return false
-                end
+            local ok, reason, extra = glide(token, waypoint, { shouldContinue = options.shouldContinue, tolerance = 12, keepMoving = true }, speed)
+            if not ok and (reason ~= "timed out") then
+                return false, reason .. " (cave waypoint)", extra
             end
         end
     end
@@ -9130,7 +9179,7 @@ local function walkTo(token, target, options)
     local humanoid = Player.humanoid()
     local root = Player.root()
     if not humanoid or not root then
-        return false
+        return false, "no character"
     end
     local tolerance = options.tolerance or 4
     local walkSpeed = math.max(humanoid.WalkSpeed, 8)
@@ -9142,12 +9191,15 @@ local function walkTo(token, target, options)
 
     while os.clock() < deadline do
         if not Movement.isCurrent(token) or not Player.alive() then
-            return false
+            return false, "cancelled"
         end
         if options.shouldContinue and not options.shouldContinue() then
-            return false
+            return false, "cancelled"
         end
         root = Player.root()
+        if not root then
+            return false, "no character"
+        end
         local remaining = distance(root.Position, target)
         if remaining <= tolerance then
             return true
@@ -9167,11 +9219,37 @@ local function walkTo(token, target, options)
         end
         task.wait(0.05)
     end
-    return false
+    return false, "timed out"
+end
+
+local function formatPosition(position)
+    return ("(%d, %d, %d)"):format(position.X, position.Y, position.Z)
+end
+
+-- Logs the outcome of one trip and stores it in Movement.lastResult.
+local function report(result, options)
+    Movement.lastResult = result
+    if result.reason == "cancelled" then
+        return -- superseded by another move or stopped on purpose
+    end
+    if not options.label and result.distance < REPORT_DISTANCE then
+        return
+    end
+    local name = options.label or formatPosition(result.target)
+    if result.ok then
+        Logger.success(("[Tween OK] reached %s (%d studs, %.1f s)"):format(name, result.distance, result.seconds))
+        return
+    end
+    local line = ("[Tween FAIL] %s: %s after %.1f s"):format(name, result.reason, result.seconds)
+    if result.sentTo then
+        line ..= (" (sent to %s; %d bees, this zone probably needs more)"):format(formatPosition(result.sentTo), Hive.beeCount())
+    end
+    Logger.warn(line)
 end
 
 --[[
-    Moves to `target` (Vector3). Returns true on arrival.
+    Moves to `target` (Vector3). Returns true on arrival, else false and a
+    reason ("sent back by the game", "timed out", "cancelled", ...).
     options:
         mode            "Tween" or "Walk" (default: vars.movement)
         tolerance       arrival distance in studs
@@ -9179,25 +9257,37 @@ end
         speed           tween speed override (studs/s)
         direct          true: skip Atlas's cave waypoint
         shouldContinue  function; returning false aborts the move
+        label           name used in the [Tween OK] / [Tween FAIL] log line
 ]]
 function Movement.to(target, options)
     options = options or {}
     if typeof(target) ~= "Vector3" then
-        return false
+        return false, "bad target"
     end
     generation += 1
     local token = generation
+    local startPosition = Player.position()
+    local startTime = os.clock()
     local mode = options.mode or Config.get("vars.movement")
+    local ok, reason, sentTo
     if mode == "Walk" then
-        local arrived = walkTo(token, target, options)
-        if arrived or not options.fallbackTween then
-            return arrived
+        ok, reason = walkTo(token, target, options)
+        if not ok and options.fallbackTween and Movement.isCurrent(token) then
+            ok, reason, sentTo = tweenTo(token, target, options)
         end
-        if not Movement.isCurrent(token) then
-            return false
-        end
+    else
+        ok, reason, sentTo = tweenTo(token, target, options)
     end
-    return tweenTo(token, target, options)
+    report({
+        ok = ok,
+        reason = reason,
+        sentTo = sentTo,
+        target = target,
+        mode = mode,
+        distance = startPosition and (startPosition - target).Magnitude or 0,
+        seconds = os.clock() - startTime,
+    }, options)
+    return ok, reason
 end
 
 -- Instant teleport (used sparingly: short hops inside a field).
