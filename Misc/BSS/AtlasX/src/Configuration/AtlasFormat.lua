@@ -221,6 +221,36 @@ AtlasFormat.SAME = {
     "vars.walkspeed",
     "webhook.enabled",
     "webhook.url",
+    "webhook.interval", -- minutes in both
+    "autofarm.autodig",
+    "autofarm.field2",
+    "autofarm.field3",
+    "autofarm.fieldinterval", -- minutes in both
+    "combat.killcrab",
+    "combat.killtunnelbear",
+    "combat.killkingbeetle",
+    "autoquest.pollen",
+    "autoquest.goo",
+    "autoquest.mobs",
+    "autoquest.memorymatch",
+    "autoquest.puffshrooms",
+    "toys.enabled",
+    "vars.walkspeedenabled",
+    "sprouts.collect",
+    "memorymatch.basic",
+    "memorymatch.night",
+    "puffshrooms.highlvlpriority",
+    "rbc.upgradesenabled",
+}
+
+-- "Auto" in Atlas X is false (no field chosen) in Atlas.
+local autoField = {
+    encode = function(value)
+        return (type(value) == "string" and value ~= "Auto" and value ~= "") and value or false
+    end,
+    decode = function(value)
+        return (type(value) == "string" and value ~= "") and value or "Auto"
+    end,
 }
 
 -- Same key, but Atlas X keeps another type. Atlas's "Amount To Plant" is a
@@ -236,6 +266,10 @@ AtlasFormat.CONVERTED = {
             return (type(value) == "number" and value > 0) and math.floor(value) or 0
         end,
     },
+    -- Quest field choices: Atlas autoquest.best<colour>field (field or false).
+    ["autoquest.whitefield"] = { atlas = "autoquest.bestwhitefield", encode = autoField.encode, decode = autoField.decode },
+    ["autoquest.redfield"] = { atlas = "autoquest.bestredfield", encode = autoField.encode, decode = autoField.decode },
+    ["autoquest.bluefield"] = { atlas = "autoquest.bestbluefield", encode = autoField.encode, decode = autoField.decode },
 }
 
 -- Same setting, different key (Atlas X path -> Atlas path).
@@ -244,6 +278,19 @@ AtlasFormat.RENAMED = {
     ["toys.stackselect"] = "toys.stackmethod", -- Atlas's toys.stackselect is a set of stickers
     ["toys.windshrineitem"] = "toys.shrineitem",
     ["toys.windshrineamount"] = "toys.shrineamount",
+    ["autofarm.rotate"] = "misc.farmmultiplefields", -- Atlas: field1start + fieldinterval rotation
+    ["misc.autorejoin"] = "misc.autorejoin2",
+    ["memorymatch.winter"] = "beesmas.wintermm",
+    -- Anti Lag (Atlas's key names; its switches are in its protected UI)
+    ["antilag.enabled"] = "antilag.main",
+    ["antilag.disable3d"] = "antilag.norender",
+    ["antilag.hidetokens"] = "antilag.tokens",
+    ["antilag.hidebees"] = "antilag.bees",
+    ["antilag.hideflowers"] = "antilag.flowers",
+    ["antilag.hideballoons"] = "antilag.balloons",
+    ["antilag.hidedecorations"] = "antilag.decorations",
+    ["antilag.hideplayers"] = "antilag.players",
+    ["antilag.hidebssui"] = "antilag.bssui",
 }
 
 -- Atlas X stores the Auto Progression route here; Atlas in toys.route.
@@ -364,14 +411,16 @@ function AtlasFormat.encode(internal, base)
     for path, convert in pairs(AtlasFormat.CONVERTED) do
         local value = getPath(internal, path)
         if value ~= nil then
-            local existing = getPath(out, path)
-            if existing ~= nil and type(existing) ~= "number" and type(existing) ~= "boolean" then
-                continue -- leave an unexpected Atlas value alone
-            end
-            local parts = Util.splitPath(path)
-            if type(out[parts[1]]) == "table" or out[parts[1]] == nil then
-                out[parts[1]] = out[parts[1]] or {}
-                out[parts[1]][parts[2]] = convert.encode(value)
+            local atlasPath = convert.atlas or path
+            local existing = getPath(out, atlasPath)
+            local encoded = convert.encode(value)
+            -- Atlas keeps either the value's type or false here.
+            if existing == nil or type(existing) == "boolean" or type(existing) == type(encoded) then
+                local parts = Util.splitPath(atlasPath)
+                if type(out[parts[1]]) == "table" or out[parts[1]] == nil then
+                    out[parts[1]] = out[parts[1]] or {}
+                    out[parts[1]][parts[2]] = encoded
+                end
             end
         end
     end
@@ -426,23 +475,31 @@ function AtlasFormat.decode(config)
         return Util.deepCopy(config)
     end
 
-    local internal = Util.deepCopy(type(config[AtlasFormat.EXTRA_KEY]) == "table" and config[AtlasFormat.EXTRA_KEY] or {})
+    local extra = type(config[AtlasFormat.EXTRA_KEY]) == "table" and config[AtlasFormat.EXTRA_KEY] or {}
+    local internal = Util.deepCopy(extra)
+
+    -- A setting that now has an Atlas key but is still in the "atlasx" block
+    -- was saved by an older Atlas X: keep that value this once (so its
+    -- switches do not flip); the next save writes it to the Atlas key.
+    local function savedByOlderVersion(path)
+        return getPath(extra, path) ~= nil
+    end
 
     for _, path in ipairs(AtlasFormat.SAME) do
         local value = getPath(config, path)
-        if value ~= nil then
+        if value ~= nil and not savedByOlderVersion(path) then
             setInternal(internal, path, value)
         end
     end
     for path, atlasPath in pairs(AtlasFormat.RENAMED) do
         local value = getPath(config, atlasPath)
-        if value ~= nil then
+        if value ~= nil and not savedByOlderVersion(path) then
             setInternal(internal, path, value)
         end
     end
     for path, convert in pairs(AtlasFormat.CONVERTED) do
-        local value = getPath(config, path)
-        if value ~= nil then
+        local value = getPath(config, convert.atlas or path)
+        if value ~= nil and not savedByOlderVersion(path) then
             setInternal(internal, path, convert.decode(value))
         end
     end

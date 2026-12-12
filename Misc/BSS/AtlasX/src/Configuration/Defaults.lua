@@ -28,7 +28,7 @@ return {
         farmbubbles = true,
         farmflames = false,
         farmclouds = false,
-        autodig = true, -- swing the collector while farming
+        autodig = true, -- swing the collector the whole time it is on (Atlas autodig)
         autosprinkler = true,
         sprinklerpos = "Center", -- one-sprinkler spot: Top / Center / Bottom (Atlas)
         movement = "Walk", -- how to move inside the field: Walk / Tween

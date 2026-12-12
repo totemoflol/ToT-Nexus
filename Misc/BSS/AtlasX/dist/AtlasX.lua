@@ -261,6 +261,36 @@ AtlasFormat.SAME = {
     "vars.walkspeed",
     "webhook.enabled",
     "webhook.url",
+    "webhook.interval", -- minutes in both
+    "autofarm.autodig",
+    "autofarm.field2",
+    "autofarm.field3",
+    "autofarm.fieldinterval", -- minutes in both
+    "combat.killcrab",
+    "combat.killtunnelbear",
+    "combat.killkingbeetle",
+    "autoquest.pollen",
+    "autoquest.goo",
+    "autoquest.mobs",
+    "autoquest.memorymatch",
+    "autoquest.puffshrooms",
+    "toys.enabled",
+    "vars.walkspeedenabled",
+    "sprouts.collect",
+    "memorymatch.basic",
+    "memorymatch.night",
+    "puffshrooms.highlvlpriority",
+    "rbc.upgradesenabled",
+}
+
+-- "Auto" in Atlas X is false (no field chosen) in Atlas.
+local autoField = {
+    encode = function(value)
+        return (type(value) == "string" and value ~= "Auto" and value ~= "") and value or false
+    end,
+    decode = function(value)
+        return (type(value) == "string" and value ~= "") and value or "Auto"
+    end,
 }
 
 -- Same key, but Atlas X keeps another type. Atlas's "Amount To Plant" is a
@@ -276,6 +306,10 @@ AtlasFormat.CONVERTED = {
             return (type(value) == "number" and value > 0) and math.floor(value) or 0
         end,
     },
+    -- Quest field choices: Atlas autoquest.best<colour>field (field or false).
+    ["autoquest.whitefield"] = { atlas = "autoquest.bestwhitefield", encode = autoField.encode, decode = autoField.decode },
+    ["autoquest.redfield"] = { atlas = "autoquest.bestredfield", encode = autoField.encode, decode = autoField.decode },
+    ["autoquest.bluefield"] = { atlas = "autoquest.bestbluefield", encode = autoField.encode, decode = autoField.decode },
 }
 
 -- Same setting, different key (Atlas X path -> Atlas path).
@@ -284,6 +318,19 @@ AtlasFormat.RENAMED = {
     ["toys.stackselect"] = "toys.stackmethod", -- Atlas's toys.stackselect is a set of stickers
     ["toys.windshrineitem"] = "toys.shrineitem",
     ["toys.windshrineamount"] = "toys.shrineamount",
+    ["autofarm.rotate"] = "misc.farmmultiplefields", -- Atlas: field1start + fieldinterval rotation
+    ["misc.autorejoin"] = "misc.autorejoin2",
+    ["memorymatch.winter"] = "beesmas.wintermm",
+    -- Anti Lag (Atlas's key names; its switches are in its protected UI)
+    ["antilag.enabled"] = "antilag.main",
+    ["antilag.disable3d"] = "antilag.norender",
+    ["antilag.hidetokens"] = "antilag.tokens",
+    ["antilag.hidebees"] = "antilag.bees",
+    ["antilag.hideflowers"] = "antilag.flowers",
+    ["antilag.hideballoons"] = "antilag.balloons",
+    ["antilag.hidedecorations"] = "antilag.decorations",
+    ["antilag.hideplayers"] = "antilag.players",
+    ["antilag.hidebssui"] = "antilag.bssui",
 }
 
 -- Atlas X stores the Auto Progression route here; Atlas in toys.route.
@@ -404,14 +451,16 @@ function AtlasFormat.encode(internal, base)
     for path, convert in pairs(AtlasFormat.CONVERTED) do
         local value = getPath(internal, path)
         if value ~= nil then
-            local existing = getPath(out, path)
-            if existing ~= nil and type(existing) ~= "number" and type(existing) ~= "boolean" then
-                continue -- leave an unexpected Atlas value alone
-            end
-            local parts = Util.splitPath(path)
-            if type(out[parts[1]]) == "table" or out[parts[1]] == nil then
-                out[parts[1]] = out[parts[1]] or {}
-                out[parts[1]][parts[2]] = convert.encode(value)
+            local atlasPath = convert.atlas or path
+            local existing = getPath(out, atlasPath)
+            local encoded = convert.encode(value)
+            -- Atlas keeps either the value's type or false here.
+            if existing == nil or type(existing) == "boolean" or type(existing) == type(encoded) then
+                local parts = Util.splitPath(atlasPath)
+                if type(out[parts[1]]) == "table" or out[parts[1]] == nil then
+                    out[parts[1]] = out[parts[1]] or {}
+                    out[parts[1]][parts[2]] = encoded
+                end
             end
         end
     end
@@ -466,23 +515,31 @@ function AtlasFormat.decode(config)
         return Util.deepCopy(config)
     end
 
-    local internal = Util.deepCopy(type(config[AtlasFormat.EXTRA_KEY]) == "table" and config[AtlasFormat.EXTRA_KEY] or {})
+    local extra = type(config[AtlasFormat.EXTRA_KEY]) == "table" and config[AtlasFormat.EXTRA_KEY] or {}
+    local internal = Util.deepCopy(extra)
+
+    -- A setting that now has an Atlas key but is still in the "atlasx" block
+    -- was saved by an older Atlas X: keep that value this once (so its
+    -- switches do not flip); the next save writes it to the Atlas key.
+    local function savedByOlderVersion(path)
+        return getPath(extra, path) ~= nil
+    end
 
     for _, path in ipairs(AtlasFormat.SAME) do
         local value = getPath(config, path)
-        if value ~= nil then
+        if value ~= nil and not savedByOlderVersion(path) then
             setInternal(internal, path, value)
         end
     end
     for path, atlasPath in pairs(AtlasFormat.RENAMED) do
         local value = getPath(config, atlasPath)
-        if value ~= nil then
+        if value ~= nil and not savedByOlderVersion(path) then
             setInternal(internal, path, value)
         end
     end
     for path, convert in pairs(AtlasFormat.CONVERTED) do
-        local value = getPath(config, path)
-        if value ~= nil then
+        local value = getPath(config, convert.atlas or path)
+        if value ~= nil and not savedByOlderVersion(path) then
             setInternal(internal, path, convert.decode(value))
         end
     end
@@ -1141,7 +1198,7 @@ return {
         farmbubbles = true,
         farmflames = false,
         farmclouds = false,
-        autodig = true, -- swing the collector while farming
+        autodig = true, -- swing the collector the whole time it is on (Atlas autodig)
         autosprinkler = true,
         sprinklerpos = "Center", -- one-sprinkler spot: Top / Center / Bottom (Atlas)
         movement = "Walk", -- how to move inside the field: Walk / Tween
@@ -2955,7 +3012,6 @@ function Puffshrooms.run(job)
         return
     end
 
-    Autofarm.startDigging()
     local started = os.clock()
     local maxSeconds = math.max(Config.get("puffshrooms.maxtime"), 1) * 60
     local angle = 0
@@ -2970,9 +3026,6 @@ function Puffshrooms.run(job)
             task.wait(0.2)
         end
     end)
-    if not Config.get("autofarm.enabled") then
-        Autofarm.stopDigging()
-    end
     if not ok then
         error(err, 0)
     end
@@ -3305,7 +3358,6 @@ function RoboChallenge.run(job)
     local field = Fields.at(Player.position())
     if field and Config.get("rbc.farmidle") then
         Runner.setStatus("RBC: collecting in " .. field)
-        Autofarm.startDigging()
         Autofarm.collectTargets(job, field, 40)
         task.wait(0.3)
     else
@@ -3352,6 +3404,88 @@ end
 
 return RoboChallenge
 end
+BUNDLED_MODULES["Features/Farming/AutoDig"] = function(...)
+--[[
+    Features/Farming/AutoDig.lua
+    Farming > Auto Dig: swings the equipped collector (scythe, rake, ...)
+    the whole time the switch is on, like Atlas's "autodig" task
+    (original.lua.txt, the function that starts u1:Add("autodig", ...)).
+
+    Atlas calls the game's own click handler,
+    require(ReplicatedStorage.Collectors.LocalCollect).Run, every 0.1 s
+    unless Stop Everything is on or Face Refresh asks it to wait
+    (runtimeFlags.stop / stopdig). Run plays the collector's swing and
+    fires Events.ToolCollect itself, so the game handles the collector's
+    own cooldown and effects. If that module cannot be loaded, the
+    ToolCollect remote is fired directly.
+
+    BSS collectors are accessories, not Tools, so Tool:Activate() does
+    nothing here.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Binder = require("Features/Binder")
+local FarmState = require("Features/Farming/FarmState")
+local Remotes = require("Game/Remotes")
+local GameModules = require("Game/GameModules")
+
+local AutoDig = {}
+
+local TASK = "autodig"
+local INTERVAL = 0.1 -- [Atlas] seconds between swings
+
+local localCollect = nil -- cached LocalCollect.Run, false when unavailable
+
+local function getLocalCollect()
+    if localCollect == nil then
+        local module = GameModules.get("Collectors/LocalCollect")
+        local run = module and module.Run
+        if type(run) == "function" then
+            localCollect = run
+        else
+            localCollect = false
+            Logger.warn("Auto Dig: the game's LocalCollect was not found, firing ToolCollect instead")
+        end
+    end
+    return localCollect or nil
+end
+
+local function swing()
+    local run = getLocalCollect()
+    if run then
+        local ok = pcall(run)
+        if ok then
+            return
+        end
+    end
+    Remotes.event("ToolCollect")
+end
+
+local function start()
+    if TaskManager:Has(TASK) then
+        return
+    end
+    TaskManager:Loop(TASK, INTERVAL, function()
+        if not FarmState.stopDig then
+            swing()
+        end
+    end)
+end
+
+local function stop()
+    TaskManager:Cancel(TASK)
+end
+
+function AutoDig.init()
+    -- Binder also stops it during Stop Everything and starts it again after.
+    Binder.toggle("autofarm.autodig", start, stop)
+end
+
+return AutoDig
+end
 BUNDLED_MODULES["Features/Farming/Autofarm"] = function(...)
 --[[
     Features/Farming/Autofarm.lua
@@ -3372,7 +3506,6 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
-local TaskManager = require("Core/TaskManager")
 local Runner = require("Features/Runner")
 local Patterns = require("Features/Farming/Patterns")
 local Sprinklers = require("Features/Farming/Sprinklers")
@@ -3380,7 +3513,6 @@ local Player = require("Game/Player")
 local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Tokens = require("Game/Tokens")
-local Remotes = require("Game/Remotes")
 local FarmState = require("Features/Farming/FarmState")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
@@ -3388,7 +3520,9 @@ local Face = require("Features/Farming/Face")
 local Autofarm = {}
 
 local rotationStart = os.clock()
-local MAX_TARGETS_PER_POINT = 6
+local MAX_TARGETS_PER_POINT = 40 -- targets collected before the pattern moves on
+local RECHECK_INTERVAL = 0.1 -- seconds between looks for a better target while walking
+local RETARGET_GAIN = 6 -- switch to a new target this many studs nearer than the current one
 
 -- Field slots in use (Field 1 always, Field 2/3 when rotating and not "None").
 function Autofarm.fieldSlots()
@@ -3421,32 +3555,6 @@ function Autofarm.currentField()
     local index = math.floor((os.clock() - rotationStart) / interval) % #slots + 1
     return slots[index]
 end
-
--- Swings the collector while farming (Atlas autodig).
-local function startDigging()
-    if not Config.get("autofarm.autodig") or TaskManager:Has("autofarm.dig") then
-        return
-    end
-    TaskManager:Loop("autofarm.dig", 0.12, function()
-        if FarmState.stopDig then
-            return -- Face Refresh: let fresh flames be
-        end
-        local tool = Player.tool()
-        if tool then
-            pcall(function()
-                tool:Activate()
-            end)
-        else
-            Remotes.event("ToolCollect")
-        end
-    end)
-end
-
-local function stopDigging()
-    TaskManager:Cancel("autofarm.dig")
-end
-Autofarm.startDigging = startDigging
-Autofarm.stopDigging = stopDigging
 
 -- Target kinds enabled in Farm Settings (Game/Tokens.lua SettingKeys).
 local function targetKinds()
@@ -3490,8 +3598,29 @@ local function collectTargets(job, field, radiusOverride)
             return true
         end
         Tokens.markVisited(target)
+        -- Stop at once when the target is gone (picked up on the way or
+        -- despawned), and switch when something much nearer or urgent shows
+        -- up, so no time is spent walking to nothing.
+        local urgent = Tokens.URGENT[kind] == true
+        local nextCheck = 0
+        local switched = false
         local continue = function()
-            return Runner.shouldContinue(job)
+            if not Runner.shouldContinue(job) or not Tokens.available(target, kind) then
+                return false
+            end
+            if os.clock() >= nextCheck then
+                nextCheck = os.clock() + RECHECK_INTERVAL
+                local here = Player.position()
+                local other, otherDistance, otherKind = Tokens.nearest(kinds, field, here or position, radius)
+                if here and other and other ~= target then
+                    local remaining = Vector3.new(target.Position.X - here.X, 0, target.Position.Z - here.Z).Magnitude
+                    if (Tokens.URGENT[otherKind] and not urgent) or otherDistance + RETARGET_GAIN < remaining then
+                        switched = true
+                        return false
+                    end
+                end
+            end
+            return true
         end
         local arrived = Movement.to(target.Position, {
             mode = "Walk",
@@ -3499,9 +3628,14 @@ local function collectTargets(job, field, radiusOverride)
             timeout = 3,
             shouldContinue = continue,
         })
+        if switched then
+            Tokens.unmarkVisited(target) -- still there: come back for it later
+        end
         local hold = Tokens.HOLD[kind]
         if arrived and hold then
-            holdOn(target, hold, continue)
+            holdOn(target, hold, function()
+                return Runner.shouldContinue(job)
+            end)
         end
     end
     return true
@@ -3569,9 +3703,9 @@ function Autofarm.run(job)
     end
 
     Runner.setStatus("Farming " .. field)
-    startDigging()
     local ok, err = pcall(function()
         local moveMode = Config.get("autofarm.movement")
+        local kinds = targetKinds()
         for _, target in ipairs(patternTargets(field)) do
             if not continue() or Autofarm.currentField() ~= field then
                 return
@@ -3579,15 +3713,29 @@ function Autofarm.run(job)
             if not collectTargets(job, field) then
                 return
             end
+            -- Walk toward the pattern point, but break off as soon as a
+            -- target shows up so it is picked up before it despawns.
+            local nextLook = 0
             Movement.to(target, {
                 mode = moveMode,
                 tolerance = 3,
                 timeout = 5,
-                shouldContinue = continue,
+                shouldContinue = function()
+                    if not continue() then
+                        return false
+                    end
+                    if #kinds > 0 and os.clock() >= nextLook then
+                        nextLook = os.clock() + RECHECK_INTERVAL
+                        local here = Player.position()
+                        if here and Tokens.nearest(kinds, field, here) then
+                            return false
+                        end
+                    end
+                    return true
+                end,
             })
         end
     end)
-    stopDigging()
     if not ok then
         error(err, 0)
     end
@@ -3616,7 +3764,6 @@ function Autofarm.init()
     end
     Config.onChanged("autofarm.enabled", function(enabled)
         if not enabled and not FarmState.override() then
-            stopDigging()
             local current = Runner.current()
             if current and (current.Name == "Autofarm" or current.Name == "Converting") then
                 Movement.stop()
@@ -7196,6 +7343,7 @@ return {
     "Features/Farming/Convert",
     "Features/Farming/Autofarm",
     "Features/Farming/Face",
+    "Features/Farming/AutoDig",
     "Features/Farming/Sprouts",
     "Features/Toys/Dispensers",
     "Features/Toys/WindShrine",
@@ -8185,7 +8333,8 @@ BUNDLED_MODULES["Game/Bosses"] = function(...)
     The time left is the label's ContentText (listed under "Text" in the
     property view: the text with rich-text tags removed); Text and a
     "ContentText" / "Text" attribute are fallbacks. A label with no time in
-    it means the boss is up.
+    it means the boss is up. The game puts the boss name in front of some
+    times ("Coconut Crab: 19:55:30"); only the time is shown.
 ]]
 
 local Bosses = {}
@@ -8261,29 +8410,75 @@ local function readText(label)
     return ""
 end
 
--- "12:34" (time left), Bosses.READY (up now) or "?" (spawner not loaded).
+-- The time left in a label's text. The game writes it with or without the
+-- boss name in front ("Coconut Crab: 19:55:30", "4:05"), so only the last
+-- h:mm:ss / m:ss group is kept. Returns seconds, or nil when none is found.
+local function secondsLeft(text)
+    local clock = string.match(text, "(%d+:%d%d:%d%d)%s*$") or string.match(text, "(%d+:%d%d)%s*$")
+        or string.match(text, "(%d+:%d%d:%d%d)") or string.match(text, "(%d+:%d%d)")
+    if not clock then
+        return nil
+    end
+    local seconds = 0
+    for part in string.gmatch(clock, "%d+") do
+        seconds = seconds * 60 + tonumber(part)
+    end
+    return seconds
+end
+Bosses.secondsLeft = secondsLeft
+
+-- "1h 05m 30s", "4m 05s", "12s".
+function Bosses.formatSeconds(seconds)
+    local hours = math.floor(seconds / 3600)
+    local minutes = math.floor(seconds % 3600 / 60)
+    local secs = seconds % 60
+    if hours > 0 then
+        return string.format("%dh %02dm %02ds", hours, minutes, secs)
+    elseif minutes > 0 then
+        return string.format("%dm %02ds", minutes, secs)
+    end
+    return string.format("%ds", secs)
+end
+
+-- "4m 05s" (time left), Bosses.READY (up now) or "?" (spawner not loaded).
+-- Second result: seconds left (0 when up), nil when unknown.
 function Bosses.status(boss)
     local label, gui = timerLabel(boss)
     if not label then
-        return "?"
+        return "?", nil
     end
-    local text = readText(label)
     local hidden = label.Visible == false or (gui and gui.Enabled == false)
-    if hidden or not string.find(text, "%d") then
-        return Bosses.READY
+    local seconds = not hidden and secondsLeft(readText(label)) or nil
+    if not seconds or seconds <= 0 then
+        return Bosses.READY, 0
     end
-    return (string.gsub(text, "^%s+", ""))
+    return Bosses.formatSeconds(seconds), seconds
 end
 
 function Bosses.isUp(boss)
     return Bosses.status(boss) == Bosses.READY
 end
 
--- { { name, status }, ... } in Atlas's order.
+-- Last time left read per boss, so a spawner that is not loaded right now
+-- (far away) keeps counting down instead of showing "?".
+local lastSeen = {} -- name -> { seconds, clock }
+
+-- { { name, status }, ... } in Atlas's order. An estimate from an earlier
+-- reading ends in "~"; "?" means the timer has never been seen.
 function Bosses.timers()
     local lines = {}
     for _, boss in ipairs(Bosses.List) do
-        table.insert(lines, { boss.Name, Bosses.status(boss) })
+        local status, seconds = Bosses.status(boss)
+        if seconds then
+            lastSeen[boss.Name] = { seconds = seconds, clock = os.clock() }
+        else
+            local seen = lastSeen[boss.Name]
+            if seen then
+                local left = math.floor(seen.seconds - (os.clock() - seen.clock))
+                status = left > 0 and (Bosses.formatSeconds(left) .. " ~") or (Bosses.READY .. " ~")
+            end
+        end
+        table.insert(lines, { boss.Name, status })
     end
     return lines
 end
@@ -10487,6 +10682,11 @@ function Tokens.markVisited(part)
     visited[part] = os.clock()
 end
 
+-- Clears the mark when the farmer turned away before reaching `part`.
+function Tokens.unmarkVisited(part)
+    visited[part] = nil
+end
+
 local function recentlyVisited(part)
     local time = visited[part]
     return time ~= nil and os.clock() - time < SKIP_SECONDS
@@ -10526,6 +10726,18 @@ function Tokens.nearest(kinds, fieldName, origin, radius)
         end
     end
     return best, bestDistance, bestKind
+end
+
+-- True while `part` can still be collected: in the game and, for tokens
+-- and bubbles, not fading out after a pickup.
+function Tokens.available(part, kind)
+    if not part or not part.Parent then
+        return false
+    end
+    if kind == "tokens" or kind == "bubbles" then
+        return visible(part)
+    end
+    return true
 end
 
 function Tokens.count(kind, fieldName)
@@ -11606,7 +11818,7 @@ return function(window)
     farm:AddDropdown({ Text = "Field", Flag = "autofarm.field1", Options = Fields.names })
     farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
-    farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing the collector while farming" })
+    farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing your collector (scythe, rake ...) the whole time this is on" })
 
     -- Atlas autofarm.* keys
     local farmSettings = tab:AddSection("Farm Settings", false, true)

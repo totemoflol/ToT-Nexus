@@ -30,7 +30,7 @@ return function(window)
     farm:AddDropdown({ Text = "Field", Flag = "autofarm.field1", Options = Fields.names })
     farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
-    farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing the collector while farming" })
+    farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing your collector (scythe, rake ...) the whole time this is on" })
 
     -- Atlas autofarm.* keys
     local farmSettings = tab:AddSection("Farm Settings", false, true)

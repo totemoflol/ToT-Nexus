@@ -22,6 +22,7 @@ return {
     "Features/Combat/MobAvoidance",
     "Features/Combat/Puffshrooms",
     "Features/Combat/RoboChallenge",
+    "Features/Farming/AutoDig",
     "Features/Farming/Autofarm",
     "Features/Farming/Convert",
     "Features/Farming/Face",

@@ -17,7 +17,6 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
-local TaskManager = require("Core/TaskManager")
 local Runner = require("Features/Runner")
 local Patterns = require("Features/Farming/Patterns")
 local Sprinklers = require("Features/Farming/Sprinklers")
@@ -25,7 +24,6 @@ local Player = require("Game/Player")
 local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Tokens = require("Game/Tokens")
-local Remotes = require("Game/Remotes")
 local FarmState = require("Features/Farming/FarmState")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
@@ -33,7 +31,9 @@ local Face = require("Features/Farming/Face")
 local Autofarm = {}
 
 local rotationStart = os.clock()
-local MAX_TARGETS_PER_POINT = 6
+local MAX_TARGETS_PER_POINT = 40 -- targets collected before the pattern moves on
+local RECHECK_INTERVAL = 0.1 -- seconds between looks for a better target while walking
+local RETARGET_GAIN = 6 -- switch to a new target this many studs nearer than the current one
 
 -- Field slots in use (Field 1 always, Field 2/3 when rotating and not "None").
 function Autofarm.fieldSlots()
@@ -66,32 +66,6 @@ function Autofarm.currentField()
     local index = math.floor((os.clock() - rotationStart) / interval) % #slots + 1
     return slots[index]
 end
-
--- Swings the collector while farming (Atlas autodig).
-local function startDigging()
-    if not Config.get("autofarm.autodig") or TaskManager:Has("autofarm.dig") then
-        return
-    end
-    TaskManager:Loop("autofarm.dig", 0.12, function()
-        if FarmState.stopDig then
-            return -- Face Refresh: let fresh flames be
-        end
-        local tool = Player.tool()
-        if tool then
-            pcall(function()
-                tool:Activate()
-            end)
-        else
-            Remotes.event("ToolCollect")
-        end
-    end)
-end
-
-local function stopDigging()
-    TaskManager:Cancel("autofarm.dig")
-end
-Autofarm.startDigging = startDigging
-Autofarm.stopDigging = stopDigging
 
 -- Target kinds enabled in Farm Settings (Game/Tokens.lua SettingKeys).
 local function targetKinds()
@@ -135,8 +109,29 @@ local function collectTargets(job, field, radiusOverride)
             return true
         end
         Tokens.markVisited(target)
+        -- Stop at once when the target is gone (picked up on the way or
+        -- despawned), and switch when something much nearer or urgent shows
+        -- up, so no time is spent walking to nothing.
+        local urgent = Tokens.URGENT[kind] == true
+        local nextCheck = 0
+        local switched = false
         local continue = function()
-            return Runner.shouldContinue(job)
+            if not Runner.shouldContinue(job) or not Tokens.available(target, kind) then
+                return false
+            end
+            if os.clock() >= nextCheck then
+                nextCheck = os.clock() + RECHECK_INTERVAL
+                local here = Player.position()
+                local other, otherDistance, otherKind = Tokens.nearest(kinds, field, here or position, radius)
+                if here and other and other ~= target then
+                    local remaining = Vector3.new(target.Position.X - here.X, 0, target.Position.Z - here.Z).Magnitude
+                    if (Tokens.URGENT[otherKind] and not urgent) or otherDistance + RETARGET_GAIN < remaining then
+                        switched = true
+                        return false
+                    end
+                end
+            end
+            return true
         end
         local arrived = Movement.to(target.Position, {
             mode = "Walk",
@@ -144,9 +139,14 @@ local function collectTargets(job, field, radiusOverride)
             timeout = 3,
             shouldContinue = continue,
         })
+        if switched then
+            Tokens.unmarkVisited(target) -- still there: come back for it later
+        end
         local hold = Tokens.HOLD[kind]
         if arrived and hold then
-            holdOn(target, hold, continue)
+            holdOn(target, hold, function()
+                return Runner.shouldContinue(job)
+            end)
         end
     end
     return true
@@ -214,9 +214,9 @@ function Autofarm.run(job)
     end
 
     Runner.setStatus("Farming " .. field)
-    startDigging()
     local ok, err = pcall(function()
         local moveMode = Config.get("autofarm.movement")
+        local kinds = targetKinds()
         for _, target in ipairs(patternTargets(field)) do
             if not continue() or Autofarm.currentField() ~= field then
                 return
@@ -224,15 +224,29 @@ function Autofarm.run(job)
             if not collectTargets(job, field) then
                 return
             end
+            -- Walk toward the pattern point, but break off as soon as a
+            -- target shows up so it is picked up before it despawns.
+            local nextLook = 0
             Movement.to(target, {
                 mode = moveMode,
                 tolerance = 3,
                 timeout = 5,
-                shouldContinue = continue,
+                shouldContinue = function()
+                    if not continue() then
+                        return false
+                    end
+                    if #kinds > 0 and os.clock() >= nextLook then
+                        nextLook = os.clock() + RECHECK_INTERVAL
+                        local here = Player.position()
+                        if here and Tokens.nearest(kinds, field, here) then
+                            return false
+                        end
+                    end
+                    return true
+                end,
             })
         end
     end)
-    stopDigging()
     if not ok then
         error(err, 0)
     end
@@ -261,7 +275,6 @@ function Autofarm.init()
     end
     Config.onChanged("autofarm.enabled", function(enabled)
         if not enabled and not FarmState.override() then
-            stopDigging()
             local current = Runner.current()
             if current and (current.Name == "Autofarm" or current.Name == "Converting") then
                 Movement.stop()

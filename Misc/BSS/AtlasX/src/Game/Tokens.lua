@@ -309,6 +309,11 @@ function Tokens.markVisited(part)
     visited[part] = os.clock()
 end
 
+-- Clears the mark when the farmer turned away before reaching `part`.
+function Tokens.unmarkVisited(part)
+    visited[part] = nil
+end
+
 local function recentlyVisited(part)
     local time = visited[part]
     return time ~= nil and os.clock() - time < SKIP_SECONDS
@@ -348,6 +353,18 @@ function Tokens.nearest(kinds, fieldName, origin, radius)
         end
     end
     return best, bestDistance, bestKind
+end
+
+-- True while `part` can still be collected: in the game and, for tokens
+-- and bubbles, not fading out after a pickup.
+function Tokens.available(part, kind)
+    if not part or not part.Parent then
+        return false
+    end
+    if kind == "tokens" or kind == "bubbles" then
+        return visible(part)
+    end
+    return true
 end
 
 function Tokens.count(kind, fieldName)

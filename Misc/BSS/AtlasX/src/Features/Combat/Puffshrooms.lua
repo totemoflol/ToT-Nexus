@@ -176,7 +176,6 @@ function Puffshrooms.run(job)
         return
     end
 
-    Autofarm.startDigging()
     local started = os.clock()
     local maxSeconds = math.max(Config.get("puffshrooms.maxtime"), 1) * 60
     local angle = 0
@@ -191,9 +190,6 @@ function Puffshrooms.run(job)
             task.wait(0.2)
         end
     end)
-    if not Config.get("autofarm.enabled") then
-        Autofarm.stopDigging()
-    end
     if not ok then
         error(err, 0)
     end

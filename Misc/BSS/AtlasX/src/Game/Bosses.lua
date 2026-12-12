@@ -13,7 +13,8 @@
     The time left is the label's ContentText (listed under "Text" in the
     property view: the text with rich-text tags removed); Text and a
     "ContentText" / "Text" attribute are fallbacks. A label with no time in
-    it means the boss is up.
+    it means the boss is up. The game puts the boss name in front of some
+    times ("Coconut Crab: 19:55:30"); only the time is shown.
 ]]
 
 local Bosses = {}
@@ -89,29 +90,75 @@ local function readText(label)
     return ""
 end
 
--- "12:34" (time left), Bosses.READY (up now) or "?" (spawner not loaded).
+-- The time left in a label's text. The game writes it with or without the
+-- boss name in front ("Coconut Crab: 19:55:30", "4:05"), so only the last
+-- h:mm:ss / m:ss group is kept. Returns seconds, or nil when none is found.
+local function secondsLeft(text)
+    local clock = string.match(text, "(%d+:%d%d:%d%d)%s*$") or string.match(text, "(%d+:%d%d)%s*$")
+        or string.match(text, "(%d+:%d%d:%d%d)") or string.match(text, "(%d+:%d%d)")
+    if not clock then
+        return nil
+    end
+    local seconds = 0
+    for part in string.gmatch(clock, "%d+") do
+        seconds = seconds * 60 + tonumber(part)
+    end
+    return seconds
+end
+Bosses.secondsLeft = secondsLeft
+
+-- "1h 05m 30s", "4m 05s", "12s".
+function Bosses.formatSeconds(seconds)
+    local hours = math.floor(seconds / 3600)
+    local minutes = math.floor(seconds % 3600 / 60)
+    local secs = seconds % 60
+    if hours > 0 then
+        return string.format("%dh %02dm %02ds", hours, minutes, secs)
+    elseif minutes > 0 then
+        return string.format("%dm %02ds", minutes, secs)
+    end
+    return string.format("%ds", secs)
+end
+
+-- "4m 05s" (time left), Bosses.READY (up now) or "?" (spawner not loaded).
+-- Second result: seconds left (0 when up), nil when unknown.
 function Bosses.status(boss)
     local label, gui = timerLabel(boss)
     if not label then
-        return "?"
+        return "?", nil
     end
-    local text = readText(label)
     local hidden = label.Visible == false or (gui and gui.Enabled == false)
-    if hidden or not string.find(text, "%d") then
-        return Bosses.READY
+    local seconds = not hidden and secondsLeft(readText(label)) or nil
+    if not seconds or seconds <= 0 then
+        return Bosses.READY, 0
     end
-    return (string.gsub(text, "^%s+", ""))
+    return Bosses.formatSeconds(seconds), seconds
 end
 
 function Bosses.isUp(boss)
     return Bosses.status(boss) == Bosses.READY
 end
 
--- { { name, status }, ... } in Atlas's order.
+-- Last time left read per boss, so a spawner that is not loaded right now
+-- (far away) keeps counting down instead of showing "?".
+local lastSeen = {} -- name -> { seconds, clock }
+
+-- { { name, status }, ... } in Atlas's order. An estimate from an earlier
+-- reading ends in "~"; "?" means the timer has never been seen.
 function Bosses.timers()
     local lines = {}
     for _, boss in ipairs(Bosses.List) do
-        table.insert(lines, { boss.Name, Bosses.status(boss) })
+        local status, seconds = Bosses.status(boss)
+        if seconds then
+            lastSeen[boss.Name] = { seconds = seconds, clock = os.clock() }
+        else
+            local seen = lastSeen[boss.Name]
+            if seen then
+                local left = math.floor(seen.seconds - (os.clock() - seen.clock))
+                status = left > 0 and (Bosses.formatSeconds(left) .. " ~") or (Bosses.READY .. " ~")
+            end
+        end
+        table.insert(lines, { boss.Name, status })
     end
     return lines
 end

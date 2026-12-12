@@ -302,7 +302,6 @@ function RoboChallenge.run(job)
     local field = Fields.at(Player.position())
     if field and Config.get("rbc.farmidle") then
         Runner.setStatus("RBC: collecting in " .. field)
-        Autofarm.startDigging()
         Autofarm.collectTargets(job, field, 40)
         task.wait(0.3)
     else
