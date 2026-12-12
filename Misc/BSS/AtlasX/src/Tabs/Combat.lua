@@ -10,6 +10,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local BugRun = require("Features/Combat/BugRun")
+local Bosses = require("Game/Bosses")
 
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Icon = "C", Split = true })
@@ -57,13 +58,18 @@ return function(window)
     mondo:AddMissing("Switch", "Kill Mondo Chick")
 
     -- Right column -----------------------------------------------------------
-    -- [Atlas shot] open: one line per boss with a check mark when it is up
-    local timers = tab:AddSection("Boss Timers", true, false, { Missing = true })
-    timers:AddMissing("Label", "Commando Chick: ?")
-    timers:AddMissing("Label", "Coconut Crab: ?")
-    timers:AddMissing("Label", "Tunnel Bear: ?")
-    timers:AddMissing("Label", "King Beetle: ?")
-    timers:AddMissing("Label", "Stump Snail: ?")
+    -- [Atlas shot] open: one line per boss, a check mark when it is up,
+    -- otherwise the time left from the spawner's TimerLabel (Game/Bosses.lua)
+    local timers = tab:AddSection("Boss Timers", true)
+    local timerLabels = {}
+    for _, line in ipairs(Bosses.timers()) do
+        timerLabels[line[1]] = timers:AddLabel(line[1] .. ": " .. line[2])
+    end
+    tab:Loop("ui.bosstimers", 1, function()
+        for _, line in ipairs(Bosses.timers()) do
+            timerLabels[line[1]]:Set(line[1] .. ": " .. line[2])
+        end
+    end)
 
     local windy = tab:AddSection("Windy Bee", true, true)
     windy:AddSwitch({ Text = "Kill Windy Bee", Flag = "combat.killwindy" })

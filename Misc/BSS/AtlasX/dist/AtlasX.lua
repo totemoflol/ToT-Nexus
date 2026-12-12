@@ -1266,7 +1266,15 @@ return {
         folders = {}, -- folders you opened or closed: { ["Tab/Folder"] = "open" | "closed" }
     },
 
+    follow = {
+        enabled = false, -- Atlas "Follow Player" (Farming tab)
+        player = "", -- name of the player to follow
+        blacklist = {}, -- fields where that player is not followed
+        distance = 8, -- studs to keep from the player
+    },
+
     antilag = {
+        enabled = false, -- Atlas "Anti Lag": low graphics, no shadows / fog
         disable3d = false, -- Atlas "Disable 3D Rendering"
         hideplayers = false, -- Atlas "Hide Other Players"
         hidebssui = false, -- Atlas "Hide BSS UI"
@@ -4383,6 +4391,126 @@ end
 
 return Codes
 end
+BUNDLED_MODULES["Features/Misc/FollowPlayer"] = function(...)
+--[[
+    Features/Misc/FollowPlayer.lua
+    Atlas "Follow Player" (Farming > Follow Player): follows another player
+    in the server, walking or tweening as set in Config > Movement
+    (vars.movement). It stops following while that player is in a field
+    on the blacklist, and Autofarm takes over again.
+
+    Settings (follow.*): enabled, player (name), blacklist (set of fields),
+    distance (studs to keep from the player).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Services = require("Core/Services")
+local TaskManager = require("Core/TaskManager")
+local Runner = require("Features/Runner")
+local Fields = require("Game/Fields")
+local Movement = require("Game/Movement")
+local Player = require("Game/Player")
+
+local FollowPlayer = {}
+
+local statusText = "Off"
+
+-- Names of the other players in the server (Follow Player list).
+function FollowPlayer.playerNames()
+    local names = {}
+    local me = Player.get()
+    for _, other in ipairs(Services.Players:GetPlayers()) do
+        if other ~= me then
+            table.insert(names, other.Name)
+        end
+    end
+    table.sort(names)
+    return names
+end
+
+local function targetRoot()
+    local name = Config.get("follow.player")
+    if type(name) ~= "string" or name == "" then
+        return nil
+    end
+    local target = Services.Players:FindFirstChild(name)
+    local character = target and target.Character
+    return character and character:FindFirstChild("HumanoidRootPart") or nil
+end
+
+local function blacklisted(position)
+    local field = Fields.at(position)
+    return field ~= nil and Config.isMember("follow.blacklist", field), field
+end
+
+function FollowPlayer.status()
+    return statusText
+end
+
+local function ready()
+    if not Config.get("follow.enabled") then
+        statusText = "Off"
+        return false
+    end
+    local root = targetRoot()
+    if not root then
+        statusText = "Waiting for " .. tostring(Config.get("follow.player") or "a player")
+        return false
+    end
+    local skip, field = blacklisted(root.Position)
+    if skip then
+        statusText = ("%s is in %s (blacklisted)"):format(Config.get("follow.player"), field)
+        return false
+    end
+    return true
+end
+
+function FollowPlayer.run(job)
+    local name = Config.get("follow.player")
+    Logger.info("Following " .. tostring(name))
+    while Runner.shouldContinue(job) do
+        local root = targetRoot()
+        if not root then
+            break
+        end
+        statusText = "Following " .. tostring(name)
+        local keep = math.max(tonumber(Config.get("follow.distance")) or 8, 3)
+        if Movement.distanceTo(root.Position) > keep then
+            Movement.to(root.Position, {
+                mode = Config.get("vars.movement"),
+                tolerance = keep,
+                timeout = 6,
+                keepMoving = true,
+                shouldContinue = function()
+                    return Runner.shouldContinue(job)
+                end,
+            })
+        else
+            task.wait(0.25)
+        end
+    end
+end
+
+function FollowPlayer.init()
+    Runner.register({
+        Name = "Following player",
+        Priority = 55,
+        Flag = "follow.enabled",
+        Ready = ready,
+        Run = FollowPlayer.run,
+    })
+    TaskManager:Add("follow.leaving", Services.Players.PlayerRemoving:Connect(function(other)
+        if Config.get("follow.enabled") and other.Name == Config.get("follow.player") then
+            Logger.warn("Follow Player: " .. other.Name .. " left the server")
+        end
+    end))
+end
+
+return FollowPlayer
+end
 BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
 --[[
     Features/Misc/Performance.lua
@@ -4399,6 +4527,9 @@ BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
                           LocalTransparencyModifier 1 (only for you).
       antilag.hidebssui   Atlas "Hide BSS UI": the game's own ScreenGuis are
                           disabled; Atlas X's window stays.
+      antilag.enabled     Atlas "Anti Lag" (readable handler 18): rendering
+                          quality Level01, still water, no shadows, no fog,
+                          brightness 0, kept that way while on.
     Every option is undone when it is switched off.
 ]]
 
@@ -4444,6 +4575,21 @@ local function playerGui()
     return ok and gui or nil
 end
 
+local LIGHTING = { GlobalShadows = false, FogEnd = math.huge, FogStart = math.huge, Brightness = 0 }
+local savedLighting = nil
+local savedQuality = nil
+local savedWater = nil
+
+local function applyLighting(lighting)
+    for property, value in pairs(LIGHTING) do
+        pcall(function()
+            if lighting[property] ~= value then
+                lighting[property] = value
+            end
+        end)
+    end
+end
+
 function Performance.init()
     Binder.toggle("misc.disablepopups", function()
         Remotes.setPlayerSetting("PollenPopUps", false)
@@ -4469,6 +4615,55 @@ function Performance.init()
             end
         end
         table.clear(disabledEmitters)
+    end, { automation = false })
+
+    Binder.toggle("antilag.enabled", function()
+        local lighting = Services.Lighting
+        savedLighting = {}
+        for property in pairs(LIGHTING) do
+            pcall(function()
+                savedLighting[property] = lighting[property]
+            end)
+        end
+        pcall(function()
+            local rendering = settings().Rendering
+            savedQuality = rendering.QualityLevel
+            rendering.QualityLevel = Enum.QualityLevel.Level01
+        end)
+        pcall(function()
+            local terrain = workspace.Terrain
+            savedWater = {
+                WaterWaveSize = terrain.WaterWaveSize,
+                WaterWaveSpeed = terrain.WaterWaveSpeed,
+                WaterReflectance = terrain.WaterReflectance,
+                WaterTransparency = terrain.WaterTransparency,
+            }
+            for property in pairs(savedWater) do
+                terrain[property] = 0
+            end
+        end)
+        applyLighting(lighting)
+        TaskManager:Add("antilag.lighting", lighting.Changed:Connect(function()
+            applyLighting(lighting)
+        end))
+    end, function()
+        TaskManager:Cancel("antilag.lighting")
+        local lighting = Services.Lighting
+        for property, value in pairs(savedLighting or {}) do
+            pcall(function()
+                lighting[property] = value
+            end)
+        end
+        pcall(function()
+            if savedQuality then
+                settings().Rendering.QualityLevel = savedQuality
+            end
+        end)
+        pcall(function()
+            for property, value in pairs(savedWater or {}) do
+                workspace.Terrain[property] = value
+            end
+        end)
     end, { automation = false })
 
     Binder.toggle("antilag.disable3d", function()
@@ -5743,6 +5938,7 @@ return {
     "Features/Combat/BugRun",
     "Features/Combat/RoboChallenge",
     "Features/Combat/Puffshrooms",
+    "Features/Misc/FollowPlayer",
     "Features/Toys/MemoryMatch",
     "Features/Combat/MobAvoidance",
     "Features/Quests/AutoQuest",
@@ -6704,6 +6900,95 @@ function Webhook.init()
 end
 
 return Webhook
+end
+BUNDLED_MODULES["Game/Bosses"] = function(...)
+--[[
+    Game/Bosses.lua
+    Boss respawn timers (Combat > Boss Timers, Atlas's "Commando Chick: ✅"
+    lines). Each boss spawner in workspace.MonsterSpawners carries a
+    TimerGui with a TimerLabel:
+
+        MonsterSpawners["Commando Chick"].TimerAttachment.TimerGui.TimerLabel
+        MonsterSpawners.CoconutCrab.TimerAttachment.TimerGui.TimerLabel
+        MonsterSpawners.TunnelBear.TimerAttachment.TimerGui.TimerLabel
+        MonsterSpawners["King Beetle Cave"].Attachment.TimerGui.TimerLabel
+        MonsterSpawners.StumpSnail.TimerAttachment.TimerGui.TimerLabel
+
+    The time left is read from the label's ContentText, its Text, or a
+    "Text" / "ContentText" attribute, whichever has it. A label with no
+    time in it means the boss is up.
+]]
+
+local Bosses = {}
+
+Bosses.READY = utf8.char(9989) -- ✅, as Atlas shows
+
+Bosses.List = {
+    { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment" },
+    { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment" },
+    { Name = "Tunnel Bear", Spawner = "TunnelBear", Attachment = "TimerAttachment" },
+    { Name = "King Beetle", Spawner = "King Beetle Cave", Attachment = "Attachment" },
+    { Name = "Stump Snail", Spawner = "StumpSnail", Attachment = "TimerAttachment" },
+}
+
+local function timerLabel(boss)
+    local spawners = workspace:FindFirstChild("MonsterSpawners")
+    local spawner = spawners and spawners:FindFirstChild(boss.Spawner)
+    if not spawner then
+        return nil
+    end
+    local attachment = spawner:FindFirstChild(boss.Attachment) or spawner:FindFirstChild("TimerAttachment") or spawner:FindFirstChild("Attachment")
+    local gui = attachment and attachment:FindFirstChild("TimerGui")
+    return gui and gui:FindFirstChild("TimerLabel"), gui
+end
+
+local function readText(label)
+    for _, read in ipairs({
+        function()
+            return label.ContentText
+        end,
+        function()
+            return label.Text
+        end,
+        function()
+            return label:GetAttribute("Text")
+        end,
+        function()
+            return label:GetAttribute("ContentText")
+        end,
+    }) do
+        local ok, value = pcall(read)
+        if ok and type(value) == "string" and value ~= "" then
+            return value
+        end
+    end
+    return ""
+end
+
+-- "12:34" (time left), Bosses.READY (up now) or "?" (spawner not loaded).
+function Bosses.status(boss)
+    local label, gui = timerLabel(boss)
+    if not label then
+        return "?"
+    end
+    local text = readText(label)
+    local hidden = label.Visible == false or (gui and gui.Enabled == false)
+    if hidden or not string.find(text, "%d") then
+        return Bosses.READY
+    end
+    return (string.gsub(text, "^%s+", ""))
+end
+
+-- { { name, status }, ... } in Atlas's order.
+function Bosses.timers()
+    local lines = {}
+    for _, boss in ipairs(Bosses.List) do
+        table.insert(lines, { boss.Name, Bosses.status(boss) })
+    end
+    return lines
+end
+
+return Bosses
 end
 BUNDLED_MODULES["Game/Data"] = function(...)
 --[[
@@ -7811,11 +8096,21 @@ BUNDLED_MODULES["Game/Movement"] = function(...)
     Game/Movement.lua
     Moves the character. Two modes, like Atlas's `vars.movement`:
 
-      Tween  glides the HumanoidRootPart to the target (fast travel between
-             fields, hive and toys). `vars.tweenspeed` is Atlas's 1-12 scale
-             and the speed is that times 10 studs/s (Atlas handler 186
-             clamps it to 1-12 unless _G.unlocktween is set, then uses
-             tweenspeed * 10).
+      Tween  moves the character the way Atlas does (readable Atlas handlers
+             17, 186 and 271): an AlignPosition + AlignOrientation on the
+             HumanoidRootPart's RootAttachment (OneAttachment,
+             Responsiveness 200, unlimited force, MaxVelocity =
+             vars.tweenspeed * 10 studs/s, tweenspeed clamped to 1-12
+             unless _G.unlocktween), the Humanoid in the Physics state and
+             collisions off while moving (Atlas "tweennoclip"), Freefall
+             once within 4 studs. It is physics-driven, so it speeds up and
+             settles like Atlas's instead of sliding at a fixed rate.
+             Route (handler 186): when the straight line to the target
+             passes through workspace.Cave, Atlas first goes to Mountain
+             Top Field (25+ bees; its FlowerZones part 148 studs lower) or
+             above Spider Field (60 studs higher), then to the target. That
+             is what stops the game sending you back on the way to fields
+             such as Pineapple Patch.
       Walk   uses Humanoid:MoveTo, re-issued every 2 s (Roblox drops MoveTo
              after 8 s) and jumps when stuck.
 
@@ -7828,23 +8123,74 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Services = require("Core/Services")
 local Config = require("Configuration/ConfigManager")
 local Player = require("Game/Player")
+local Hive = require("Game/Hive")
 
 local Movement = {}
 
 local generation = 0
-local activeTween
-local holdConnection
+local noclipConnection = nil
+local savedCollisions = setmetatable({}, { __mode = "k" })
 
-local function clearTween()
-    if activeTween then
+local ARRIVE_DISTANCE = 4 -- [Atlas] handler 17: Freefall within 4 studs
+
+local function humanoidState(state)
+    local humanoid = Player.humanoid()
+    if humanoid then
         pcall(function()
-            activeTween:Cancel()
+            humanoid:ChangeState(state)
         end)
-        activeTween = nil
     end
-    if holdConnection then
-        holdConnection:Disconnect()
-        holdConnection = nil
+end
+
+local function clearMovers(root)
+    if not root then
+        return
+    end
+    for _, child in ipairs(root:GetChildren()) do
+        if child:IsA("AlignPosition") or child:IsA("AlignOrientation") then
+            child:Destroy()
+        end
+    end
+end
+
+local function setNoclip(enabled)
+    if enabled then
+        if noclipConnection then
+            return
+        end
+        noclipConnection = Services.RunService.Stepped:Connect(function()
+            local character = Player.character()
+            if not character then
+                return
+            end
+            for _, part in ipairs(character:GetDescendants()) do
+                if part:IsA("BasePart") and part.CanCollide then
+                    if savedCollisions[part] == nil then
+                        savedCollisions[part] = true
+                    end
+                    part.CanCollide = false
+                end
+            end
+        end)
+    elseif noclipConnection then
+        noclipConnection:Disconnect()
+        noclipConnection = nil
+        for part in pairs(savedCollisions) do
+            if part.Parent then
+                part.CanCollide = true
+            end
+        end
+        table.clear(savedCollisions)
+    end
+end
+
+-- [Atlas] handler 271 (stop): remove the movers, collisions back on, Freefall.
+local function clearTween()
+    local hadMovers = noclipConnection ~= nil
+    clearMovers(Player.root())
+    setNoclip(false)
+    if hadMovers then
+        humanoidState(Enum.HumanoidStateType.Freefall)
     end
 end
 
@@ -7880,27 +8226,66 @@ local function distance(a, b)
     return (Vector3.new(a.X, 0, a.Z) - Vector3.new(b.X, 0, b.Z)).Magnitude
 end
 
-local function tweenTo(token, target, options)
+-- [Atlas] handler 186: the waypoint to use first when the straight line
+-- from `from` to `to` passes through workspace.Cave, else nil.
+function Movement.caveWaypoint(from, to)
+    local cave = workspace:FindFirstChild("Cave")
+    local zones = workspace:FindFirstChild("FlowerZones")
+    if not cave or not zones then
+        return nil
+    end
+    local ok, hit = pcall(function()
+        local params = RaycastParams.new()
+        params.FilterDescendantsInstances = { cave }
+        params.FilterType = Enum.RaycastFilterType.Include
+        return workspace:Raycast(from, to - from, params)
+    end)
+    if not ok or not hit then
+        return nil
+    end
+    local bees = Hive.beeCount()
+    local zone = zones:FindFirstChild(bees >= 25 and "Mountain Top Field" or "Spider Field")
+    if not zone then
+        return nil
+    end
+    return zone.Position + Vector3.new(0, bees >= 25 and -148 or 60, 0)
+end
+
+-- One straight AlignPosition move (Atlas handler 17 / 186).
+local function glide(token, target, options, speed)
     local root = Player.root()
     if not root then
         return false
     end
-    local speed = tonumber(options.speed) or Movement.tweenSpeed() -- studs/s
-    local travel = (root.Position - target).Magnitude
-    local duration = travel / speed
-    local goal = CFrame.new(target) * (root.CFrame - root.CFrame.Position) -- keep facing
+    clearMovers(root)
+    local attachment = root:FindFirstChild("RootAttachment")
+    if not attachment then
+        attachment = Instance.new("Attachment")
+        attachment.Name = "RootAttachment"
+        attachment.Parent = root
+    end
+    humanoidState(Enum.HumanoidStateType.Freefall)
+    local align = Instance.new("AlignPosition")
+    align.Name = "AtlasXMove"
+    align.Mode = Enum.PositionAlignmentMode.OneAttachment
+    align.Attachment0 = attachment
+    align.Responsiveness = 200
+    align.MaxForce = math.huge
+    align.MaxVelocity = speed
+    align.Position = target
+    align.Parent = root
+    local orientation = Instance.new("AlignOrientation")
+    orientation.Name = "AtlasXFacing"
+    orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
+    orientation.Attachment0 = attachment
+    orientation.RigidityEnabled = true
+    orientation.CFrame = root.CFrame - root.CFrame.Position -- keep facing
+    orientation.Parent = root
+    setNoclip(true)
+    humanoidState(Enum.HumanoidStateType.Physics)
 
-    clearTween()
-    activeTween = Services.TweenService:Create(root, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = goal })
-    -- Hold the body still while gliding so gravity does not fight the tween.
-    holdConnection = Services.RunService.Heartbeat:Connect(function()
-        if root.Parent then
-            root.AssemblyLinearVelocity = Vector3.zero
-        end
-    end)
-    activeTween:Play()
-
-    local deadline = os.clock() + duration + 2
+    local deadline = os.clock() + (root.Position - target).Magnitude / speed * 1.5 + 3
+    local settled = false
     while os.clock() < deadline do
         if not Movement.isCurrent(token) or not Player.alive() then
             clearTween()
@@ -7910,13 +8295,45 @@ local function tweenTo(token, target, options)
             clearTween()
             return false
         end
-        if activeTween and activeTween.PlaybackState == Enum.PlaybackState.Completed then
-            break
+        root = Player.root()
+        if not root or not align.Parent then
+            clearTween()
+            return false
         end
-        task.wait(0.05)
+        local remaining = (root.Position - target).Magnitude
+        if remaining <= ARRIVE_DISTANCE then
+            if not settled then
+                settled = true
+                humanoidState(Enum.HumanoidStateType.Freefall) -- [Atlas] within 4 studs
+            end
+            if remaining <= 1 or options.keepMoving then
+                break
+            end
+        end
+        task.wait()
     end
     clearTween()
-    return Player.root() ~= nil and distance(Player.root().Position, target) <= (options.tolerance or 6)
+    root = Player.root()
+    return root ~= nil and distance(root.Position, target) <= (options.tolerance or 6)
+end
+
+local function tweenTo(token, target, options)
+    local root = Player.root()
+    if not root then
+        return false
+    end
+    local speed = tonumber(options.speed) or Movement.tweenSpeed() -- studs/s
+    if not options.direct then
+        local waypoint = Movement.caveWaypoint(root.Position, target)
+        if waypoint then
+            if not glide(token, waypoint, { shouldContinue = options.shouldContinue, tolerance = 12, keepMoving = true }, speed) then
+                if not Movement.isCurrent(token) then
+                    return false
+                end
+            end
+        end
+    end
+    return glide(token, target, options, speed)
 end
 
 local function walkTo(token, target, options)
@@ -7969,7 +8386,8 @@ end
         mode            "Tween" or "Walk" (default: vars.movement)
         tolerance       arrival distance in studs
         timeout         walk timeout in seconds
-        speed           tween speed override
+        speed           tween speed override (studs/s)
+        direct          true: skip Atlas's cave waypoint
         shouldContinue  function; returning false aborts the move
 ]]
 function Movement.to(target, options)
@@ -8876,6 +9294,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local BugRun = require("Features/Combat/BugRun")
+local Bosses = require("Game/Bosses")
 
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Icon = "C", Split = true })
@@ -8923,13 +9342,18 @@ return function(window)
     mondo:AddMissing("Switch", "Kill Mondo Chick")
 
     -- Right column -----------------------------------------------------------
-    -- [Atlas shot] open: one line per boss with a check mark when it is up
-    local timers = tab:AddSection("Boss Timers", true, false, { Missing = true })
-    timers:AddMissing("Label", "Commando Chick: ?")
-    timers:AddMissing("Label", "Coconut Crab: ?")
-    timers:AddMissing("Label", "Tunnel Bear: ?")
-    timers:AddMissing("Label", "King Beetle: ?")
-    timers:AddMissing("Label", "Stump Snail: ?")
+    -- [Atlas shot] open: one line per boss, a check mark when it is up,
+    -- otherwise the time left from the spawner's TimerLabel (Game/Bosses.lua)
+    local timers = tab:AddSection("Boss Timers", true)
+    local timerLabels = {}
+    for _, line in ipairs(Bosses.timers()) do
+        timerLabels[line[1]] = timers:AddLabel(line[1] .. ": " .. line[2])
+    end
+    tab:Loop("ui.bosstimers", 1, function()
+        for _, line in ipairs(Bosses.timers()) do
+            timerLabels[line[1]]:Set(line[1] .. ": " .. line[2])
+        end
+    end)
 
     local windy = tab:AddSection("Windy Bee", true, true)
     windy:AddSwitch({ Text = "Kill Windy Bee", Flag = "combat.killwindy" })
@@ -9409,7 +9833,7 @@ return function(window)
     antiLag:AddSwitch({ Text = "Disable 3D Rendering", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
     antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = "Makes other players invisible for you only" })
     antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; Atlas X stays" })
-    antiLag:AddMissing("Switch", "Anti Lag")
+    antiLag:AddSwitch({ Text = "Anti Lag", Flag = "antilag.enabled", Tooltip = "Lowest graphics quality, still water, no shadows or fog" })
     -- Atlas X
     antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
 
@@ -9440,6 +9864,7 @@ local Patterns = require("Features/Farming/Patterns")
 local Sprinklers = require("Features/Farming/Sprinklers")
 local Convert = require("Features/Farming/Convert")
 local Config = require("Configuration/ConfigManager")
+local FollowPlayer = require("Features/Misc/FollowPlayer")
 
 return function(window)
     local tab = window:AddTab({ Name = "Farming", Icon = "F", Split = true })
@@ -9453,41 +9878,41 @@ return function(window)
     farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing the collector while farming" })
 
     -- Atlas autofarm.* keys
-    local settings = tab:AddSection("Farm Settings", false, true)
-    settings:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
-    settings:AddMissing("Dropdown", "Pattern Start")
-    settings:AddMissing("Dropdown", "Sprinkler Position")
-    settings:AddDropdown({ Text = "Field 2", Flag = "autofarm.field2", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
-    settings:AddDropdown({ Text = "Field 3", Flag = "autofarm.field3", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
-    settings:AddSlider({ Text = "Field Interval", Flag = "autofarm.fieldinterval", Min = 1, Max = 60, Suffix = "m" })
-    settings:AddMissing("Switch", "Priority Tokens")
-    settings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
-    settings:AddMissing("Switch", "Farm Balloons")
-    settings:AddSwitch({ Text = "Farm Fires", Flag = "autofarm.farmflames" })
-    settings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
-    settings:AddMissing("Switch", "Farm Leaves")
-    settings:AddMissing("Switch", "Farm Marks")
-    settings:AddMissing("Switch", "Farm Precise")
-    settings:AddMissing("Switch", "Farm Precise Mark")
-    settings:AddMissing("Switch", "Farm Fuzz Bombs")
-    settings:AddMissing("Switch", "Farm Fireflies")
-    settings:AddMissing("Switch", "Farm Duped Tokens")
-    settings:AddMissing("Switch", "Farm Blooms")
-    settings:AddMissing("Switch", "Farm Petals")
-    settings:AddMissing("Switch", "Farm Triangulate")
-    settings:AddMissing("Switch", "Farm Coconuts")
-    settings:AddMissing("Switch", "Farm Combo Coconuts")
-    settings:AddMissing("Slider", "Combo Amount")
-    settings:AddMissing("Switch", "Farm Showers")
-    settings:AddMissing("Switch", "Farm Meteor Showers")
-    settings:AddMissing("Switch", "Use Red Cannon")
+    local farmSettings = tab:AddSection("Farm Settings", false, true)
+    farmSettings:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
+    farmSettings:AddMissing("Dropdown", "Pattern Start")
+    farmSettings:AddMissing("Dropdown", "Sprinkler Position")
+    farmSettings:AddDropdown({ Text = "Field 2", Flag = "autofarm.field2", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
+    farmSettings:AddDropdown({ Text = "Field 3", Flag = "autofarm.field3", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
+    farmSettings:AddSlider({ Text = "Field Interval", Flag = "autofarm.fieldinterval", Min = 1, Max = 60, Suffix = "m" })
+    farmSettings:AddMissing("Switch", "Priority Tokens")
+    farmSettings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
+    farmSettings:AddMissing("Switch", "Farm Balloons")
+    farmSettings:AddSwitch({ Text = "Farm Fires", Flag = "autofarm.farmflames" })
+    farmSettings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
+    farmSettings:AddMissing("Switch", "Farm Leaves")
+    farmSettings:AddMissing("Switch", "Farm Marks")
+    farmSettings:AddMissing("Switch", "Farm Precise")
+    farmSettings:AddMissing("Switch", "Farm Precise Mark")
+    farmSettings:AddMissing("Switch", "Farm Fuzz Bombs")
+    farmSettings:AddMissing("Switch", "Farm Fireflies")
+    farmSettings:AddMissing("Switch", "Farm Duped Tokens")
+    farmSettings:AddMissing("Switch", "Farm Blooms")
+    farmSettings:AddMissing("Switch", "Farm Petals")
+    farmSettings:AddMissing("Switch", "Farm Triangulate")
+    farmSettings:AddMissing("Switch", "Farm Coconuts")
+    farmSettings:AddMissing("Switch", "Farm Combo Coconuts")
+    farmSettings:AddMissing("Slider", "Combo Amount")
+    farmSettings:AddMissing("Switch", "Farm Showers")
+    farmSettings:AddMissing("Switch", "Farm Meteor Showers")
+    farmSettings:AddMissing("Switch", "Use Red Cannon")
     -- Atlas X
-    settings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
-    settings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
-    settings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
-    settings:AddSlider({ Text = "Token Radius", Flag = "autofarm.tokenradius", Min = 10, Max = 100, Suffix = " studs" })
-    settings:AddDropdown({ Text = "Sprinkler", Flag = "autofarm.sprinkler", Options = Data.SprinklerNames })
-    settings:AddButton({
+    farmSettings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
+    farmSettings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
+    farmSettings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
+    farmSettings:AddSlider({ Text = "Token Radius", Flag = "autofarm.tokenradius", Min = 10, Max = 100, Suffix = " studs" })
+    farmSettings:AddDropdown({ Text = "Sprinkler", Flag = "autofarm.sprinkler", Options = Data.SprinklerNames })
+    farmSettings:AddButton({
         Text = "Place Sprinklers Again",
         Tooltip = "Sprinklers are placed again when Autofarm next reaches the field",
         Callback = function()
@@ -9606,11 +10031,20 @@ return function(window)
     puffs:AddModal({ Text = "Ignore Fields", Flag = "puffshrooms.blacklist", Options = Data.Fields })
     puffs:AddSlider({ Text = "Give Up After", Flag = "puffshrooms.maxtime", Min = 1, Max = 20, Suffix = "m" })
 
-    -- Atlas misc.follow / misc.followfieldblacklist
-    local follow = tab:AddSection("Follow Player", true, true, { Missing = true })
-    follow:AddMissing("Switch", "Follow Player")
-    follow:AddMissing("Textbox", "Player Name")
-    follow:AddMissing("Dropdown", "Field Blacklist")
+    -- Atlas misc.follow / misc.followfieldblacklist (Features/Misc/FollowPlayer.lua)
+    local follow = tab:AddSection("Follow Player", true, true)
+    follow:AddSwitch({
+        Text = "Follow Player",
+        Flag = "follow.enabled",
+        Tooltip = "Walks or tweens after the chosen player (Config > Movement decides which)",
+    })
+    follow:AddDropdown({ Text = "Player", Flag = "follow.player", Options = FollowPlayer.playerNames })
+    follow:AddModal({ Text = "Field Blacklist", Flag = "follow.blacklist", Options = Fields.names })
+    follow:AddSlider({ Text = "Keep Distance", Flag = "follow.distance", Min = 3, Max = 40, Suffix = " studs" })
+    local followStatus = follow:AddLabel({ Text = FollowPlayer.status(), Sub = true })
+    tab:Loop("ui.follow", 1, function()
+        followStatus:Set(FollowPlayer.status())
+    end)
 
     -- Atlas "Farm Badges"
     local badges = tab:AddSection("Badges", true, true, { Missing = true })

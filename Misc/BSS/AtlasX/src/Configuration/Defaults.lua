@@ -228,7 +228,15 @@ return {
         folders = {}, -- folders you opened or closed: { ["Tab/Folder"] = "open" | "closed" }
     },
 
+    follow = {
+        enabled = false, -- Atlas "Follow Player" (Farming tab)
+        player = "", -- name of the player to follow
+        blacklist = {}, -- fields where that player is not followed
+        distance = 8, -- studs to keep from the player
+    },
+
     antilag = {
+        enabled = false, -- Atlas "Anti Lag": low graphics, no shadows / fog
         disable3d = false, -- Atlas "Disable 3D Rendering"
         hideplayers = false, -- Atlas "Hide Other Players"
         hidebssui = false, -- Atlas "Hide BSS UI"

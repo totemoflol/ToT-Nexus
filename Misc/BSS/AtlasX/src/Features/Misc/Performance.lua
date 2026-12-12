@@ -13,6 +13,9 @@
                           LocalTransparencyModifier 1 (only for you).
       antilag.hidebssui   Atlas "Hide BSS UI": the game's own ScreenGuis are
                           disabled; Atlas X's window stays.
+      antilag.enabled     Atlas "Anti Lag" (readable handler 18): rendering
+                          quality Level01, still water, no shadows, no fog,
+                          brightness 0, kept that way while on.
     Every option is undone when it is switched off.
 ]]
 
@@ -58,6 +61,21 @@ local function playerGui()
     return ok and gui or nil
 end
 
+local LIGHTING = { GlobalShadows = false, FogEnd = math.huge, FogStart = math.huge, Brightness = 0 }
+local savedLighting = nil
+local savedQuality = nil
+local savedWater = nil
+
+local function applyLighting(lighting)
+    for property, value in pairs(LIGHTING) do
+        pcall(function()
+            if lighting[property] ~= value then
+                lighting[property] = value
+            end
+        end)
+    end
+end
+
 function Performance.init()
     Binder.toggle("misc.disablepopups", function()
         Remotes.setPlayerSetting("PollenPopUps", false)
@@ -83,6 +101,55 @@ function Performance.init()
             end
         end
         table.clear(disabledEmitters)
+    end, { automation = false })
+
+    Binder.toggle("antilag.enabled", function()
+        local lighting = Services.Lighting
+        savedLighting = {}
+        for property in pairs(LIGHTING) do
+            pcall(function()
+                savedLighting[property] = lighting[property]
+            end)
+        end
+        pcall(function()
+            local rendering = settings().Rendering
+            savedQuality = rendering.QualityLevel
+            rendering.QualityLevel = Enum.QualityLevel.Level01
+        end)
+        pcall(function()
+            local terrain = workspace.Terrain
+            savedWater = {
+                WaterWaveSize = terrain.WaterWaveSize,
+                WaterWaveSpeed = terrain.WaterWaveSpeed,
+                WaterReflectance = terrain.WaterReflectance,
+                WaterTransparency = terrain.WaterTransparency,
+            }
+            for property in pairs(savedWater) do
+                terrain[property] = 0
+            end
+        end)
+        applyLighting(lighting)
+        TaskManager:Add("antilag.lighting", lighting.Changed:Connect(function()
+            applyLighting(lighting)
+        end))
+    end, function()
+        TaskManager:Cancel("antilag.lighting")
+        local lighting = Services.Lighting
+        for property, value in pairs(savedLighting or {}) do
+            pcall(function()
+                lighting[property] = value
+            end)
+        end
+        pcall(function()
+            if savedQuality then
+                settings().Rendering.QualityLevel = savedQuality
+            end
+        end)
+        pcall(function()
+            for property, value in pairs(savedWater or {}) do
+                workspace.Terrain[property] = value
+            end
+        end)
     end, { automation = false })
 
     Binder.toggle("antilag.disable3d", function()
