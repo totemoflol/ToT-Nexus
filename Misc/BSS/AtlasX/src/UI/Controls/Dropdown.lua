@@ -7,6 +7,7 @@
             Flag = "autofarm.field1",
             Options = { "Sunflower Field", "Rose Field" },  -- or a function returning a list
             Multi = false,          -- true: value is a set { [option] = true }
+            Action = false,         -- true: a list of actions (no value kept, only the name shown)
             Tooltip = "...",
             Callback = function(value) end,
         })
@@ -87,7 +88,7 @@ return function(section, options)
         TextColor3 = Theme.Colors.SubText,
         Size = UDim2.new(0, 0, 1, 0),
         AutomaticSize = Enum.AutomaticSize.X,
-        Visible = not multi,
+        Visible = not multi and not options.Action,
         LayoutOrder = 2,
         Parent = textRow,
     })
@@ -230,6 +231,9 @@ return function(section, options)
                     else
                         value = option
                         commit()
+                        if options.Action then
+                            value = nil -- an action list keeps no choice
+                        end
                         control:Close()
                     end
                 end)

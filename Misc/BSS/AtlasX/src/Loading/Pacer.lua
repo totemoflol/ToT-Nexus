@@ -25,7 +25,7 @@ local Pacer = {}
 Pacer.OPS_PER_FRAME = 6 -- minimum controls per frame (the old fixed count)
 Pacer.MAX_OPS_PER_FRAME = 24 -- hard cap per frame, whatever the time budget says
 Pacer.FRAME_BUDGET = 0.004 -- seconds of CPU time one frame may spend building UI
-Pacer.TAB_STAGGER = 0.12 -- seconds between tabs (Pass 5 used 0.25)
+Pacer.TAB_STAGGER = 0.05 -- seconds between background tabs (Pass 5 used 0.25; the open tab and features come first)
 Pacer.MAX_STARTUP_SECONDS = 60
 
 local opsBuilt = 0

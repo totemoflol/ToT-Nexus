@@ -19,18 +19,42 @@ local Logger = require("Core/Logger")
 
 local Binding = {}
 
+-- With options.Member the control shows and edits one member of a set
+-- setting ({ [name] = true }): Atlas has one toggle per dispenser or quest
+-- giver where Atlas X keeps one list.
+local function read(options, value)
+    if options.Member then
+        return type(value) == "table" and value[options.Member] == true
+    end
+    return value
+end
+
 -- Returns the initial value and subscribes `applyToUi(value)` to config changes.
+--
+-- options.Compute = { Flags = { ... }, Get = fn() -> value, Set = fn(value) }
+-- shows a value worked out from several settings (Atlas's "Auto Royal
+-- Jelly" is Atlas X's bee roller in Royal Jelly mode).
 function Binding.attach(control, options, applyToUi)
+    if options.Compute then
+        for _, flag in ipairs(options.Compute.Flags) do
+            control.Section.Window.Maid:Give(Config.onChanged(flag, function()
+                if not control._writing then
+                    applyToUi(options.Compute.Get())
+                end
+            end))
+        end
+        return options.Compute.Get()
+    end
     if not options.Flag then
         return options.Default
     end
-    local value = Config.get(options.Flag)
+    local value = read(options, Config.get(options.Flag))
     if value == nil then
         value = options.Default
     end
     local connection = Config.onChanged(options.Flag, function(newValue)
         if not control._writing then
-            applyToUi(newValue)
+            applyToUi(read(options, newValue))
         end
     end)
     control.Section.Window.Maid:Give(connection)
@@ -39,9 +63,27 @@ end
 
 -- Writes a user change to the config and runs the control's callback.
 function Binding.write(control, options, value)
-    if options.Flag then
+    if options.Compute then
         control._writing = true
-        local ok, err = pcall(Config.set, options.Flag, value)
+        local ok, err = pcall(options.Compute.Set, value)
+        control._writing = false
+        if not ok then
+            Logger.error(tostring(options.Text) .. ": " .. tostring(err))
+        end
+    elseif options.Flag then
+        local stored = value
+        if options.Member then
+            local current = Config.get(options.Flag)
+            stored = {}
+            if type(current) == "table" then
+                for key, member in pairs(current) do
+                    stored[key] = member
+                end
+            end
+            stored[options.Member] = value == true or nil
+        end
+        control._writing = true
+        local ok, err = pcall(Config.set, options.Flag, stored)
         control._writing = false
         if not ok then
             Logger.error("Could not save " .. options.Flag .. ": " .. tostring(err))

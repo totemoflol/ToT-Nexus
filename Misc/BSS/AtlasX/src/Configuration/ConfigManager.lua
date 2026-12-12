@@ -363,6 +363,21 @@ function Config.createPreset()
     return true, name
 end
 
+-- [QoL] a new "Preset N" holding the current settings. The current config
+-- stays loaded. Returns ok, name or message.
+function Config.createCopy()
+    local name = AtlasFormat.nextPresetName(Config.exists)
+    local json, err = Config.encode()
+    if not json then
+        return false, err
+    end
+    local ok, writeErr = writeConfigFile(name, json)
+    if not ok then
+        return false, writeErr
+    end
+    return true, name
+end
+
 -- Atlas handler 36 (the double-click confirmation is in Tabs/Config.lua).
 function Config.delete(name)
     -- Validate first: the name becomes a file path, so "../x" must never reach delfile.
@@ -377,6 +392,41 @@ function Config.delete(name)
         return false, "Cannot delete currently loaded config"
     end
     return FileSystem.delete(profilePath(cleanName))
+end
+
+-- Atlas "Rename Config": the file is copied to the new name (Atlas's name
+-- rules) and the old one removed; the loaded config follows the rename.
+function Config.rename(name, newName)
+    local okName, cleanName = Config.validateName(name)
+    if not okName then
+        return false, cleanName
+    end
+    local okNew, cleanNew = Config.validateName(newName)
+    if not okNew then
+        return false, cleanNew
+    end
+    if not Config.exists(cleanName) then
+        return false, "Config not found"
+    end
+    if cleanNew == cleanName then
+        return true, cleanNew
+    end
+    if Config.exists(cleanNew) then
+        return false, "Config already exists"
+    end
+    local ok, content = FileSystem.read(profilePath(cleanName))
+    if not ok then
+        return false, tostring(content)
+    end
+    local written, err = FileSystem.write(profilePath(cleanNew), content, false)
+    if not written then
+        return false, tostring(err)
+    end
+    FileSystem.delete(profilePath(cleanName))
+    if currentName == cleanName then
+        currentName = cleanNew
+    end
+    return true, cleanNew
 end
 
 function Config.resetToDefaults()

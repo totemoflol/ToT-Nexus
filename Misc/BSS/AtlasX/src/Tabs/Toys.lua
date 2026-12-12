@@ -1,15 +1,17 @@
 --[[
     Tabs/Toys.lua
-    Laid out like Atlas's Toys tab: dispensers, Memory Match, Wind Shrine,
-    stickers and Auto Progression on the left; items, boosters and the hive
-    on the right.
+    Atlas's Toys tab. Folder order and the open folders (Progression,
+    Miscellaneous) are from screenshots of Atlas v1.0; closed folders are
+    filled from Atlas's toys.* / dispensers.* / amulet.* config keys and
+    handlers. " !" marks Atlas features Atlas X does not have yet; Atlas X's
+    own extras follow Atlas's controls in the same folder.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Env = require("Core/Env")
+local Config = require("Configuration/ConfigManager")
 local Data = require("Game/Data")
-local TaskManager = require("Core/TaskManager")
 local Hive = require("Game/Hive")
 local MemoryMatch = require("Features/Toys/MemoryMatch")
 local Dispensers = require("Features/Toys/Dispensers")
@@ -17,23 +19,87 @@ local StickerStacker = require("Features/Toys/StickerStacker")
 local WindShrine = require("Features/Toys/WindShrine")
 local AutoProgression = require("Features/Progression/AutoProgression")
 
+-- Atlas has one switch per toy; each is one entry of Atlas X's toys.list.
+local function toySwitch(section, text, toy)
+    section:AddSwitch({
+        Text = text,
+        Flag = "toys.list",
+        Member = toy,
+        Callback = function(on)
+            if on and not Config.get("toys.enabled") then
+                Config.set("toys.enabled", true) -- the master switch follows
+            end
+        end,
+    })
+end
+
+-- Atlas's Memory Match switches work on their own; Atlas X's master switch
+-- follows when one is turned on.
+local function gameSwitch(section, text, flag)
+    section:AddSwitch({
+        Text = text,
+        Flag = flag,
+        Callback = function(on)
+            if on and not Config.get("memorymatch.enabled") then
+                Config.set("memorymatch.enabled", true)
+            end
+        end,
+    })
+end
+
+-- Atlas's "Auto Royal Jelly" / "Auto Gifted Basic Bee" are Atlas X's bee
+-- roller in that mode.
+local function rollerSwitch(section, text, mode)
+    section:AddSwitch({
+        Text = text,
+        Tooltip = "Rolls the cell set under Bee Roller until a target is rolled",
+        Compute = {
+            Flags = { "hive.roller", "hive.rollermode" },
+            Get = function()
+                return Config.get("hive.roller") == true and Config.get("hive.rollermode") == mode
+            end,
+            Set = function(on)
+                if on then
+                    Config.set("hive.rollermode", mode)
+                    Config.set("hive.roller", true)
+                elseif Config.get("hive.rollermode") == mode then
+                    Config.set("hive.roller", false)
+                end
+            end,
+        },
+    })
+end
+
 return function(window)
     local tab = window:AddTab({ Name = "Toys", Icon = "T", Split = true })
 
-    -- Left ---------------------------------------------------------------------
+    -- Left column ------------------------------------------------------------
     local toys = tab:AddSection("Dispensers", false, true)
-    toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Walk to toys and claim them when ready" })
-    toys:AddModal({ Text = "Toys", Flag = "toys.list", Options = Data.toyNames() })
+    toySwitch(toys, "Treat Dispenser", "Treat Dispenser")
+    toySwitch(toys, "Strawberry Dispenser", "Strawberry Dispenser")
+    toySwitch(toys, "Coconut Dispenser", "Coconut Dispenser")
+    toySwitch(toys, "Glue Dispenser", "Glue Dispenser")
+    toySwitch(toys, "Royal Jelly Dispenser", "Free Royal Jelly Dispenser")
+    toySwitch(toys, "Ant Pass Dispenser", "Free Ant Pass Dispenser")
+    toySwitch(toys, "Robo Pass Dispenser", "Free Robo Pass Dispenser")
+    -- Atlas X
+    toySwitch(toys, "Honey Dispenser", "Honey Dispenser")
+    toySwitch(toys, "Blueberry Dispenser", "Blueberry Dispenser")
+    toys:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
+    toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
+    toys:AddMissing("Dropdown", "Booster Field Blacklist")
+    toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
 
     local memory = tab:AddSection("Memory Match", false, true)
-    memory:AddSwitch({ Text = "Auto Memory Match", Flag = "memorymatch.enabled", Tooltip = "Play the selected Memory Match games when they are ready" })
-    memory:AddSwitch({ Text = "Memory Match", Flag = "memorymatch.basic" })
-    memory:AddSwitch({ Text = "Mega Memory Match", Flag = "memorymatch.mega" })
-    memory:AddSwitch({ Text = "Night Memory Match", Flag = "memorymatch.night" })
-    memory:AddSwitch({ Text = "Extreme Memory Match", Flag = "memorymatch.extreme" })
-    memory:AddSwitch({ Text = "Winter Memory Match", Flag = "memorymatch.winter" })
+    gameSwitch(memory, "Memory Match", "memorymatch.basic")
+    gameSwitch(memory, "Mega Memory Match", "memorymatch.mega")
+    gameSwitch(memory, "Extreme Memory Match", "memorymatch.extreme")
+    gameSwitch(memory, "Winter Memory Match", "memorymatch.winter")
+    -- Atlas X
+    gameSwitch(memory, "Night Memory Match", "memorymatch.night")
+    memory:AddSwitch({ Text = "Auto Memory Match", Flag = "memorymatch.enabled", Tooltip = "Master switch: play the games ticked above when they are ready" })
     local memoryStatus = memory:AddLabel({ Text = MemoryMatch.status(), Sub = true })
     memory:AddButton({ Text = "Reset Memory Match Timers", Callback = MemoryMatch.resetTimers })
 
@@ -41,6 +107,8 @@ return function(window)
     shrine:AddSwitch({ Text = "Auto Wind Shrine", Flag = "toys.windshrine" })
     shrine:AddDropdown({ Text = "Item", Flag = "toys.windshrineitem", Options = Data.WindShrineItems })
     shrine:AddSlider({ Text = "Amount", Flag = "toys.windshrineamount", Min = 1, Max = 100 })
+    shrine:AddMissing("Switch", "Wind Shrine Favour")
+    -- Atlas X
     shrine:AddSlider({ Text = "Every", Flag = "toys.windshrineinterval", Min = 5, Max = 240, Step = 5, Suffix = "m" })
     shrine:AddButton({
         Text = "Donate Now",
@@ -49,31 +117,33 @@ return function(window)
         end,
     })
 
-    local stacker = tab:AddSection("Stickers", false, true)
-    stacker:AddSwitch({ Text = "Auto Sticker Stacker", Flag = "toys.stickerstacker" })
-    stacker:AddDropdown({ Text = "Item", Flag = "toys.stackselect", Options = Data.StickerStackItems })
-    stacker:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
-    stacker:AddButton({ Text = "Activate Now", Callback = StickerStacker.activate })
+    -- Atlas toys.materials (Atlas logs "Using material:"); Atlas X uses items on a timer
+    local materials = tab:AddSection("Materials", false, true)
+    materials:AddSwitch({ Text = "Auto Use Materials", Flag = "items.autouse" })
+    materials:AddModal({ Text = "Materials", Flag = "items.list", Options = Data.UsableItems })
+    materials:AddSlider({ Text = "Use Every", Flag = "items.interval", Min = 5, Max = 600, Step = 5, Suffix = "s" })
 
-    -- [Atlas shot] Atlas keeps Auto Progression here: status lines, the
-    -- switch, an "Import Route" box and Export / Reset Route buttons.
+    local stickers = tab:AddSection("Stickers", false, true)
+    stickers:AddSwitch({ Text = "Auto Sticker Stacker", Flag = "toys.stickerstacker" })
+    stickers:AddDropdown({ Text = "Stack Method", Flag = "toys.stackselect", Options = Data.StickerStackItems })
+    stickers:AddMissing("Dropdown", "Stickers To Stack")
+    stickers:AddMissing("Switch", "Auto Delete Stickers")
+    stickers:AddMissing("Dropdown", "Stickers To Delete")
+    -- Atlas X
+    stickers:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
+    stickers:AddButton({ Text = "Activate Now", Callback = StickerStacker.activate })
+
+    -- [Atlas shot] status lines, Auto Progression, Show Blender Messages, an
+    -- "Import Route" box and Export / Reset Route buttons.
     local progression = tab:AddSection("Progression")
-    progression:AddLabel("Route format: Atlas's (config toys.route).")
+    progression:AddLabel("Default route is built in.")
     local progressionStatus = progression:AddLabel(AutoProgression.status())
     progression:AddSwitch({
         Text = "Auto Progression",
         Flag = "progression.enabled",
         Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes",
     })
-    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip" })
-    progression:AddSwitch({
-        Text = "Farm Best Field",
-        Flag = "progression.bestfield",
-        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
-    })
-    progression:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
-    progression:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
-    progression:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
+    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Atlas X does not craft with the Blender." })
     local routeBox
     routeBox = progression:AddTextbox({
         Placeholder = "Import Route",
@@ -106,6 +176,16 @@ return function(window)
             window:Notify("Auto Progression", "Using the built-in route")
         end,
     })
+    -- Atlas X
+    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip" })
+    progression:AddSwitch({
+        Text = "Farm Best Field",
+        Flag = "progression.bestfield",
+        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
+    })
+    progression:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
+    progression:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
+    progression:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
     progression:AddButton({
         Text = "Reset Progress",
         Callback = function()
@@ -114,35 +194,50 @@ return function(window)
         end,
     })
 
-    -- Right --------------------------------------------------------------------
+    -- Right column -----------------------------------------------------------
+    -- [Atlas shot] open, these four
     local misc = tab:AddSection("Miscellaneous", true)
-    misc:AddSwitch({ Text = "Auto Use Items", Flag = "items.autouse" })
-    misc:AddModal({ Text = "Items", Flag = "items.list", Options = Data.UsableItems })
-    misc:AddSlider({ Text = "Use Every", Flag = "items.interval", Min = 5, Max = 600, Step = 5, Suffix = "s" })
-    misc:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
-    misc:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
+    toySwitch(misc, "Auto Honeystorm", "Honeystorm")
+    toySwitch(misc, "Auto Wealth Clock", "Wealth Clock")
+    toySwitch(misc, "Auto Sprout Summoner", "Sprout Summoner")
+    toySwitch(misc, "Auto Meteor Shower", "Mythic Meteor Shower")
 
+    local dapper = tab:AddSection("Dapper Bear Shop", true, true, { Missing = true })
+    dapper:AddMissing("Switch", "Auto Dapper Bear Shop")
+
+    local nectar = tab:AddSection("Nectar Condenser", true, true, { Missing = true })
+    nectar:AddMissing("Switch", "Auto Nectar Condenser")
+    nectar:AddMissing("Dropdown", "Nectars")
+
+    local moon = tab:AddSection("Auto Moon Amulet", true, true, { Missing = true })
+    moon:AddMissing("Switch", "Auto Moon Amulet")
+    moon:AddMissing("Dropdown", "Moon Amulet Stats")
+
+    local star = tab:AddSection("Auto Star Amulet", true, true, { Missing = true })
+    star:AddMissing("Switch", "Auto Star Amulet")
+    star:AddMissing("Dropdown", "Star Amulet Stats")
+
+    -- Atlas hive.* / "Auto Royal Jelly" / "Auto Gifted Basic Bee" / "Auto Mutations"
     local hive = tab:AddSection("Hive", true, true)
+    rollerSwitch(hive, "Auto Royal Jelly", "Royal Jelly")
+    rollerSwitch(hive, "Auto Gifted Basic Bee", "Gifted Basic")
+    hive:AddMissing("Switch", "Auto Mutations")
+    hive:AddMissing("Switch", "Roll Double")
+    hive:AddMissing("Switch", "Auto BQ Delete")
+    hive:AddMissing("Switch", "Auto BQ Buy")
+    -- Atlas X
+    hive:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
+    hive:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
+    hive:AddModal({ Text = "Targets", Flag = "hive.targets", Options = Data.beeTargetOptions })
+    hive:AddSwitch({ Text = "Require Gifted", Flag = "hive.requiregifted" })
+    hive:AddSlider({ Text = "Max Uses", Flag = "hive.maxuses", Min = 1, Max = 500 })
     hive:AddSwitch({ Text = "Auto Claim Hive", Flag = "hive.autoclaim" })
     hive:AddSwitch({ Text = "Buy Hive Slots", Flag = "hive.buyslots", Tooltip = "Buys slots until 50 or out of honey" })
     hive:AddSwitch({ Text = "Hatch Into Empty Cells", Flag = "hive.hatch" })
     hive:AddDropdown({ Text = "Egg", Flag = "hive.hatchegg", Options = Data.Eggs })
     local cellsLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
 
-    local roller = tab:AddSection("Bee Roller", true, true)
-    roller:AddSwitch({ Text = "Auto Roll", Flag = "hive.roller", Tooltip = "Stops by itself when a target is rolled" })
-    roller:AddDropdown({ Text = "Mode", Flag = "hive.rollermode", Options = Data.RollerModes })
-    roller:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
-    roller:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
-    roller:AddModal({ Text = "Targets", Flag = "hive.targets", Options = Data.beeTargetOptions })
-    roller:AddSwitch({ Text = "Require Gifted", Flag = "hive.requiregifted" })
-    roller:AddSlider({ Text = "Max Uses", Flag = "hive.maxuses", Min = 1, Max = 500 })
-    roller:AddLabel({
-        Text = "Royal Jelly mode rolls until a target bee. Gifted Basic mode uses Basic Eggs until the cell holds a gifted Basic Bee.",
-        Sub = true,
-    })
-
-    TaskManager:Loop("ui.toys", 2, function()
+    tab:Loop("ui.toys", 2, function()
         timers:Set(Dispensers.describe())
         memoryStatus:Set(MemoryMatch.status())
         progressionStatus:Set(AutoProgression.status())

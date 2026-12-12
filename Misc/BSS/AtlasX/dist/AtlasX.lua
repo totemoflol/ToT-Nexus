@@ -806,6 +806,21 @@ function Config.createPreset()
     return true, name
 end
 
+-- [QoL] a new "Preset N" holding the current settings. The current config
+-- stays loaded. Returns ok, name or message.
+function Config.createCopy()
+    local name = AtlasFormat.nextPresetName(Config.exists)
+    local json, err = Config.encode()
+    if not json then
+        return false, err
+    end
+    local ok, writeErr = writeConfigFile(name, json)
+    if not ok then
+        return false, writeErr
+    end
+    return true, name
+end
+
 -- Atlas handler 36 (the double-click confirmation is in Tabs/Config.lua).
 function Config.delete(name)
     -- Validate first: the name becomes a file path, so "../x" must never reach delfile.
@@ -820,6 +835,41 @@ function Config.delete(name)
         return false, "Cannot delete currently loaded config"
     end
     return FileSystem.delete(profilePath(cleanName))
+end
+
+-- Atlas "Rename Config": the file is copied to the new name (Atlas's name
+-- rules) and the old one removed; the loaded config follows the rename.
+function Config.rename(name, newName)
+    local okName, cleanName = Config.validateName(name)
+    if not okName then
+        return false, cleanName
+    end
+    local okNew, cleanNew = Config.validateName(newName)
+    if not okNew then
+        return false, cleanNew
+    end
+    if not Config.exists(cleanName) then
+        return false, "Config not found"
+    end
+    if cleanNew == cleanName then
+        return true, cleanNew
+    end
+    if Config.exists(cleanNew) then
+        return false, "Config already exists"
+    end
+    local ok, content = FileSystem.read(profilePath(cleanName))
+    if not ok then
+        return false, tostring(content)
+    end
+    local written, err = FileSystem.write(profilePath(cleanNew), content, false)
+    if not written then
+        return false, tostring(err)
+    end
+    FileSystem.delete(profilePath(cleanName))
+    if currentName == cleanName then
+        currentName = cleanNew
+    end
+    return true, cleanNew
 end
 
 function Config.resetToDefaults()
@@ -1137,13 +1187,8 @@ return {
     },
 
     toys = {
-        enabled = false, -- master switch for dispensers / boosters
-        list = {
-            ["Wealth Clock"] = true,
-            ["Honey Dispenser"] = true,
-            ["Treat Dispenser"] = true,
-            ["Free Ant Pass Dispenser"] = true,
-        },
+        enabled = true, -- master switch for dispensers, toys and boosters
+        list = {}, -- the toys to use; Atlas has one toggle per toy (Toys tab)
         usebooster = false, -- also use field boosters
         boosters = {
             ["Blue Field Booster"] = true,
@@ -1215,6 +1260,16 @@ return {
         height = 420,
         debuglog = false,
         console = false, -- show the floating Atlas X Console window (Debug tab)
+        showmissing = true, -- show Atlas features Atlas X lacks, marked "!" (Debug tab)
+        stopkey = "None", -- key that flips Stop Everything (Config > Interface)
+        lasttab = "Home", -- the tab that opens on load (remembered)
+        folders = {}, -- folders you opened or closed: { ["Tab/Folder"] = "open" | "closed" }
+    },
+
+    antilag = {
+        disable3d = false, -- Atlas "Disable 3D Rendering"
+        hideplayers = false, -- Atlas "Hide Other Players"
+        hidebssui = false, -- Atlas "Hide BSS UI"
     },
 }
 end
@@ -4338,6 +4393,13 @@ BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
       misc.hideparticles  disables ParticleEmitters (except puffshroom
                           spores, which Atlas also kept). Reversible: the
                           emitters are re-enabled when switched off.
+      antilag.disable3d   Atlas "Disable 3D Rendering":
+                          RunService:Set3dRenderingEnabled(false).
+      antilag.hideplayers Atlas "Hide Other Players": other characters get
+                          LocalTransparencyModifier 1 (only for you).
+      antilag.hidebssui   Atlas "Hide BSS UI": the game's own ScreenGuis are
+                          disabled; Atlas X's window stays.
+    Every option is undone when it is switched off.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -4345,6 +4407,8 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Remotes = require("Game/Remotes")
+local Services = require("Core/Services")
+local Player = require("Game/Player")
 
 local Performance = {}
 
@@ -4355,6 +4419,29 @@ local function disableEmitter(instance)
         instance.Enabled = false
         disabledEmitters[instance] = true
     end
+end
+
+local hiddenParts = setmetatable({}, { __mode = "k" })
+
+local function hideCharacter(character)
+    if not character then
+        return
+    end
+    for _, part in ipairs(character:GetDescendants()) do
+        if (part:IsA("BasePart") or part:IsA("Decal")) and part.LocalTransparencyModifier < 1 then
+            part.LocalTransparencyModifier = 1
+            hiddenParts[part] = true
+        end
+    end
+end
+
+local disabledGuis = setmetatable({}, { __mode = "k" })
+
+local function playerGui()
+    local ok, gui = pcall(function()
+        return Player.get():FindFirstChild("PlayerGui")
+    end)
+    return ok and gui or nil
 end
 
 function Performance.init()
@@ -4382,6 +4469,55 @@ function Performance.init()
             end
         end
         table.clear(disabledEmitters)
+    end, { automation = false })
+
+    Binder.toggle("antilag.disable3d", function()
+        pcall(function()
+            Services.RunService:Set3dRenderingEnabled(false)
+        end)
+    end, function()
+        pcall(function()
+            Services.RunService:Set3dRenderingEnabled(true)
+        end)
+    end, { automation = false })
+
+    Binder.toggle("antilag.hideplayers", function()
+        local me = Player.get()
+        TaskManager:Loop("antilag.hideplayers", 2, function()
+            for _, other in ipairs(Services.Players:GetPlayers()) do
+                if other ~= me then
+                    hideCharacter(other.Character)
+                end
+            end
+        end)
+    end, function()
+        TaskManager:Cancel("antilag.hideplayers")
+        for part in pairs(hiddenParts) do
+            if part.Parent then
+                part.LocalTransparencyModifier = 0
+            end
+        end
+        table.clear(hiddenParts)
+    end, { automation = false })
+
+    Binder.toggle("antilag.hidebssui", function()
+        local gui = playerGui()
+        if not gui then
+            return
+        end
+        for _, child in ipairs(gui:GetChildren()) do
+            if child:IsA("ScreenGui") and child.Enabled then
+                child.Enabled = false
+                disabledGuis[child] = true
+            end
+        end
+    end, function()
+        for child in pairs(disabledGuis) do
+            if child.Parent then
+                child.Enabled = true
+            end
+        end
+        table.clear(disabledGuis)
     end, { automation = false })
 end
 
@@ -8348,14 +8484,17 @@ BUNDLED_MODULES["Loading/Bootstrap"] = function(...)
     and skipped instead of stopping the whole load):
       1. Wait for the game and the local player.
       2. Configuration: read the autoload profile for this player.
-      3. Window: the empty window appears immediately.
-      4. Tabs: built one at a time (Tabs/Order.lua). Home appears first and
-         instantly; the others follow with a short stagger, and every UI
-         creation is paced by Loading/Pacer.lua so no single frame builds
-         more than a handful of controls.
+      3. Window: the window and every sidebar button appear immediately
+         (Window:ReserveTab), so the whole sidebar is there from the start.
+      4. The open tab (the one you had open last time, or Home) is built.
       5. Features: each module's init() (Features/Registry.lua), yielding a
-         frame between modules.
-      6. Runner starts, the load latch flips (config saving is unblocked).
+         frame between modules, then the Runner starts: farming begins
+         before the rest of the UI is built.
+      6. The other tabs are built in the background, one at a time, in
+         sidebar order; a tab you click that is not built yet is built
+         next. Every UI creation is paced by Loading/Pacer.lua so no single
+         frame builds more than a handful of controls.
+      7. The load latch flips (config saving is unblocked).
 
     The public handle getgenv().AtlasX exposes Unload(), Reload(), Version,
     Config and Logger.
@@ -8393,6 +8532,37 @@ end
 local function shortName(path)
     return string.match(path, "([^/]+)$") or path
 end
+
+-- [QoL] remembers the open tab and which folders are open (ui.lasttab,
+-- ui.folders = { ["Tab/Folder"] = "open" | "closed" }); Library.new reads
+-- and writes through this.
+local windowState = {
+    get = function(kind, key)
+        if kind == "tab" then
+            return Config.get("ui.lasttab")
+        end
+        local folders = Config.get("ui.folders")
+        local stored = type(folders) == "table" and folders[key] or nil
+        if stored == "closed" then
+            return true
+        elseif stored == "open" then
+            return false
+        end
+        return nil
+    end,
+    set = function(kind, key, value)
+        if kind == "tab" then
+            Config.set("ui.lasttab", value)
+            return
+        end
+        local folders = {}
+        for name, collapsed in pairs(Config.get("ui.folders") or {}) do
+            folders[name] = collapsed
+        end
+        folders[key] = value and "closed" or "open"
+        Config.set("ui.folders", folders)
+    end,
+}
 
 --[[
     launcher = {
@@ -8478,28 +8648,58 @@ function Bootstrap.start(launcher)
     protect("Configuration", Config.initialize, player.Name)
     Logger.debugEnabled = Config.get("ui.debuglog") == true
 
-    -- 3. Window -----------------------------------------------------------------
-    local window = Library.new({ Title = Info.Name, Version = Info.Version })
+    -- 3. Window and sidebar ------------------------------------------------------
+    local window = Library.new({ Title = Info.Name, Version = Info.Version, State = windowState })
     maid:Give(window)
     app.window = window
     handle.Window = window
 
-    -- 4. Tabs (progressive) ------------------------------------------------------
-    for index, path in ipairs(TabOrder) do
-        if unloaded then
-            return
-        end
-        if index > 1 then
-            task.wait(Pacer.TAB_STAGGER)
-        end
-        window:SetStatus(("Loading %s (%d/%d)"):format(shortName(path), index, #TabOrder))
-        protect("Tab " .. shortName(path), function()
-            local build = require(path)
-            build(window, app)
-        end)
+    local entries = {}
+    for _, entry in ipairs(TabOrder) do
+        local tab = window:ReserveTab({ Name = entry.Name, Icon = entry.Icon, Split = entry.Split ~= false })
+        table.insert(entries, { Module = entry.Module, Name = entry.Name, Tab = tab })
     end
 
-    -- 5. Features ---------------------------------------------------------------
+    local built = 0
+    local function buildTab(entry)
+        if entry.Done or unloaded then
+            return
+        end
+        entry.Done = true
+        built += 1
+        window:SetStatus(("Loading %s (%d/%d)"):format(entry.Name, built, #entries))
+        protect("Tab " .. entry.Name, function()
+            local build = require(entry.Module)
+            build(window, app)
+        end)
+        if not entry.Tab.Built then
+            -- the module failed before AddTab: drop the placeholder text
+            entry.Tab.Built = true
+            if entry.Tab.Placeholder then
+                entry.Tab.Placeholder.Text = "This tab failed to load (see Debug > Show Atlas X Console)"
+            end
+        end
+    end
+
+    -- A click on a tab that is not built yet puts it first in the queue.
+    local requested = nil
+    window.OnTabRequested = function(tab)
+        requested = tab.Name
+    end
+
+    -- 4. The open tab ---------------------------------------------------------------
+    local first = entries[1]
+    local remembered = Config.get("ui.lasttab")
+    for _, entry in ipairs(entries) do
+        if entry.Name == remembered then
+            first = entry
+        end
+    end
+    first.Tab:Select()
+    requested = nil
+    buildTab(first)
+
+    -- 5. Features (farming starts before the rest of the UI) ----------------------
     for _, path in ipairs(FeatureRegistry) do
         if unloaded then
             return
@@ -8513,10 +8713,38 @@ function Bootstrap.start(launcher)
         end)
         task.wait()
     end
-
-    -- 6. Run ----------------------------------------------------------------------
     Stats.reset()
     Runner.start()
+
+    -- 6. The other tabs, in the background --------------------------------------------
+    while true do
+        if unloaded then
+            return
+        end
+        local nextEntry = nil
+        for _, entry in ipairs(entries) do
+            if not entry.Done and (requested == nil or entry.Name == requested) then
+                nextEntry = entry
+                break
+            end
+        end
+        requested = nil
+        if not nextEntry then
+            for _, entry in ipairs(entries) do
+                if not entry.Done then
+                    nextEntry = entry
+                    break
+                end
+            end
+        end
+        if not nextEntry then
+            break
+        end
+        buildTab(nextEntry)
+        task.wait(Pacer.TAB_STAGGER)
+    end
+
+    -- 7. Run ----------------------------------------------------------------------
     maid:Give(Runner.onStatus(function(text)
         window:SetStatus(text)
     end))
@@ -8560,7 +8788,7 @@ local Pacer = {}
 Pacer.OPS_PER_FRAME = 6 -- minimum controls per frame (the old fixed count)
 Pacer.MAX_OPS_PER_FRAME = 24 -- hard cap per frame, whatever the time budget says
 Pacer.FRAME_BUDGET = 0.004 -- seconds of CPU time one frame may spend building UI
-Pacer.TAB_STAGGER = 0.12 -- seconds between tabs (Pass 5 used 0.25)
+Pacer.TAB_STAGGER = 0.05 -- seconds between background tabs (Pass 5 used 0.25; the open tab and features come first)
 Pacer.MAX_STARTUP_SECONDS = 60
 
 local opsBuilt = 0
@@ -8638,8 +8866,10 @@ end
 BUNDLED_MODULES["Tabs/Combat"] = function(...)
 --[[
     Tabs/Combat.lua
-    Laid out like Atlas's Combat tab: masks and stingers, bug runs, Vicious
-    Bee and Windy Bee. Puffshrooms are on the Farming tab, as in Atlas.
+    Atlas's Combat tab. Folder order and the open folders (Combat, Boss
+    Timers) are from screenshots of Atlas v1.0; closed folders are filled
+    from Atlas's combat.* / ant.* / stickbug.* config keys and handlers.
+    " !" marks Atlas features Atlas X does not have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -8650,19 +8880,28 @@ local BugRun = require("Features/Combat/BugRun")
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Icon = "C", Split = true })
 
-    -- [Atlas shot] "Combat" open with the masks and stingers; one closed
-    -- folder per monster.
+    -- Left column ------------------------------------------------------------
+    -- [Atlas shot] in this order
     local combat = tab:AddSection("Combat")
-    combat:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "Jump when a chasing monster gets close" })
     combat:AddSwitch({ Text = "Auto Demon Mask", Flag = "combat.demonmask", Tooltip = "Wear the Demon Mask while fighting" })
+    combat:AddMissing("Dropdown", "Demon Mask Whitelist")
     combat:AddSwitch({ Text = "Auto Stingers", Flag = "combat.stingers", Tooltip = "Use a Stinger on Vicious Bees" })
+    combat:AddMissing("Dropdown", "Stingers Whitelist")
+    combat:AddMissing("Switch", "Auto Star Saw")
+    combat:AddMissing("Dropdown", "Star Saw Whitelist")
 
-    local bugs = tab:AddSection("Monsters", false, true)
-    bugs:AddSwitch({ Text = "Bug Run", Flag = "combat.bugrun", Tooltip = "Visit bug fields so your bees kill the bugs" })
-    bugs:AddModal({ Text = "Fields", Flag = "combat.bugrunfields", Options = Data.BugFields })
-    bugs:AddSlider({ Text = "Every", Flag = "combat.bugruninterval", Min = 1, Max = 30, Suffix = "m" })
-    bugs:AddSlider({ Text = "Max Time Per Field", Flag = "combat.bugrunwait", Min = 3, Max = 60, Suffix = "s" })
-    bugs:AddButton({
+    local bosses = tab:AddSection("Bosses", false, true, { Missing = true })
+    bosses:AddMissing("Switch", "Kill King Beetle")
+    bosses:AddMissing("Switch", "Kill Tunnel Bear")
+
+    local monsters = tab:AddSection("Monsters", false, true)
+    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "Jump when a chasing monster gets close" })
+    -- Atlas X: timed visits to the bug fields
+    monsters:AddSwitch({ Text = "Bug Run", Flag = "combat.bugrun", Tooltip = "Visit bug fields so your bees kill the bugs" })
+    monsters:AddModal({ Text = "Bug Run Fields", Flag = "combat.bugrunfields", Options = Data.BugFields })
+    monsters:AddSlider({ Text = "Bug Run Every", Flag = "combat.bugruninterval", Min = 1, Max = 30, Suffix = "m" })
+    monsters:AddSlider({ Text = "Max Time Per Field", Flag = "combat.bugrunwait", Min = 3, Max = 60, Suffix = "s" })
+    monsters:AddButton({
         Text = "Run Now",
         Callback = function()
             BugRun.runNow()
@@ -8674,11 +8913,45 @@ return function(window)
     vicious:AddSwitch({ Text = "Kill Vicious Bee", Flag = "combat.killvicious" })
     vicious:AddSlider({ Text = "Min Level", Flag = "combat.viciousmin", Min = 1, Max = 12 })
     vicious:AddSlider({ Text = "Max Level", Flag = "combat.viciousmax", Min = 1, Max = 12 })
+    vicious:AddMissing("Switch", "Gifted Vicious Only")
+    vicious:AddMissing("Switch", "Donate Vials")
+
+    local crab = tab:AddSection("Coconut Crab", false, true, { Missing = true })
+    crab:AddMissing("Switch", "Kill Coconut Crab")
+
+    local mondo = tab:AddSection("Mondo Chick", false, true, { Missing = true })
+    mondo:AddMissing("Switch", "Kill Mondo Chick")
+
+    -- Right column -----------------------------------------------------------
+    -- [Atlas shot] open: one line per boss with a check mark when it is up
+    local timers = tab:AddSection("Boss Timers", true, false, { Missing = true })
+    timers:AddMissing("Label", "Commando Chick: ?")
+    timers:AddMissing("Label", "Coconut Crab: ?")
+    timers:AddMissing("Label", "Tunnel Bear: ?")
+    timers:AddMissing("Label", "King Beetle: ?")
+    timers:AddMissing("Label", "Stump Snail: ?")
 
     local windy = tab:AddSection("Windy Bee", true, true)
     windy:AddSwitch({ Text = "Kill Windy Bee", Flag = "combat.killwindy" })
     windy:AddSlider({ Text = "Min Level", Flag = "combat.windymin", Min = 1, Max = 25 })
     windy:AddSlider({ Text = "Max Level", Flag = "combat.windymax", Min = 1, Max = 25 })
+
+    local ants = tab:AddSection("Ant Challenge", true, true, { Missing = true })
+    ants:AddMissing("Switch", "Auto Ant Challenge")
+    ants:AddMissing("Switch", "Use Ant Pass")
+
+    local snail = tab:AddSection("Stump Snail", true, true, { Missing = true })
+    snail:AddMissing("Switch", "Kill Stump Snail")
+
+    local commando = tab:AddSection("Commando Chick", true, true, { Missing = true })
+    commando:AddMissing("Switch", "Kill Commando Chick")
+    commando:AddMissing("Dropdown", "Commando Method")
+    commando:AddMissing("Switch", "Help Others")
+    commando:AddMissing("Switch", "Use Shell")
+
+    local stickbug = tab:AddSection("Stick Bug Challenge", true, true, { Missing = true })
+    stickbug:AddMissing("Switch", "Auto Stick Bug")
+    stickbug:AddMissing("Switch", "Collect Loot")
 
     return tab
 end
@@ -8686,10 +8959,12 @@ end
 BUNDLED_MODULES["Tabs/Config"] = function(...)
 --[[
     Tabs/Config.lua
-    Laid out like Atlas's Config tab: Movement on the left, configs on the
-    right. Configs use Atlas's format and folder (create/load/save/delete/
-    import/export, autoload per player, as in Atlas's config handlers
-    32-39). Also interface settings, Unload and Reload.
+    Atlas's Config tab (from screenshots of Atlas v1.0): Movement on the
+    left, Settings (configs) on the right, in Atlas's order. Configs use
+    Atlas's format and folder (Atlas config handlers 32-39): the "Autoload
+    For Username", "Rename Config" and "Import Config" boxes act when you
+    press Enter. Atlas X's extras (interface, save, named configs, reload)
+    follow. " !" marks Atlas features Atlas X does not have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -8704,25 +8979,30 @@ local Player = require("Game/Player")
 local Theme = require("UI/Theme")
 local Notify = require("UI/Notify")
 
+local CREATE_OPTIONS = { "Default", "Copy Current", "Blue !", "Red !" }
+
 return function(window, app)
     local tab = window:AddTab({ Name = "Config", Icon = "S", Split = true })
     local playerName = Player.get().Name
 
-    -- Movement (left, as in Atlas's Config tab) ---------------------------------
+    -- Movement (left) ------------------------------------------------------------
+    -- [Atlas shot] in this order
     local movement = tab:AddSection("Movement")
     movement:AddDropdown({ Text = "Movement", Flag = "vars.movement", Options = { "Tween", "Walk" }, Width = Theme.Sizes.WideControlWidth })
     movement:AddSwitch({ Text = "Enable Walk Speed", Flag = "vars.walkspeedenabled" })
+    movement:AddMissing("Switch", "Dynamic Walk Speed")
     movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100 })
     -- [Atlas] tween speed is 1-12 (x10 studs/s, handler 186)
     movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
     movement:AddLabel("Speeds above 70 and 8 are not recommended")
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
+    movement:AddMissing("Button", "Copy Discord", { Note = "Atlas's Discord link is Atlas's own; Atlas X does not copy it." })
+    -- Atlas X
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
 
-    -- Configs (atlas/<name>.json, the same files Atlas uses) -----------------
+    -- Settings (right): atlas/<name>.json, the same files Atlas uses ---------------
     local profiles = tab:AddSection("Settings", true)
-    local currentLabel = profiles:AddLabel("Current: " .. Config.currentName())
     local selected = Config.currentName()
     local profileDropdown = profiles:AddDropdown({
         Text = "Selected Config",
@@ -8732,29 +9012,69 @@ return function(window, app)
             selected = value
         end,
     })
+    local currentLabel
 
     local function refresh()
-        currentLabel:Set("Current: " .. Config.currentName())
+        if currentLabel then
+            currentLabel:Set("Loaded: " .. Config.currentName())
+        end
         profileDropdown:Refresh()
     end
 
-    local deleteArmed = nil -- { name, time }: Atlas deletes on a second click within 5 s
-    -- [Atlas shot] one button per line
-    profiles:AddButton({
-        Text = "Load Config",
-        Callback = function()
-            local ok, err = Config.load(selected)
-            window:Notify("Config", ok and ("Loaded config " .. selected) or tostring(err))
+    -- [Atlas] handler 39: type a username, press Enter
+    local autoloadBox
+    autoloadBox = profiles:AddTextbox({
+        Placeholder = "Autoload For Username",
+        Tooltip = "Type a username and press Enter: that player loads the selected config (atlas-<user>.json)",
+        Callback = function(text)
+            if text == nil or text == "" then
+                return
+            end
+            local user = Util.trim(text)
+            if user == "" then
+                window:Notify("Config", "Invalid username")
+            else
+                local ok, err = Config.setAutoload(user, selected)
+                window:Notify("Config", ok and ("Set autoload for " .. user .. " to " .. selected) or tostring(err))
+            end
+            autoloadBox:Set("")
+        end,
+    })
+
+    local renameBox
+    renameBox = profiles:AddTextbox({
+        Placeholder = "Rename Config",
+        Tooltip = "Type a new name for the selected config and press Enter",
+        Callback = function(text)
+            if text == nil or text == "" then
+                return
+            end
+            local old = selected
+            local ok, result = Config.rename(old, Util.trim(text))
+            window:Notify("Config", ok and ("Renamed " .. old .. " to " .. result) or tostring(result))
+            if ok then
+                selected = result
+                profileDropdown:Set(result)
+            end
+            renameBox:Set("")
             refresh()
         end,
     })
+
     profiles:AddButton({
-        Text = "Save Config",
+        Text = "Export Config To Clipboard",
         Callback = function()
-            local ok, err = Config.save(true)
-            window:Notify("Config", ok and ("Saved config " .. Config.currentName()) or ("Save failed: " .. tostring(err)))
+            local json = Config.encode()
+            if Env.setclipboard and json then
+                Env.setclipboard(json)
+                window:Notify("Config", "Config copied to clipboard")
+            else
+                window:Notify("Config", "Clipboard is not available in this executor")
+            end
         end,
     })
+
+    local deleteArmed = nil -- { name, time }: Atlas deletes on a second click within 5 s
     profiles:AddButton({
         Text = "Delete Config",
         Callback = function()
@@ -8781,63 +9101,45 @@ return function(window, app)
             refresh()
         end,
     })
+    profiles:AddButton({
+        Text = "Load Config",
+        Callback = function()
+            local ok, err = Config.load(selected)
+            window:Notify("Config", ok and ("Loaded config " .. selected) or tostring(err))
+            refresh()
+        end,
+    })
+    profiles:AddLabel("")
 
-    local newName = profiles:AddTextbox({ Text = "Config Name", Placeholder = "name" })
-    local createRow = profiles:AddRow()
-    createRow:AddButton({
+    -- [Atlas] handler 33: "Create Config" makes a new Preset N. Atlas's Blue
+    -- and Red presets are downloaded from Atlas's server, so they are "!".
+    profiles:AddDropdown({
         Text = "Create Config",
-        Callback = function()
-            local ok, result = Config.create(newName:Get())
-            window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
-            if ok then
-                selected = result
-                profileDropdown:Set(result)
-            end
-            refresh()
-        end,
-    })
-    createRow:AddButton({
-        Text = "Create Preset",
-        Tooltip = "New Preset N from Atlas's atlas/default.json when Atlas is installed, otherwise from the Atlas X defaults",
-        Callback = function()
-            local ok, result = Config.createPreset()
-            window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
-            refresh()
-        end,
-    })
-
-    local autoloadName = profiles:AddTextbox({ Text = "Autoload For", Default = playerName, Placeholder = playerName })
-    local autoloadRow = profiles:AddRow()
-    autoloadRow:AddButton({
-        Text = "Set Autoload",
-        Tooltip = "Writes atlas-<user>.json, so Atlas and Atlas X both load this config for that user",
-        Callback = function()
-            local user = Util.trim(autoloadName:Get() or "")
-            if user == "" then
-                window:Notify("Config", "Invalid username")
+        Options = CREATE_OPTIONS,
+        Action = true,
+        Callback = function(choice)
+            if choice == nil then
                 return
             end
-            local ok, err = Config.setAutoload(user, selected)
-            window:Notify("Config", ok and ("Set autoload for " .. user .. " to " .. selected) or tostring(err))
-        end,
-    })
-    autoloadRow:AddButton({
-        Text = "Clear Autoload",
-        Callback = function()
-            local user = Util.trim(autoloadName:Get() or "")
-            local ok, err = Config.setAutoload(user, nil)
-            window:Notify("Config", ok and ("Cleared autoload for " .. user) or tostring(err))
+            local ok, result
+            if choice == "Default" then
+                ok, result = Config.createPreset()
+            elseif choice == "Copy Current" then
+                ok, result = Config.createCopy()
+            else
+                window:Notify("Create Config", "Atlas downloads the " .. (string.gsub(choice, " !", "")) .. " preset from its own server; it is not in Atlas X.")
+                return
+            end
+            window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
+            refresh()
         end,
     })
 
-    -- [Atlas shot] "Import Config" box (paste and press Enter) and an
-    -- "Export Config To Clipboard" button.
-    local transfer = tab:AddSection("Import / Export", true)
-    transfer:AddLabel({ Text = "Atlas and Atlas X configs are accepted. An import is saved as a new Preset N.", Sub = true })
+    -- [Atlas] handler 32: paste a config and press Enter
     local importBox
-    importBox = transfer:AddTextbox({
+    importBox = profiles:AddTextbox({
         Placeholder = "Import Config",
-        Tooltip = "Paste a config (JSON) and press Enter",
+        Tooltip = "Paste a config (JSON) and press Enter. Atlas and Atlas X configs are accepted; it is saved as a new Preset N.",
         Callback = function(text)
             if type(text) ~= "string" or text == "" then
                 return
@@ -8848,19 +9150,39 @@ return function(window, app)
             refresh()
         end,
     })
-    transfer:AddButton({
-        Text = "Export Config To Clipboard",
+
+    -- Atlas X
+    currentLabel = profiles:AddLabel({ Text = "Loaded: " .. Config.currentName(), Sub = true })
+    profiles:AddButton({
+        Text = "Save Config",
         Callback = function()
-            local json = Config.encode()
-            if Env.setclipboard and json then
-                Env.setclipboard(json)
-                window:Notify("Config", "Config copied to clipboard")
-            else
-                window:Notify("Config", "Clipboard is not available in this executor")
-            end
+            local ok, err = Config.save(true)
+            window:Notify("Config", ok and ("Saved config " .. Config.currentName()) or ("Save failed: " .. tostring(err)))
         end,
     })
-    transfer:AddButton({
+    local newName = profiles:AddTextbox({ Text = "Config Name", Placeholder = "name" })
+    profiles:AddButton({
+        Text = "Create Named Config",
+        Tooltip = "Saves the current settings under this name and switches to it",
+        Callback = function()
+            local ok, result = Config.create(newName:Get())
+            window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
+            if ok then
+                selected = result
+                profileDropdown:Set(result)
+            end
+            refresh()
+        end,
+    })
+    profiles:AddButton({
+        Text = "Clear My Autoload",
+        Tooltip = "Removes atlas-" .. playerName .. ".json",
+        Callback = function()
+            local ok, err = Config.setAutoload(playerName, nil)
+            window:Notify("Config", ok and ("Cleared autoload for " .. playerName) or tostring(err))
+        end,
+    })
+    profiles:AddButton({
         Text = "Reset To Defaults",
         Callback = function()
             Config.resetToDefaults()
@@ -8868,11 +9190,12 @@ return function(window, app)
         end,
     })
 
-    -- Interface --------------------------------------------------------------
-    local interface = tab:AddSection("Interface")
+    -- Interface (Atlas X) ---------------------------------------------------------
+    local interface = tab:AddSection("Interface", false, true)
     interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.accentNames() })
-    interface:AddTextbox({ Text = "Toggle key", Flag = "ui.togglekey", Placeholder = "RightShift" })
-    interface:AddSlider({ Text = "UI scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
+    interface:AddTextbox({ Text = "Toggle Key", Flag = "ui.togglekey", Placeholder = "RightShift" })
+    interface:AddTextbox({ Text = "Stop Everything Key", Flag = "ui.stopkey", Placeholder = "None", Tooltip = "A key that turns Stop Everything on and off (for example F6). None = no key." })
+    interface:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
     interface:AddSwitch({ Text = "Notifications", Flag = "ui.notifications" })
 
     Binder.watch("ui.theme", function(name)
@@ -8881,6 +9204,11 @@ return function(window, app)
     Binder.watch("ui.togglekey", function(key)
         if not window:SetToggleKey(key) then
             Logger.warn("Unknown key '" .. tostring(key) .. "' (use names like RightShift, LeftControl, K)")
+        end
+    end)
+    Binder.watch("ui.stopkey", function(key)
+        if not window:SetStopKey(key) then
+            Logger.warn("Unknown key '" .. tostring(key) .. "' for Stop Everything (use names like F6, P, or None)")
         end
     end)
     Binder.watch("ui.scale", function(scale)
@@ -8905,7 +9233,7 @@ return function(window, app)
         Logger.debugEnabled = enabled == true
     end)
 
-    local about = tab:AddSection(Info.Name, true)
+    local about = tab:AddSection(Info.Name, true, true)
     about:AddLabel({ Text = ("Version %s - executor: %s"):format(Info.Version, Env.executorName()), Sub = true })
     about:AddLabel({
         Text = Env.hasFileSystem() and "Configs: workspace/atlas (Atlas format); backups and caches: workspace/" .. Info.Folder
@@ -8932,9 +9260,10 @@ end
 BUNDLED_MODULES["Tabs/Debug"] = function(...)
 --[[
     Tabs/Debug.lua
-    Laid out like Atlas's Debug tab: the mobile toggle button, the console
-    window, auto rejoin and other utilities on the left; "Anti Lag" options
-    on the right.
+    Atlas's Debug tab (from screenshots of Atlas v1.0): Debug and Detected
+    Features on the left, Anti Lag on the right, in Atlas's order. " !"
+    marks Atlas features Atlas X does not have yet; "Show Missing Features"
+    hides them.
 
     The Atlas X Console is a floating window (Atlas's "Show Atlas Console"):
     it holds a Frame named "Console" with a "ScrollingFrame" of log lines,
@@ -9024,11 +9353,20 @@ return function(window)
         consoleWindow.Visible = visible == true
     end)
 
+    -- [Atlas shot] in this order
     local debug = tab:AddSection("Debug")
+    debug:AddMissing("Switch", "Anonymous Mode")
+    debug:AddSwitch({ Text = "Farm Multiple Fields", Flag = "autofarm.rotate", Tooltip = "Cycle Field -> Field 2 -> Field 3 (Farming > Farm Settings)" })
     debug:AddSwitch({ Text = "Mobile Toggle Button", Flag = "ui.mobilebutton" })
     debug:AddSwitch({ Text = "Show Atlas X Console", Flag = "ui.console" })
-    debug:AddSwitch({ Text = "Debug Log", Flag = "ui.debuglog", Tooltip = "Also log debug lines in the console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
+    -- Atlas X
+    debug:AddSwitch({
+        Text = "Show Missing Features",
+        Flag = "ui.showmissing",
+        Tooltip = "Shows the Atlas features Atlas X does not have yet, marked with !",
+    })
+    debug:AddSwitch({ Text = "Debug Log", Flag = "ui.debuglog", Tooltip = "Also log debug lines in the console" })
     debug:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
     debug:AddSwitch({
         Text = "Disable Dangerous Triggers",
@@ -9036,6 +9374,16 @@ return function(window)
         Tooltip = "Diamond Mask Hall, Retro portal, 30 Bee Zone pit",
     })
 
+    -- [Atlas shot] Atlas's detected features (Atlas warns they can get you reset)
+    local detected = tab:AddSection("Detected Features")
+    detected:AddLabel("Use this at your own risk")
+    detected:AddMissing("Switch", "Run without autofarm")
+    detected:AddMissing("Switch", "Fast Shower Tween")
+    detected:AddMissing("Switch", "Fast Coconut Tween")
+    detected:AddMissing("Switch", "Fast Tween To Rares")
+    detected:AddMissing("Dropdown", "Rares List")
+
+    -- Atlas X
     local codes = tab:AddSection("Codes", false, true)
     codes:AddTextbox({ Flag = "misc.codes", Wide = true, Placeholder = "Codes (comma separated)" })
     codes:AddButton({
@@ -9046,9 +9394,28 @@ return function(window)
         end,
     })
 
+    -- [Atlas shot] in this order
     local antiLag = tab:AddSection("Anti Lag", true)
-    antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
+    antiLag:AddMissing("Switch", "Hide Tokens")
     antiLag:AddSwitch({ Text = "Hide Particles", Flag = "misc.hideparticles" })
+    antiLag:AddMissing("Switch", "Hide Precise Targets")
+    antiLag:AddMissing("Switch", "Hide Duped Tokens")
+    antiLag:AddMissing("Switch", "Hide Marks")
+    antiLag:AddMissing("Switch", "Hide Bees")
+    antiLag:AddMissing("Switch", "Hide Flowers")
+    antiLag:AddMissing("Switch", "Destroy Balloons")
+    antiLag:AddMissing("Switch", "Destroy Textures")
+    antiLag:AddMissing("Switch", "Destroy Decorations")
+    antiLag:AddSwitch({ Text = "Disable 3D Rendering", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
+    antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = "Makes other players invisible for you only" })
+    antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; Atlas X stays" })
+    antiLag:AddMissing("Switch", "Anti Lag")
+    -- Atlas X
+    antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
+
+    Binder.watch("ui.showmissing", function(show)
+        window:SetShowMissing(show ~= false)
+    end)
 
     return tab
 end
@@ -9056,10 +9423,12 @@ end
 BUNDLED_MODULES["Tabs/Farming"] = function(...)
 --[[
     Tabs/Farming.lua
-    Laid out like Atlas's Farming tab: "Farming" (field, Autofarm, sprinkler,
-    dig) open, then Farm Settings, Convert Settings, Field Rotation and
-    Custom Patterns closed; Puffshrooms on the right. Every control is bound
-    to a setting in Configuration/Defaults.lua.
+    Atlas's Farming tab. Folder order and the open folders (Farming, Sprout
+    Settings) are from screenshots of Atlas v1.0; the contents of folders
+    that are closed in those screenshots come from Atlas's config keys and
+    handlers. Controls marked " !" are Atlas features Atlas X does not have
+    yet (UI/Controls/Missing.lua). Atlas X's own extras follow Atlas's
+    controls in the same folder.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -9075,22 +9444,48 @@ local Config = require("Configuration/ConfigManager")
 return function(window)
     local tab = window:AddTab({ Name = "Farming", Icon = "F", Split = true })
 
-    -- Left column (Atlas: "Farming" open, the settings folders closed) --------
+    -- Left column ------------------------------------------------------------
+    -- [Atlas shot] Field, Autofarm, Auto Sprinkler, Auto Dig
     local farm = tab:AddSection("Farming")
     farm:AddDropdown({ Text = "Field", Flag = "autofarm.field1", Options = Fields.names })
     farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
     farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing the collector while farming" })
 
+    -- Atlas autofarm.* keys
     local settings = tab:AddSection("Farm Settings", false, true)
     settings:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
+    settings:AddMissing("Dropdown", "Pattern Start")
+    settings:AddMissing("Dropdown", "Sprinkler Position")
+    settings:AddDropdown({ Text = "Field 2", Flag = "autofarm.field2", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
+    settings:AddDropdown({ Text = "Field 3", Flag = "autofarm.field3", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
+    settings:AddSlider({ Text = "Field Interval", Flag = "autofarm.fieldinterval", Min = 1, Max = 60, Suffix = "m" })
+    settings:AddMissing("Switch", "Priority Tokens")
+    settings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
+    settings:AddMissing("Switch", "Farm Balloons")
+    settings:AddSwitch({ Text = "Farm Fires", Flag = "autofarm.farmflames" })
+    settings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
+    settings:AddMissing("Switch", "Farm Leaves")
+    settings:AddMissing("Switch", "Farm Marks")
+    settings:AddMissing("Switch", "Farm Precise")
+    settings:AddMissing("Switch", "Farm Precise Mark")
+    settings:AddMissing("Switch", "Farm Fuzz Bombs")
+    settings:AddMissing("Switch", "Farm Fireflies")
+    settings:AddMissing("Switch", "Farm Duped Tokens")
+    settings:AddMissing("Switch", "Farm Blooms")
+    settings:AddMissing("Switch", "Farm Petals")
+    settings:AddMissing("Switch", "Farm Triangulate")
+    settings:AddMissing("Switch", "Farm Coconuts")
+    settings:AddMissing("Switch", "Farm Combo Coconuts")
+    settings:AddMissing("Slider", "Combo Amount")
+    settings:AddMissing("Switch", "Farm Showers")
+    settings:AddMissing("Switch", "Farm Meteor Showers")
+    settings:AddMissing("Switch", "Use Red Cannon")
+    -- Atlas X
     settings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
     settings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
     settings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
     settings:AddSlider({ Text = "Token Radius", Flag = "autofarm.tokenradius", Min = 10, Max = 100, Suffix = " studs" })
-    settings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
-    settings:AddSwitch({ Text = "Farm Flames", Flag = "autofarm.farmflames" })
-    settings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
     settings:AddDropdown({ Text = "Sprinkler", Flag = "autofarm.sprinkler", Options = Data.SprinklerNames })
     settings:AddButton({
         Text = "Place Sprinklers Again",
@@ -9101,16 +9496,25 @@ return function(window)
         end,
     })
 
+    -- Atlas convert.* keys
     local convert = tab:AddSection("Convert Settings", false, true)
+    convert:AddMissing("Switch", "Convert Honey")
     convert:AddSlider({ Text = "Convert At", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
     convert:AddSlider({ Text = "Wait Before Converting", Flag = "convert.waitBeforeConverting", Min = 0, Max = 60, Suffix = "s" })
-    convert:AddSlider({ Text = "Stay At Hive After", Flag = "convert.timeToWait", Min = 0, Max = 30, Suffix = "s" })
+    convert:AddSlider({ Text = "Time To Wait", Flag = "convert.timeToWait", Min = 0, Max = 30, Suffix = "s" })
     convert:AddSwitch({ Text = "Convert Hive Balloon", Flag = "convert.convertHiveBalloon" })
-    convert:AddTextbox({ Text = "Balloon Minimum", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
+    convert:AddTextbox({ Text = "Convert Balloon At", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
+    convert:AddMissing("Switch", "Always Convert Balloon")
+    convert:AddMissing("Switch", "Convert At 6x Bubble Bloat")
+    convert:AddMissing("Switch", "Convert In Field")
+    convert:AddMissing("Switch", "Use Coconuts")
+    convert:AddMissing("Slider", "Coconut At")
     convert:AddSwitch({ Text = "Instant Converter", Flag = "convert.instantToggle" })
     convert:AddDropdown({ Text = "Converter", Flag = "convert.instantType", Options = Data.InstantConverters })
-    convert:AddSwitch({ Text = "Honey Mask While Converting", Flag = "convert.autoHoneyMask" })
+    convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
     convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
+    convert:AddMissing("Switch", "Reset When Converting")
+    convert:AddMissing("Switch", "Stand In Precise")
     convert:AddButton({
         Text = "Convert Now",
         Callback = function()
@@ -9119,14 +9523,17 @@ return function(window)
         end,
     })
 
-    local rotation = tab:AddSection("Field Rotation", false, true)
-    rotation:AddSwitch({ Text = "Rotate Fields", Flag = "autofarm.rotate", Tooltip = "Cycle Field 1 -> 2 -> 3" })
-    rotation:AddDropdown({ Text = "Field 2", Flag = "autofarm.field2", Options = Fields.namesWithNone })
-    rotation:AddDropdown({ Text = "Field 3", Flag = "autofarm.field3", Options = Fields.namesWithNone })
-    rotation:AddSlider({ Text = "Minutes Per Field", Flag = "autofarm.fieldinterval", Min = 1, Max = 60, Suffix = "m" })
+    -- Atlas autofarm.auto*star keys
+    local stars = tab:AddSection("Guiding Star Settings", false, true, { Missing = true })
+    stars:AddMissing("Switch", "Auto Guiding Star")
+    stars:AddMissing("Switch", "Auto Gummy Star")
+    stars:AddMissing("Switch", "Auto Pop Star")
+    stars:AddMissing("Switch", "Auto Scorching Star")
 
-    local patterns = tab:AddSection("Custom Patterns", false, true)
-    patterns:AddLabel({ Text = 'Paste JSON: {"name":"Zigzag","points":[[-1,-1],[1,0],[-1,1]]} (x, z from -1 to 1)', Sub = true })
+    -- Atlas misc.custompatterns. Atlas X's own patterns are JSON point lists.
+    local patterns = tab:AddSection("Natro Patterns", false, true)
+    patterns:AddMissing("Button", "Load Natro Patterns")
+    patterns:AddLabel({ Text = 'Atlas X patterns (JSON): {"name":"Zigzag","points":[[-1,-1],[1,0],[-1,1]]} (x, z from -1 to 1)', Sub = true })
     local patternInput = patterns:AddTextbox({ Placeholder = "Pattern JSON...", Wide = true })
     local patternRow = patterns:AddRow()
     patternRow:AddButton({
@@ -9162,8 +9569,34 @@ return function(window)
         end,
     })
 
-    -- Right column (Atlas keeps Puffshrooms on the Farming tab) ---------------
-    local puffs = tab:AddSection("Puffshrooms", true)
+    -- Atlas face.* keys
+    local face = tab:AddSection("Face Settings", false, true, { Missing = true })
+    face:AddMissing("Dropdown", "Face Method")
+    face:AddMissing("Switch", "Shift Lock")
+    face:AddMissing("Dropdown", "Shift Lock Direction")
+    face:AddMissing("Switch", "Face Center")
+    face:AddMissing("Switch", "Face Balloons")
+    face:AddMissing("Switch", "Face Gifted Balloons")
+    face:AddMissing("Switch", "Face Bubbles")
+    face:AddMissing("Switch", "Face Gifted Bubbles")
+    face:AddMissing("Switch", "Face Blooms")
+    face:AddMissing("Switch", "Face Fires")
+    face:AddMissing("Slider", "Face Refresh")
+
+    -- Right column -----------------------------------------------------------
+    -- [Atlas shot] open, in this order
+    local sprouts = tab:AddSection("Sprout Settings", true, false, { Missing = true })
+    sprouts:AddMissing("Switch", "Farm Sprouts")
+    sprouts:AddMissing("Dropdown", "Allowed Fields")
+    sprouts:AddMissing("Dropdown", "Sprout Rarity")
+    sprouts:AddMissing("Switch", "Auto Plant Sprouts")
+    sprouts:AddMissing("Switch", "Collect Tokens")
+    sprouts:AddMissing("Switch", "Plant During Day Only")
+    sprouts:AddMissing("Switch", "Plant During Night Only")
+    sprouts:AddMissing("Textbox", "Amount To Plant", { Wide = true })
+    sprouts:AddMissing("Label", "Amount Left: ?")
+
+    local puffs = tab:AddSection("Puffshrooms", true, true)
     puffs:AddSwitch({ Text = "Farm Puffshrooms", Flag = "puffshrooms.enabled", Tooltip = "Find puffshrooms and farm them down" })
     puffs:AddModal({ Text = "Rarities", Flag = "puffshrooms.rarities", Options = Data.PuffshroomRarities })
     puffs:AddSlider({ Text = "Min Level", Flag = "puffshrooms.minlevel", Min = 1, Max = 50 })
@@ -9173,20 +9606,30 @@ return function(window)
     puffs:AddModal({ Text = "Ignore Fields", Flag = "puffshrooms.blacklist", Options = Data.Fields })
     puffs:AddSlider({ Text = "Give Up After", Flag = "puffshrooms.maxtime", Min = 1, Max = 20, Suffix = "m" })
 
+    -- Atlas misc.follow / misc.followfieldblacklist
+    local follow = tab:AddSection("Follow Player", true, true, { Missing = true })
+    follow:AddMissing("Switch", "Follow Player")
+    follow:AddMissing("Textbox", "Player Name")
+    follow:AddMissing("Dropdown", "Field Blacklist")
+
+    -- Atlas "Farm Badges"
+    local badges = tab:AddSection("Badges", true, true, { Missing = true })
+    badges:AddMissing("Switch", "Farm Badges")
+
     return tab
 end
 end
 BUNDLED_MODULES["Tabs/Home"] = function(...)
 --[[
     Tabs/Home.lua
-    Status overview, session stats and quick actions.
+    Status overview, session stats and quick actions (Stop Everything).
+    There is no screenshot of Atlas's Home tab, so this is Atlas X's own.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Info = require("Configuration/Info")
-local TaskManager = require("Core/TaskManager")
 local Runner = require("Features/Runner")
 local Stats = require("Features/Home/Stats")
 local Convert = require("Features/Farming/Convert")
@@ -9213,7 +9656,7 @@ return function(window)
             end
         end
     end
-    TaskManager:Loop("ui.home", 1, refresh)
+    tab:Loop("ui.home", 1, refresh)
 
     local quick = tab:AddSection("Quick Actions", true)
     -- [Atlas] "Stop Everything" is a switch (runtimeFlags.stop): it pauses
@@ -9229,6 +9672,11 @@ return function(window)
             stopSwitch:Set(paused)
         end
     end)
+    -- [QoL] Config > Interface > Stop Everything Key
+    window.OnStopKey = function()
+        Runner.setPaused(not Runner.isPaused())
+        window:Notify("Stop Everything", Runner.isPaused() and "Paused" or "Resumed", 2)
+    end
     quick:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Same switch as Farming > Autofarm" })
     quick:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled" })
     quick:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled" })
@@ -9264,48 +9712,51 @@ end
 BUNDLED_MODULES["Tabs/Order"] = function(...)
 --[[
     Tabs/Order.lua
-    Tabs in sidebar order (Atlas's order). Each entry is a module in Tabs/
-    that returns function(window) and builds one tab.
-
-    Reorder, remove or add tabs here. Tabs are built one after another with a
-    short stagger (Loading/Pacer.lua TAB_STAGGER), Home first and instantly.
+    Tabs in sidebar order (Atlas's order). Each entry names the module in
+    Tabs/ that builds the tab (it returns function(window)), the tab name and
+    its sidebar icon. Every button appears at once; the contents are built
+    in this order, the open tab first (Loading/Bootstrap.lua).
 ]]
 
 return {
-    "Tabs/Home",
-    "Tabs/Farming",
-    "Tabs/Combat",
-    "Tabs/Quests",
-    "Tabs/Planters",
-    "Tabs/Toys",
-    "Tabs/RBC",
-    "Tabs/Webhook",
-    "Tabs/Config",
-    "Tabs/Debug",
+    { Module = "Tabs/Home", Name = "Home", Icon = "H" },
+    { Module = "Tabs/Farming", Name = "Farming", Icon = "F" },
+    { Module = "Tabs/Combat", Name = "Combat", Icon = "C" },
+    { Module = "Tabs/Quests", Name = "Quests", Icon = "Q" },
+    { Module = "Tabs/Planters", Name = "Planters", Icon = "P" },
+    { Module = "Tabs/Toys", Name = "Toys", Icon = "T" },
+    { Module = "Tabs/RBC", Name = "RBC", Icon = "R" },
+    { Module = "Tabs/Webhook", Name = "Webhook", Icon = "W" },
+    { Module = "Tabs/Config", Name = "Config", Icon = "S" },
+    { Module = "Tabs/Debug", Name = "Debug", Icon = "D" },
 }
 end
 BUNDLED_MODULES["Tabs/Planters"] = function(...)
 --[[
     Tabs/Planters.lua
-    Three planter slots with planter, field and growth time.
+    Atlas's Planters tab. There is no screenshot of it, so the controls come
+    from Atlas's planters.* config keys and handlers ("Auto Planters",
+    "Auto Quest Planters", planters.method / cycles / nectar); Atlas X's
+    three manual slots follow. " !" marks Atlas features Atlas X does not
+    have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
-local TaskManager = require("Core/TaskManager")
 local AutoPlanters = require("Features/Planters/AutoPlanters")
 
 return function(window)
     local tab = window:AddTab({ Name = "Planters", Icon = "P", Split = true })
 
-    local main = tab:AddSection("Auto Planters")
+    local main = tab:AddSection("Planters")
     main:AddSwitch({ Text = "Auto Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
+    main:AddMissing("Dropdown", "Planter Method", { Note = "Atlas X plants the three manual slots below." })
+    main:AddMissing("Switch", "Auto Quest Planters")
+    main:AddMissing("Dropdown", "Nectar Priority")
+    main:AddMissing("Slider", "Planter Cycles")
     local statusLabel = main:AddLabel({ Text = AutoPlanters.describe(), Sub = true })
-    TaskManager:Loop("ui.planters", 2, function()
-        statusLabel:Set(AutoPlanters.describe())
-    end)
     main:AddButton({
         Text = "Reset Timers",
         Tooltip = "Forget planted planters (use after harvesting by hand)",
@@ -9314,7 +9765,11 @@ return function(window)
             statusLabel:Set(AutoPlanters.describe())
         end,
     })
+    tab:Loop("ui.planters", 2, function()
+        statusLabel:Set(AutoPlanters.describe())
+    end)
 
+    -- Atlas X manual slots (Atlas planters.manual)
     for index = 1, 3 do
         local prefix = "planters.slot" .. index
         local section = tab:AddSection("Planter " .. index, index ~= 1)
@@ -9330,13 +9785,14 @@ end
 BUNDLED_MODULES["Tabs/Quests"] = function(...)
 --[[
     Tabs/Quests.lua
-    Auto Quest (turn-ins) and quest farming ("Quest Settings"), laid out like
-    Atlas's Quests tab. Auto Progression is in the Toys tab, as in Atlas.
+    Atlas's Quests tab (folders and order from screenshots of Atlas v1.0):
+    Auto Quest, one switch per quest giver, and "Quest Settings" for quest
+    farming. Auto Progression is in the Toys tab, as in Atlas. " !" marks
+    Atlas features Atlas X does not have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
@@ -9356,13 +9812,19 @@ local function colorFieldOptions(color)
     end
 end
 
+local function giverSwitch(section, name, tooltip)
+    section:AddSwitch({ Text = "Auto " .. name, Flag = "autoquest.npcs", Member = name, Tooltip = tooltip })
+end
+
 return function(window)
     local tab = window:AddTab({ Name = "Quests", Icon = "Q", Split = true })
 
-    -- Turn-ins ------------------------------------------------------------------
+    -- Left column ------------------------------------------------------------
+    -- [Atlas shot] Auto Quest and the "Auto Claim Quests" list
     local quests = tab:AddSection("Quests")
     quests:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
-    quests:AddModal({ Text = "Quest Givers", Flag = "autoquest.npcs", Options = Data.QuestGivers })
+    quests:AddModal({ Text = "Auto Claim Quests", Flag = "autoquest.npcs", Options = Data.QuestGivers })
+    -- Atlas X
     quests:AddSlider({ Text = "Check Every", Flag = "autoquest.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
     quests:AddButton({
         Text = "Check Once Now",
@@ -9372,26 +9834,55 @@ return function(window)
         end,
     })
 
-    -- Quest farming (Atlas "Quest Settings") -------------------------------------
+    -- [Atlas shot] one switch per quest giver. Atlas X keeps one list of
+    -- quest givers (the same list as "Auto Claim Quests") and does every
+    -- quest a giver offers, so a bear in both folders has one setting.
+    local main = tab:AddSection("Main Quest Toggles")
+    giverSwitch(main, "Black Bear")
+    giverSwitch(main, "Mother Bear")
+    giverSwitch(main, "Panda Bear")
+    giverSwitch(main, "Science Bear")
+    main:AddMissing("Switch", "Auto Dapper Bear")
+    giverSwitch(main, "Onett")
+    giverSwitch(main, "Spirit Bear")
+
+    local repeatable = tab:AddSection("Repeatable Quest Toggles")
+    giverSwitch(repeatable, "Black Bear", "Same setting as Main Quest Toggles > Auto Black Bear")
+    giverSwitch(repeatable, "Brown Bear")
+    giverSwitch(repeatable, "Bucko Bee")
+    giverSwitch(repeatable, "Riley Bee")
+    giverSwitch(repeatable, "Polar Bear")
+    giverSwitch(repeatable, "Honey Bee")
+
+    -- Right column -----------------------------------------------------------
+    -- [Atlas shot] in this order
     local farming = tab:AddSection("Quest Settings", true)
+    local wide = Theme.Sizes.WideControlWidth
+    farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Width = wide })
+    farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Width = wide })
+    farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Width = wide })
+    farming:AddMissing("Dropdown", "Goo Method")
+    farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
+    farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
+    farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })
+    farming:AddMissing("Switch", "Farm Ants")
+    farming:AddMissing("Switch", "Farm Rage Tokens")
+    farming:AddSwitch({ Text = "Farm Puffshrooms", Flag = "autoquest.puffshrooms" })
+    farming:AddMissing("Switch", "Farm Blooms")
+    farming:AddMissing("Switch", "Do Duped Tokens")
+    farming:AddMissing("Switch", "Do Wind Shrine")
+    farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
+    farming:AddMissing("Switch", "Use Old Tool")
+    -- Atlas X
     farming:AddSwitch({
         Text = "Farm Quests",
         Flag = "autoquest.farm",
         Tooltip = "Farm the field, mobs or minigame the active quests from the selected quest givers ask for",
     })
-    local wide = Theme.Sizes.WideControlWidth
-    farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Width = wide })
-    farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Width = wide })
-    farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Width = wide })
-    farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
-    farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
-    farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })
     farming:AddSwitch({ Text = "Farm Tokens", Flag = "autoquest.tokens" })
-    farming:AddSwitch({ Text = "Farm Puffshrooms", Flag = "autoquest.puffshrooms" })
-    farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
     local questStatus = farming:AddLabel({ Text = QuestFarming.status(), Sub = true })
 
-    TaskManager:Loop("ui.quests", 2, function()
+    tab:Loop("ui.quests", 2, function()
         questStatus:Set(QuestFarming.status())
     end)
 
@@ -9401,13 +9892,15 @@ end
 BUNDLED_MODULES["Tabs/RBC"] = function(...)
 --[[
     Tabs/RBC.lua
-    Robo Bear Challenge (Atlas "RBC" settings).
+    Robo Bear Challenge (Atlas "RBC" tab). There is no screenshot of it, so
+    the Atlas controls come from Atlas's rbc.* config keys and handlers
+    ("Auto RBC Mask", "Auto RBC Tool", "Track Mobs", rbc.preset,
+    rbc.redmask). " !" marks Atlas features Atlas X does not have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
-local TaskManager = require("Core/TaskManager")
 local Data = require("Game/Data")
 local RoboChallenge = require("Features/Combat/RoboChallenge")
 
@@ -9419,8 +9912,10 @@ return function(window)
     challenge:AddSwitch({ Text = "Auto Start", Flag = "rbc.autostart", Tooltip = "Talk to Robo Bear to start a challenge (needs a Robo Pass)" })
     challenge:AddSlider({ Text = "Start Attempt Every", Flag = "rbc.startinterval", Min = 1, Max = 60, Suffix = "m" })
     challenge:AddSwitch({ Text = "Collect When No Mobs", Flag = "rbc.farmidle" })
+    challenge:AddMissing("Switch", "Track Mobs")
+    challenge:AddMissing("Dropdown", "RBC Preset")
     local status = challenge:AddLabel({ Text = RoboChallenge.status(), Sub = true })
-    TaskManager:Loop("ui.rbc", 2, function()
+    tab:Loop("ui.rbc", 2, function()
         status:Set(RoboChallenge.status())
     end)
 
@@ -9434,6 +9929,7 @@ return function(window)
     local gear = tab:AddSection("Gear", true)
     gear:AddSwitch({ Text = "Auto RBC Mask", Flag = "rbc.usemask", Tooltip = "Wear this mask during the challenge (Convert > Default mask afterwards)" })
     gear:AddDropdown({ Text = "Mask", Flag = "rbc.mask", Options = Data.Masks })
+    gear:AddMissing("Switch", "Red Mask")
     gear:AddSwitch({ Text = "Auto RBC Tool", Flag = "rbc.usetool" })
     gear:AddTextbox({ Text = "Collector", Flag = "rbc.tool", Placeholder = "e.g. Porcelain Dipper", Wide = true })
 
@@ -9465,16 +9961,18 @@ end
 BUNDLED_MODULES["Tabs/Toys"] = function(...)
 --[[
     Tabs/Toys.lua
-    Laid out like Atlas's Toys tab: dispensers, Memory Match, Wind Shrine,
-    stickers and Auto Progression on the left; items, boosters and the hive
-    on the right.
+    Atlas's Toys tab. Folder order and the open folders (Progression,
+    Miscellaneous) are from screenshots of Atlas v1.0; closed folders are
+    filled from Atlas's toys.* / dispensers.* / amulet.* config keys and
+    handlers. " !" marks Atlas features Atlas X does not have yet; Atlas X's
+    own extras follow Atlas's controls in the same folder.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Env = require("Core/Env")
+local Config = require("Configuration/ConfigManager")
 local Data = require("Game/Data")
-local TaskManager = require("Core/TaskManager")
 local Hive = require("Game/Hive")
 local MemoryMatch = require("Features/Toys/MemoryMatch")
 local Dispensers = require("Features/Toys/Dispensers")
@@ -9482,23 +9980,87 @@ local StickerStacker = require("Features/Toys/StickerStacker")
 local WindShrine = require("Features/Toys/WindShrine")
 local AutoProgression = require("Features/Progression/AutoProgression")
 
+-- Atlas has one switch per toy; each is one entry of Atlas X's toys.list.
+local function toySwitch(section, text, toy)
+    section:AddSwitch({
+        Text = text,
+        Flag = "toys.list",
+        Member = toy,
+        Callback = function(on)
+            if on and not Config.get("toys.enabled") then
+                Config.set("toys.enabled", true) -- the master switch follows
+            end
+        end,
+    })
+end
+
+-- Atlas's Memory Match switches work on their own; Atlas X's master switch
+-- follows when one is turned on.
+local function gameSwitch(section, text, flag)
+    section:AddSwitch({
+        Text = text,
+        Flag = flag,
+        Callback = function(on)
+            if on and not Config.get("memorymatch.enabled") then
+                Config.set("memorymatch.enabled", true)
+            end
+        end,
+    })
+end
+
+-- Atlas's "Auto Royal Jelly" / "Auto Gifted Basic Bee" are Atlas X's bee
+-- roller in that mode.
+local function rollerSwitch(section, text, mode)
+    section:AddSwitch({
+        Text = text,
+        Tooltip = "Rolls the cell set under Bee Roller until a target is rolled",
+        Compute = {
+            Flags = { "hive.roller", "hive.rollermode" },
+            Get = function()
+                return Config.get("hive.roller") == true and Config.get("hive.rollermode") == mode
+            end,
+            Set = function(on)
+                if on then
+                    Config.set("hive.rollermode", mode)
+                    Config.set("hive.roller", true)
+                elseif Config.get("hive.rollermode") == mode then
+                    Config.set("hive.roller", false)
+                end
+            end,
+        },
+    })
+end
+
 return function(window)
     local tab = window:AddTab({ Name = "Toys", Icon = "T", Split = true })
 
-    -- Left ---------------------------------------------------------------------
+    -- Left column ------------------------------------------------------------
     local toys = tab:AddSection("Dispensers", false, true)
-    toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Walk to toys and claim them when ready" })
-    toys:AddModal({ Text = "Toys", Flag = "toys.list", Options = Data.toyNames() })
+    toySwitch(toys, "Treat Dispenser", "Treat Dispenser")
+    toySwitch(toys, "Strawberry Dispenser", "Strawberry Dispenser")
+    toySwitch(toys, "Coconut Dispenser", "Coconut Dispenser")
+    toySwitch(toys, "Glue Dispenser", "Glue Dispenser")
+    toySwitch(toys, "Royal Jelly Dispenser", "Free Royal Jelly Dispenser")
+    toySwitch(toys, "Ant Pass Dispenser", "Free Ant Pass Dispenser")
+    toySwitch(toys, "Robo Pass Dispenser", "Free Robo Pass Dispenser")
+    -- Atlas X
+    toySwitch(toys, "Honey Dispenser", "Honey Dispenser")
+    toySwitch(toys, "Blueberry Dispenser", "Blueberry Dispenser")
+    toys:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
+    toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
+    toys:AddMissing("Dropdown", "Booster Field Blacklist")
+    toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
 
     local memory = tab:AddSection("Memory Match", false, true)
-    memory:AddSwitch({ Text = "Auto Memory Match", Flag = "memorymatch.enabled", Tooltip = "Play the selected Memory Match games when they are ready" })
-    memory:AddSwitch({ Text = "Memory Match", Flag = "memorymatch.basic" })
-    memory:AddSwitch({ Text = "Mega Memory Match", Flag = "memorymatch.mega" })
-    memory:AddSwitch({ Text = "Night Memory Match", Flag = "memorymatch.night" })
-    memory:AddSwitch({ Text = "Extreme Memory Match", Flag = "memorymatch.extreme" })
-    memory:AddSwitch({ Text = "Winter Memory Match", Flag = "memorymatch.winter" })
+    gameSwitch(memory, "Memory Match", "memorymatch.basic")
+    gameSwitch(memory, "Mega Memory Match", "memorymatch.mega")
+    gameSwitch(memory, "Extreme Memory Match", "memorymatch.extreme")
+    gameSwitch(memory, "Winter Memory Match", "memorymatch.winter")
+    -- Atlas X
+    gameSwitch(memory, "Night Memory Match", "memorymatch.night")
+    memory:AddSwitch({ Text = "Auto Memory Match", Flag = "memorymatch.enabled", Tooltip = "Master switch: play the games ticked above when they are ready" })
     local memoryStatus = memory:AddLabel({ Text = MemoryMatch.status(), Sub = true })
     memory:AddButton({ Text = "Reset Memory Match Timers", Callback = MemoryMatch.resetTimers })
 
@@ -9506,6 +10068,8 @@ return function(window)
     shrine:AddSwitch({ Text = "Auto Wind Shrine", Flag = "toys.windshrine" })
     shrine:AddDropdown({ Text = "Item", Flag = "toys.windshrineitem", Options = Data.WindShrineItems })
     shrine:AddSlider({ Text = "Amount", Flag = "toys.windshrineamount", Min = 1, Max = 100 })
+    shrine:AddMissing("Switch", "Wind Shrine Favour")
+    -- Atlas X
     shrine:AddSlider({ Text = "Every", Flag = "toys.windshrineinterval", Min = 5, Max = 240, Step = 5, Suffix = "m" })
     shrine:AddButton({
         Text = "Donate Now",
@@ -9514,31 +10078,33 @@ return function(window)
         end,
     })
 
-    local stacker = tab:AddSection("Stickers", false, true)
-    stacker:AddSwitch({ Text = "Auto Sticker Stacker", Flag = "toys.stickerstacker" })
-    stacker:AddDropdown({ Text = "Item", Flag = "toys.stackselect", Options = Data.StickerStackItems })
-    stacker:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
-    stacker:AddButton({ Text = "Activate Now", Callback = StickerStacker.activate })
+    -- Atlas toys.materials (Atlas logs "Using material:"); Atlas X uses items on a timer
+    local materials = tab:AddSection("Materials", false, true)
+    materials:AddSwitch({ Text = "Auto Use Materials", Flag = "items.autouse" })
+    materials:AddModal({ Text = "Materials", Flag = "items.list", Options = Data.UsableItems })
+    materials:AddSlider({ Text = "Use Every", Flag = "items.interval", Min = 5, Max = 600, Step = 5, Suffix = "s" })
 
-    -- [Atlas shot] Atlas keeps Auto Progression here: status lines, the
-    -- switch, an "Import Route" box and Export / Reset Route buttons.
+    local stickers = tab:AddSection("Stickers", false, true)
+    stickers:AddSwitch({ Text = "Auto Sticker Stacker", Flag = "toys.stickerstacker" })
+    stickers:AddDropdown({ Text = "Stack Method", Flag = "toys.stackselect", Options = Data.StickerStackItems })
+    stickers:AddMissing("Dropdown", "Stickers To Stack")
+    stickers:AddMissing("Switch", "Auto Delete Stickers")
+    stickers:AddMissing("Dropdown", "Stickers To Delete")
+    -- Atlas X
+    stickers:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
+    stickers:AddButton({ Text = "Activate Now", Callback = StickerStacker.activate })
+
+    -- [Atlas shot] status lines, Auto Progression, Show Blender Messages, an
+    -- "Import Route" box and Export / Reset Route buttons.
     local progression = tab:AddSection("Progression")
-    progression:AddLabel("Route format: Atlas's (config toys.route).")
+    progression:AddLabel("Default route is built in.")
     local progressionStatus = progression:AddLabel(AutoProgression.status())
     progression:AddSwitch({
         Text = "Auto Progression",
         Flag = "progression.enabled",
         Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes",
     })
-    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip" })
-    progression:AddSwitch({
-        Text = "Farm Best Field",
-        Flag = "progression.bestfield",
-        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
-    })
-    progression:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
-    progression:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
-    progression:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
+    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Atlas X does not craft with the Blender." })
     local routeBox
     routeBox = progression:AddTextbox({
         Placeholder = "Import Route",
@@ -9571,6 +10137,16 @@ return function(window)
             window:Notify("Auto Progression", "Using the built-in route")
         end,
     })
+    -- Atlas X
+    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip" })
+    progression:AddSwitch({
+        Text = "Farm Best Field",
+        Flag = "progression.bestfield",
+        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
+    })
+    progression:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
+    progression:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
+    progression:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
     progression:AddButton({
         Text = "Reset Progress",
         Callback = function()
@@ -9579,35 +10155,50 @@ return function(window)
         end,
     })
 
-    -- Right --------------------------------------------------------------------
+    -- Right column -----------------------------------------------------------
+    -- [Atlas shot] open, these four
     local misc = tab:AddSection("Miscellaneous", true)
-    misc:AddSwitch({ Text = "Auto Use Items", Flag = "items.autouse" })
-    misc:AddModal({ Text = "Items", Flag = "items.list", Options = Data.UsableItems })
-    misc:AddSlider({ Text = "Use Every", Flag = "items.interval", Min = 5, Max = 600, Step = 5, Suffix = "s" })
-    misc:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
-    misc:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
+    toySwitch(misc, "Auto Honeystorm", "Honeystorm")
+    toySwitch(misc, "Auto Wealth Clock", "Wealth Clock")
+    toySwitch(misc, "Auto Sprout Summoner", "Sprout Summoner")
+    toySwitch(misc, "Auto Meteor Shower", "Mythic Meteor Shower")
 
+    local dapper = tab:AddSection("Dapper Bear Shop", true, true, { Missing = true })
+    dapper:AddMissing("Switch", "Auto Dapper Bear Shop")
+
+    local nectar = tab:AddSection("Nectar Condenser", true, true, { Missing = true })
+    nectar:AddMissing("Switch", "Auto Nectar Condenser")
+    nectar:AddMissing("Dropdown", "Nectars")
+
+    local moon = tab:AddSection("Auto Moon Amulet", true, true, { Missing = true })
+    moon:AddMissing("Switch", "Auto Moon Amulet")
+    moon:AddMissing("Dropdown", "Moon Amulet Stats")
+
+    local star = tab:AddSection("Auto Star Amulet", true, true, { Missing = true })
+    star:AddMissing("Switch", "Auto Star Amulet")
+    star:AddMissing("Dropdown", "Star Amulet Stats")
+
+    -- Atlas hive.* / "Auto Royal Jelly" / "Auto Gifted Basic Bee" / "Auto Mutations"
     local hive = tab:AddSection("Hive", true, true)
+    rollerSwitch(hive, "Auto Royal Jelly", "Royal Jelly")
+    rollerSwitch(hive, "Auto Gifted Basic Bee", "Gifted Basic")
+    hive:AddMissing("Switch", "Auto Mutations")
+    hive:AddMissing("Switch", "Roll Double")
+    hive:AddMissing("Switch", "Auto BQ Delete")
+    hive:AddMissing("Switch", "Auto BQ Buy")
+    -- Atlas X
+    hive:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
+    hive:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
+    hive:AddModal({ Text = "Targets", Flag = "hive.targets", Options = Data.beeTargetOptions })
+    hive:AddSwitch({ Text = "Require Gifted", Flag = "hive.requiregifted" })
+    hive:AddSlider({ Text = "Max Uses", Flag = "hive.maxuses", Min = 1, Max = 500 })
     hive:AddSwitch({ Text = "Auto Claim Hive", Flag = "hive.autoclaim" })
     hive:AddSwitch({ Text = "Buy Hive Slots", Flag = "hive.buyslots", Tooltip = "Buys slots until 50 or out of honey" })
     hive:AddSwitch({ Text = "Hatch Into Empty Cells", Flag = "hive.hatch" })
     hive:AddDropdown({ Text = "Egg", Flag = "hive.hatchegg", Options = Data.Eggs })
     local cellsLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
 
-    local roller = tab:AddSection("Bee Roller", true, true)
-    roller:AddSwitch({ Text = "Auto Roll", Flag = "hive.roller", Tooltip = "Stops by itself when a target is rolled" })
-    roller:AddDropdown({ Text = "Mode", Flag = "hive.rollermode", Options = Data.RollerModes })
-    roller:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
-    roller:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
-    roller:AddModal({ Text = "Targets", Flag = "hive.targets", Options = Data.beeTargetOptions })
-    roller:AddSwitch({ Text = "Require Gifted", Flag = "hive.requiregifted" })
-    roller:AddSlider({ Text = "Max Uses", Flag = "hive.maxuses", Min = 1, Max = 500 })
-    roller:AddLabel({
-        Text = "Royal Jelly mode rolls until a target bee. Gifted Basic mode uses Basic Eggs until the cell holds a gifted Basic Bee.",
-        Sub = true,
-    })
-
-    TaskManager:Loop("ui.toys", 2, function()
+    tab:Loop("ui.toys", 2, function()
         timers:Set(Dispensers.describe())
         memoryStatus:Set(MemoryMatch.status())
         progressionStatus:Set(AutoProgression.status())
@@ -9624,7 +10215,9 @@ end
 BUNDLED_MODULES["Tabs/Webhook"] = function(...)
 --[[
     Tabs/Webhook.lua
-    Discord webhook reports (Atlas has a Webhook tab of its own).
+    Atlas's Webhook tab. There is no screenshot of it, so the Atlas controls
+    come from Atlas's webhook.* config keys and handlers ("Send Quest Done",
+    "Dashboard"). " !" marks Atlas features Atlas X does not have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -9637,6 +10230,16 @@ return function(window)
     local webhook = tab:AddSection("Webhook")
     webhook:AddSwitch({ Text = "Enable Webhook", Flag = "webhook.enabled" })
     webhook:AddTextbox({ Flag = "webhook.url", Secret = true, Wide = true, Placeholder = "Webhook URL" })
+    webhook:AddMissing("Switch", "Send Items")
+    webhook:AddMissing("Switch", "Send Planters")
+    webhook:AddMissing("Switch", "Send Nectars")
+    webhook:AddMissing("Switch", "Send Stickers")
+    webhook:AddMissing("Switch", "Send Dapper Shop")
+    webhook:AddMissing("Switch", "Send Drives")
+    webhook:AddMissing("Switch", "Send Balloon")
+    webhook:AddMissing("Switch", "Send Honey Graph")
+    webhook:AddMissing("Switch", "Send Quest Done")
+    -- Atlas X
     webhook:AddSlider({ Text = "Send Every", Flag = "webhook.interval", Min = 5, Max = 180, Step = 5, Suffix = "m" })
     webhook:AddSwitch({ Text = "Ping Me", Flag = "webhook.pinguser" })
     webhook:AddTextbox({ Text = "Discord User ID", Flag = "webhook.userid", Placeholder = "123456789", Wide = true })
@@ -9647,10 +10250,13 @@ return function(window)
             window:Notify("Webhook", ok and "Test message sent" or tostring(err))
         end,
     })
+    webhook:AddLabel({ Text = "Sends honey, honey gained, honey per hour, pollen, conversions, uptime and the current task.", Sub = true })
+    webhook:AddLabel({ Text = "Imported configs never bring a webhook with them (Atlas's import rule).", Sub = true })
 
-    local about = tab:AddSection("About Reports", true)
-    about:AddLabel({ Text = "Sends honey, honey gained, honey per hour, pollen, conversions, uptime and the current task to a Discord channel.", Sub = true })
-    about:AddLabel({ Text = "Imported configs never bring a webhook with them (Atlas's import rule).", Sub = true })
+    -- Atlas's online dashboard (a third-party service Atlas X does not use)
+    local dashboard = tab:AddSection("Dashboard", true, true, { Missing = true })
+    dashboard:AddMissing("Switch", "Dashboard", { Note = "Atlas X does not send data to Atlas's online dashboard." })
+    dashboard:AddMissing("Textbox", "Dashboard Key", { Note = "Atlas X does not send data to Atlas's online dashboard." })
 
     return tab
 end
@@ -9677,18 +10283,42 @@ local Logger = require("Core/Logger")
 
 local Binding = {}
 
+-- With options.Member the control shows and edits one member of a set
+-- setting ({ [name] = true }): Atlas has one toggle per dispenser or quest
+-- giver where Atlas X keeps one list.
+local function read(options, value)
+    if options.Member then
+        return type(value) == "table" and value[options.Member] == true
+    end
+    return value
+end
+
 -- Returns the initial value and subscribes `applyToUi(value)` to config changes.
+--
+-- options.Compute = { Flags = { ... }, Get = fn() -> value, Set = fn(value) }
+-- shows a value worked out from several settings (Atlas's "Auto Royal
+-- Jelly" is Atlas X's bee roller in Royal Jelly mode).
 function Binding.attach(control, options, applyToUi)
+    if options.Compute then
+        for _, flag in ipairs(options.Compute.Flags) do
+            control.Section.Window.Maid:Give(Config.onChanged(flag, function()
+                if not control._writing then
+                    applyToUi(options.Compute.Get())
+                end
+            end))
+        end
+        return options.Compute.Get()
+    end
     if not options.Flag then
         return options.Default
     end
-    local value = Config.get(options.Flag)
+    local value = read(options, Config.get(options.Flag))
     if value == nil then
         value = options.Default
     end
     local connection = Config.onChanged(options.Flag, function(newValue)
         if not control._writing then
-            applyToUi(newValue)
+            applyToUi(read(options, newValue))
         end
     end)
     control.Section.Window.Maid:Give(connection)
@@ -9697,9 +10327,27 @@ end
 
 -- Writes a user change to the config and runs the control's callback.
 function Binding.write(control, options, value)
-    if options.Flag then
+    if options.Compute then
         control._writing = true
-        local ok, err = pcall(Config.set, options.Flag, value)
+        local ok, err = pcall(options.Compute.Set, value)
+        control._writing = false
+        if not ok then
+            Logger.error(tostring(options.Text) .. ": " .. tostring(err))
+        end
+    elseif options.Flag then
+        local stored = value
+        if options.Member then
+            local current = Config.get(options.Flag)
+            stored = {}
+            if type(current) == "table" then
+                for key, member in pairs(current) do
+                    stored[key] = member
+                end
+            end
+            stored[options.Member] = value == true or nil
+        end
+        control._writing = true
+        local ok, err = pcall(Config.set, options.Flag, stored)
         control._writing = false
         if not ok then
             Logger.error("Could not save " .. options.Flag .. ": " .. tostring(err))
@@ -9946,6 +10594,7 @@ BUNDLED_MODULES["UI/Controls/Dropdown"] = function(...)
             Flag = "autofarm.field1",
             Options = { "Sunflower Field", "Rose Field" },  -- or a function returning a list
             Multi = false,          -- true: value is a set { [option] = true }
+            Action = false,         -- true: a list of actions (no value kept, only the name shown)
             Tooltip = "...",
             Callback = function(value) end,
         })
@@ -10026,7 +10675,7 @@ return function(section, options)
         TextColor3 = Theme.Colors.SubText,
         Size = UDim2.new(0, 0, 1, 0),
         AutomaticSize = Enum.AutomaticSize.X,
-        Visible = not multi,
+        Visible = not multi and not options.Action,
         LayoutOrder = 2,
         Parent = textRow,
     })
@@ -10169,6 +10818,9 @@ return function(section, options)
                     else
                         value = option
                         commit()
+                        if options.Action then
+                            value = nil -- an action list keeps no choice
+                        end
                         control:Close()
                     end
                 end)
@@ -10289,6 +10941,185 @@ return function(section, options)
 
     return control
 end
+end
+BUNDLED_MODULES["UI/Controls/Missing"] = function(...)
+--[[
+    UI/Controls/Missing.lua
+    Stand-in for an Atlas control that Atlas X does not have yet. It is drawn
+    like the Atlas control it replaces (toggle, dropdown, slider, textbox,
+    button or label), dimmed, with " !" after the name, so every Atlas
+    feature sits where Atlas puts it and the missing ones are easy to spot.
+    Clicking it says the feature is not in Atlas X yet; it changes no
+    setting. Debug > "Show Missing Features" hides them all.
+
+        section:AddMissing("Switch", "Auto Star Saw")
+        section:AddMissing("Dropdown", "Star Saw Whitelist")
+        section:AddMissing("Label", "Amount Left: ?")
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Theme = require("UI/Theme")
+local Create = require("UI/Create")
+
+local DIM = 0.45 -- text transparency of a missing control
+
+local Missing = {}
+
+Missing.MARK = " !"
+
+local function chevron(parent)
+    local arrow = Create("Frame", {
+        Name = "Arrow",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -6, 0.5, 0),
+        Size = UDim2.fromOffset(14, 8),
+        Parent = parent,
+    })
+    for _, bar in ipairs({ { 4, 45 }, { 10, -45 } }) do
+        Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            BackgroundColor3 = Theme.Colors.Text,
+            BackgroundTransparency = DIM,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(bar[1], 4),
+            Size = UDim2.fromOffset(9, 2),
+            Rotation = bar[2],
+            Parent = arrow,
+        }, { Create.corner(1) })
+    end
+end
+
+local function barText(parent, text, xOffset)
+    return Create.text({
+        Name = "Label",
+        Text = text,
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
+        TextTransparency = DIM,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(xOffset or 9, 0),
+        Size = UDim2.new(1, -(xOffset or 9) - 26, 1, 0),
+        Parent = parent,
+    })
+end
+
+function Missing.build(section, kind, name, options)
+    options = options or {}
+    local text = tostring(name) .. Missing.MARK
+    local sizes = Theme.Sizes
+    local frame
+
+    if kind == "Switch" then
+        frame = Create("TextButton", {
+            Name = "Missing",
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, sizes.ControlHeight),
+            Text = "",
+            AutoButtonColor = false,
+            LayoutOrder = Create.nextOrder(),
+            Parent = section.Box,
+        })
+        local box = Create("Frame", {
+            Name = "Box",
+            BackgroundTransparency = 0.5,
+            Size = UDim2.fromOffset(sizes.ControlHeight, sizes.ControlHeight),
+            Parent = frame,
+        }, { Create.corner(sizes.Corner) })
+        Theme.bind(box, "BackgroundColor3", "ToggleBox")
+        Create.text({
+            Name = "Label",
+            Text = text,
+            Font = Theme.Fonts.Regular,
+            TextSize = sizes.TextSize,
+            TextColor3 = Theme.Colors.SubText,
+            TextTransparency = DIM,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Position = UDim2.fromOffset(sizes.ControlHeight + 5, 0),
+            Size = UDim2.new(1, -(sizes.ControlHeight + 5), 1, 0),
+            Parent = frame,
+        })
+    elseif kind == "Dropdown" or kind == "Textbox" then
+        local width = options.Wide and UDim.new(1, -sizes.SliderInset) or UDim.new(0, options.Width or sizes.ControlWidth)
+        frame = Create("TextButton", {
+            Name = "Missing",
+            BackgroundColor3 = Theme.Colors.Control,
+            BackgroundTransparency = 0.35,
+            Size = UDim2.new(width.Scale, width.Offset, 0, sizes.ControlHeight),
+            Text = "",
+            AutoButtonColor = false,
+            ClipsDescendants = true,
+            LayoutOrder = Create.nextOrder(),
+            Parent = section.Box,
+        }, { Create.corner(sizes.Corner) })
+        barText(frame, text)
+        if kind == "Dropdown" then
+            chevron(frame)
+        end
+    elseif kind == "Slider" then
+        frame = Create("TextButton", {
+            Name = "Missing",
+            BackgroundColor3 = Theme.Colors.Control,
+            BackgroundTransparency = 0.35,
+            Size = UDim2.new(1, -sizes.SliderInset, 0, sizes.ControlHeight),
+            Text = "",
+            AutoButtonColor = false,
+            LayoutOrder = Create.nextOrder(),
+            Parent = section.Box,
+        }, { Create.corner(sizes.Corner) })
+        barText(frame, sizes.TextIndent .. text, 0)
+    elseif kind == "Button" then
+        frame = Create("TextButton", {
+            Name = "Missing",
+            BackgroundTransparency = 0.55,
+            Size = UDim2.new(0, 0, 0, sizes.ControlHeight),
+            AutomaticSize = Enum.AutomaticSize.X,
+            Font = Theme.Fonts.Bold,
+            Text = text,
+            TextColor3 = Theme.Colors.Text,
+            TextTransparency = DIM,
+            TextSize = sizes.TextSize,
+            AutoButtonColor = false,
+            LayoutOrder = Create.nextOrder(),
+            Parent = section.Box,
+        }, {
+            Create.corner(sizes.Corner),
+            Create.padding(0, sizes.ButtonPadding, 0, sizes.ButtonPadding),
+        })
+        Theme.bind(frame, "BackgroundColor3", "Accent")
+    else -- Label
+        frame = Create("TextButton", {
+            Name = "Missing",
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, sizes.LabelHeight),
+            Font = Theme.Fonts.Regular,
+            Text = text,
+            TextColor3 = Theme.Colors.Text,
+            TextTransparency = DIM,
+            TextSize = sizes.LabelTextSize,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextWrapped = true,
+            AutomaticSize = Enum.AutomaticSize.Y,
+            AutoButtonColor = false,
+            LayoutOrder = Create.nextOrder(),
+            Parent = section.Box,
+        })
+    end
+
+    frame:SetAttribute("Missing", tostring(name))
+    local window = section.Window
+    window.Maid:Give(frame.MouseButton1Click:Connect(function()
+        window:Notify(tostring(name), options.Note or "This Atlas feature is not in Atlas X yet.", 3)
+    end))
+    section:_register(frame, text, options.Tooltip)
+    window:_trackMissing(frame)
+    return { Frame = frame, Section = section, Missing = true }
+end
+
+return Missing
 end
 BUNDLED_MODULES["UI/Controls/Modal"] = function(...)
 --[[
@@ -11180,6 +12011,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Notify = require("UI/Notify")
 local Pacer = require("Loading/Pacer")
+local TaskManager = require("Core/TaskManager")
 
 local Controls = {
     Label = require("UI/Controls/Label"),
@@ -11190,6 +12022,7 @@ local Controls = {
     Dropdown = require("UI/Controls/Dropdown"),
     Modal = require("UI/Controls/Modal"),
     Row = require("UI/Controls/Row"),
+    Missing = require("UI/Controls/Missing"),
 }
 
 local Library = {}
@@ -11261,6 +12094,12 @@ function Library.new(options)
     self.Controls = {} -- search registry: { Text, Frame, Section }
     self.Visible = true
     self.ToggleKey = Enum.KeyCode.RightShift
+    self.TabsByName = {}
+    self.MissingFrames = {} -- Atlas features Atlas X lacks ("!" controls and folders)
+    self.ShowMissing = true
+    -- Optional persistence: State.get(kind, key) / State.set(kind, key, value)
+    -- remembers the open tab and which folders are open (QoL).
+    self.State = options.State
 
     local sizes = Theme.Sizes
 
@@ -11530,6 +12369,8 @@ function Library.new(options)
         end
         if input.KeyCode == self.ToggleKey then
             self:SetVisible(not self.Visible)
+        elseif self.StopKey and input.KeyCode == self.StopKey and self.OnStopKey then
+            task.spawn(self.OnStopKey)
         end
     end))
 
@@ -11568,6 +12409,50 @@ function Window:SetVisible(visible)
     self.Visible = visible
     self.Main.Visible = visible
     self:HideTooltip()
+    if visible and self.SelectedTab then
+        self.SelectedTab:_refresh()
+    end
+end
+
+-- Optional key that flips Stop Everything (QoL). nil or "None" clears it.
+function Window:SetStopKey(keyName)
+    if keyName == nil or keyName == "" or keyName == "None" then
+        self.StopKey = nil
+        return true
+    end
+    local ok, keyCode = pcall(function()
+        return Enum.KeyCode[keyName]
+    end)
+    if ok and keyCode then
+        self.StopKey = keyCode
+        return true
+    end
+    return false
+end
+
+-- Missing Atlas features ("!" controls and folders) -------------------------
+function Window:_trackMissing(frame)
+    table.insert(self.MissingFrames, frame)
+    if not self.ShowMissing then
+        frame.Visible = false
+    end
+end
+
+-- Shows or hides every "!" control and folder (Debug > Show Missing Features).
+function Window:SetShowMissing(show)
+    self.ShowMissing = show ~= false
+    for _, frame in ipairs(self.MissingFrames) do
+        if frame.Parent then
+            frame.Visible = self.ShowMissing
+        end
+    end
+    if self.SearchBox and self.SearchBox.Text ~= "" then
+        self:Filter(self.SearchBox.Text)
+    end
+end
+
+function Window:_isMissing(frame)
+    return frame:GetAttribute("Missing") ~= nil
 end
 
 -- [Atlas shot] the title bar triangle points down while open and left
@@ -11682,28 +12567,49 @@ function Window:HideTooltip()
     end
 end
 
--- Hides every control whose label does not contain `query`.
+-- Hides every control whose label does not contain `query`. [QoL] Tabs with
+-- matches show how many on their button, and when the open tab has none
+-- the first tab that does is opened.
 function Window:Filter(query)
     query = string.lower(query or "")
     local sectionHasMatch = {}
+    local tabMatches = {}
     for _, entry in ipairs(self.Controls) do
         if entry.Frame.Parent then
+            local missing = self:_isMissing(entry.Frame)
             local match = query == ""
                 or string.find(string.lower(entry.Text), query, 1, true) ~= nil
                 or string.find(string.lower(entry.Section.Name), query, 1, true) ~= nil
+            if missing and not self.ShowMissing then
+                match = false
+            end
             entry.Frame.Visible = match
             if match then
                 sectionHasMatch[entry.Section] = true
+                tabMatches[entry.Section.Tab] = (tabMatches[entry.Section.Tab] or 0) + 1
             end
         end
     end
+    local firstTab
     for _, tab in ipairs(self.Tabs) do
         for _, section in ipairs(tab.Sections) do
-            section.Frame.Visible = query == "" or sectionHasMatch[section] == true
-            if query ~= "" and sectionHasMatch[section] then
-                section:SetCollapsed(false)
+            local visible = query == "" or sectionHasMatch[section] == true
+            if section.Missing and not self.ShowMissing then
+                visible = false
+            end
+            section.Frame.Visible = visible
+            if query ~= "" and sectionHasMatch[section] and section.Collapsed then
+                section:SetCollapsed(false, true)
             end
         end
+        local count = tabMatches[tab] or 0
+        tab.Count.Text = (query ~= "" and count > 0) and tostring(count) or ""
+        if query ~= "" and count > 0 and not firstTab then
+            firstTab = tab
+        end
+    end
+    if query ~= "" and firstTab and not tabMatches[self.SelectedTab] then
+        firstTab:Select()
     end
 end
 
@@ -11746,12 +12652,45 @@ end
         Selected true = open this tab (first tab is selected automatically)
         Custom   true = no columns; build your own content in tab.Frame
 ]]
+-- [Loading] Creates the sidebar button and the empty page of a tab without
+-- building its contents, so the whole sidebar appears at once. AddTab with
+-- the same name later fills it in.
+function Window:ReserveTab(options)
+    local tab = self:_createTab(options)
+    tab.Built = false
+    tab.Placeholder = Create.text({
+        Name = "Loading",
+        Text = "Loading " .. options.Name .. "...",
+        TextColor3 = Theme.Colors.SubText,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        Size = UDim2.fromScale(1, 1),
+        Parent = tab.Frame,
+    })
+    return tab
+end
+
 function Window:AddTab(options)
+    local reserved = self.TabsByName[options.Name]
+    if reserved and not reserved.Built then
+        reserved.Built = true
+        if reserved.Placeholder then
+            reserved.Placeholder:Destroy()
+            reserved.Placeholder = nil
+        end
+        return reserved
+    end
+    local tab = self:_createTab(options)
+    tab.Built = true
+    return tab
+end
+
+function Window:_createTab(options)
     Pacer.step() -- [load spread] the tab counts as one UI op
     local tab = setmetatable({}, Tab)
     tab.Window = self
     tab.Name = options.Name
     tab.Sections = {}
+    tab.Refreshers = {}
 
     -- [Atlas] / [Atlas shot] tab button: white at 0.96 transparency, the name
     -- after 8 spaces with the icon in front, GothamBold 12.
@@ -11781,6 +12720,19 @@ function Window:AddTab(options)
         Size = UDim2.new(0, 14, 1, 0),
         Parent = button,
     })
+    -- [QoL] search result count
+    tab.Count = Create.text({
+        Name = "Count",
+        Text = "",
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.SmallTextSize,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -5, 0, 0),
+        Size = UDim2.new(0, 24, 1, 0),
+        Parent = button,
+    })
+    Theme.bind(tab.Count, "TextColor3", "Text")
     tab.Button = button
     tab.Label = button
 
@@ -11819,9 +12771,13 @@ function Window:AddTab(options)
     end))
     self.Maid:Give(button.MouseButton1Click:Connect(function()
         tab:Select()
+        if self.State then
+            self.State.set("tab", "selected", tab.Name)
+        end
     end))
 
     table.insert(self.Tabs, tab)
+    self.TabsByName[options.Name] = tab
     if options.Selected or #self.Tabs == 1 then
         tab:Select()
     end
@@ -11843,16 +12799,51 @@ function Tab:Select()
         end
     end
     window.SelectedTab = self
+    if not self.Built and window.OnTabRequested then
+        task.spawn(window.OnTabRequested, self) -- [Loading] build this tab next
+    end
+    self:_refresh()
+end
+
+-- [Loading] status loops: `fn` runs every `interval` seconds, but only while
+-- this tab is open and the window is shown, and once right away when the
+-- tab is opened.
+function Tab:Loop(name, interval, fn)
+    table.insert(self.Refreshers, fn)
+    TaskManager:Loop(name, interval, function()
+        if self.Frame.Visible and self.Window.Visible then
+            fn()
+        end
+    end)
+end
+
+function Tab:_refresh()
+    for _, fn in ipairs(self.Refreshers) do
+        task.spawn(fn)
+    end
 end
 
 -- Creates a section ("folder"). `right` puts it in the right column of a
 -- split tab; `collapsed` starts it closed (Atlas starts most folders closed).
-function Tab:AddSection(name, right, collapsed)
+--
+-- options.Missing marks a folder Atlas X does not have yet: " !" after its
+-- name. [QoL] a folder opened or closed by the user stays that way next time.
+function Tab:AddSection(name, right, collapsed, options)
     Pacer.step() -- [load spread] pace section creation
+    options = options or {}
     local column = (right and self.Right) or self.Left
     local section = setmetatable({}, Section)
     section.Name = name
     section.Tab = self
+    section.Missing = options.Missing == true
+    section.StateKey = self.Name .. "/" .. name
+    local window = self.Window
+    if window.State then
+        local stored = window.State.get("folder", section.StateKey)
+        if stored ~= nil then
+            collapsed = stored == true
+        end
+    end
     section.Window = self.Window
     section.Collapsed = false
 
@@ -11880,7 +12871,7 @@ function Tab:AddSection(name, right, collapsed)
         BackgroundColor3 = uicolor or Theme.Colors.SectionHeader,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.SectionHeaderHeight),
         Font = Theme.Fonts.Bold,
-        Text = Theme.Sizes.TextIndent .. name, -- [Atlas] "   " .. name
+        Text = Theme.Sizes.TextIndent .. name .. (section.Missing and Controls.Missing.MARK or ""), -- [Atlas] "   " .. name
         TextColor3 = Theme.Colors.SubText,
         TextSize = Theme.Sizes.TextSize,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -11930,6 +12921,10 @@ function Tab:AddSection(name, right, collapsed)
     end))
 
     table.insert(self.Sections, section)
+    if section.Missing then
+        frame:SetAttribute("Missing", name)
+        window:_trackMissing(frame)
+    end
     if collapsed then
         section.Collapsed = true
         box.Visible = false
@@ -11947,11 +12942,16 @@ Tab.AddFolder = Tab.AddSection -- Atlas name
 -- [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the
 -- arrow in 0.1 s; a collapsed folder is 25 px high. [Atlas shot] the
 -- triangle points down while open and left while collapsed.
-function Section:SetCollapsed(collapsed)
+-- `temporary` (search) does not remember the change.
+function Section:SetCollapsed(collapsed, temporary)
     self.Collapsed = collapsed
     self.Box.Visible = not collapsed
     self.HeaderFill.Visible = not collapsed
     tween(self.Arrow, { Rotation = collapsed and 90 or 0 }, Theme.SectionTweenTime)
+    local state = self.Window.State
+    if state and not temporary then
+        state.set("folder", self.StateKey, collapsed)
+    end
 end
 
 -- Registers a control for search and tooltips (used by UI/Controls/*).
@@ -12004,6 +13004,12 @@ end
 function Section:AddRow()
     Pacer.step()
     return Controls.Row(self)
+end
+
+-- An Atlas control Atlas X does not have yet (see UI/Controls/Missing.lua).
+function Section:AddMissing(kind, name, options)
+    Pacer.step()
+    return Controls.Missing.build(self, kind, name, options)
 end
 Section.AddHorizontalAlignment = Section.AddRow -- Atlas name
 

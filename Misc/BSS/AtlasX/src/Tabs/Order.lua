@@ -1,21 +1,20 @@
 --[[
     Tabs/Order.lua
-    Tabs in sidebar order (Atlas's order). Each entry is a module in Tabs/
-    that returns function(window) and builds one tab.
-
-    Reorder, remove or add tabs here. Tabs are built one after another with a
-    short stagger (Loading/Pacer.lua TAB_STAGGER), Home first and instantly.
+    Tabs in sidebar order (Atlas's order). Each entry names the module in
+    Tabs/ that builds the tab (it returns function(window)), the tab name and
+    its sidebar icon. Every button appears at once; the contents are built
+    in this order, the open tab first (Loading/Bootstrap.lua).
 ]]
 
 return {
-    "Tabs/Home",
-    "Tabs/Farming",
-    "Tabs/Combat",
-    "Tabs/Quests",
-    "Tabs/Planters",
-    "Tabs/Toys",
-    "Tabs/RBC",
-    "Tabs/Webhook",
-    "Tabs/Config",
-    "Tabs/Debug",
+    { Module = "Tabs/Home", Name = "Home", Icon = "H" },
+    { Module = "Tabs/Farming", Name = "Farming", Icon = "F" },
+    { Module = "Tabs/Combat", Name = "Combat", Icon = "C" },
+    { Module = "Tabs/Quests", Name = "Quests", Icon = "Q" },
+    { Module = "Tabs/Planters", Name = "Planters", Icon = "P" },
+    { Module = "Tabs/Toys", Name = "Toys", Icon = "T" },
+    { Module = "Tabs/RBC", Name = "RBC", Icon = "R" },
+    { Module = "Tabs/Webhook", Name = "Webhook", Icon = "W" },
+    { Module = "Tabs/Config", Name = "Config", Icon = "S" },
+    { Module = "Tabs/Debug", Name = "Debug", Icon = "D" },
 }

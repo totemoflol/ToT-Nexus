@@ -1,8 +1,9 @@
 --[[
     Tabs/Debug.lua
-    Laid out like Atlas's Debug tab: the mobile toggle button, the console
-    window, auto rejoin and other utilities on the left; "Anti Lag" options
-    on the right.
+    Atlas's Debug tab (from screenshots of Atlas v1.0): Debug and Detected
+    Features on the left, Anti Lag on the right, in Atlas's order. " !"
+    marks Atlas features Atlas X does not have yet; "Show Missing Features"
+    hides them.
 
     The Atlas X Console is a floating window (Atlas's "Show Atlas Console"):
     it holds a Frame named "Console" with a "ScrollingFrame" of log lines,
@@ -92,11 +93,20 @@ return function(window)
         consoleWindow.Visible = visible == true
     end)
 
+    -- [Atlas shot] in this order
     local debug = tab:AddSection("Debug")
+    debug:AddMissing("Switch", "Anonymous Mode")
+    debug:AddSwitch({ Text = "Farm Multiple Fields", Flag = "autofarm.rotate", Tooltip = "Cycle Field -> Field 2 -> Field 3 (Farming > Farm Settings)" })
     debug:AddSwitch({ Text = "Mobile Toggle Button", Flag = "ui.mobilebutton" })
     debug:AddSwitch({ Text = "Show Atlas X Console", Flag = "ui.console" })
-    debug:AddSwitch({ Text = "Debug Log", Flag = "ui.debuglog", Tooltip = "Also log debug lines in the console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
+    -- Atlas X
+    debug:AddSwitch({
+        Text = "Show Missing Features",
+        Flag = "ui.showmissing",
+        Tooltip = "Shows the Atlas features Atlas X does not have yet, marked with !",
+    })
+    debug:AddSwitch({ Text = "Debug Log", Flag = "ui.debuglog", Tooltip = "Also log debug lines in the console" })
     debug:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
     debug:AddSwitch({
         Text = "Disable Dangerous Triggers",
@@ -104,6 +114,16 @@ return function(window)
         Tooltip = "Diamond Mask Hall, Retro portal, 30 Bee Zone pit",
     })
 
+    -- [Atlas shot] Atlas's detected features (Atlas warns they can get you reset)
+    local detected = tab:AddSection("Detected Features")
+    detected:AddLabel("Use this at your own risk")
+    detected:AddMissing("Switch", "Run without autofarm")
+    detected:AddMissing("Switch", "Fast Shower Tween")
+    detected:AddMissing("Switch", "Fast Coconut Tween")
+    detected:AddMissing("Switch", "Fast Tween To Rares")
+    detected:AddMissing("Dropdown", "Rares List")
+
+    -- Atlas X
     local codes = tab:AddSection("Codes", false, true)
     codes:AddTextbox({ Flag = "misc.codes", Wide = true, Placeholder = "Codes (comma separated)" })
     codes:AddButton({
@@ -114,9 +134,28 @@ return function(window)
         end,
     })
 
+    -- [Atlas shot] in this order
     local antiLag = tab:AddSection("Anti Lag", true)
-    antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
+    antiLag:AddMissing("Switch", "Hide Tokens")
     antiLag:AddSwitch({ Text = "Hide Particles", Flag = "misc.hideparticles" })
+    antiLag:AddMissing("Switch", "Hide Precise Targets")
+    antiLag:AddMissing("Switch", "Hide Duped Tokens")
+    antiLag:AddMissing("Switch", "Hide Marks")
+    antiLag:AddMissing("Switch", "Hide Bees")
+    antiLag:AddMissing("Switch", "Hide Flowers")
+    antiLag:AddMissing("Switch", "Destroy Balloons")
+    antiLag:AddMissing("Switch", "Destroy Textures")
+    antiLag:AddMissing("Switch", "Destroy Decorations")
+    antiLag:AddSwitch({ Text = "Disable 3D Rendering", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
+    antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = "Makes other players invisible for you only" })
+    antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; Atlas X stays" })
+    antiLag:AddMissing("Switch", "Anti Lag")
+    -- Atlas X
+    antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
+
+    Binder.watch("ui.showmissing", function(show)
+        window:SetShowMissing(show ~= false)
+    end)
 
     return tab
 end

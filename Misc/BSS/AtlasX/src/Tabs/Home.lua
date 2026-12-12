@@ -1,13 +1,13 @@
 --[[
     Tabs/Home.lua
-    Status overview, session stats and quick actions.
+    Status overview, session stats and quick actions (Stop Everything).
+    There is no screenshot of Atlas's Home tab, so this is Atlas X's own.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Info = require("Configuration/Info")
-local TaskManager = require("Core/TaskManager")
 local Runner = require("Features/Runner")
 local Stats = require("Features/Home/Stats")
 local Convert = require("Features/Farming/Convert")
@@ -34,7 +34,7 @@ return function(window)
             end
         end
     end
-    TaskManager:Loop("ui.home", 1, refresh)
+    tab:Loop("ui.home", 1, refresh)
 
     local quick = tab:AddSection("Quick Actions", true)
     -- [Atlas] "Stop Everything" is a switch (runtimeFlags.stop): it pauses
@@ -50,6 +50,11 @@ return function(window)
             stopSwitch:Set(paused)
         end
     end)
+    -- [QoL] Config > Interface > Stop Everything Key
+    window.OnStopKey = function()
+        Runner.setPaused(not Runner.isPaused())
+        window:Notify("Stop Everything", Runner.isPaused() and "Paused" or "Resumed", 2)
+    end
     quick:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Same switch as Farming > Autofarm" })
     quick:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled" })
     quick:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled" })

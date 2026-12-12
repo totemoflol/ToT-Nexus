@@ -1,12 +1,13 @@
 --[[
     Tabs/Quests.lua
-    Auto Quest (turn-ins) and quest farming ("Quest Settings"), laid out like
-    Atlas's Quests tab. Auto Progression is in the Toys tab, as in Atlas.
+    Atlas's Quests tab (folders and order from screenshots of Atlas v1.0):
+    Auto Quest, one switch per quest giver, and "Quest Settings" for quest
+    farming. Auto Progression is in the Toys tab, as in Atlas. " !" marks
+    Atlas features Atlas X does not have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
@@ -26,13 +27,19 @@ local function colorFieldOptions(color)
     end
 end
 
+local function giverSwitch(section, name, tooltip)
+    section:AddSwitch({ Text = "Auto " .. name, Flag = "autoquest.npcs", Member = name, Tooltip = tooltip })
+end
+
 return function(window)
     local tab = window:AddTab({ Name = "Quests", Icon = "Q", Split = true })
 
-    -- Turn-ins ------------------------------------------------------------------
+    -- Left column ------------------------------------------------------------
+    -- [Atlas shot] Auto Quest and the "Auto Claim Quests" list
     local quests = tab:AddSection("Quests")
     quests:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
-    quests:AddModal({ Text = "Quest Givers", Flag = "autoquest.npcs", Options = Data.QuestGivers })
+    quests:AddModal({ Text = "Auto Claim Quests", Flag = "autoquest.npcs", Options = Data.QuestGivers })
+    -- Atlas X
     quests:AddSlider({ Text = "Check Every", Flag = "autoquest.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
     quests:AddButton({
         Text = "Check Once Now",
@@ -42,26 +49,55 @@ return function(window)
         end,
     })
 
-    -- Quest farming (Atlas "Quest Settings") -------------------------------------
+    -- [Atlas shot] one switch per quest giver. Atlas X keeps one list of
+    -- quest givers (the same list as "Auto Claim Quests") and does every
+    -- quest a giver offers, so a bear in both folders has one setting.
+    local main = tab:AddSection("Main Quest Toggles")
+    giverSwitch(main, "Black Bear")
+    giverSwitch(main, "Mother Bear")
+    giverSwitch(main, "Panda Bear")
+    giverSwitch(main, "Science Bear")
+    main:AddMissing("Switch", "Auto Dapper Bear")
+    giverSwitch(main, "Onett")
+    giverSwitch(main, "Spirit Bear")
+
+    local repeatable = tab:AddSection("Repeatable Quest Toggles")
+    giverSwitch(repeatable, "Black Bear", "Same setting as Main Quest Toggles > Auto Black Bear")
+    giverSwitch(repeatable, "Brown Bear")
+    giverSwitch(repeatable, "Bucko Bee")
+    giverSwitch(repeatable, "Riley Bee")
+    giverSwitch(repeatable, "Polar Bear")
+    giverSwitch(repeatable, "Honey Bee")
+
+    -- Right column -----------------------------------------------------------
+    -- [Atlas shot] in this order
     local farming = tab:AddSection("Quest Settings", true)
+    local wide = Theme.Sizes.WideControlWidth
+    farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Width = wide })
+    farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Width = wide })
+    farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Width = wide })
+    farming:AddMissing("Dropdown", "Goo Method")
+    farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
+    farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
+    farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })
+    farming:AddMissing("Switch", "Farm Ants")
+    farming:AddMissing("Switch", "Farm Rage Tokens")
+    farming:AddSwitch({ Text = "Farm Puffshrooms", Flag = "autoquest.puffshrooms" })
+    farming:AddMissing("Switch", "Farm Blooms")
+    farming:AddMissing("Switch", "Do Duped Tokens")
+    farming:AddMissing("Switch", "Do Wind Shrine")
+    farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
+    farming:AddMissing("Switch", "Use Old Tool")
+    -- Atlas X
     farming:AddSwitch({
         Text = "Farm Quests",
         Flag = "autoquest.farm",
         Tooltip = "Farm the field, mobs or minigame the active quests from the selected quest givers ask for",
     })
-    local wide = Theme.Sizes.WideControlWidth
-    farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Width = wide })
-    farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Width = wide })
-    farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Width = wide })
-    farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
-    farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
-    farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })
     farming:AddSwitch({ Text = "Farm Tokens", Flag = "autoquest.tokens" })
-    farming:AddSwitch({ Text = "Farm Puffshrooms", Flag = "autoquest.puffshrooms" })
-    farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
     local questStatus = farming:AddLabel({ Text = QuestFarming.status(), Sub = true })
 
-    TaskManager:Loop("ui.quests", 2, function()
+    tab:Loop("ui.quests", 2, function()
         questStatus:Set(QuestFarming.status())
     end)
 

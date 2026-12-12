@@ -1,9 +1,11 @@
 --[[
     Tabs/Config.lua
-    Laid out like Atlas's Config tab: Movement on the left, configs on the
-    right. Configs use Atlas's format and folder (create/load/save/delete/
-    import/export, autoload per player, as in Atlas's config handlers
-    32-39). Also interface settings, Unload and Reload.
+    Atlas's Config tab (from screenshots of Atlas v1.0): Movement on the
+    left, Settings (configs) on the right, in Atlas's order. Configs use
+    Atlas's format and folder (Atlas config handlers 32-39): the "Autoload
+    For Username", "Rename Config" and "Import Config" boxes act when you
+    press Enter. Atlas X's extras (interface, save, named configs, reload)
+    follow. " !" marks Atlas features Atlas X does not have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -18,25 +20,30 @@ local Player = require("Game/Player")
 local Theme = require("UI/Theme")
 local Notify = require("UI/Notify")
 
+local CREATE_OPTIONS = { "Default", "Copy Current", "Blue !", "Red !" }
+
 return function(window, app)
     local tab = window:AddTab({ Name = "Config", Icon = "S", Split = true })
     local playerName = Player.get().Name
 
-    -- Movement (left, as in Atlas's Config tab) ---------------------------------
+    -- Movement (left) ------------------------------------------------------------
+    -- [Atlas shot] in this order
     local movement = tab:AddSection("Movement")
     movement:AddDropdown({ Text = "Movement", Flag = "vars.movement", Options = { "Tween", "Walk" }, Width = Theme.Sizes.WideControlWidth })
     movement:AddSwitch({ Text = "Enable Walk Speed", Flag = "vars.walkspeedenabled" })
+    movement:AddMissing("Switch", "Dynamic Walk Speed")
     movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100 })
     -- [Atlas] tween speed is 1-12 (x10 studs/s, handler 186)
     movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
     movement:AddLabel("Speeds above 70 and 8 are not recommended")
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
+    movement:AddMissing("Button", "Copy Discord", { Note = "Atlas's Discord link is Atlas's own; Atlas X does not copy it." })
+    -- Atlas X
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
 
-    -- Configs (atlas/<name>.json, the same files Atlas uses) -----------------
+    -- Settings (right): atlas/<name>.json, the same files Atlas uses ---------------
     local profiles = tab:AddSection("Settings", true)
-    local currentLabel = profiles:AddLabel("Current: " .. Config.currentName())
     local selected = Config.currentName()
     local profileDropdown = profiles:AddDropdown({
         Text = "Selected Config",
@@ -46,29 +53,69 @@ return function(window, app)
             selected = value
         end,
     })
+    local currentLabel
 
     local function refresh()
-        currentLabel:Set("Current: " .. Config.currentName())
+        if currentLabel then
+            currentLabel:Set("Loaded: " .. Config.currentName())
+        end
         profileDropdown:Refresh()
     end
 
-    local deleteArmed = nil -- { name, time }: Atlas deletes on a second click within 5 s
-    -- [Atlas shot] one button per line
-    profiles:AddButton({
-        Text = "Load Config",
-        Callback = function()
-            local ok, err = Config.load(selected)
-            window:Notify("Config", ok and ("Loaded config " .. selected) or tostring(err))
+    -- [Atlas] handler 39: type a username, press Enter
+    local autoloadBox
+    autoloadBox = profiles:AddTextbox({
+        Placeholder = "Autoload For Username",
+        Tooltip = "Type a username and press Enter: that player loads the selected config (atlas-<user>.json)",
+        Callback = function(text)
+            if text == nil or text == "" then
+                return
+            end
+            local user = Util.trim(text)
+            if user == "" then
+                window:Notify("Config", "Invalid username")
+            else
+                local ok, err = Config.setAutoload(user, selected)
+                window:Notify("Config", ok and ("Set autoload for " .. user .. " to " .. selected) or tostring(err))
+            end
+            autoloadBox:Set("")
+        end,
+    })
+
+    local renameBox
+    renameBox = profiles:AddTextbox({
+        Placeholder = "Rename Config",
+        Tooltip = "Type a new name for the selected config and press Enter",
+        Callback = function(text)
+            if text == nil or text == "" then
+                return
+            end
+            local old = selected
+            local ok, result = Config.rename(old, Util.trim(text))
+            window:Notify("Config", ok and ("Renamed " .. old .. " to " .. result) or tostring(result))
+            if ok then
+                selected = result
+                profileDropdown:Set(result)
+            end
+            renameBox:Set("")
             refresh()
         end,
     })
+
     profiles:AddButton({
-        Text = "Save Config",
+        Text = "Export Config To Clipboard",
         Callback = function()
-            local ok, err = Config.save(true)
-            window:Notify("Config", ok and ("Saved config " .. Config.currentName()) or ("Save failed: " .. tostring(err)))
+            local json = Config.encode()
+            if Env.setclipboard and json then
+                Env.setclipboard(json)
+                window:Notify("Config", "Config copied to clipboard")
+            else
+                window:Notify("Config", "Clipboard is not available in this executor")
+            end
         end,
     })
+
+    local deleteArmed = nil -- { name, time }: Atlas deletes on a second click within 5 s
     profiles:AddButton({
         Text = "Delete Config",
         Callback = function()
@@ -95,63 +142,45 @@ return function(window, app)
             refresh()
         end,
     })
+    profiles:AddButton({
+        Text = "Load Config",
+        Callback = function()
+            local ok, err = Config.load(selected)
+            window:Notify("Config", ok and ("Loaded config " .. selected) or tostring(err))
+            refresh()
+        end,
+    })
+    profiles:AddLabel("")
 
-    local newName = profiles:AddTextbox({ Text = "Config Name", Placeholder = "name" })
-    local createRow = profiles:AddRow()
-    createRow:AddButton({
+    -- [Atlas] handler 33: "Create Config" makes a new Preset N. Atlas's Blue
+    -- and Red presets are downloaded from Atlas's server, so they are "!".
+    profiles:AddDropdown({
         Text = "Create Config",
-        Callback = function()
-            local ok, result = Config.create(newName:Get())
-            window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
-            if ok then
-                selected = result
-                profileDropdown:Set(result)
-            end
-            refresh()
-        end,
-    })
-    createRow:AddButton({
-        Text = "Create Preset",
-        Tooltip = "New Preset N from Atlas's atlas/default.json when Atlas is installed, otherwise from the Atlas X defaults",
-        Callback = function()
-            local ok, result = Config.createPreset()
-            window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
-            refresh()
-        end,
-    })
-
-    local autoloadName = profiles:AddTextbox({ Text = "Autoload For", Default = playerName, Placeholder = playerName })
-    local autoloadRow = profiles:AddRow()
-    autoloadRow:AddButton({
-        Text = "Set Autoload",
-        Tooltip = "Writes atlas-<user>.json, so Atlas and Atlas X both load this config for that user",
-        Callback = function()
-            local user = Util.trim(autoloadName:Get() or "")
-            if user == "" then
-                window:Notify("Config", "Invalid username")
+        Options = CREATE_OPTIONS,
+        Action = true,
+        Callback = function(choice)
+            if choice == nil then
                 return
             end
-            local ok, err = Config.setAutoload(user, selected)
-            window:Notify("Config", ok and ("Set autoload for " .. user .. " to " .. selected) or tostring(err))
-        end,
-    })
-    autoloadRow:AddButton({
-        Text = "Clear Autoload",
-        Callback = function()
-            local user = Util.trim(autoloadName:Get() or "")
-            local ok, err = Config.setAutoload(user, nil)
-            window:Notify("Config", ok and ("Cleared autoload for " .. user) or tostring(err))
+            local ok, result
+            if choice == "Default" then
+                ok, result = Config.createPreset()
+            elseif choice == "Copy Current" then
+                ok, result = Config.createCopy()
+            else
+                window:Notify("Create Config", "Atlas downloads the " .. (string.gsub(choice, " !", "")) .. " preset from its own server; it is not in Atlas X.")
+                return
+            end
+            window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
+            refresh()
         end,
     })
 
-    -- [Atlas shot] "Import Config" box (paste and press Enter) and an
-    -- "Export Config To Clipboard" button.
-    local transfer = tab:AddSection("Import / Export", true)
-    transfer:AddLabel({ Text = "Atlas and Atlas X configs are accepted. An import is saved as a new Preset N.", Sub = true })
+    -- [Atlas] handler 32: paste a config and press Enter
     local importBox
-    importBox = transfer:AddTextbox({
+    importBox = profiles:AddTextbox({
         Placeholder = "Import Config",
-        Tooltip = "Paste a config (JSON) and press Enter",
+        Tooltip = "Paste a config (JSON) and press Enter. Atlas and Atlas X configs are accepted; it is saved as a new Preset N.",
         Callback = function(text)
             if type(text) ~= "string" or text == "" then
                 return
@@ -162,19 +191,39 @@ return function(window, app)
             refresh()
         end,
     })
-    transfer:AddButton({
-        Text = "Export Config To Clipboard",
+
+    -- Atlas X
+    currentLabel = profiles:AddLabel({ Text = "Loaded: " .. Config.currentName(), Sub = true })
+    profiles:AddButton({
+        Text = "Save Config",
         Callback = function()
-            local json = Config.encode()
-            if Env.setclipboard and json then
-                Env.setclipboard(json)
-                window:Notify("Config", "Config copied to clipboard")
-            else
-                window:Notify("Config", "Clipboard is not available in this executor")
-            end
+            local ok, err = Config.save(true)
+            window:Notify("Config", ok and ("Saved config " .. Config.currentName()) or ("Save failed: " .. tostring(err)))
         end,
     })
-    transfer:AddButton({
+    local newName = profiles:AddTextbox({ Text = "Config Name", Placeholder = "name" })
+    profiles:AddButton({
+        Text = "Create Named Config",
+        Tooltip = "Saves the current settings under this name and switches to it",
+        Callback = function()
+            local ok, result = Config.create(newName:Get())
+            window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
+            if ok then
+                selected = result
+                profileDropdown:Set(result)
+            end
+            refresh()
+        end,
+    })
+    profiles:AddButton({
+        Text = "Clear My Autoload",
+        Tooltip = "Removes atlas-" .. playerName .. ".json",
+        Callback = function()
+            local ok, err = Config.setAutoload(playerName, nil)
+            window:Notify("Config", ok and ("Cleared autoload for " .. playerName) or tostring(err))
+        end,
+    })
+    profiles:AddButton({
         Text = "Reset To Defaults",
         Callback = function()
             Config.resetToDefaults()
@@ -182,11 +231,12 @@ return function(window, app)
         end,
     })
 
-    -- Interface --------------------------------------------------------------
-    local interface = tab:AddSection("Interface")
+    -- Interface (Atlas X) ---------------------------------------------------------
+    local interface = tab:AddSection("Interface", false, true)
     interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.accentNames() })
-    interface:AddTextbox({ Text = "Toggle key", Flag = "ui.togglekey", Placeholder = "RightShift" })
-    interface:AddSlider({ Text = "UI scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
+    interface:AddTextbox({ Text = "Toggle Key", Flag = "ui.togglekey", Placeholder = "RightShift" })
+    interface:AddTextbox({ Text = "Stop Everything Key", Flag = "ui.stopkey", Placeholder = "None", Tooltip = "A key that turns Stop Everything on and off (for example F6). None = no key." })
+    interface:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
     interface:AddSwitch({ Text = "Notifications", Flag = "ui.notifications" })
 
     Binder.watch("ui.theme", function(name)
@@ -195,6 +245,11 @@ return function(window, app)
     Binder.watch("ui.togglekey", function(key)
         if not window:SetToggleKey(key) then
             Logger.warn("Unknown key '" .. tostring(key) .. "' (use names like RightShift, LeftControl, K)")
+        end
+    end)
+    Binder.watch("ui.stopkey", function(key)
+        if not window:SetStopKey(key) then
+            Logger.warn("Unknown key '" .. tostring(key) .. "' for Stop Everything (use names like F6, P, or None)")
         end
     end)
     Binder.watch("ui.scale", function(scale)
@@ -219,7 +274,7 @@ return function(window, app)
         Logger.debugEnabled = enabled == true
     end)
 
-    local about = tab:AddSection(Info.Name, true)
+    local about = tab:AddSection(Info.Name, true, true)
     about:AddLabel({ Text = ("Version %s - executor: %s"):format(Info.Version, Env.executorName()), Sub = true })
     about:AddLabel({
         Text = Env.hasFileSystem() and "Configs: workspace/atlas (Atlas format); backups and caches: workspace/" .. Info.Folder

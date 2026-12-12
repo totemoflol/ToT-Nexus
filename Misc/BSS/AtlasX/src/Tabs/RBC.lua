@@ -1,12 +1,14 @@
 --[[
     Tabs/RBC.lua
-    Robo Bear Challenge (Atlas "RBC" settings).
+    Robo Bear Challenge (Atlas "RBC" tab). There is no screenshot of it, so
+    the Atlas controls come from Atlas's rbc.* config keys and handlers
+    ("Auto RBC Mask", "Auto RBC Tool", "Track Mobs", rbc.preset,
+    rbc.redmask). " !" marks Atlas features Atlas X does not have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
-local TaskManager = require("Core/TaskManager")
 local Data = require("Game/Data")
 local RoboChallenge = require("Features/Combat/RoboChallenge")
 
@@ -18,8 +20,10 @@ return function(window)
     challenge:AddSwitch({ Text = "Auto Start", Flag = "rbc.autostart", Tooltip = "Talk to Robo Bear to start a challenge (needs a Robo Pass)" })
     challenge:AddSlider({ Text = "Start Attempt Every", Flag = "rbc.startinterval", Min = 1, Max = 60, Suffix = "m" })
     challenge:AddSwitch({ Text = "Collect When No Mobs", Flag = "rbc.farmidle" })
+    challenge:AddMissing("Switch", "Track Mobs")
+    challenge:AddMissing("Dropdown", "RBC Preset")
     local status = challenge:AddLabel({ Text = RoboChallenge.status(), Sub = true })
-    TaskManager:Loop("ui.rbc", 2, function()
+    tab:Loop("ui.rbc", 2, function()
         status:Set(RoboChallenge.status())
     end)
 
@@ -33,6 +37,7 @@ return function(window)
     local gear = tab:AddSection("Gear", true)
     gear:AddSwitch({ Text = "Auto RBC Mask", Flag = "rbc.usemask", Tooltip = "Wear this mask during the challenge (Convert > Default mask afterwards)" })
     gear:AddDropdown({ Text = "Mask", Flag = "rbc.mask", Options = Data.Masks })
+    gear:AddMissing("Switch", "Red Mask")
     gear:AddSwitch({ Text = "Auto RBC Tool", Flag = "rbc.usetool" })
     gear:AddTextbox({ Text = "Collector", Flag = "rbc.tool", Placeholder = "e.g. Porcelain Dipper", Wide = true })
 

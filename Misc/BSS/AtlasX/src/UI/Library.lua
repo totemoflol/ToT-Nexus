@@ -45,6 +45,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Notify = require("UI/Notify")
 local Pacer = require("Loading/Pacer")
+local TaskManager = require("Core/TaskManager")
 
 local Controls = {
     Label = require("UI/Controls/Label"),
@@ -55,6 +56,7 @@ local Controls = {
     Dropdown = require("UI/Controls/Dropdown"),
     Modal = require("UI/Controls/Modal"),
     Row = require("UI/Controls/Row"),
+    Missing = require("UI/Controls/Missing"),
 }
 
 local Library = {}
@@ -126,6 +128,12 @@ function Library.new(options)
     self.Controls = {} -- search registry: { Text, Frame, Section }
     self.Visible = true
     self.ToggleKey = Enum.KeyCode.RightShift
+    self.TabsByName = {}
+    self.MissingFrames = {} -- Atlas features Atlas X lacks ("!" controls and folders)
+    self.ShowMissing = true
+    -- Optional persistence: State.get(kind, key) / State.set(kind, key, value)
+    -- remembers the open tab and which folders are open (QoL).
+    self.State = options.State
 
     local sizes = Theme.Sizes
 
@@ -395,6 +403,8 @@ function Library.new(options)
         end
         if input.KeyCode == self.ToggleKey then
             self:SetVisible(not self.Visible)
+        elseif self.StopKey and input.KeyCode == self.StopKey and self.OnStopKey then
+            task.spawn(self.OnStopKey)
         end
     end))
 
@@ -433,6 +443,50 @@ function Window:SetVisible(visible)
     self.Visible = visible
     self.Main.Visible = visible
     self:HideTooltip()
+    if visible and self.SelectedTab then
+        self.SelectedTab:_refresh()
+    end
+end
+
+-- Optional key that flips Stop Everything (QoL). nil or "None" clears it.
+function Window:SetStopKey(keyName)
+    if keyName == nil or keyName == "" or keyName == "None" then
+        self.StopKey = nil
+        return true
+    end
+    local ok, keyCode = pcall(function()
+        return Enum.KeyCode[keyName]
+    end)
+    if ok and keyCode then
+        self.StopKey = keyCode
+        return true
+    end
+    return false
+end
+
+-- Missing Atlas features ("!" controls and folders) -------------------------
+function Window:_trackMissing(frame)
+    table.insert(self.MissingFrames, frame)
+    if not self.ShowMissing then
+        frame.Visible = false
+    end
+end
+
+-- Shows or hides every "!" control and folder (Debug > Show Missing Features).
+function Window:SetShowMissing(show)
+    self.ShowMissing = show ~= false
+    for _, frame in ipairs(self.MissingFrames) do
+        if frame.Parent then
+            frame.Visible = self.ShowMissing
+        end
+    end
+    if self.SearchBox and self.SearchBox.Text ~= "" then
+        self:Filter(self.SearchBox.Text)
+    end
+end
+
+function Window:_isMissing(frame)
+    return frame:GetAttribute("Missing") ~= nil
 end
 
 -- [Atlas shot] the title bar triangle points down while open and left
@@ -547,28 +601,49 @@ function Window:HideTooltip()
     end
 end
 
--- Hides every control whose label does not contain `query`.
+-- Hides every control whose label does not contain `query`. [QoL] Tabs with
+-- matches show how many on their button, and when the open tab has none
+-- the first tab that does is opened.
 function Window:Filter(query)
     query = string.lower(query or "")
     local sectionHasMatch = {}
+    local tabMatches = {}
     for _, entry in ipairs(self.Controls) do
         if entry.Frame.Parent then
+            local missing = self:_isMissing(entry.Frame)
             local match = query == ""
                 or string.find(string.lower(entry.Text), query, 1, true) ~= nil
                 or string.find(string.lower(entry.Section.Name), query, 1, true) ~= nil
+            if missing and not self.ShowMissing then
+                match = false
+            end
             entry.Frame.Visible = match
             if match then
                 sectionHasMatch[entry.Section] = true
+                tabMatches[entry.Section.Tab] = (tabMatches[entry.Section.Tab] or 0) + 1
             end
         end
     end
+    local firstTab
     for _, tab in ipairs(self.Tabs) do
         for _, section in ipairs(tab.Sections) do
-            section.Frame.Visible = query == "" or sectionHasMatch[section] == true
-            if query ~= "" and sectionHasMatch[section] then
-                section:SetCollapsed(false)
+            local visible = query == "" or sectionHasMatch[section] == true
+            if section.Missing and not self.ShowMissing then
+                visible = false
+            end
+            section.Frame.Visible = visible
+            if query ~= "" and sectionHasMatch[section] and section.Collapsed then
+                section:SetCollapsed(false, true)
             end
         end
+        local count = tabMatches[tab] or 0
+        tab.Count.Text = (query ~= "" and count > 0) and tostring(count) or ""
+        if query ~= "" and count > 0 and not firstTab then
+            firstTab = tab
+        end
+    end
+    if query ~= "" and firstTab and not tabMatches[self.SelectedTab] then
+        firstTab:Select()
     end
 end
 
@@ -611,12 +686,45 @@ end
         Selected true = open this tab (first tab is selected automatically)
         Custom   true = no columns; build your own content in tab.Frame
 ]]
+-- [Loading] Creates the sidebar button and the empty page of a tab without
+-- building its contents, so the whole sidebar appears at once. AddTab with
+-- the same name later fills it in.
+function Window:ReserveTab(options)
+    local tab = self:_createTab(options)
+    tab.Built = false
+    tab.Placeholder = Create.text({
+        Name = "Loading",
+        Text = "Loading " .. options.Name .. "...",
+        TextColor3 = Theme.Colors.SubText,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        Size = UDim2.fromScale(1, 1),
+        Parent = tab.Frame,
+    })
+    return tab
+end
+
 function Window:AddTab(options)
+    local reserved = self.TabsByName[options.Name]
+    if reserved and not reserved.Built then
+        reserved.Built = true
+        if reserved.Placeholder then
+            reserved.Placeholder:Destroy()
+            reserved.Placeholder = nil
+        end
+        return reserved
+    end
+    local tab = self:_createTab(options)
+    tab.Built = true
+    return tab
+end
+
+function Window:_createTab(options)
     Pacer.step() -- [load spread] the tab counts as one UI op
     local tab = setmetatable({}, Tab)
     tab.Window = self
     tab.Name = options.Name
     tab.Sections = {}
+    tab.Refreshers = {}
 
     -- [Atlas] / [Atlas shot] tab button: white at 0.96 transparency, the name
     -- after 8 spaces with the icon in front, GothamBold 12.
@@ -646,6 +754,19 @@ function Window:AddTab(options)
         Size = UDim2.new(0, 14, 1, 0),
         Parent = button,
     })
+    -- [QoL] search result count
+    tab.Count = Create.text({
+        Name = "Count",
+        Text = "",
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.SmallTextSize,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -5, 0, 0),
+        Size = UDim2.new(0, 24, 1, 0),
+        Parent = button,
+    })
+    Theme.bind(tab.Count, "TextColor3", "Text")
     tab.Button = button
     tab.Label = button
 
@@ -684,9 +805,13 @@ function Window:AddTab(options)
     end))
     self.Maid:Give(button.MouseButton1Click:Connect(function()
         tab:Select()
+        if self.State then
+            self.State.set("tab", "selected", tab.Name)
+        end
     end))
 
     table.insert(self.Tabs, tab)
+    self.TabsByName[options.Name] = tab
     if options.Selected or #self.Tabs == 1 then
         tab:Select()
     end
@@ -708,16 +833,51 @@ function Tab:Select()
         end
     end
     window.SelectedTab = self
+    if not self.Built and window.OnTabRequested then
+        task.spawn(window.OnTabRequested, self) -- [Loading] build this tab next
+    end
+    self:_refresh()
+end
+
+-- [Loading] status loops: `fn` runs every `interval` seconds, but only while
+-- this tab is open and the window is shown, and once right away when the
+-- tab is opened.
+function Tab:Loop(name, interval, fn)
+    table.insert(self.Refreshers, fn)
+    TaskManager:Loop(name, interval, function()
+        if self.Frame.Visible and self.Window.Visible then
+            fn()
+        end
+    end)
+end
+
+function Tab:_refresh()
+    for _, fn in ipairs(self.Refreshers) do
+        task.spawn(fn)
+    end
 end
 
 -- Creates a section ("folder"). `right` puts it in the right column of a
 -- split tab; `collapsed` starts it closed (Atlas starts most folders closed).
-function Tab:AddSection(name, right, collapsed)
+--
+-- options.Missing marks a folder Atlas X does not have yet: " !" after its
+-- name. [QoL] a folder opened or closed by the user stays that way next time.
+function Tab:AddSection(name, right, collapsed, options)
     Pacer.step() -- [load spread] pace section creation
+    options = options or {}
     local column = (right and self.Right) or self.Left
     local section = setmetatable({}, Section)
     section.Name = name
     section.Tab = self
+    section.Missing = options.Missing == true
+    section.StateKey = self.Name .. "/" .. name
+    local window = self.Window
+    if window.State then
+        local stored = window.State.get("folder", section.StateKey)
+        if stored ~= nil then
+            collapsed = stored == true
+        end
+    end
     section.Window = self.Window
     section.Collapsed = false
 
@@ -745,7 +905,7 @@ function Tab:AddSection(name, right, collapsed)
         BackgroundColor3 = uicolor or Theme.Colors.SectionHeader,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.SectionHeaderHeight),
         Font = Theme.Fonts.Bold,
-        Text = Theme.Sizes.TextIndent .. name, -- [Atlas] "   " .. name
+        Text = Theme.Sizes.TextIndent .. name .. (section.Missing and Controls.Missing.MARK or ""), -- [Atlas] "   " .. name
         TextColor3 = Theme.Colors.SubText,
         TextSize = Theme.Sizes.TextSize,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -795,6 +955,10 @@ function Tab:AddSection(name, right, collapsed)
     end))
 
     table.insert(self.Sections, section)
+    if section.Missing then
+        frame:SetAttribute("Missing", name)
+        window:_trackMissing(frame)
+    end
     if collapsed then
         section.Collapsed = true
         box.Visible = false
@@ -812,11 +976,16 @@ Tab.AddFolder = Tab.AddSection -- Atlas name
 -- [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the
 -- arrow in 0.1 s; a collapsed folder is 25 px high. [Atlas shot] the
 -- triangle points down while open and left while collapsed.
-function Section:SetCollapsed(collapsed)
+-- `temporary` (search) does not remember the change.
+function Section:SetCollapsed(collapsed, temporary)
     self.Collapsed = collapsed
     self.Box.Visible = not collapsed
     self.HeaderFill.Visible = not collapsed
     tween(self.Arrow, { Rotation = collapsed and 90 or 0 }, Theme.SectionTweenTime)
+    local state = self.Window.State
+    if state and not temporary then
+        state.set("folder", self.StateKey, collapsed)
+    end
 end
 
 -- Registers a control for search and tooltips (used by UI/Controls/*).
@@ -869,6 +1038,12 @@ end
 function Section:AddRow()
     Pacer.step()
     return Controls.Row(self)
+end
+
+-- An Atlas control Atlas X does not have yet (see UI/Controls/Missing.lua).
+function Section:AddMissing(kind, name, options)
+    Pacer.step()
+    return Controls.Missing.build(self, kind, name, options)
 end
 Section.AddHorizontalAlignment = Section.AddRow -- Atlas name
 

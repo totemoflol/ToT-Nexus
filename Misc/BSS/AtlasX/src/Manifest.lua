@@ -80,6 +80,7 @@ return {
     "UI/Controls/Button",
     "UI/Controls/Dropdown",
     "UI/Controls/Label",
+    "UI/Controls/Missing",
     "UI/Controls/Modal",
     "UI/Controls/Row",
     "UI/Controls/Slider",

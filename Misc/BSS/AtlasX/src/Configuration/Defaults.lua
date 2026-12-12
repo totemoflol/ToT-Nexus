@@ -149,13 +149,8 @@ return {
     },
 
     toys = {
-        enabled = false, -- master switch for dispensers / boosters
-        list = {
-            ["Wealth Clock"] = true,
-            ["Honey Dispenser"] = true,
-            ["Treat Dispenser"] = true,
-            ["Free Ant Pass Dispenser"] = true,
-        },
+        enabled = true, -- master switch for dispensers, toys and boosters
+        list = {}, -- the toys to use; Atlas has one toggle per toy (Toys tab)
         usebooster = false, -- also use field boosters
         boosters = {
             ["Blue Field Booster"] = true,
@@ -227,5 +222,15 @@ return {
         height = 420,
         debuglog = false,
         console = false, -- show the floating Atlas X Console window (Debug tab)
+        showmissing = true, -- show Atlas features Atlas X lacks, marked "!" (Debug tab)
+        stopkey = "None", -- key that flips Stop Everything (Config > Interface)
+        lasttab = "Home", -- the tab that opens on load (remembered)
+        folders = {}, -- folders you opened or closed: { ["Tab/Folder"] = "open" | "closed" }
+    },
+
+    antilag = {
+        disable3d = false, -- Atlas "Disable 3D Rendering"
+        hideplayers = false, -- Atlas "Hide Other Players"
+        hidebssui = false, -- Atlas "Hide BSS UI"
     },
 }

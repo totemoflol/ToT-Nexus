@@ -6,14 +6,17 @@
     and skipped instead of stopping the whole load):
       1. Wait for the game and the local player.
       2. Configuration: read the autoload profile for this player.
-      3. Window: the empty window appears immediately.
-      4. Tabs: built one at a time (Tabs/Order.lua). Home appears first and
-         instantly; the others follow with a short stagger, and every UI
-         creation is paced by Loading/Pacer.lua so no single frame builds
-         more than a handful of controls.
+      3. Window: the window and every sidebar button appear immediately
+         (Window:ReserveTab), so the whole sidebar is there from the start.
+      4. The open tab (the one you had open last time, or Home) is built.
       5. Features: each module's init() (Features/Registry.lua), yielding a
-         frame between modules.
-      6. Runner starts, the load latch flips (config saving is unblocked).
+         frame between modules, then the Runner starts: farming begins
+         before the rest of the UI is built.
+      6. The other tabs are built in the background, one at a time, in
+         sidebar order; a tab you click that is not built yet is built
+         next. Every UI creation is paced by Loading/Pacer.lua so no single
+         frame builds more than a handful of controls.
+      7. The load latch flips (config saving is unblocked).
 
     The public handle getgenv().AtlasX exposes Unload(), Reload(), Version,
     Config and Logger.
@@ -51,6 +54,37 @@ end
 local function shortName(path)
     return string.match(path, "([^/]+)$") or path
 end
+
+-- [QoL] remembers the open tab and which folders are open (ui.lasttab,
+-- ui.folders = { ["Tab/Folder"] = "open" | "closed" }); Library.new reads
+-- and writes through this.
+local windowState = {
+    get = function(kind, key)
+        if kind == "tab" then
+            return Config.get("ui.lasttab")
+        end
+        local folders = Config.get("ui.folders")
+        local stored = type(folders) == "table" and folders[key] or nil
+        if stored == "closed" then
+            return true
+        elseif stored == "open" then
+            return false
+        end
+        return nil
+    end,
+    set = function(kind, key, value)
+        if kind == "tab" then
+            Config.set("ui.lasttab", value)
+            return
+        end
+        local folders = {}
+        for name, collapsed in pairs(Config.get("ui.folders") or {}) do
+            folders[name] = collapsed
+        end
+        folders[key] = value and "closed" or "open"
+        Config.set("ui.folders", folders)
+    end,
+}
 
 --[[
     launcher = {
@@ -136,28 +170,58 @@ function Bootstrap.start(launcher)
     protect("Configuration", Config.initialize, player.Name)
     Logger.debugEnabled = Config.get("ui.debuglog") == true
 
-    -- 3. Window -----------------------------------------------------------------
-    local window = Library.new({ Title = Info.Name, Version = Info.Version })
+    -- 3. Window and sidebar ------------------------------------------------------
+    local window = Library.new({ Title = Info.Name, Version = Info.Version, State = windowState })
     maid:Give(window)
     app.window = window
     handle.Window = window
 
-    -- 4. Tabs (progressive) ------------------------------------------------------
-    for index, path in ipairs(TabOrder) do
-        if unloaded then
-            return
-        end
-        if index > 1 then
-            task.wait(Pacer.TAB_STAGGER)
-        end
-        window:SetStatus(("Loading %s (%d/%d)"):format(shortName(path), index, #TabOrder))
-        protect("Tab " .. shortName(path), function()
-            local build = require(path)
-            build(window, app)
-        end)
+    local entries = {}
+    for _, entry in ipairs(TabOrder) do
+        local tab = window:ReserveTab({ Name = entry.Name, Icon = entry.Icon, Split = entry.Split ~= false })
+        table.insert(entries, { Module = entry.Module, Name = entry.Name, Tab = tab })
     end
 
-    -- 5. Features ---------------------------------------------------------------
+    local built = 0
+    local function buildTab(entry)
+        if entry.Done or unloaded then
+            return
+        end
+        entry.Done = true
+        built += 1
+        window:SetStatus(("Loading %s (%d/%d)"):format(entry.Name, built, #entries))
+        protect("Tab " .. entry.Name, function()
+            local build = require(entry.Module)
+            build(window, app)
+        end)
+        if not entry.Tab.Built then
+            -- the module failed before AddTab: drop the placeholder text
+            entry.Tab.Built = true
+            if entry.Tab.Placeholder then
+                entry.Tab.Placeholder.Text = "This tab failed to load (see Debug > Show Atlas X Console)"
+            end
+        end
+    end
+
+    -- A click on a tab that is not built yet puts it first in the queue.
+    local requested = nil
+    window.OnTabRequested = function(tab)
+        requested = tab.Name
+    end
+
+    -- 4. The open tab ---------------------------------------------------------------
+    local first = entries[1]
+    local remembered = Config.get("ui.lasttab")
+    for _, entry in ipairs(entries) do
+        if entry.Name == remembered then
+            first = entry
+        end
+    end
+    first.Tab:Select()
+    requested = nil
+    buildTab(first)
+
+    -- 5. Features (farming starts before the rest of the UI) ----------------------
     for _, path in ipairs(FeatureRegistry) do
         if unloaded then
             return
@@ -171,10 +235,38 @@ function Bootstrap.start(launcher)
         end)
         task.wait()
     end
-
-    -- 6. Run ----------------------------------------------------------------------
     Stats.reset()
     Runner.start()
+
+    -- 6. The other tabs, in the background --------------------------------------------
+    while true do
+        if unloaded then
+            return
+        end
+        local nextEntry = nil
+        for _, entry in ipairs(entries) do
+            if not entry.Done and (requested == nil or entry.Name == requested) then
+                nextEntry = entry
+                break
+            end
+        end
+        requested = nil
+        if not nextEntry then
+            for _, entry in ipairs(entries) do
+                if not entry.Done then
+                    nextEntry = entry
+                    break
+                end
+            end
+        end
+        if not nextEntry then
+            break
+        end
+        buildTab(nextEntry)
+        task.wait(Pacer.TAB_STAGGER)
+    end
+
+    -- 7. Run ----------------------------------------------------------------------
     maid:Give(Runner.onStatus(function(text)
         window:SetStatus(text)
     end))
