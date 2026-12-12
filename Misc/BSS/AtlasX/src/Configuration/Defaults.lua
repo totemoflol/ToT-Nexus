@@ -132,7 +132,7 @@ return {
     progression = {
         enabled = false, -- Auto Progression: buy the route in order
         route = {}, -- Atlas route format, stored as Atlas toys.route (empty = Data.DefaultRoute); import/export in the Quests tab
-        equip = true, -- equip collectors and bags right after buying them
+        equip = true, -- put on a bought collector or accessory when it is an upgrade for its slot
         keephoney = 0, -- never spend below this much honey
         bestfield = false, -- farm the best field the bee count allows
         fieldcolor = "Any", -- colour preference for bestfield

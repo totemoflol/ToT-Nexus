@@ -238,6 +238,52 @@ end
 -- Each returns "done" (move on), "busy" (worked on it this cycle), "wait"
 -- (needs honey, bees or time) or "stop" (Auto Progression turned off).
 
+-- Value of an accessory (Accessories.Get: Slot, Cost) or nil.
+local function accessoryInfo(name)
+    local module = GameModules.get("Accessories")
+    if not module or type(module.Get) ~= "function" then
+        return nil
+    end
+    local ok, info = pcall(module.Get, name)
+    return ok and type(info) == "table" and info or nil
+end
+
+--[[
+    True when equipping the item just bought would be an upgrade. Routes buy
+    items in their own order, and an earlier item bought late (or one bought
+    after a skip) must not replace better gear: an accessory is put on only
+    when its slot is empty or holds something cheaper (Accessories.Cost),
+    and a collector only when the one held costs less in the shop (one with
+    no shop price, such as an event or quest collector, is kept).
+]]
+function AutoProgression.isUpgrade(name, category)
+    local stats = GameModules.stats()
+    if type(stats) ~= "table" then
+        return false
+    end
+    if category == "Accessory" then
+        local info = accessoryInfo(name)
+        if not info or type(info.Slot) ~= "string" then
+            return false
+        end
+        local equipped = type(stats.EquippedAccessories) == "table" and stats.EquippedAccessories[info.Slot]
+        if not equipped or equipped == "" then
+            return true
+        end
+        local current = accessoryInfo(equipped)
+        return current ~= nil and tonumber(current.Cost) ~= nil and tonumber(info.Cost) ~= nil
+            and tonumber(info.Cost) > tonumber(current.Cost)
+    elseif category == "Collector" then
+        local equipped = stats.EquippedCollector
+        if not equipped or equipped == "" then
+            return true
+        end
+        local new, current = GameModules.price(name, "Collector"), GameModules.price(equipped, "Collector")
+        return new ~= nil and current ~= nil and new.honey > current.honey
+    end
+    return false
+end
+
 -- Materials in `price` the player lacks: { { Type, missing } }.
 local function missingMaterials(price)
     local stats = GameModules.stats()
@@ -287,8 +333,9 @@ local function buyItem(item, category)
         Logger.success("Auto Progression: bought " .. item)
         progress.attempts[item] = nil
         saveProgress()
-        if Config.get("progression.equip") and (category == "Collector" or category == "Accessory") then
+        if Config.get("progression.equip") and AutoProgression.isUpgrade(name, category) then
             Remotes.equip(name, category)
+            Logger.info("Auto Progression: equipped " .. item)
         end
         return "busy"
     end

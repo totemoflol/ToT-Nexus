@@ -177,7 +177,7 @@ return function(window)
         end,
     })
     -- Atlas X
-    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip" })
+    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
     progression:AddSwitch({
         Text = "Farm Best Field",
         Flag = "progression.bestfield",
