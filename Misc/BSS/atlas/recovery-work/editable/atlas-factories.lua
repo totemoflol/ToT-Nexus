@@ -93,7 +93,7 @@ end
     item's check mark and mirrors the selection into option record slot 3
     (records are created on first use; "Stinger" gets the 5-slot layout).
     source: original.lua.txt:23 (v13)
-    native template [12] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:value 2:value 3:value 4:cell 5:value 6:value 7:cell 8:value
+    native template [12] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:value 2:value 3:value 4:cell 5:value 6:value 7:cell 8:value
     parameters:
       selectionSet           [native: value]
       itemName               [native: value]
@@ -225,7 +225,7 @@ end
     Hover-enter style handler: makes a GUI element's background fully opaque.
     source: original.lua.txt:98 (v43); identical copies: v123 (:249), v205 (:467), v438 (:1297), v661 (:1877)
     Pass 4/5 name(s): atlasSetBackgroundOpaque
-    native template [6131] (similarity 1.00, shared by identical copies), upvalues: 1:value
+    native template [102] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:value
     parameters:
       guiElement       [native: value]
 ]]
@@ -393,7 +393,7 @@ end
 --[[ atlasCreateHoverHighlightHandler
     Tab button hover-enter: highlights the button unless it is the selected tab.
     source: original.lua.txt:223 (v109)
-    native template [69] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:cell 2:value 3:value
+    native template [69] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:cell 2:value 3:value
     parameters:
       selectedTabButtonCell  Cell [native: cell]
       hoveredButton               [native: value]
@@ -552,7 +552,7 @@ end
 --[[ atlasCreateMultiSelectToggleSlot4
     Multi-select list item writing its selection into option record slot 4.
     source: original.lua.txt:331 (v152)
-    native template [87] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:value 2:value 3:value 4:cell 5:value 6:value 7:cell 8:value
+    native template [87] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:value 2:value 3:value 4:cell 5:value 6:value 7:cell 8:value
     parameters:
       selectionSet           [native: value]
       itemName               [native: value]
@@ -745,7 +745,7 @@ end
     Option check box writing record slot 5 (layout {false, 15, false, false, enabled}).
     source: original.lua.txt:497 (v223)
     Pass 4/5 name(s): atlasCreateAdvancedOptionToggle
-    native template [115] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
+    native template [115] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
     parameters:
       enabledCell   Cell [native: cell]
       checkmark          [native: value]
@@ -788,7 +788,7 @@ end
     Option check box writing record slot 2 (layout {false, enabled, 100, false}).
     source: original.lua.txt:519 (v233)
     Pass 4/5 name(s): atlasCreateModeToggle
-    native template [123] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
+    native template [123] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
     parameters:
       enabledCell   Cell [native: cell]
       checkmark          [native: value]
@@ -1046,7 +1046,7 @@ end
     Re-enables touch on Diamond Mask Hall parts, the retro portal and the 30-bee pit.
     source: original.lua.txt:706 (v304)
     Pass 4/5 name(s): atlasEnableWorldTouchTriggers
-    native template [12797] (similarity 1.00, shared by identical copies), upvalues: none
+    native template [1336] (pinned in spec; behaviour compared by the native differential tests), upvalues: none
 ]]
 local function atlasEnableWorldTouchTriggers()
     return function()
@@ -1234,7 +1234,7 @@ end
 --[[ atlasCreateOptionFlagToggleSlot4
     Option check box writing record slot 4 ("Stinger" gets one extra slot).
     source: original.lua.txt:875 (v334)
-    native template [1825] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
+    native template [1825] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
     parameters:
       enabledCell   Cell [native: cell]
       checkmark          [native: value]
@@ -1842,7 +1842,7 @@ end
     Adds an instance to its category set (category looked up by Name).
     source: original.lua.txt:1372 (v474)
     Pass 4/5 name(s): atlasTrackInstanceByDisplayName
-    native template [10161] (similarity 1.00, shared by identical copies), upvalues: 1:value 2:cell
+    native template [4378] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:value 2:cell
     parameters:
       nameToCategory          [native: value]
       trackedByCategory       [native: cell]
@@ -2119,7 +2119,7 @@ end
     Option check box writing record slot 3 ("Stinger" gets one extra slot).
     source: original.lua.txt:1643 (v575)
     Pass 4/5 name(s): atlasCreateOptionFlagToggle
-    native template [7000] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
+    native template [7000] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
     parameters:
       enabledCell   Cell [native: cell]
       checkmark          [native: value]
@@ -2279,16 +2279,16 @@ end
       config          [native: cell]
       refresh         [native: value]
       hiveState       [native: cell]
+    patches: 1 (see editable/CHANGELOG.md)
 ]]
 local function atlasApplyAntiLagTextures(config, refresh, hiveState)
     return function(reusedArg)
         local enabled, stickerPrinterModel, stickerStackModel, collectibles = reusedArg
 
         if enabled then
-            local Collectibles2 = workspace:FindFirstChild("Collectibles")
             stickerPrinterModel = workspace.Toys["Sticker Printer"].StickerPrinterModel
             stickerStackModel = workspace.Toys["Sticker Stack"].StackModel
-            collectibles = Collectibles2
+            collectibles = workspace:FindFirstChild("Collectibles")
             local Particles = workspace.Particles
 
             for index12, value18 in ipairs(workspace:GetDescendants()) do
@@ -2373,7 +2373,7 @@ end
 --[[ atlasCreateOptionFlagToggleSlot7
     Option check box writing record slot 7.
     source: original.lua.txt:1855 (v651)
-    native template [8407] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
+    native template [8407] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
     parameters:
       enabledCell   Cell [native: cell]
       checkmark          [native: value]
@@ -2588,7 +2588,7 @@ end
 --[[ atlasCreateOptionFlagToggleSlot6
     Option check box writing record slot 6 ("Stinger" gets one extra slot).
     source: original.lua.txt:2049 (v699)
-    native template [9723] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
+    native template [9723] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
     parameters:
       enabledCell   Cell [native: cell]
       checkmark          [native: value]
@@ -2641,7 +2641,7 @@ end
     Removes an instance from its category set.
     source: original.lua.txt:2086 (v717)
     Pass 4/5 name(s): atlasUntrackInstanceByDisplayName
-    native template [10161] (similarity 1.00, shared by identical copies), upvalues: 1:value 2:cell
+    native template [10161] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:value 2:cell
     parameters:
       nameToCategory          [native: value]
       trackedByCategory       [native: cell]
@@ -3040,7 +3040,7 @@ end
 --[[ atlasCreateOptionFlagToggleSlot5
     Option check box writing record slot 5 ("Stinger" gets one extra slot).
     source: original.lua.txt:2392 (v818)
-    native template [12300] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
+    native template [12300] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:cell 2:value 3:cell 4:value 5:value 6:value
     parameters:
       enabledCell   Cell [native: cell]
       checkmark          [native: value]
@@ -3091,7 +3091,7 @@ end
     Disables touch on Diamond Mask Hall parts, the retro portal and the 30-bee pit.
     source: original.lua.txt:2443 (v841)
     Pass 4/5 name(s): atlasDisableWorldTouchTriggers
-    native template [12797] (similarity 1.00, shared by identical copies), upvalues: none
+    native template [12797] (pinned in spec; behaviour compared by the native differential tests), upvalues: none
 ]]
 local function atlasDisableWorldTouchTriggers()
     return function()
@@ -3109,7 +3109,7 @@ end
 --[[ atlasDisableInstance
     Sets instance.Enabled = false.
     source: original.lua.txt:2456 (v844)
-    native template [5651] (similarity 1.00, shared by identical copies), upvalues: 1:value
+    native template [12932] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:value
     parameters:
       instance       [native: value]
 ]]
@@ -3335,7 +3335,7 @@ end
 --[[ atlasCreateMultiSelectModeToggleSlot4
     Multi-select list item writing slot 4 of a mode record {false, false, 100, set}.
     source: original.lua.txt:2618 (v903)
-    native template [14006] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: 1:value 2:value 3:value 4:cell 5:value 6:value 7:cell 8:value
+    native template [14006] (pinned in spec; behaviour compared by the native differential tests), upvalues: 1:value 2:value 3:value 4:cell 5:value 6:value 7:cell 8:value
     parameters:
       selectionSet           [native: value]
       itemName               [native: value]
@@ -3374,16 +3374,18 @@ local function atlasCreateMultiSelectModeToggleSlot4(selectionSet, itemName, ite
 end
 
 --[[ atlasCancelMoveToFinishedTask
-    Cancels the movetofinished task.
+    Sets the shared "move finished" flag, then cancels the movetofinished task.
     source: original.lua.txt:2645 (v915)
     Pass 4/5 name(s): atlasCancelMoveToFinishedTask
     native template [14172] (similarity 1.00), upvalues: 1:cell 2:value
     parameters:
-      unused            [native: cell]
-      taskManager       [native: value]
+      moveFinishedCell  Cell [native: cell]
+      taskManager            [native: value]
+    patches: 1 (see editable/CHANGELOG.md)
 ]]
-local function atlasCancelMoveToFinishedTask(unused, taskManager)
+local function atlasCancelMoveToFinishedTask(moveFinishedCell, taskManager)
     return function()
+        moveFinishedCell.value = true
         taskManager:Cancel("movetofinished")
     end
 end

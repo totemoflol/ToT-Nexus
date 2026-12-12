@@ -285,7 +285,7 @@ def build(atlas, apply_patches=True, use_cells=True):
         if ev:
             key, use, sim, amb = ev[0]
             if sim == "pinned":
-                doc.append("    native template [%s] (pinned in spec; behaviour compared in tests/test-editable.luau), upvalues: %s" % (key, use))
+                doc.append("    native template [%s] (pinned in spec; behaviour compared by the native differential tests), upvalues: %s" % (key, use))
             else:
                 doc.append(
                     "    native template [%s] (similarity %s%s), upvalues: %s"

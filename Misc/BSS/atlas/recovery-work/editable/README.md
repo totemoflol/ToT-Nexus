@@ -8,13 +8,24 @@ this repository. The section "What is missing" below gives the reasons.
 
 | File | What it is |
 | --- | --- |
-| `atlas-factories.lua` | 124 Atlas closure factories (all 172 decompiled factories plus the lifter's varargs helper, with identical copies merged), with descriptive names, doc headers, explicit shared-state Cells and 8 documented patches. Generated, see "Editing" below. |
+| `atlas-factories.lua` | 124 Atlas closure factories (all 172 decompiled factories plus the lifter's varargs helper, with identical copies merged), with descriptive names, doc headers, explicit shared-state Cells (51 parameters in 33 factories) and 10 documented patches. Generated, see "Editing" below. |
 | `atlas-ui-pacer.lua` | The Pass 5 startup pacer (frame pacing, tab stagger, load-complete latch used by the config-write guard) as a standalone, testable module. |
 | `factory-spec.txt` | The names, Cell parameters, native-template pins and patches the generator applies. This is where the manual work is recorded. |
 | `CHANGELOG.md` | One entry per change: source file, function, reason and verification. |
+| `INTEGRATION-MAP.md` | Generated per-factory map: purpose, parameters and how each is used, shared Cells, globals, readable callers, independence level, verification and what is missing. |
+| `factory-manifest.lua` | The same facts as a Lua table, used by the tests and the harness. Generated. |
+| `INTEGRATION-STATUS.md` | What is editable, what runs independently, what is incomplete, and the exact missing source vs missing dependencies vs test limits. |
 
-Tests: `../tests/test-editable.luau` (80 tests), run by `../tests/run-tests.sh`
-section 8.
+The integration harness (`../harness/`) wires these factories together
+with Roblox, executor and Atlas-helper test doubles, as the readable lifted
+handlers wire them. It also exposes the captured build's native templates
+with the same API (`native-backend.lua`).
+
+Tests, run by `../tests/run-tests.sh`:
+
+* `../tests/test-editable.luau` (80 tests, section 8);
+* `test-generic-differential.luau` (105), `test-integration.luau` (18) and
+  `test-unpaired.luau` (12), all in section 9.
 
 ## 1. Inspected files and their classification
 
@@ -110,9 +121,11 @@ it), it must create the closure again.
 
 * 45 differential tests drive an editable factory and its native template
   from the captured working build through the same scenario on fresh mocks.
-  They cover 27 of the 32 Cell-carrying factories plus samples of by-value
-  ones. The traces must be identical. The other 5 have no identified
-  native counterpart; they follow the same rule, and CHANGELOG lists them.
+  They cover 27 of the Cell-carrying factories plus samples of by-value
+  ones. The traces must be identical. Of the 33 Cell factories, 28 have a
+  native counterpart, and all 28 are also in the generic differential
+  (`../tests/test-generic-differential.luau`). Five have none; they follow
+  the same rule, and CHANGELOG lists them.
 * 27 control tests run the same scenarios against a no-Cell build (the
   decompiler's semantics, as in Pass 5). Each must **diverge** from the
   working build, which proves the scenarios exercise the shared state.
@@ -168,12 +181,17 @@ differential tests keep working either way.
   * a bytecode check that proves all 124 renames are scope-correct;
   * 80 behaviour tests against the captured working build's native
     templates, run on mocks;
+  * a generic recording differential of all 98 factories that have a
+    native counterpart, with controls;
+  * 12 integration scenarios, each run on editable, native and mixed
+    backends;
+  * 12 behaviour tests for factories without a native counterpart;
   * patch-equivalence tests;
   * pacer tests.
 
   All earlier recovery checks still pass, and the baseline artefacts were
   checked unchanged by size and SHA.
-* **Not tested:** anything in Roblox or an executor, and factories without
-  a native counterpart (they are renamed only, apart from the documented
-  patches). The hook factories were only exercised with mock
-  `hookfunction`/`require`.
+* **Not tested:** anything in Roblox or an executor. Seven factories have
+  no behavioural reference at all: six game-module hooks and
+  `atlasRunMainLoop` (see `INTEGRATION-STATUS.md`). The hook factories
+  were only exercised with mock `hookfunction`/`require`.

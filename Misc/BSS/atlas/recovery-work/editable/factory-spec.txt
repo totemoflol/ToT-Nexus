@@ -105,6 +105,7 @@ v42 input
 
 @v43 atlasSetBackgroundOpaque
 = Hover-enter style handler: makes a GUI element's background fully opaque.
+native 102
 v44 guiElement
 
 @v47 atlasBeginFrameDrag
@@ -436,6 +437,7 @@ v299 oldValue
 
 @v304 atlasEnableWorldTouchTriggers
 = Re-enables touch on Diamond Mask Hall parts, the retro portal and the 30-bee pit.
+native 1336
 
 @v310 atlasHookHideTokens
 = "Hide Tokens": hooks CollectiblesAnimator so tokens are tracked without
@@ -566,6 +568,7 @@ v473 value
 
 @v474 atlasTrackInstanceByDisplayName
 = Adds an instance to its category set (category looked up by Name).
+native 4378
 v475 nameToCategory
 v476 trackedByCategory
 v477 reusedArg
@@ -760,6 +763,17 @@ v626 stickerStackModel
 v627 collectibles
 v632 isRemovableDecal
 v633 outsideHive
+~ evaluation order: native template [7953] reads the sticker printer/stack models before FindFirstChild("Collectibles"); the decompiler hoisted the call. No side effects either way; reordered to match the working build (generic differential test)
+<<<
+            local Collectibles2 = workspace:FindFirstChild("Collectibles")
+            stickerPrinterModel = workspace.Toys["Sticker Printer"].StickerPrinterModel
+            stickerStackModel = workspace.Toys["Sticker Stack"].StackModel
+            collectibles = Collectibles2
+===
+            stickerPrinterModel = workspace.Toys["Sticker Printer"].StickerPrinterModel
+            stickerStackModel = workspace.Toys["Sticker Stack"].StackModel
+            collectibles = workspace:FindFirstChild("Collectibles")
+>>>
 
 @v634 atlasResetTimeStats
 = Clears both time-stat tables and forces a refresh.
@@ -827,6 +841,7 @@ v713 unused2
 
 @v717 atlasUntrackInstanceByDisplayName
 = Removes an instance from its category set.
+native 10161
 v718 nameToCategory
 v719 trackedByCategory
 v720 reusedArg
@@ -953,9 +968,11 @@ v830 balloonHoneyAmountCell cell
 
 @v841 atlasDisableWorldTouchTriggers
 = Disables touch on Diamond Mask Hall parts, the retro portal and the 30-bee pit.
+native 12797
 
 @v844 atlasDisableInstance
 = Sets instance.Enabled = false.
+native 12932
 v845 instance
 
 @v846 atlasHookTrackPrecise
@@ -1037,9 +1054,18 @@ v913 newSubSelection
 v914 newSubSelection
 
 @v915 atlasCancelMoveToFinishedTask
-= Cancels the movetofinished task.
-v916 unused
+= Sets the shared "move finished" flag, then cancels the movetofinished task.
+v916 moveFinishedCell cell
 v917 taskManager
+~ restore a statement the decompiler dropped: native template [14172] sets upvalue 1 to true before the Cancel (found by the generic differential test)
+<<<
+    return function()
+        taskManager:Cancel("movetofinished")
+===
+    return function()
+        moveFinishedCell.value = true
+        taskManager:Cancel("movetofinished")
+>>>
 
 @v918 atlasHookHidePreciseTargets
 = "Hide Precise Targets": filters LocalFX.ClientRun.

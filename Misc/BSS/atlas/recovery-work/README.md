@@ -17,6 +17,7 @@ the paced payload's SHA-256 on every run.
 | 5 | Compatibility report | [`docs/03-compatibility-report.md`](docs/03-compatibility-report.md) |
 | 6 | Remaining blockers and exact evidence needed | [`docs/04-blockers-and-evidence.md`](docs/04-blockers-and-evidence.md) |
 | 7 | **Editable source**: 124 named, documented Atlas closure factories with the lost-upvalue-write bug fixed, verified against the working build; the Pass 5 pacer as a module | [`editable/`](editable) (see its README and CHANGELOG) |
+| 8 | **Integration map and harness**: per-factory integration map, Roblox/executor/Atlas-helper test doubles, native backend with the editable API, scenarios wired as the readable handlers wire them | [`editable/INTEGRATION-MAP.md`](editable/INTEGRATION-MAP.md), [`editable/INTEGRATION-STATUS.md`](editable/INTEGRATION-STATUS.md), [`harness/`](harness) |
 
 ## Key findings
 
@@ -102,6 +103,7 @@ reconstructed/ readable reconstruction outputs (generated)
 tools/         analysis and generation scripts (Python 3, -I safe)
 tests/         test runner, runtime tests, fixtures
 editable/      editable Atlas source (generated from original.lua.txt + spec), docs
+harness/       integration harness: test doubles, native backend, scenarios (not Atlas code)
 ```
 
 ## Status

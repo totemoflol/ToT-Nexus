@@ -14,7 +14,7 @@ sizes and the paced payload's SHA-256.
 Verification commands (Luau 0.7xx official release CLI, offline):
 
 ```sh
-LUAU_BIN_DIR=/path/to/luau recovery-work/tests/run-tests.sh   # sections 1-8
+LUAU_BIN_DIR=/path/to/luau recovery-work/tests/run-tests.sh   # sections 1-9
 ```
 
 Nothing here was run in Roblox or an executor.
@@ -203,3 +203,162 @@ By-value factories also covered by native differentials:
 * `tests/run-tests.sh`: `editable/*.lua` was added to the parse check, and
   section 8 was added (deterministic build, bytecode alpha check, generation
   of the control builds, `test-editable.luau`). Sections 1-7 are unchanged.
+
+---
+
+## 2026-12-12 (second pass): integration map, harness and wider tests
+
+Starting point: `main` at `618ca13`. As before, no original input was
+modified, and neither was `reconstructed/`. Section 1 of the runner still
+checks the loader and payloads.
+
+### I1. Restored a statement the decompiler dropped: `atlasCancelMoveToFinishedTask` (v915)
+
+* **Source:** `original.lua.txt:2645` (v915). Native template [14172] does
+  `s[6][s[5]] = true` before `Cancel("movetofinished")`. The decompiled
+  text has only the `Cancel`.
+* **Change** (`factory-spec.txt`):
+  * `v916` is now `moveFinishedCell cell`;
+  * a patch adds `moveFinishedCell.value = true` as the first statement.
+* **API change:** the first argument must be a Cell. No existing test or
+  readable caller depended on the old by-value form. The Pass 5 call sites
+  (`:37206` and four more, handler 190) pass the shared flag `scratchVal3`.
+* **Not changed:** `reconstructed/atlas-pass6-annotated.lua:491` calls this
+  parameter `unusedTaskId`. That is wrong, but the file is a frozen input
+  and was left as it is.
+* **Verified by:**
+  * the generic differential;
+  * `test-integration.luau` "cancel move-to task";
+  * the controls "unpatched build fails scenario cancelMoveTo" and
+    "unpatched atlasCancelMoveToFinishedTask diverges from native".
+
+### I2. Evaluation order fixed: `atlasApplyAntiLagTextures` (v619)
+
+* **Source:** `original.lua.txt` (v619) against native [7953]. The native
+  reads `workspace.Toys["Sticker Printer"].StickerPrinterModel`, then
+  `workspace.Toys["Sticker Stack"].StackModel`, then
+  `workspace:FindFirstChild("Collectibles")`. The decompiled text read
+  `Collectibles` first.
+* **Change:** a reorder patch. The values are unchanged; only the order of
+  observable reads moves.
+* **Verified by:** the generic differential, and the control "unpatched
+  atlasApplyAntiLagTextures diverges from native".
+
+### I3. Four wrong native pairings corrected (`native` pins)
+
+The similarity matcher in `reconstructed/atlas-native-templates.lua`
+ignores constants. Four factories were therefore paired with a native that
+does the opposite:
+
+| Factory | Was paired with | What that native does | Pinned to |
+| --- | --- | --- | --- |
+| `atlasSetBackgroundOpaque` (v43) | [6131] | sets transparency to 1 | [102] |
+| `atlasDisableInstance` (v844) | [5651] | sets `Enabled = true` | [12932] |
+| `atlasEnableWorldTouchTriggers` (v304) | [12797] | sets `CanTouch = false` | [1336] |
+| `atlasTrackInstanceByDisplayName` (v474) | [10161] | sets the entry to `nil` | [4378] |
+
+`atlasDisableWorldTouchTriggers` (v841) is now explicitly pinned to
+[12797], and `atlasUntrackInstanceByDisplayName` (v717) to [10161].
+
+* **Effect:** no native template is shared by two factories any more. The
+  old annotations in `reconstructed/atlas-native-templates.lua` (for
+  example "v571/v573 → atlasSetBackgroundOpaque") are left as they are,
+  because the file is frozen. The pins override them.
+* **How they were found:**
+  * the first two and the third by the generic differential;
+  * the fourth by the RBC integration scenario.
+  The fourth exposed a gap in the generic test (I5).
+* **Verified by:** a permanent control per wrong pairing, "control: X vs
+  the old wrong pairing [N] diverges".
+
+### I4. Generator wording
+
+* **Change:** `tools/build_editable_factories.py` now writes the doc line
+  for a pinned native as "behaviour compared by the native differential
+  tests". It previously named only `test-editable.luau`.
+* **Effect:** the generated factory code is unchanged, and `--verify-alpha`
+  passes for all 124.
+
+### I5. Generic recording differential (`tests/test-generic-differential.luau`, `harness/recorder.lua`)
+
+* **What it does:** every factory that has a usable native template (98)
+  runs on the editable side and the native side. Every parameter and every
+  non-builtin global is a recording proxy. There are 6 argument variants:
+  `()`, `(false)`, `(true)`, `(1)`, `("Tween")`, and proxy arguments. Every
+  callback the code hands out is then run. The logs must be identical.
+* **Zero-upvalue natives** are instantiated as `VMT[key](VMT)()`.
+* **The proxy-argument variant** was added after I3's fourth case. Without
+  it, a closure that indexes its own argument (`instance.Name`) only
+  produced the same error on both sides.
+* **Controls:**
+  * the no-Cell build diverges for 13 of 28 Cell factories (the other 15
+    are listed with the reason);
+  * two unpatched-build checks;
+  * the four wrong pairings.
+* **Result:** 105 passed, 0 failed.
+
+### I6. Integration map and manifest (`tools/build_integration_map.py`)
+
+* **Inputs:**
+  * the AST of `atlas-factories.lua`, from `luau-ast`;
+  * the spec;
+  * the native fixtures;
+  * the tests;
+  * Pass 5 call sites;
+  * `data/handler-inventory.csv`.
+* **Outputs:** `INTEGRATION-MAP.md` and `factory-manifest.lua`. For each
+  factory they give:
+  * its signature;
+  * how each parameter is used (fields read and written, methods, calls);
+  * Cells and the factories that share them;
+  * Roblox, executor and Atlas globals;
+  * calls to other factories;
+  * readable callers, with the handler's purpose and status;
+  * its independence level;
+  * its verification;
+  * what is missing for real use.
+  The map also has a helper-object contract table.
+* **Check:** the tool refuses a stale `atlas-factories.lua`, and
+  `--check` is run in section 9.
+
+### I7. Integration harness (`harness/`)
+
+None of the files below contain Atlas code except where marked TRANSCRIBED.
+
+* `roblox-mocks.lua`: Signal, Instance tree, value types, Enum,
+  TweenService, RunService and the world. Its simplifications are listed
+  in its header.
+* `executor-mocks.lua`: recording doubles for the executor API.
+* `atlas-doubles.lua`: task manager, notifier and hook registry. Their
+  contracts come only from usage, and the assumptions are written inline.
+* `env.lua`: installs globals into a module's environment.
+* `native-backend.lua`: native templates with the editable API. Cells are
+  passed through as `{[5]="value",[6]=cell}`, so native and editable
+  closures can share state.
+* `integration.lua`: eight scenario groups.
+  * Each piece of wiring is labelled TRANSCRIBED (with its Pass 5 line
+    numbers), ASSUMED or STAND-IN.
+  * Handlers 190, 211, 235 and 236 supply the transcribed wiring.
+
+### I8. New tests
+
+* `tests/test-integration.luau`: 18 tests.
+  * 12 scenarios. Each runs on editable, native and mixed backends, must
+    produce identical traces, and is checked against behaviour read off the
+    source.
+  * 1 Cell-interop test.
+  * 6 controls: by-value Cells fail 5 scenarios, and the unpatched build
+    fails 1.
+* `tests/test-unpaired.luau`: 12 tests. They cover 16 factories that have
+  no native counterpart. The expected values are taken from the source and
+  stated as such. The file header lists what is not tested and why.
+* `tests/run-tests.sh`:
+  * `harness/*.lua` was added to the parse check;
+  * section 9 was added (map `--check`, then the three new test files);
+  * sections 1-8 and `test-editable.luau` are unchanged.
+
+### I9. Documentation
+
+* `INTEGRATION-STATUS.md` is new.
+* `README.md` counts were updated: 10 patches, and 51 Cell parameters in
+  33 factories. It also gained the new file and test descriptions.

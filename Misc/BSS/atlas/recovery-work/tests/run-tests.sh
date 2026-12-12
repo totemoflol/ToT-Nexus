@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Atlas recovery-work test runner (sections 1-7: recovery analysis; section 8:
-# the editable factory library in recovery-work/editable/).
+# Atlas recovery-work test runner. Sections 1-7: recovery analysis; section 8:
+# the editable factory library (recovery-work/editable/); section 9: the
+# integration map, generic native differential and integration harness.
 #
 #   LUAU_BIN_DIR=/path/to/luau/release ./run-tests.sh
 #
@@ -43,7 +44,7 @@ SHA=$(sha256sum "$PACED_SRC" | cut -d' ' -f1)
 echo "== 2. Syntax: every Luau/Lua file parses with the official compiler"
 for f in "$ATLAS/recovery/atlas-loader-v3.lua" "$ATLAS/pass5-loadspread.lua.txt" \
          "$ATLAS/original.lua.txt" "$WORK"/runtime/*.luau "$HERE"/*.luau "$HERE"/fixtures/*.luau \
-         "$WORK"/reconstructed/*.lua "$WORK"/editable/*.lua; do
+         "$WORK"/reconstructed/*.lua "$WORK"/editable/*.lua "$WORK"/harness/*.lua; do
     [ -e "$f" ] || continue
     "$BIN/luau-compile" --null "$f" > /dev/null 2>"$GEN/compile.err" \
         && echo "PASS  parse $(basename "$f")" \
@@ -109,6 +110,12 @@ python3 -I "$WORK/tools/build_editable_factories.py" --atlas "$ATLAS" --verify-a
 python3 -I "$WORK/tools/build_editable_factories.py" --atlas "$ATLAS" --out "$GEN/atlas-factories-fresh.lua" \
     --unpatched "$GEN/atlas-factories-unpatched.lua" --decompiled "$GEN/atlas-factories-decompiled.lua" > /dev/null
 (cd "$HERE" && "$BIN/luau" test-editable.luau)
+
+echo "== 9. Integration map, generic native differential, harness integration, unpaired factories"
+python3 -I "$WORK/tools/build_integration_map.py" --atlas "$ATLAS" --luau-ast "$BIN/luau-ast" --check
+(cd "$HERE" && "$BIN/luau" test-generic-differential.luau)
+(cd "$HERE" && "$BIN/luau" test-integration.luau)
+(cd "$HERE" && "$BIN/luau" test-unpaired.luau)
 
 echo
 echo "ALL CHECKS PASSED"
