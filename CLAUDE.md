@@ -97,8 +97,31 @@ Tested live 2026-12-12 (commit f9b166d, main bundle, Pepper Patch):
   character to the field centre (LeftShift press set LockCenter on Delta).
   The Shift Lock switch + direction (on field arrival) not yet checked.
 - AX badge shows on the toggle button and title bar.
-- Note: the dev loader (`AtlasX_Dev/`) is no longer in the executor
-  workspace; recreate it if needed.
+- Note: `AtlasX_Dev/run.lua` (the dev loader) is gone; `AtlasX_Dev/` now
+  holds config backups and the last test bundle (`AtlasX_Dev/AtlasX.lua`).
+- raw.githubusercontent.com caches branch URLs for minutes; load a test
+  build by commit hash.
+
+Tested live 2026-12-12 (commits 5ae9a2d, 6a83198):
+- Auto Dig (`Features/Farming/AutoDig.lua`) is its own feature like Atlas's:
+  while on it calls `ReplicatedStorage.Collectors.LocalCollect.Run` every
+  0.1 s (fires ToolCollect itself; collectors are accessories, not Tools).
+  Checked: swings with Autofarm off, stops when switched off.
+- Tokens: Autofarm breaks off pattern walks when a target appears, stops
+  walking to vanished tokens, retargets to much nearer/urgent ones.
+  Measured in Pepper Patch at walkspeed 65 over 40 s: 30/124 field tokens
+  picked up vs 11/118 before. Bee-ability tokens mostly vanish after ~4 s.
+- Boss timers: the game's label already holds "Coconut Crab: 19:55:30";
+  only the time is kept, shown as "19h 55m 30s", and counted down from the
+  last reading (with "~") when a spawner is not loaded.
+- Config: many more settings go to Atlas's own keys (see AtlasFormat
+  SAME/RENAMED/CONVERTED). A covered key still in the `atlasx` block was
+  written by an older Atlas X and wins once. Antilag key matches are by
+  name (Atlas's switches are in its protected UI). Checked: migration of
+  Preset 1, save, reload; all 186 UI flags have defaults.
+- Backups of the owner's configs from before the migration:
+  `AtlasX_Dev/backup/` in the executor workspace.
+- Build script: recreated in the session scratchpad each time (see below).
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
