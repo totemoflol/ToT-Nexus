@@ -362,3 +362,27 @@ None of the files below contain Atlas code except where marked TRANSCRIBED.
 * `INTEGRATION-STATUS.md` is new.
 * `README.md` counts were updated: 10 patches, and 51 Cell parameters in
   33 factories. It also gained the new file and test descriptions.
+
+---
+
+## 2026-12-12 (third pass): Pass 5 with identified names
+
+### N1. `named/pass5-named.lua` and `named/pass5-renames.csv` (new, generated)
+
+* **Source:** `pass5-loadspread.lua.txt`, which is read only and unchanged.
+* **Tool:** `tools/build_pass5_named.py`.
+* **Change:**
+  * 251 handler upvalue slots are renamed. They are named per handler,
+    because Pass 5's `u1..u53` pool means different things in different
+    handlers.
+  * 43 generic locals are renamed.
+  * Every rename comes from readable evidence: factory arguments, helper
+    contracts, usage profiles taken from the editable factories, toggle
+    inputs, self-describing single values, and three reviewed merges.
+  * Rejected candidates are listed with the reason. See
+    `named/README.md` for the rules.
+* **Reason:** to make Pass 5 readable without changing it.
+* **Verification:** `run-tests.sh` section 10 runs `--check`, the
+  `--verify` AST alpha-equivalence proof (4,544 local bindings preserved,
+  consistent per-handler slot renames) and three negative controls. The
+  file is also in the section 2 parse check.

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Atlas recovery-work test runner. Sections 1-7: recovery analysis; section 8:
 # the editable factory library (recovery-work/editable/); section 9: the
-# integration map, generic native differential and integration harness.
+# integration map, generic native differential and integration harness;
+# section 10: Pass 5 with identified names (recovery-work/named/).
 #
 #   LUAU_BIN_DIR=/path/to/luau/release ./run-tests.sh
 #
@@ -44,7 +45,7 @@ SHA=$(sha256sum "$PACED_SRC" | cut -d' ' -f1)
 echo "== 2. Syntax: every Luau/Lua file parses with the official compiler"
 for f in "$ATLAS/recovery/atlas-loader-v3.lua" "$ATLAS/pass5-loadspread.lua.txt" \
          "$ATLAS/original.lua.txt" "$WORK"/runtime/*.luau "$HERE"/*.luau "$HERE"/fixtures/*.luau \
-         "$WORK"/reconstructed/*.lua "$WORK"/editable/*.lua "$WORK"/harness/*.lua; do
+         "$WORK"/reconstructed/*.lua "$WORK"/editable/*.lua "$WORK"/harness/*.lua "$WORK"/named/*.lua; do
     [ -e "$f" ] || continue
     "$BIN/luau-compile" --null "$f" > /dev/null 2>"$GEN/compile.err" \
         && echo "PASS  parse $(basename "$f")" \
@@ -116,6 +117,29 @@ python3 -I "$WORK/tools/build_integration_map.py" --atlas "$ATLAS" --luau-ast "$
 (cd "$HERE" && "$BIN/luau" test-generic-differential.luau)
 (cd "$HERE" && "$BIN/luau" test-integration.luau)
 (cd "$HERE" && "$BIN/luau" test-unpaired.luau)
+
+echo "== 10. Pass 5 with identified names: deterministic build, pure-renaming proof"
+python3 -I "$WORK/tools/build_pass5_named.py" --atlas "$ATLAS" --luau-ast "$BIN/luau-ast" --check
+python3 -I "$WORK/tools/build_pass5_named.py" --atlas "$ATLAS" --luau-ast "$BIN/luau-ast" --verify
+# Controls: the proof must reject a rename that merges two variables or
+# captures a reference, and a changed constant.
+mutate() {  # $1 = python expression on `t` (file text), $2 = label
+    python3 -I - "$WORK/named/pass5-named.lua" "$GEN/named-mutant.lua" "$1" <<'PY'
+import sys
+t = open(sys.argv[1], encoding="latin-1").read()
+t2 = eval(sys.argv[3])
+assert t2 != t, "mutation did not apply"
+open(sys.argv[2], "w", encoding="latin-1").write(t2)
+PY
+    if python3 -I "$WORK/tools/build_pass5_named.py" --atlas "$ATLAS" --luau-ast "$BIN/luau-ast" \
+        --verify --named "$GEN/named-mutant.lua" > /dev/null 2>&1; then
+        echo "FAIL  control: verifier accepted $2"; exit 1
+    fi
+    echo "PASS  control: verifier rejects $2"
+}
+mutate 't.replace("taskManager:Cancel(\"rbcmobs\")", "trackedByCategory:Cancel(\"rbcmobs\")", 1)' "two slots merged into one name"
+mutate '__import__("re").sub(r"\bactionLibrary\b", "taskManager", t)' "a local renamed so it captures a slot reference"
+mutate 't.replace("\"rbcmobs2\"", "\"rbcmobs3\"", 1)' "a changed string constant"
 
 echo
 echo "ALL CHECKS PASSED"

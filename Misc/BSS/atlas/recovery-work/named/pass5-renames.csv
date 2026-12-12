@@ -1,0 +1,318 @@
+handler,kind,old,new,rule,evidence
+11,slot,u1,runtimeFlags,P,fields rares all fit runtimeFlags; only runtimeFlags uses rares in the editable factories
+16,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+16,slot,u1,runtimeFlags,P,"fields fasttween, stop all fit runtimeFlags; only runtimeFlags uses fasttween, stop in the editable factories"
+16,slot,u2,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+16,slot,u3,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+16,slot,u6,localPlayer,P,"fields CharacterAdded, CoreStats all fit localPlayer; only localPlayer uses CharacterAdded, CoreStats in the editable factories"
+16,slot,u9,trackedSets,P,"fields coconuts, combococonuts, showers all fit trackedSets; only trackedSets uses combococonuts, showers in the editable factories"
+17,slot,u3,runtimeFlags,P,fields fasttween all fit runtimeFlags; only runtimeFlags uses fasttween in the editable factories
+17,slot,u4,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+18,slot,u1,taskManager,P,fields Get all fit taskManager; only taskManager uses Get in the editable factories
+19,slot,u3,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+20,slot,u2,config,P,fields autofarm all fit config; only config uses autofarm in the editable factories
+32,slot,u1,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+32,slot,u2,httpService,C,uses JSONEncode/JSONDecode (HttpService API)
+33,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+35,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+36,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+38,slot,u1,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+39,slot,u1,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+44,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+44,slot,u1,taskManager,CP,"fields Add, Cancel all fit taskManager; only taskManager uses Cancel in the editable factories; uses Add, Cancel"
+45,slot,u2,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+45,slot,u3,runtimeFlags,P,fields stop all fit runtimeFlags; only runtimeFlags uses stop in the editable factories
+45,slot,u4,config,P,fields autofarm all fit config; only config uses autofarm in the editable factories
+46,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+46,slot,u4,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+48,slot,u4,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+49,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+49,slot,u1,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+50,slot,u1,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+52,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+52,slot,u4,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+53,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+53,slot,u1,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+53,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+54,slot,u1,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+54,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+55,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+55,slot,u1,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+55,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+57,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+57,slot,u1,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+57,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+58,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+58,slot,u1,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+58,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+59,slot,u6,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+60,slot,u1,httpService,C,uses JSONEncode/JSONDecode (HttpService API)
+60,slot,u2,config,P,fields toys all fit config; only config uses toys in the editable factories
+60,slot,u4,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+61,slot,u1,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+61,slot,u2,httpService,C,uses JSONEncode/JSONDecode (HttpService API)
+61,slot,u4,config,P,fields toys all fit config; only config uses toys in the editable factories
+62,slot,u1,config,P,fields toys all fit config; only config uses toys in the editable factories
+62,slot,u4,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+63,slot,u1,config,P,fields toys all fit config; only config uses toys in the editable factories
+64,slot,u1,config,P,fields toys all fit config; only config uses toys in the editable factories
+64,slot,u6,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+65,slot,u1,config,P,fields toys all fit config; only config uses toys in the editable factories
+66,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+74,slot,u1,config,P,fields autofarm all fit config; only config uses autofarm in the editable factories
+74,slot,u3,httpService,C,uses JSONEncode/JSONDecode (HttpService API)
+74,slot,u4,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+75,slot,u5,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+76,slot,u1,httpService,C,uses JSONEncode/JSONDecode (HttpService API)
+76,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+82,slot,u1,dupedTokenSets,P,"fields dupedbear, dupedsmiley, dupedtokens all fit dupedTokenSets; only dupedTokenSets uses dupedbear, dupedsmiley, dupedtokens in the editable factories"
+83,slot,u1,dupedTokenSets,P,"fields dupedbear, dupedsmiley, dupedtokens all fit dupedTokenSets; only dupedTokenSets uses dupedbear, dupedsmiley, dupedtokens in the editable factories"
+86,slot,u2,collection,F,argument 1 of atlasAddNamedItemToCollection (editable atlasAddNamedItemToCollection); argument 1 of atlasCreateNamedItemRemovalHandler (editable atlasCreateNamedItemRemovalHandler)
+87,slot,u2,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+87,slot,u4,config,P,fields autofarm all fit config; only config uses autofarm in the editable factories
+90,slot,u35,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+90,slot,u36,trackedSets,P,"fields avoid, combococonuts all fit trackedSets; only trackedSets uses avoid, combococonuts in the editable factories"
+90,slot,u4,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+91,slot,u16,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+91,slot,u2,config,P,"fields autofarm, autoquest, toys, vars, webhook all fit config; only config uses autofarm, autoquest, toys, webhook in the editable factories"
+93,local,scratchVal4,name,S,= <expr>.name
+93,slot,u2,config,P,"fields autofarm, combat all fit config; only config uses autofarm, combat in the editable factories"
+93,slot,u8,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+95,slot,u6,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+100,slot,u1,config,P,"fields autofarm, combat, face, rbc all fit config; only config uses autofarm, combat, rbc in the editable factories"
+100,slot,u8,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+101,slot,u1,config,P,"fields autofarm, autoquest, combat, face, vars all fit config; only config uses autofarm, autoquest, combat in the editable factories"
+101,slot,u13,mobTimers,P,"fields CoconutCrab, StumpSnail all fit mobTimers; only mobTimers uses CoconutCrab, StumpSnail in the editable factories"
+101,slot,u30,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+102,slot,u10,config,P,fields webhook all fit config; only config uses webhook in the editable factories
+102,slot,u4,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+105,slot,u6,taskManager,CP,"fields Add, Cancel all fit taskManager; only taskManager uses Cancel in the editable factories; uses Add, Cancel"
+105,slot,u8,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+106,slot,u1,config,P,"fields combat, vars all fit config; only config uses combat in the editable factories"
+106,slot,u12,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+106,slot,u13,trackedSets,P,fields avoid all fit trackedSets; only trackedSets uses avoid in the editable factories
+106,slot,u2,runtimeFlags,P,fields stopfasttween all fit runtimeFlags; only runtimeFlags uses stopfasttween in the editable factories
+106,slot,u7,mobTimers,P,"fields CoconutCrab, TunnelBear all fit mobTimers; only mobTimers uses CoconutCrab, TunnelBear in the editable factories"
+107,slot,u2,config,P,fields combat all fit config; only config uses combat in the editable factories
+110,slot,u2,config,P,fields combat all fit config; only config uses combat in the editable factories
+110,slot,u5,trackedSets,P,fields grenades all fit trackedSets; only trackedSets uses grenades in the editable factories
+110,slot,u6,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+111,slot,u16,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+111,slot,u2,config,P,"fields autofarm, combat, convert, sprouts all fit config; only config uses autofarm, combat, convert in the editable factories"
+111,slot,u3,trackedSets,P,"fields avoid, sprouts all fit trackedSets; only trackedSets uses avoid in the editable factories"
+113,slot,u11,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+113,slot,u4,config,P,"fields autofarm, combat, stickbug, vars all fit config; only config uses autofarm, combat, stickbug in the editable factories"
+114,slot,u1,trackedSets,P,fields totems all fit trackedSets; only trackedSets uses totems in the editable factories
+114,slot,u4,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+114,slot,u5,config,P,"fields autofarm, combat, convert, face, stickbug all fit config; only config uses autofarm, combat, convert, stickbug in the editable factories"
+115,slot,u8,config,P,fields convert all fit config; only config uses convert in the editable factories
+117,slot,u1,config,P,"fields autofarm, combat, convert, toys, vars all fit config; only config uses autofarm, combat, convert, toys in the editable factories"
+117,slot,u13,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+119,slot,u1,config,P,"fields convert, toys, vars all fit config; only config uses convert, toys in the editable factories"
+119,slot,u21,tokenSets,P,fields tokens all fit tokenSets; only tokenSets uses tokens in the editable factories
+119,slot,u6,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+120,slot,u2,config,P,"fields autofarm, convert all fit config; only config uses autofarm, convert in the editable factories"
+122,slot,u2,config,P,fields convert all fit config; only config uses convert in the editable factories
+123,slot,u1,config,P,fields convert all fit config; only config uses convert in the editable factories
+124,slot,u11,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+124,slot,u15,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+124,slot,u3,config,P,"fields combat, misc, toys, vars all fit config; only config uses combat, misc, toys in the editable factories"
+125,slot,u18,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+125,slot,u19,runtimeFlags,P,fields stopfasttween all fit runtimeFlags; only runtimeFlags uses stopfasttween in the editable factories
+125,slot,u7,config,P,"fields autofarm, convert, sprouts, vars all fit config; only config uses autofarm, convert in the editable factories"
+126,slot,u1,config,P,fields toys all fit config; only config uses toys in the editable factories
+127,slot,u6,config,P,fields toys all fit config; only config uses toys in the editable factories
+128,slot,u4,config,P,"fields combat, toys all fit config; only config uses combat, toys in the editable factories"
+129,local,scratchVal2,antChallenge,S,"= <expr>[""Ant Challenge""]"
+129,slot,u11,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+129,slot,u17,taskManager,P,fields Cancel all fit taskManager; only taskManager uses Cancel in the editable factories
+129,slot,u4,config,P,"fields combat, vars all fit config; only config uses combat in the editable factories"
+130,slot,u1,config,P,"fields rbc, toys all fit config; only config uses rbc, toys in the editable factories"
+131,slot,u3,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+133,slot,u9,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+134,slot,u11,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+136,slot,u3,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+139,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+139,slot,u1,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+139,slot,u2,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+139,slot,u3,config,P,"fields autofarm, face all fit config; only config uses autofarm in the editable factories"
+139,slot,u4,runtimeFlags,P,"fields stop, stopdig, stopface all fit runtimeFlags; only runtimeFlags uses stop, stopdig, stopface in the editable factories"
+139,slot,u7,trackedSets,P,"fields balloons, bubbles all fit trackedSets; only trackedSets uses balloons, bubbles in the editable factories"
+140,slot,u1,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+141,slot,u3,config,P,fields autofarm all fit config; only config uses autofarm in the editable factories
+142,slot,u4,config,P,fields autofarm all fit config; only config uses autofarm in the editable factories
+153,slot,u3,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+154,slot,u2,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+162,slot,u7,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+174,local,scratchVal2,taskWait,S,= task.wait
+179,local,scratchVal1,taskWait,S,= task.wait
+183,slot,u4,runtimeFlags,P,"fields fasttween, stopface all fit runtimeFlags; only runtimeFlags uses fasttween, stopface in the editable factories"
+184,slot,u2,runtimeFlags,P,"fields fasttween, stopface all fit runtimeFlags; only runtimeFlags uses fasttween, stopface in the editable factories"
+185,slot,u11,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+190,local,scratchVal3,moveFinished,F,argument 1 of atlasCancelMoveToFinishedTask (editable atlasCancelMoveToFinishedTask)
+190,slot,u3,taskManager,F,argument 2 of atlasCancelMoveToFinishedTask (editable atlasCancelMoveToFinishedTask)
+190,slot,u4,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+201,slot,u2,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+203,slot,u2,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+204,slot,u4,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+205,slot,u3,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+206,slot,u2,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+208,slot,u3,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+209,slot,u3,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+210,slot,u1,trackedSets,P,fields meteors all fit trackedSets; only trackedSets uses meteors in the editable factories
+211,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+211,local,scratchTable2,nameToCategory,F,argument 1 of atlasTrackInstanceByDisplayName (editable atlasTrackInstanceByDisplayName); argument 1 of atlasUntrackInstanceByDisplayName (editable atlasUntrackInstanceByDisplayName)
+211,slot,u1,taskManager,CP,"fields Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Cancel, Get"
+211,slot,u2,trackedByCategory,F,argument 2 of atlasTrackInstanceByDisplayName (editable atlasTrackInstanceByDisplayName); argument 2 of atlasUntrackInstanceByDisplayName (editable atlasUntrackInstanceByDisplayName)
+212,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+212,slot,u1,taskManager,CP,"fields Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Cancel, Get"
+212,slot,u2,config,P,"fields autofarm, combat all fit config; only config uses autofarm, combat in the editable factories"
+213,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+213,slot,u1,taskManager,CP,"fields Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Cancel, Get"
+213,slot,u3,config,P,"fields autofarm, face all fit config; only config uses autofarm in the editable factories"
+214,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+214,slot,u1,taskManager,CP,"fields Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Cancel, Get"
+214,slot,u3,config,P,"fields autofarm, autoquest all fit config; only config uses autofarm, autoquest in the editable factories"
+215,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+215,slot,u1,taskManager,CP,"fields Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Cancel, Get"
+215,slot,u3,config,P,"fields autofarm, face all fit config; only config uses autofarm in the editable factories"
+216,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+216,slot,u1,taskManager,CP,"fields Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Cancel, Get"
+216,slot,u3,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+216,slot,u5,config,P,"fields autoquest, webhook all fit config; only config uses autoquest, webhook in the editable factories"
+217,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+217,slot,u1,taskManager,CP,"fields Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Cancel, Get"
+217,slot,u2,markSets,P,fields precisemark all fit markSets; only markSets uses precisemark in the editable factories
+217,slot,u3,config,P,"fields autofarm, convert all fit config; only config uses autofarm, convert in the editable factories"
+218,slot,u1,taskManager,CP,"fields Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Cancel, Get"
+218,slot,u3,config,P,"fields autofarm, autoquest all fit config; only config uses autofarm, autoquest in the editable factories"
+219,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+219,slot,u1,taskManager,CP,"fields Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Cancel, Get"
+219,slot,u3,config,P,"fields autofarm, combat all fit config; only config uses autofarm, combat in the editable factories"
+220,local,handlerInput1,enabled,T,"first input; `if handlerInput1 then` starts tasks (:Get/:Add), else :Cancel on the task manager"
+220,slot,u1,taskManager,CP,"fields Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Cancel, Get"
+220,slot,u3,config,P,"fields autofarm, face all fit config; only config uses autofarm in the editable factories"
+222,slot,u2,config,P,fields webhook all fit config; only config uses webhook in the editable factories
+227,local,scratchVal4,taskWait,S,= task.wait
+227,slot,u2,tweenService,CP,calls :Create with TweenInfo in the same handler; fields Create all fit tweenService; only tweenService uses Create in the editable factories
+227,slot,u5,runtimeFlags,P,fields fasttween all fit runtimeFlags; only runtimeFlags uses fasttween in the editable factories
+228,slot,u1,config,P,"fields autoquest, rbc all fit config; only config uses autoquest, rbc in the editable factories"
+229,local,scratchVal6,vector3New,S,= Vector3.new
+234,local,scratchVal36,uDim2New,S,= UDim2.new
+234,local,scratchVal7,instance,F,argument 1 of atlasCreateDestroyCallback (editable atlasCreateDestroyHandler)
+234,slot,u2,uiTemplates,P,"fields ha, label all fit uiTemplates; only uiTemplates uses ha, label in the editable factories"
+234,slot,u3,config,P,fields amulet all fit config; only config uses amulet in the editable factories
+235,local,clone3,instance,F,argument 1 of atlasCreateDestroyHandler (editable atlasCreateDestroyHandler)
+235,local,handlerInput13,optionName,F,argument 4 of atlasCreateOptionFlagToggle (editable atlasCreateOptionFlagToggle); argument 5 of atlasCreateAdvancedOptionToggle (editable atlasCreateAdvancedOptionToggle); argument 5 of atlasCreateBooleanOptionToggle (editable atlasCreateBooleanOptionToggle); argument 5 of atlasCreateModeToggle (editable atlasCreateModeToggle)
+235,local,scratchVal11,optionsTable,F,argument 4 of atlasCreateAdvancedOptionToggle (editable atlasCreateAdvancedOptionToggle); argument 4 of atlasCreateBooleanOptionToggle (editable atlasCreateBooleanOptionToggle); argument 4 of atlasCreateModeToggle (editable atlasCreateModeToggle); argument 5 of atlasCreateOptionFlagToggle (editable atlasCreateOptionFlagToggle)
+235,slot,u4,refresh,F,argument 6 of atlasCreateAdvancedOptionToggle (editable atlasCreateAdvancedOptionToggle); argument 6 of atlasCreateBooleanOptionToggle (editable atlasCreateBooleanOptionToggle); argument 6 of atlasCreateModeToggle (editable atlasCreateModeToggle); argument 6 of atlasCreateOptionFlagToggle (editable atlasCreateOptionFlagToggle)
+235,slot,u6,dragRegistry,F,argument 1 of atlasRegisterSliderDragTarget (editable atlasRegisterSliderDragTarget); argument 1 of atlasRegisterSliderDragTargetAlt (editable atlasRegisterSliderDragTarget); argument 1 of atlasRegisterSliderTarget (editable atlasRegisterSliderDragTarget)
+236,local,handlerInput41,title,F,argument 5 of atlasCreateValidatedFeatureToggle (editable atlasCreateValidatedFeatureToggle)
+236,local,scratchVal126,tweenInfoNew,S,= TweenInfo.new
+236,local,scratchVal3,clickedHasSecondPane,F,argument 9 of atlasSwitchSelectedTab (editable atlasSwitchSelectedTab)
+236,local,scratchVal38,hasConfigSlot,F,argument 8 of atlasCreateValidatedFeatureToggle (editable atlasCreateValidatedFeatureToggle)
+236,local,scratchVal42,configKey,F,argument 10 of atlasCreateValidatedFeatureToggle (editable atlasCreateValidatedFeatureToggle)
+236,local,scratchVal43,requirements,F,argument 2 of atlasCreateValidatedFeatureToggle (editable atlasCreateValidatedFeatureToggle)
+236,local,scratchVal6,tabButton,M,"handler 236 passes the same tab button to the hover, switch and section-registry factories (argument 2 of atlasAddModalButton (editable atlasAddModalButton); argument 2 of atlasCreateHoverFadeHandler (editable atlasCreateHoverFadeHandler); argument 3 of atlasSwitchSelectedTab (editable atlasSwitchSelectedTab); argument 4 of atlasCreateTextLabel (editable atlasCreateTextLabel))"
+236,slot,u1,uiTemplates,FP,argument 1 of atlasCloneAndParentGuiElement (editable atlasCloneAndParentGuiElement); argument 1 of atlasCreateTextLabel (editable atlasCreateTextLabel); argument 3 of atlasAddModalButton (editable atlasAddModalButton); fields button all fit uiTemplates; only uiTemplates uses button in the editable factories
+236,slot,u10,elementRegistry,M,handler 236 passes one registry to AddLabel and AddModal (argument 1 of atlasAddModalButton (editable atlasAddModalButton); argument 3 of atlasCreateTextLabel (editable atlasCreateTextLabel))
+236,slot,u13,localPlayer,CF,argument 6 of atlasCreateValidatedFeatureToggle (editable atlasCreateValidatedFeatureToggle); calls :GetMouse
+236,slot,u14,uiLibrary,M,the same object is used for .Notify and .Modal: the UI library (argument 4 of atlasCreateValidatedFeatureToggle (editable atlasCreateValidatedFeatureToggle); argument 5 of atlasAddModalButton (editable atlasAddModalButton); calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories)
+236,slot,u15,runtimeFlags,F,argument 3 of atlasCreateValidatedFeatureToggle (editable atlasCreateValidatedFeatureToggle)
+236,slot,u16,refreshConfig,F,argument 11 of atlasCreateValidatedFeatureToggle (editable atlasCreateValidatedFeatureToggle)
+236,slot,u3,splitViewMode,F,argument 8 of atlasSwitchSelectedTab (editable atlasSwitchSelectedTab)
+236,slot,u4,selectedTabButton,F,argument 1 of atlasCreateHoverFadeHandler (editable atlasCreateHoverFadeHandler); argument 2 of atlasSwitchSelectedTab (editable atlasSwitchSelectedTab)
+236,slot,u5,tweenService,CFP,argument 3 of atlasCreateHoverFadeHandler (editable atlasCreateHoverFadeHandler); argument 5 of atlasSwitchSelectedTab (editable atlasSwitchSelectedTab); calls :Create with TweenInfo in the same handler; fields Create all fit tweenService; only tweenService uses Create in the editable factories
+236,slot,u6,currentTabContent,F,argument 1 of atlasSwitchSelectedTab (editable atlasSwitchSelectedTab)
+236,slot,u7,selectedSecondPane,F,argument 4 of atlasSwitchSelectedTab (editable atlasSwitchSelectedTab)
+236,slot,u8,tabContentContainer,F,argument 7 of atlasSwitchSelectedTab (editable atlasSwitchSelectedTab)
+243,slot,u11,httpService,C,uses JSONEncode/JSONDecode (HttpService API)
+243,slot,u6,config,P,fields webhook all fit config; only config uses webhook in the editable factories
+270,slot,u2,taskSequence,F,argument 1 of atlasRunProtectedTask (editable atlasRunProtectedTask)
+270,slot,u3,taskRegistry,F,argument 2 of atlasRunProtectedTask (editable atlasRunProtectedTask)
+278,slot,u3,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+278,slot,u4,tokenSets,P,"fields tokenlink, tokens all fit tokenSets; only tokenSets uses tokenlink, tokens in the editable factories"
+279,slot,u3,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+280,local,scratchVal2,vector3New,S,= Vector3.new
+281,slot,u1,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+282,slot,u10,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+283,slot,u1,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+286,slot,u1,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+287,slot,u6,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+289,slot,u1,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+289,slot,u2,config,P,fields autofarm all fit config; only config uses autofarm in the editable factories
+291,slot,u2,config,P,fields autofarm all fit config; only config uses autofarm in the editable factories
+293,slot,u1,config,P,fields toys all fit config; only config uses toys in the editable factories
+293,slot,u3,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+294,slot,u2,config,P,fields toys all fit config; only config uses toys in the editable factories
+294,slot,u5,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+295,slot,u4,config,P,fields toys all fit config; only config uses toys in the editable factories
+296,slot,u1,config,P,fields webhook all fit config; only config uses webhook in the editable factories
+298,slot,u1,config,P,fields webhook all fit config; only config uses webhook in the editable factories
+299,local,scratchVal9,buffKey,F,argument 4 of atlasTrackFieldCorruptionBalloonBuff (editable atlasTrackFieldCorruptionBalloonBuff)
+299,slot,u1,taskManager,CP,"fields Add, Cancel, Get all fit taskManager; only taskManager uses Cancel, Get in the editable factories; uses Add, Cancel, Get"
+299,slot,u3,balloonSpawnHolder,F,argument 5 of atlasTrackFieldCorruptionBalloonBuff (editable atlasTrackFieldCorruptionBalloonBuff)
+299,slot,u5,findBuff,F,argument 1 of atlasTrackFieldCorruptionBalloonBuff (editable atlasTrackFieldCorruptionBalloonBuff)
+299,slot,u6,balloonSource,F,argument 2 of atlasTrackFieldCorruptionBalloonBuff (editable atlasTrackFieldCorruptionBalloonBuff)
+299,slot,u8,config,P,fields webhook all fit config; only config uses webhook in the editable factories
+300,slot,u2,config,P,fields webhook all fit config; only config uses webhook in the editable factories
+301,slot,u1,config,P,fields webhook all fit config; only config uses webhook in the editable factories
+303,slot,u1,config,P,fields webhook all fit config; only config uses webhook in the editable factories
+304,slot,u1,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+304,slot,u4,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+306,slot,u1,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+306,slot,u4,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+307,slot,u1,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+307,slot,u5,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+308,slot,u4,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+310,slot,u2,localPlayer,P,"fields CharacterAdded, PlayerGui all fit localPlayer; only localPlayer uses CharacterAdded, PlayerGui in the editable factories"
+310,slot,u5,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+312,local,scratchVal5,moonAmuletGenerator,S,"= <expr>[""Moon Amulet Generator""]"
+312,slot,u1,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+312,slot,u2,config,P,fields amulet all fit config; only config uses amulet in the editable factories
+312,slot,u3,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+313,slot,u1,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+313,slot,u2,config,P,"fields amulet, misc all fit config; only config uses amulet, misc in the editable factories"
+313,slot,u3,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+313,slot,u7,localPlayer,P,"fields CoreStats, PlayerGui all fit localPlayer; only localPlayer uses CoreStats, PlayerGui in the editable factories"
+314,slot,u2,config,P,fields amulet all fit config; only config uses amulet in the editable factories
+315,slot,u5,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+319,slot,u1,dupedTokenSets,P,"fields dupedbear, dupedsmiley, dupedtokens all fit dupedTokenSets; only dupedTokenSets uses dupedbear, dupedsmiley, dupedtokens in the editable factories"
+320,slot,u1,dupedTokenSets,P,"fields dupedsmiley, dupedtokens all fit dupedTokenSets; only dupedTokenSets uses dupedsmiley, dupedtokens in the editable factories"
+321,slot,u1,dupedTokenSets,P,"fields dupedbear, dupedsmiley, dupedtokens all fit dupedTokenSets; only dupedTokenSets uses dupedbear, dupedsmiley, dupedtokens in the editable factories"
+322,local,scratchVal3,list,S,= <expr>.list
+323,slot,u2,runtimeFlags,P,"fields fasttween, rares, stop, stopfasttween all fit runtimeFlags; only runtimeFlags uses fasttween, rares, stop, stopfasttween in the editable factories"
+323,slot,u8,tokenSets,P,"fields tokenlink, tokens all fit tokenSets; only tokenSets uses tokenlink, tokens in the editable factories"
+324,slot,u1,markSets,P,"fields marks, precisemark all fit markSets; only markSets uses precisemark in the editable factories"
+324,slot,u2,runService,P,fields Heartbeat all fit runService; only runService uses Heartbeat in the editable factories
+326,slot,u2,trackedSets,P,"fields bubbles, coconuts, combococonuts, guiding, petals, showers all fit trackedSets; only trackedSets uses bubbles, combococonuts, guiding, petals, showers in the editable factories"
+326,slot,u5,config,P,"fields antilag, autofarm all fit config; only config uses antilag, autofarm in the editable factories"
+327,slot,u2,config,P,"fields autofarm, toys all fit config; only config uses autofarm, toys in the editable factories"
+328,slot,u93,notifier,CP,calls .Notify; fields Notify all fit notifier; only notifier uses Notify in the editable factories
+356,slot,u1,trackedSets,P,fields showers all fit trackedSets; only trackedSets uses showers in the editable factories
+376,slot,u1,trackedSets,P,fields crabcoconuts all fit trackedSets; only trackedSets uses crabcoconuts in the editable factories
+388,slot,u1,trackedSets,P,fields meteors all fit trackedSets; only trackedSets uses meteors in the editable factories
+397,slot,u1,config,P,fields webhook all fit config; only config uses webhook in the editable factories
+
+# not renamed (evidence found but rejected)
+235,skipped,scratchFlag19,,,assigned 21 different values (reused register)
+235,skipped,scratchVal14,,,assigned 2 different values (reused register)
+235,skipped,scratchVal16,,,assigned 22 different values (reused register)
+235,skipped,scratchVal60,,,assigned 2 different values (reused register)
+236,skipped,scratchFlag40,,,assigned 5 different values (reused register)
+236,skipped,scratchVal37,,,assigned 4 different values (reused register)
+236,skipped,scratchVal9,,,assigned 3 different values (reused register)
+236,skipped,scratchVal90,,,assigned 2 different values (reused register)
+301,skipped,u3,hiveSpawnHolder|localPlayer,,conflicting evidence
+323,skipped,scratchVal11,list,,two variables would get the same name
+323,skipped,scratchVal14,list,,two variables would get the same name
+323,skipped,scratchVal17,list,,two variables would get the same name
+323,skipped,scratchVal20,list,,two variables would get the same name
+323,skipped,scratchVal37,list,,two variables would get the same name
+323,skipped,scratchVal40,list,,two variables would get the same name
+323,skipped,scratchVal43,list,,two variables would get the same name
+323,skipped,scratchVal46,list,,two variables would get the same name
+323,skipped,scratchVal49,list,,two variables would get the same name
+323,skipped,scratchVal5,list,,two variables would get the same name
+323,skipped,scratchVal52,list,,two variables would get the same name
+323,skipped,scratchVal8,list,,two variables would get the same name
