@@ -3477,7 +3477,7 @@ function Autofarm.run(job)
             label = field,
         })
         if not arrived then
-            if reason == "sent back by the game" then
+            if reason == "sent back by the game" or reason == "zone locked" then
                 -- The game ejects players from bee zones they have not
                 -- unlocked; retrying at once would just loop.
                 Runner.setStatus("Can't reach " .. field .. ": the game sends you back (need more bees?)")
@@ -8912,9 +8912,10 @@ BUNDLED_MODULES["Game/Movement"] = function(...)
              Route (handler 186): when the straight line to the target
              passes through workspace.Cave, Atlas first goes to Mountain
              Top Field (25+ bees; its FlowerZones part 148 studs lower) or
-             above Spider Field (60 studs higher), then to the target. That
-             is what stops the game sending you back on the way to fields
-             such as Pineapple Patch.
+             above Spider Field (60 studs higher), then to the target.
+             Checked live: from the hive no field's straight line crosses
+             the Cave, and Pineapple Patch sends you back because of the
+             10 Bee Gate, not the route.
       Walk   uses Humanoid:MoveTo, re-issued every 2 s (Roblox drops MoveTo
              after 8 s) and jumps when stuck.
 
@@ -8928,7 +8929,10 @@ BUNDLED_MODULES["Game/Movement"] = function(...)
     one frame means the game teleported the character back (checked live:
     a bee-gated zone such as the 10 Bee Gate's Pineapple Patch does this
     when the hive has too few bees); the tween stops there instead of
-    flying until its timeout.
+    flying until its timeout. The spot is remembered with the bee count:
+    until the hive has more bees, a new tween to within BLOCKED_RADIUS
+    studs of it fails at once ("zone locked") instead of flying there to be
+    sent back again.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -8944,6 +8948,10 @@ local Movement = {}
 local generation = 0
 local noclipConnection = nil
 local savedCollisions = setmetatable({}, { __mode = "k" })
+local noclipParts = {}
+local noclipCleanup = nil -- disconnects the DescendantAdded watcher
+-- { target = Vector3, bees = number }: targets the game sent us back from.
+local blockedTargets = {}
 
 local ARRIVE_DISTANCE = 4 -- [Atlas] handler 17: Freefall within 4 studs
 -- One-frame jump (studs) on top of the normal travel that counts as being
@@ -8951,6 +8959,9 @@ local ARRIVE_DISTANCE = 4 -- [Atlas] handler 17: Freefall within 4 studs
 local SENT_BACK_JUMP = 30
 -- Trips at least this long (studs) log a [Tween OK] / [Tween FAIL] line.
 local REPORT_DISTANCE = 60
+-- Targets this close (studs) to one the game sent us back from count as
+-- the same locked zone.
+local BLOCKED_RADIUS = 40
 
 Movement.lastResult = nil
 
@@ -8974,18 +8985,49 @@ local function clearMovers(root)
     end
 end
 
+local function collectParts(character)
+    table.clear(noclipParts)
+    for _, part in ipairs(character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            table.insert(noclipParts, part)
+        end
+    end
+end
+
+-- Collisions off for the character's parts every physics step while a
+-- tween runs. The part list is collected once and refreshed only when the
+-- character changes or a part is added (an accessory, a tool).
 local function setNoclip(enabled)
     if enabled then
         if noclipConnection then
             return
         end
+        local character = nil
+        local dirty = true
+        local addedConnection = nil
         noclipConnection = Services.RunService.Stepped:Connect(function()
-            local character = Player.character()
-            if not character then
+            local current = Player.character()
+            if not current then
                 return
             end
-            for _, part in ipairs(character:GetDescendants()) do
-                if part:IsA("BasePart") and part.CanCollide then
+            if current ~= character then
+                character = current
+                dirty = true
+                if addedConnection then
+                    addedConnection:Disconnect()
+                end
+                addedConnection = current.DescendantAdded:Connect(function(child)
+                    if child:IsA("BasePart") then
+                        dirty = true
+                    end
+                end)
+            end
+            if dirty then
+                dirty = false
+                collectParts(current)
+            end
+            for _, part in ipairs(noclipParts) do
+                if part.CanCollide then
                     if savedCollisions[part] == nil then
                         savedCollisions[part] = true
                     end
@@ -8993,15 +9035,26 @@ local function setNoclip(enabled)
                 end
             end
         end)
+        noclipCleanup = function()
+            if addedConnection then
+                addedConnection:Disconnect()
+                addedConnection = nil
+            end
+        end
     elseif noclipConnection then
         noclipConnection:Disconnect()
         noclipConnection = nil
+        if noclipCleanup then
+            noclipCleanup()
+            noclipCleanup = nil
+        end
         for part in pairs(savedCollisions) do
             if part.Parent then
                 part.CanCollide = true
             end
         end
         table.clear(savedCollisions)
+        table.clear(noclipParts)
     end
 end
 
@@ -9226,6 +9279,38 @@ local function formatPosition(position)
     return ("(%d, %d, %d)"):format(position.X, position.Y, position.Z)
 end
 
+-- The blocked entry covering `target` while the hive still has no more
+-- bees than when the game sent us back, else nil.
+local function blockedEntry(target)
+    for index = #blockedTargets, 1, -1 do
+        local entry = blockedTargets[index]
+        if (entry.target - target).Magnitude <= BLOCKED_RADIUS then
+            if Hive.beeCount() > entry.bees then
+                table.remove(blockedTargets, index) -- more bees: try again
+                return nil
+            end
+            return entry
+        end
+    end
+    return nil
+end
+
+local function rememberBlocked(target)
+    local bees = Hive.beeCount()
+    for _, entry in ipairs(blockedTargets) do
+        if (entry.target - target).Magnitude <= BLOCKED_RADIUS then
+            entry.bees = bees
+            return
+        end
+    end
+    table.insert(blockedTargets, { target = target, bees = bees })
+end
+
+-- Forget every remembered locked zone.
+function Movement.clearBlocked()
+    table.clear(blockedTargets)
+end
+
 -- Logs the outcome of one trip and stores it in Movement.lastResult.
 local function report(result, options)
     Movement.lastResult = result
@@ -9243,13 +9328,16 @@ local function report(result, options)
     local line = ("[Tween FAIL] %s: %s after %.1f s"):format(name, result.reason, result.seconds)
     if result.sentTo then
         line ..= (" (sent to %s; %d bees, this zone probably needs more)"):format(formatPosition(result.sentTo), Hive.beeCount())
+    elseif result.blockedBees then
+        line ..= (" (the game sent you back from here with %d bees; skipped until you have more)"):format(result.blockedBees)
     end
     Logger.warn(line)
 end
 
 --[[
     Moves to `target` (Vector3). Returns true on arrival, else false and a
-    reason ("sent back by the game", "timed out", "cancelled", ...).
+    reason ("sent back by the game", "zone locked", "timed out",
+    "cancelled", ...).
     options:
         mode            "Tween" or "Walk" (default: vars.movement)
         tolerance       arrival distance in studs
@@ -9269,6 +9357,19 @@ function Movement.to(target, options)
     local startPosition = Player.position()
     local startTime = os.clock()
     local mode = options.mode or Config.get("vars.movement")
+    local blocked = blockedEntry(target)
+    if blocked then
+        report({
+            ok = false,
+            reason = "zone locked",
+            blockedBees = blocked.bees,
+            target = target,
+            mode = mode,
+            distance = startPosition and (startPosition - target).Magnitude or 0,
+            seconds = 0,
+        }, options)
+        return false, "zone locked"
+    end
     local ok, reason, sentTo
     if mode == "Walk" then
         ok, reason = walkTo(token, target, options)
@@ -9277,6 +9378,9 @@ function Movement.to(target, options)
         end
     else
         ok, reason, sentTo = tweenTo(token, target, options)
+    end
+    if sentTo then
+        rememberBlocked(target)
     end
     report({
         ok = ok,

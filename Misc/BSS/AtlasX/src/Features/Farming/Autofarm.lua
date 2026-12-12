@@ -180,7 +180,7 @@ function Autofarm.run(job)
             label = field,
         })
         if not arrived then
-            if reason == "sent back by the game" then
+            if reason == "sent back by the game" or reason == "zone locked" then
                 -- The game ejects players from bee zones they have not
                 -- unlocked; retrying at once would just loop.
                 Runner.setStatus("Can't reach " .. field .. ": the game sends you back (need more bees?)")
