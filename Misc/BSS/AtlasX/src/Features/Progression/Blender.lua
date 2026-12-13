@@ -27,6 +27,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Logger = require("Core/Logger")
+local Config = require("Configuration/ConfigManager")
 local Runner = require("Features/Runner")
 local GameModules = require("Game/GameModules")
 local Movement = require("Game/Movement")
@@ -120,6 +121,9 @@ end
     not (not craftable, ingredients out of reach).
 ]]
 function Blender.want(material, amount)
+    if not Config.get("progression.enabled") then
+        return false, "Auto Progression is off"
+    end
     local stats = GameModules.stats()
     if not stats then
         return false, "no stats"
@@ -146,7 +150,7 @@ local function ready()
     if state then
         return left <= 0 -- a finished order waits to be claimed
     end
-    return wanted ~= nil
+    return wanted ~= nil and Config.get("progression.enabled") == true
 end
 
 local function call(...)
