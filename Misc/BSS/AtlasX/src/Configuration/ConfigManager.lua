@@ -297,6 +297,10 @@ local function readConfigFile(path)
     if type(decoded) ~= "table" then
         return nil, err or "not a JSON object"
     end
+    -- One earlier build wrapped the settings as { version, settings }.
+    if type(decoded.settings) == "table" and decoded.version ~= nil then
+        decoded = decoded.settings
+    end
     return decoded
 end
 
