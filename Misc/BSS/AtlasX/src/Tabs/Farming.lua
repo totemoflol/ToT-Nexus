@@ -47,7 +47,7 @@ return function(window)
     farmSettings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
     farmSettings:AddSwitch({ Text = "Farm Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walk to flowers with a leaf on them" })
     farmSettings:AddSwitch({ Text = "Farm Marks", Flag = "autofarm.farmmarks" })
-    farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Stand in Precise crosshairs" })
+    farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
     farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
     farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
     farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
@@ -95,7 +95,12 @@ return function(window)
     convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
     convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
     convert:AddMissing("Switch", "Reset When Converting")
-    convert:AddMissing("Switch", "Stand In Precise")
+    convert:AddSwitch({
+        Text = "Stand In Precise",
+        Flag = "convert.standInPrecise",
+        Tooltip = "Once the bag reaches Precise At, stay on the last Precise target of each group until it is gone, so the bee's shot hits you",
+    })
+    convert:AddSlider({ Text = "Precise At", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
     convert:AddButton({
         Text = "Convert Now",
         Callback = function()

@@ -185,6 +185,8 @@ AtlasFormat.SAME = {
     "convert.defaultMask",
     "convert.instantToggle",
     "convert.instantType",
+    "convert.standInPrecise",
+    "convert.standInPreciseAt",
     "combat.avoidmobs",
     "combat.killvicious",
     "combat.viciousmin",

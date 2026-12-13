@@ -225,6 +225,8 @@ AtlasFormat.SAME = {
     "convert.defaultMask",
     "convert.instantToggle",
     "convert.instantType",
+    "convert.standInPrecise",
+    "convert.standInPreciseAt",
     "combat.avoidmobs",
     "combat.killvicious",
     "combat.viciousmin",
@@ -1254,6 +1256,8 @@ return {
         defaultMask = "None", -- mask to put back after converting / fighting
         instantToggle = false, -- use an instant converter instead of walking to the hive
         instantType = "Micro-Converter",
+        standInPrecise = true, -- Precise Convert: hold the last Precise target (Atlas default.json: true)
+        standInPreciseAt = 75, -- ...once the bag is this % full (Atlas default.json: 75)
     },
 
     combat = {
@@ -1433,6 +1437,7 @@ return {
         theme = "Atlas Blue",
         animatedbg = true, -- Atlas X: moving theme backgrounds (off = still picture)
         mobilebutton = true,
+        toggleicon = "Atlas X", -- toggle button picture: Atlas X, Windy Bee, Precise Bee, Buoyant Bee
         notifications = true,
         scale = 100, -- %
         width = 790, -- window size in pixels, Atlas's size (resize from the bottom-right corner)
@@ -3523,6 +3528,7 @@ local Player = require("Game/Player")
 local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Tokens = require("Game/Tokens")
+local PreciseTargets = require("Game/PreciseTargets")
 local FarmState = require("Features/Farming/FarmState")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
@@ -3574,8 +3580,33 @@ local function targetKinds()
             table.insert(kinds, entry.kind)
         end
     end
+    if Config.get("convert.standInPrecise") and not Config.get("autofarm.farmprecise") then
+        table.insert(kinds, "precise") -- Precise Convert needs the targets
+    end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     return kinds
+end
+
+-- [Atlas convert.standInPrecise / standInPreciseAt] Precise Convert: once
+-- the bag is this full, the farmer stays on the last target of a Precise
+-- group until it is gone, so the bee's shot lands on the player.
+local PRECISE_CONVERT_HOLD = 5 -- s; a target lives ~3 s
+local function preciseConvertActive()
+    return Config.get("convert.standInPrecise") == true
+        and Player.pollen() > 0
+        and Player.pollenPercent() >= (tonumber(Config.get("convert.standInPreciseAt")) or 100)
+end
+
+local function holdForPreciseShot(target, shouldContinue)
+    Runner.setStatus("Precise Convert: waiting for the shot")
+    local since = os.clock()
+    local deadline = since + PRECISE_CONVERT_HOLD
+    while os.clock() < deadline and shouldContinue() do
+        if not PreciseTargets.isAlive(target) or PreciseTargets.shotAt(target.Position, since) then
+            break
+        end
+        task.wait(0.1)
+    end
 end
 
 -- Stands on a HOLD target (a falling coconut, a shower, a crosshair) until
@@ -3583,9 +3614,6 @@ end
 local function holdOn(part, seconds, shouldContinue, kind)
     local deadline = os.clock() + seconds
     while part.Parent and os.clock() < deadline and shouldContinue() do
-        if kind == "precise" and part.Size.X < 0.5 then
-            break -- the crosshair has fired
-        end
         task.wait(0.1)
     end
 end
@@ -3643,6 +3671,14 @@ local function collectTargets(job, field, radiusOverride)
         })
         if switched then
             Tokens.unmarkVisited(target) -- still there: come back for it later
+        end
+        if kind == "precise" and type(target) == "table" and not switched
+            and preciseConvertActive() and PreciseTargets.othersLeft(target) == 0
+            and PreciseTargets.groupComplete(target)
+            and (arrived or target.Touched) then
+            holdForPreciseShot(target, function()
+                return Runner.shouldContinue(job)
+            end)
         end
         local hold = Tokens.HOLD[kind]
         if arrived and hold then
@@ -3764,6 +3800,14 @@ function Autofarm.init()
         end,
         Run = Autofarm.run,
     })
+
+    -- Precise targets are read from the game's effects while either option needs them.
+    local function updatePrecise()
+        PreciseTargets.setEnabled(Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true)
+    end
+    Config.onChanged("autofarm.farmprecise", updatePrecise)
+    Config.onChanged("convert.standInPrecise", updatePrecise)
+    updatePrecise()
 
     -- Leaves are found with events on workspace.Flowers, only while needed.
     Binder.toggle("autofarm.farmleaves", Tokens.watchLeaves, Tokens.unwatchLeaves)
@@ -5927,8 +5971,7 @@ local Remotes = require("Game/Remotes")
 local Services = require("Core/Services")
 local Player = require("Game/Player")
 local Config = require("Configuration/ConfigManager")
-local GameModules = require("Game/GameModules")
-local Logger = require("Core/Logger")
+local Effects = require("Game/Effects")
 
 local Performance = {}
 
@@ -6053,9 +6096,6 @@ local PRECISE_EFFECTS = {
 }
 local ALWAYS_SHOWN = { CogSawProjectile = true } -- [Atlas] RBC cog saws stay
 
-local fxTarget = nil -- the hooked ClientRun
-local fxOriginal = nil
-
 local function effectAllowed(name)
     if PRECISE_EFFECTS[name] then
         return not Config.get("antilag.hideprecise")
@@ -6073,54 +6113,15 @@ local function effectAllowed(name)
     return false
 end
 
-local function hookEffects()
-    if fxTarget then
-        return
-    end
-    local module = GameModules.get("LocalFX")
-    local clientRun = module and module.ClientRun
-    if type(clientRun) ~= "function" or type(hookfunction) ~= "function" then
-        Logger.warn("Anti Lag: the game's effects cannot be filtered on this executor")
-        return
-    end
-    local wrap = type(newcclosure) == "function" and newcclosure or function(f)
-        return f
-    end
-    local ok, original = pcall(hookfunction, clientRun, wrap(function(name, ...)
-        local allowed = true
-        local okAllowed, result = pcall(effectAllowed, name)
-        if okAllowed then
-            allowed = result and true or false
-        end
-        if allowed then
-            return fxOriginal(name, ...)
-        end
-        return nil
-    end))
-    if ok then
-        fxTarget, fxOriginal = clientRun, original
-    else
-        Logger.warn("Anti Lag: could not hook effects: " .. tostring(original))
-    end
-end
-
-local function unhookEffects()
-    if not fxTarget then
-        return
-    end
-    if type(restorefunction) == "function" then
-        pcall(restorefunction, fxTarget)
-    else
-        pcall(hookfunction, fxTarget, fxOriginal)
-    end
-    fxTarget, fxOriginal = nil, nil
+local function effectFilter(name)
+    return effectAllowed(name)
 end
 
 local function updateEffectHook()
     if Config.get("misc.hideparticles") or Config.get("antilag.hideprecise") then
-        hookEffects()
+        Effects.setFilter(effectFilter)
     else
-        unhookEffects()
+        Effects.setFilter(nil)
     end
 end
 
@@ -6128,7 +6129,7 @@ function Performance.init()
     Config.onChanged("antilag.hideprecise", updateEffectHook)
     Config.onChanged("misc.hideparticles", updateEffectHook)
     updateEffectHook()
-    TaskManager:Add("antilag.effects", unhookEffects) -- unload removes the hook
+    TaskManager:Add("antilag.effects", Effects.shutdown) -- unload removes the hook
     Binder.toggle("misc.disablepopups", function()
         Remotes.setPlayerSetting("PollenPopUps", false)
     end, function()
@@ -9156,6 +9157,121 @@ Data.PuffshroomRarities = { "Common", "Rare", "Epic", "Legendary", "Mythic" }
 
 return Data
 end
+BUNDLED_MODULES["Game/Effects"] = function(...)
+--[[
+    Game/Effects.lua
+    One shared hook on the game's effect runner, LocalFX.ClientRun(name, data).
+    Every visual effect the server asks the client to play passes through it
+    (Precise targets, shots, bubbles, flames ...), so features both watch it
+    (Game/PreciseTargets) and filter it (Anti Lag, Features/Misc/Performance).
+
+        Effects.listen(key, fn)   fn(name, data) sees every effect; nil removes
+        Effects.setFilter(fn)     fn(name) -> false hides the effect; nil = show all
+
+    Listeners run before the filter, so a hidden effect is still seen. The
+    hook is installed only while a listener or a filter exists, and removed
+    again when the last one goes. Both callbacks are pcall'd: an error in a
+    feature never breaks the game's effects.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Logger = require("Core/Logger")
+local GameModules = require("Game/GameModules")
+
+local Effects = {}
+
+local listeners = {} -- key -> fn(name, data)
+local filter = nil
+local hookedFn = nil -- the ClientRun that is hooked
+local original = nil
+local failed = false
+
+local function hasUsers()
+    return filter ~= nil or next(listeners) ~= nil
+end
+
+local function onEffect(name, data, ...)
+    for _, listener in pairs(listeners) do
+        pcall(listener, name, data)
+    end
+    if filter then
+        local ok, allowed = pcall(filter, name)
+        if ok and not allowed then
+            return nil
+        end
+    end
+    return original(name, data, ...)
+end
+
+local function install()
+    if hookedFn or failed then
+        return
+    end
+    local module = GameModules.get("LocalFX")
+    local clientRun = module and module.ClientRun
+    if type(clientRun) ~= "function" or type(hookfunction) ~= "function" then
+        failed = true
+        Logger.warn("Effects: LocalFX.ClientRun cannot be hooked on this executor (Precise tracking and effect filters are off)")
+        return
+    end
+    local wrap = type(newcclosure) == "function" and newcclosure or function(f)
+        return f
+    end
+    local ok, previous = pcall(hookfunction, clientRun, wrap(onEffect))
+    if ok then
+        hookedFn, original = clientRun, previous
+    else
+        failed = true
+        Logger.warn("Effects: could not hook LocalFX.ClientRun: " .. tostring(previous))
+    end
+end
+
+local function uninstall()
+    if not hookedFn then
+        return
+    end
+    -- Put the saved original back (restorefunction would also drop hooks
+    -- other scripts placed on the same function).
+    local ok = pcall(hookfunction, hookedFn, original)
+    if not ok and type(restorefunction) == "function" then
+        pcall(restorefunction, hookedFn)
+    end
+    hookedFn, original = nil, nil
+end
+
+local function update()
+    if hasUsers() then
+        install()
+    else
+        uninstall()
+    end
+end
+
+-- True while the hook is in place.
+function Effects.active()
+    return hookedFn ~= nil
+end
+
+function Effects.listen(key, fn)
+    listeners[key] = fn
+    update()
+end
+
+function Effects.setFilter(fn)
+    filter = fn
+    update()
+end
+
+-- Removes the hook whatever uses it (script unload).
+function Effects.shutdown()
+    listeners = {}
+    filter = nil
+    uninstall()
+end
+
+return Effects
+end
 BUNDLED_MODULES["Game/Fields"] = function(...)
 --[[
     Game/Fields.lua
@@ -10574,6 +10690,162 @@ end
 
 return Player
 end
+BUNDLED_MODULES["Game/PreciseTargets"] = function(...)
+--[[
+    Game/PreciseTargets.lua
+    The Precise Bee's targets ("Target Practice"), read from the game's own
+    effect calls (Game/Effects), as Atlas does (Atlas handler 326, its
+    "precise2" table):
+
+        LocalTargetPracticeBeam { Action = "Make", Player, ID, FEID, Pos }
+            one target; a Precise token makes three with the same FEID
+        LocalTargetPracticeBeam { Action = "Touch", ID }
+            the player touched it: one Precise boost per target
+        Precise Shot { Start, Goal }
+            the bee's shot at a touched target
+
+    Seen live: each target is a workspace.Particles "Crosshair" at exactly Pos,
+    growing in from size 0 and gone 2.6-3.6 s after Make. Targets are kept
+    for TARGET_LIFETIME s (the Crosshair going away ends one sooner).
+
+    A target is a table that the farmer treats like a token part:
+        { ID, Group, Position, Made, Touched, Parent }   (Parent = nil when gone)
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Effects = require("Game/Effects")
+local Player = require("Game/Player")
+
+local PreciseTargets = {}
+
+local TARGET_LIFETIME = 3.6 -- s; the longest a Crosshair was seen to live
+local CROSSHAIR_MATCH = 1 -- studs between Pos and its Crosshair
+local LISTEN_KEY = "PreciseTargets"
+
+local GROUP_SIZE = 3 -- targets per Precise token (seen live)
+local GROUP_SPREAD = 1.2 -- s; a group's three Makes came up to 0.8 s apart
+
+local targets = {} -- ID -> target
+local groupCount = {} -- FEID -> targets made
+local lastShot = nil -- { Goal, Time }
+local listening = false
+
+local function findCrosshair(position)
+    local particles = workspace:FindFirstChild("Particles")
+    if not particles then
+        return nil
+    end
+    for _, child in ipairs(particles:GetChildren()) do
+        if child.Name == "Crosshair" and child:IsA("BasePart") and (child.Position - position).Magnitude <= CROSSHAIR_MATCH then
+            return child
+        end
+    end
+    return nil
+end
+
+local function onEffect(name, data)
+    if type(data) ~= "table" then
+        return
+    end
+    if name == "LocalTargetPracticeBeam" then
+        if data.Action == "Make" and data.Player == Player.get() and typeof(data.Pos) == "Vector3" and data.ID ~= nil then
+            local target = {
+                ID = data.ID,
+                Group = data.FEID,
+                Position = data.Pos,
+                Made = os.clock(),
+                Touched = false,
+                Parent = true,
+            }
+            targets[data.ID] = target
+            if data.FEID ~= nil then
+                groupCount[data.FEID] = (groupCount[data.FEID] or 0) + 1
+                task.delay(10, function()
+                    groupCount[data.FEID] = nil
+                end)
+            end
+            task.defer(function()
+                target.Crosshair = findCrosshair(target.Position)
+            end)
+        elseif data.Action == "Touch" and targets[data.ID] then
+            targets[data.ID].Touched = true
+        end
+    elseif name == "Precise Shot" and typeof(data.Goal) == "Vector3" then
+        lastShot = { Goal = data.Goal, Time = os.clock() }
+    end
+end
+
+local function alive(target)
+    if not target.Parent then
+        return false
+    end
+    local gone = os.clock() - target.Made > TARGET_LIFETIME
+        or (target.Crosshair ~= nil and target.Crosshair.Parent == nil)
+    if gone then
+        target.Parent = nil
+        targets[target.ID] = nil
+        return false
+    end
+    return true
+end
+
+-- Starts or stops reading the game's Precise effects.
+function PreciseTargets.setEnabled(enabled)
+    if enabled == listening then
+        return
+    end
+    listening = enabled
+    Effects.listen(LISTEN_KEY, enabled and onEffect or nil)
+    if not enabled then
+        targets = {}
+        groupCount = {}
+    end
+end
+
+-- True when targets come from the game's events (the hook is in place).
+function PreciseTargets.tracking()
+    return listening and Effects.active()
+end
+
+-- Live targets not yet touched.
+function PreciseTargets.untouched()
+    local list = {}
+    for _, target in pairs(targets) do
+        if alive(target) and not target.Touched then
+            table.insert(list, target)
+        end
+    end
+    return list
+end
+
+function PreciseTargets.isAlive(target)
+    return alive(target)
+end
+
+-- True once every target of `target`'s group has been made.
+function PreciseTargets.groupComplete(target)
+    return (groupCount[target.Group] or 0) >= GROUP_SIZE or os.clock() - target.Made >= GROUP_SPREAD
+end
+
+-- The other live, untouched targets of `target`'s group.
+function PreciseTargets.othersLeft(target)
+    local count = 0
+    for _, other in pairs(targets) do
+        if other ~= target and other.Group == target.Group and alive(other) and not other.Touched then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+-- True when a Precise Shot landed on `position` since `since`.
+function PreciseTargets.shotAt(position, since)
+    return lastShot ~= nil and lastShot.Time >= since and (lastShot.Goal - position).Magnitude <= 3
+end
+
+return PreciseTargets
+end
 BUNDLED_MODULES["Game/QuestData"] = function(...)
 --[[
     Game/QuestData.lua
@@ -10784,16 +11056,17 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Fields = require("Game/Fields")
 local Player = require("Game/Player")
+local PreciseTargets = require("Game/PreciseTargets")
 
 local Tokens = {}
 
 local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atlas] handler 217
 
--- Precise crosshairs live a few seconds and give the Precise buff only to a
--- player standing in them when they fire (they shrink, then vanish), so they
--- come before tokens and are held until they fire.
+-- Precise targets (Game/PreciseTargets) live ~3 s and give one Precise boost
+-- each when touched, so they come before tokens; the farmer touches each and
+-- moves on (no hold; Precise Convert holds the last one, Autofarm.lua).
 Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true, precise = true }
-Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, precise = 7 } -- max seconds
+Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4 } -- max seconds
 
 -- Settings key (autofarm.<key>) for each kind, in Farm Settings order.
 Tokens.SettingKeys = {
@@ -10976,13 +11249,12 @@ Tokens.Providers = {
         return particles("AreaRing")
     end,
     precise = function()
-        local live = {}
-        for _, crosshair in ipairs(particles("Crosshair")) do
-            if crosshair.Size.X > 1 then -- a fired crosshair shrinks to nothing
-                table.insert(live, crosshair)
-            end
+        if PreciseTargets.tracking() then
+            return PreciseTargets.untouched()
         end
-        return live
+        -- No effect hook on this executor: every Crosshair (they grow in
+        -- from size 0, so size says nothing); each is visited once.
+        return particles("Crosshair")
     end,
     precisemark = function()
         return partsIn(workspace:FindFirstChild("Stations"), function(station)
@@ -11111,6 +11383,9 @@ end
 function Tokens.available(part, kind)
     if not part or not part.Parent then
         return false
+    end
+    if kind == "precise" and type(part) == "table" then
+        return PreciseTargets.isAlive(part) and not part.Touched
     end
     if kind == "tokens" or kind == "bubbles" then
         return visible(part)
@@ -11934,26 +12209,12 @@ return function(window, app)
     })
 
     -- Interface (Atlas X) ---------------------------------------------------------
+    -- Theme, background, scale and the toggle icon are in the Special tab.
     local interface = tab:AddSection("Interface", false, true)
-    interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names() })
-    interface:AddSwitch({
-        Text = "Animated Background",
-        Flag = "ui.animatedbg",
-        Tooltip = "Moving stars, petals, embers and lights behind the window on the scene themes. Off keeps the still picture (a little lighter on slow devices).",
-    })
     interface:AddTextbox({ Text = "Toggle Key", Flag = "ui.togglekey", Placeholder = "RightShift" })
     interface:AddTextbox({ Text = "Stop Everything Key", Flag = "ui.stopkey", Placeholder = "None", Tooltip = "A key that turns Stop Everything on and off (for example F6). None = no key." })
-    interface:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
     interface:AddSwitch({ Text = "Notifications", Flag = "ui.notifications" })
 
-    Binder.watch("ui.theme", function(name)
-        Theme.apply(name)
-    end)
-    Binder.watch("ui.animatedbg", function(enabled)
-        if window.Backdrop then
-            window.Backdrop:SetAnimated(enabled ~= false)
-        end
-    end)
     Binder.watch("ui.togglekey", function(key)
         if not window:SetToggleKey(key) then
             Logger.warn("Unknown key '" .. tostring(key) .. "' (use names like RightShift, LeftControl, K)")
@@ -11964,9 +12225,6 @@ return function(window, app)
             Logger.warn("Unknown key '" .. tostring(key) .. "' for Stop Everything (use names like F6, P, or None)")
         end
     end)
-    Binder.watch("ui.scale", function(scale)
-        window:SetUserScale((tonumber(scale) or 100) / 100)
-    end)
     window.OnResized = function(size)
         Config.set("ui.width", math.floor(size.X))
         Config.set("ui.height", math.floor(size.Y))
@@ -11976,9 +12234,6 @@ return function(window, app)
         width, height = 790, 420 -- the old default size: use Atlas's
     end
     window:SetSize(Vector2.new(width, height))
-    Binder.watch("ui.mobilebutton", function(visible)
-        window:SetToggleButtonVisible(visible ~= false)
-    end)
     Binder.watch("ui.notifications", function(enabled)
         Notify.setEnabled(enabled ~= false)
     end)
@@ -12224,7 +12479,7 @@ return function(window)
     farmSettings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
     farmSettings:AddSwitch({ Text = "Farm Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walk to flowers with a leaf on them" })
     farmSettings:AddSwitch({ Text = "Farm Marks", Flag = "autofarm.farmmarks" })
-    farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Stand in Precise crosshairs" })
+    farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
     farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
     farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
     farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
@@ -12272,7 +12527,12 @@ return function(window)
     convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
     convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
     convert:AddMissing("Switch", "Reset When Converting")
-    convert:AddMissing("Switch", "Stand In Precise")
+    convert:AddSwitch({
+        Text = "Stand In Precise",
+        Flag = "convert.standInPrecise",
+        Tooltip = "Once the bag reaches Precise At, stay on the last Precise target of each group until it is gone, so the bee's shot hits you",
+    })
+    convert:AddSlider({ Text = "Precise At", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
     convert:AddButton({
         Text = "Convert Now",
         Callback = function()
@@ -12753,17 +13013,54 @@ BUNDLED_MODULES["Tabs/Special"] = function(...)
     Features only Atlas X has; Atlas does not have them. Controls added here
     use settings that are saved in Atlas X's own part of a config file
     (the "atlasx" block), so Atlas never reads them.
-    It is empty for now.
+
+    Appearance: theme, animated background, UI scale and the picture on the
+    toggle button (the Atlas X badge or a bee: Atlas's own button is the
+    Windy Bee).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Binder = require("Features/Binder")
+local Theme = require("UI/Theme")
+local Logo = require("UI/Logo")
+
 return function(window)
     local tab = window:AddTab({ Name = "Special", Split = true })
 
-    local special = tab:AddSection("Atlas X Only")
-    special:AddLabel({ Text = "Features that only Atlas X has will be listed here.", Sub = true })
-    special:AddLabel({ Text = "Nothing here yet.", Sub = true })
+    local appearance = tab:AddSection("Appearance")
+    appearance:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names() })
+    appearance:AddSwitch({
+        Text = "Animated Background",
+        Flag = "ui.animatedbg",
+        Tooltip = "Moving stars, petals, embers and lights behind the window on the scene themes. Off keeps the still picture (a little lighter on slow devices).",
+    })
+    appearance:AddDropdown({
+        Text = "Toggle Icon",
+        Flag = "ui.toggleicon",
+        Options = Logo.Icons,
+        Tooltip = "The picture on the button that opens and hides the window",
+    })
+    appearance:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
+
+    Binder.watch("ui.theme", function(name)
+        Theme.apply(name)
+    end)
+    Binder.watch("ui.animatedbg", function(enabled)
+        if window.Backdrop then
+            window.Backdrop:SetAnimated(enabled ~= false)
+        end
+    end)
+    Binder.watch("ui.toggleicon", function(name)
+        window:SetToggleIcon(name)
+    end)
+    Binder.watch("ui.scale", function(scale)
+        window:SetUserScale((tonumber(scale) or 100) / 100)
+    end)
+    -- The switch is in Debug, where Atlas has it.
+    Binder.watch("ui.mobilebutton", function(visible)
+        window:SetToggleButtonVisible(visible ~= false)
+    end)
 end
 end
 BUNDLED_MODULES["Tabs/Toys"] = function(...)
@@ -16090,7 +16387,7 @@ function Library.new(options)
         Parent = topBar,
     })
     local titleName = options.Title or "Atlas X"
-    local titleVersion = options.Version and (" v" .. options.Version) or ""
+    local titleVersion = "" -- the title is just the name (version: Config > About)
     local title = Create.text({
         Name = "Title",
         Text = titleName .. titleVersion,
@@ -16325,14 +16622,14 @@ function Library.new(options)
         Name = "ToggleButton",
         AnchorPoint = Vector2.new(0.5, 0),
         Position = UDim2.new(0.5, 0, 0, 52),
-        Size = UDim2.fromOffset(48, 42),
+        Size = UDim2.fromOffset(48, 48),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
         ZIndex = 5,
         Parent = gui,
     })
-    Logo.create({ Size = 48, ZIndex = 5, Parent = self.ToggleButton })
+    self.ToggleIcon = Logo.create({ Size = 48, ZIndex = 5, Parent = self.ToggleButton })
     makeDraggable(self.Maid, self.ToggleButton, self.ToggleButton)
     do
         -- Only toggle on a click, not at the end of a drag.
@@ -16544,6 +16841,19 @@ function Window:SetToggleKey(keyName)
         return true
     end
     return false
+end
+
+-- The picture on the toggle button: a name from Logo.Icons
+-- ("Atlas X", "Windy Bee", "Precise Bee", "Buoyant Bee").
+function Window:SetToggleIcon(name)
+    if self.ToggleIconName == name and self.ToggleIcon and self.ToggleIcon.Parent then
+        return
+    end
+    if self.ToggleIcon then
+        self.ToggleIcon:Destroy()
+    end
+    self.ToggleIconName = name
+    self.ToggleIcon = Logo.createIcon(name, { Size = 48, ZIndex = 5, Parent = self.ToggleButton })
 end
 
 function Window:SetToggleButtonVisible(visible)
@@ -17208,37 +17518,61 @@ end
 BUNDLED_MODULES["UI/Logo"] = function(...)
 --[[
     UI/Logo.lua
-    The Atlas X badge: a honeycomb cell (flat-top hexagon) with a honey-gold
-    rim, a dark face and "AX" in the middle, the A white and the X gold.
+    The Atlas X badge and the toggle-button pictures.
 
-    Roblox has no polygon shapes, so each hexagon is three rectangles of
-    side x side*sqrt(3) rotated 0, 60 and 120 degrees about the centre:
-    their corners are the hexagon's six vertices and together they fill it.
+    Badge: a dark round face inside a turning honey-gold ring, a faint
+    honeycomb cell behind a heavy "AX" (A white, X with a gold-to-amber
+    gradient) and a soft gold glow around it.
 
         Logo.create({ Size = 44, Parent = button, ZIndex = 5 })
+        Logo.createIcon("Windy Bee", { Size = 48, Parent = button })
+
+    Icons (Logo.Icons): "Atlas X" (the badge) or a bee picture in the same
+    ring. Bee pictures are the game's own bee thumbnails, read from
+    ReplicatedStorage.BeeTypes (GetTypes()[name].Thumbnail) with the ids
+    seen live as a fallback.
+
+    Roblox has no polygon shapes, so the hexagon is three rectangles of
+    side x side*sqrt(3) rotated 0, 60 and 120 degrees about the centre.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Create = require("UI/Create")
+local Services = require("Core/Services")
+local GameModules = require("Game/GameModules")
 
 local Logo = {}
 
 Logo.Colors = {
-    Rim = Color3.fromRGB(255, 190, 40), -- honey gold
-    Face = Color3.fromRGB(22, 22, 27),
-    A = Color3.fromRGB(255, 255, 255),
-    X = Color3.fromRGB(255, 190, 40),
+    Gold = Color3.fromRGB(255, 200, 60),
+    Amber = Color3.fromRGB(255, 126, 32),
+    Face = Color3.fromRGB(20, 20, 26),
+    FaceLight = Color3.fromRGB(42, 40, 50),
+    A = Color3.fromRGB(255, 254, 253),
 }
 
-local RIM = 0.12 -- rim thickness as a fraction of the badge width
-local SQRT3 = math.sqrt(3)
+-- Base colour under gradients: a white no theme uses, so Theme.apply's
+-- colour sweep leaves the badge alone.
+local BASE = Color3.fromRGB(255, 254, 253)
 
--- A flat-top hexagon `width` px from vertex to vertex, centred in `parent`.
-local function hexagon(name, width, color, zIndex, parent)
+Logo.Icons = { "Atlas X", "Windy Bee", "Precise Bee", "Buoyant Bee" }
+
+-- Bee type name in BeeTypes, and the thumbnail seen live (2026-12-13).
+local BEES = {
+    ["Windy Bee"] = { type = "Windy", image = "rbxassetid://2899099570" },
+    ["Precise Bee"] = { type = "Precise", image = "rbxassetid://8247848624" },
+    ["Buoyant Bee"] = { type = "Buoyant", image = "rbxassetid://8047010216" },
+}
+
+local GLOW_IMAGE = "rbxassetid://8992230677" -- soft round glow (checked in game)
+local SQRT3 = math.sqrt(3)
+local RING_SPEED = 70 -- degrees per second of the ring's shine
+
+local function hexagon(width, color, transparency, zIndex, parent)
     local side = width / 2
     local holder = Create("Frame", {
-        Name = name,
+        Name = "Hexagon",
         BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
@@ -17251,6 +17585,7 @@ local function hexagon(name, width, color, zIndex, parent)
             Name = "Band" .. index,
             BorderSizePixel = 0,
             BackgroundColor3 = color,
+            BackgroundTransparency = transparency,
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0.5, 0.5),
             Size = UDim2.fromOffset(side, side * SQRT3),
@@ -17262,13 +17597,93 @@ local function hexagon(name, width, color, zIndex, parent)
     return holder
 end
 
-local function letter(text, color, order, size, zIndex, parent)
+-- Turns `gradient` while `owner` exists.
+local function spin(gradient, owner)
+    local connection
+    connection = Services.RunService.Heartbeat:Connect(function(dt)
+        if not owner.Parent then
+            connection:Disconnect()
+            return
+        end
+        gradient.Rotation = (gradient.Rotation + RING_SPEED * dt) % 360
+    end)
+    owner.Destroying:Connect(function()
+        connection:Disconnect()
+    end)
+end
+
+-- The round frame shared by every icon: glow, ring, face. Returns badge, face.
+local function shell(options, name)
+    local width = options.Size or 44
+    local zIndex = options.ZIndex or 1
+    local badge = Create("Frame", {
+        Name = name,
+        BackgroundTransparency = 1,
+        AnchorPoint = options.AnchorPoint or Vector2.new(0.5, 0.5),
+        Position = options.Position or UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(width, width),
+        ZIndex = zIndex,
+        Parent = options.Parent,
+    })
+    if width >= 32 then
+        Create("ImageLabel", {
+            Name = "Glow",
+            BackgroundTransparency = 1,
+            Image = GLOW_IMAGE,
+            ImageColor3 = Logo.Colors.Gold,
+            ImageTransparency = 0.55,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromScale(1.6, 1.6),
+            ZIndex = zIndex,
+            Parent = badge,
+        })
+    end
+    local ringWidth = math.max(1.5, width * 0.065)
+    local face = Create("Frame", {
+        Name = "Face",
+        BackgroundColor3 = BASE,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.new(1, -ringWidth * 2, 1, -ringWidth * 2),
+        ZIndex = zIndex + 1,
+        ClipsDescendants = true,
+        Parent = badge,
+    }, {
+        Create("UICorner", { CornerRadius = UDim.new(1, 0) }),
+        Create("UIGradient", {
+            Rotation = 90,
+            Color = ColorSequence.new(Logo.Colors.FaceLight, Logo.Colors.Face),
+        }),
+    })
+    local stroke = Create("UIStroke", {
+        Color = BASE,
+        Thickness = ringWidth,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        Parent = face,
+    })
+    local shine = Create("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Logo.Colors.Gold),
+            ColorSequenceKeypoint.new(0.45, Logo.Colors.Amber),
+            ColorSequenceKeypoint.new(0.55, Color3.fromRGB(255, 240, 190)),
+            ColorSequenceKeypoint.new(1, Logo.Colors.Gold),
+        }),
+        Parent = stroke,
+    })
+    if options.Animated ~= false then
+        spin(shine, badge)
+    end
+    return badge, face, width, zIndex
+end
+
+local function letter(text, size, zIndex, parent, order)
     return Create("TextLabel", {
         Name = text,
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBlack,
         Text = text,
-        TextColor3 = color,
+        TextColor3 = BASE,
         TextSize = size,
         AutomaticSize = Enum.AutomaticSize.X,
         Size = UDim2.fromOffset(0, size),
@@ -17280,47 +17695,75 @@ end
 
 --[[
     options:
-        Size    badge width in px (vertex to vertex), default 44
-        Parent  where to put it (centred)
-        ZIndex  base ZIndex, default 1
+        Size        badge width in px, default 44
+        Parent      where to put it (centred unless Position/AnchorPoint)
+        ZIndex      base ZIndex, default 1
+        Animated    false = the ring does not turn
     Returns the badge Frame.
 ]]
 function Logo.create(options)
     options = options or {}
-    local width = options.Size or 44
-    local zIndex = options.ZIndex or 1
-    local badge = Create("Frame", {
-        Name = "AtlasXLogo",
-        BackgroundTransparency = 1,
-        AnchorPoint = options.AnchorPoint or Vector2.new(0.5, 0.5),
-        Position = options.Position or UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(width, width * SQRT3 / 2),
-        ZIndex = zIndex,
-        Parent = options.Parent,
-    })
-    local rim = math.max(2, math.floor(width * RIM + 0.5))
-    hexagon("Rim", width, Logo.Colors.Rim, zIndex, badge)
-    hexagon("Face", width - rim * 2, Logo.Colors.Face, zIndex + 1, badge)
-    local textSize = math.floor(width * 0.36 + 0.5)
+    local badge, face, width, zIndex = shell(options, "AtlasXLogo")
+    hexagon(width * 0.78, Logo.Colors.Gold, 0.9, zIndex + 1, face)
+    local textSize = math.floor(width * 0.4 + 0.5)
     local word = Create("Frame", {
         Name = "Word",
         BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.52),
+        Position = UDim2.fromScale(0.5, 0.53),
         Size = UDim2.fromOffset(width, textSize),
         ZIndex = zIndex + 2,
-        Parent = badge,
+        Parent = face,
     }, {
         Create("UIListLayout", {
             FillDirection = Enum.FillDirection.Horizontal,
             HorizontalAlignment = Enum.HorizontalAlignment.Center,
             VerticalAlignment = Enum.VerticalAlignment.Center,
             SortOrder = Enum.SortOrder.LayoutOrder,
-            Padding = UDim.new(0, 0),
+            Padding = UDim.new(0, -math.floor(width * 0.03)),
         }),
     })
-    letter("A", Logo.Colors.A, 1, textSize, zIndex + 2, word)
-    letter("X", Logo.Colors.X, 2, textSize, zIndex + 2, word)
+    letter("A", textSize, zIndex + 2, word, 1).TextColor3 = Logo.Colors.A
+    local x = letter("X", textSize, zIndex + 2, word, 2)
+    Create("UIGradient", {
+        Rotation = 90,
+        Color = ColorSequence.new(Logo.Colors.Gold, Logo.Colors.Amber),
+        Parent = x,
+    })
+    return badge
+end
+
+local function beeImage(name)
+    local bee = BEES[name]
+    local types = GameModules.get("BeeTypes")
+    if types and type(types.GetTypes) == "function" then
+        local ok, all = pcall(types.GetTypes)
+        local entry = ok and type(all) == "table" and all[bee.type]
+        if type(entry) == "table" and type(entry.Thumbnail) == "string" and entry.Thumbnail ~= "" then
+            return entry.Thumbnail
+        end
+    end
+    return bee.image
+end
+
+-- `name` from Logo.Icons; anything unknown gives the Atlas X badge.
+function Logo.createIcon(name, options)
+    options = options or {}
+    if not BEES[name] then
+        return Logo.create(options)
+    end
+    local badge, face, _, zIndex = shell(options, "ToggleIcon")
+    Create("ImageLabel", {
+        Name = "Bee",
+        BackgroundTransparency = 1,
+        Image = beeImage(name),
+        ScaleType = Enum.ScaleType.Fit,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromScale(0.86, 0.86),
+        ZIndex = zIndex + 2,
+        Parent = face,
+    })
     return badge
 end
 

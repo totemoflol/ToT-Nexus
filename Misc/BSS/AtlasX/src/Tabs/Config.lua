@@ -232,26 +232,12 @@ return function(window, app)
     })
 
     -- Interface (Atlas X) ---------------------------------------------------------
+    -- Theme, background, scale and the toggle icon are in the Special tab.
     local interface = tab:AddSection("Interface", false, true)
-    interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names() })
-    interface:AddSwitch({
-        Text = "Animated Background",
-        Flag = "ui.animatedbg",
-        Tooltip = "Moving stars, petals, embers and lights behind the window on the scene themes. Off keeps the still picture (a little lighter on slow devices).",
-    })
     interface:AddTextbox({ Text = "Toggle Key", Flag = "ui.togglekey", Placeholder = "RightShift" })
     interface:AddTextbox({ Text = "Stop Everything Key", Flag = "ui.stopkey", Placeholder = "None", Tooltip = "A key that turns Stop Everything on and off (for example F6). None = no key." })
-    interface:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
     interface:AddSwitch({ Text = "Notifications", Flag = "ui.notifications" })
 
-    Binder.watch("ui.theme", function(name)
-        Theme.apply(name)
-    end)
-    Binder.watch("ui.animatedbg", function(enabled)
-        if window.Backdrop then
-            window.Backdrop:SetAnimated(enabled ~= false)
-        end
-    end)
     Binder.watch("ui.togglekey", function(key)
         if not window:SetToggleKey(key) then
             Logger.warn("Unknown key '" .. tostring(key) .. "' (use names like RightShift, LeftControl, K)")
@@ -262,9 +248,6 @@ return function(window, app)
             Logger.warn("Unknown key '" .. tostring(key) .. "' for Stop Everything (use names like F6, P, or None)")
         end
     end)
-    Binder.watch("ui.scale", function(scale)
-        window:SetUserScale((tonumber(scale) or 100) / 100)
-    end)
     window.OnResized = function(size)
         Config.set("ui.width", math.floor(size.X))
         Config.set("ui.height", math.floor(size.Y))
@@ -274,9 +257,6 @@ return function(window, app)
         width, height = 790, 420 -- the old default size: use Atlas's
     end
     window:SetSize(Vector2.new(width, height))
-    Binder.watch("ui.mobilebutton", function(visible)
-        window:SetToggleButtonVisible(visible ~= false)
-    end)
     Binder.watch("ui.notifications", function(enabled)
         Notify.setEnabled(enabled ~= false)
     end)

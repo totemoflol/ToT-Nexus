@@ -76,6 +76,8 @@ return {
         defaultMask = "None", -- mask to put back after converting / fighting
         instantToggle = false, -- use an instant converter instead of walking to the hive
         instantType = "Micro-Converter",
+        standInPrecise = true, -- Precise Convert: hold the last Precise target (Atlas default.json: true)
+        standInPreciseAt = 75, -- ...once the bag is this % full (Atlas default.json: 75)
     },
 
     combat = {
@@ -255,6 +257,7 @@ return {
         theme = "Atlas Blue",
         animatedbg = true, -- Atlas X: moving theme backgrounds (off = still picture)
         mobilebutton = true,
+        toggleicon = "Atlas X", -- toggle button picture: Atlas X, Windy Bee, Precise Bee, Buoyant Bee
         notifications = true,
         scale = 100, -- %
         width = 790, -- window size in pixels, Atlas's size (resize from the bottom-right corner)

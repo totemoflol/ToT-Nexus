@@ -48,8 +48,7 @@ local Remotes = require("Game/Remotes")
 local Services = require("Core/Services")
 local Player = require("Game/Player")
 local Config = require("Configuration/ConfigManager")
-local GameModules = require("Game/GameModules")
-local Logger = require("Core/Logger")
+local Effects = require("Game/Effects")
 
 local Performance = {}
 
@@ -174,9 +173,6 @@ local PRECISE_EFFECTS = {
 }
 local ALWAYS_SHOWN = { CogSawProjectile = true } -- [Atlas] RBC cog saws stay
 
-local fxTarget = nil -- the hooked ClientRun
-local fxOriginal = nil
-
 local function effectAllowed(name)
     if PRECISE_EFFECTS[name] then
         return not Config.get("antilag.hideprecise")
@@ -194,54 +190,15 @@ local function effectAllowed(name)
     return false
 end
 
-local function hookEffects()
-    if fxTarget then
-        return
-    end
-    local module = GameModules.get("LocalFX")
-    local clientRun = module and module.ClientRun
-    if type(clientRun) ~= "function" or type(hookfunction) ~= "function" then
-        Logger.warn("Anti Lag: the game's effects cannot be filtered on this executor")
-        return
-    end
-    local wrap = type(newcclosure) == "function" and newcclosure or function(f)
-        return f
-    end
-    local ok, original = pcall(hookfunction, clientRun, wrap(function(name, ...)
-        local allowed = true
-        local okAllowed, result = pcall(effectAllowed, name)
-        if okAllowed then
-            allowed = result and true or false
-        end
-        if allowed then
-            return fxOriginal(name, ...)
-        end
-        return nil
-    end))
-    if ok then
-        fxTarget, fxOriginal = clientRun, original
-    else
-        Logger.warn("Anti Lag: could not hook effects: " .. tostring(original))
-    end
-end
-
-local function unhookEffects()
-    if not fxTarget then
-        return
-    end
-    if type(restorefunction) == "function" then
-        pcall(restorefunction, fxTarget)
-    else
-        pcall(hookfunction, fxTarget, fxOriginal)
-    end
-    fxTarget, fxOriginal = nil, nil
+local function effectFilter(name)
+    return effectAllowed(name)
 end
 
 local function updateEffectHook()
     if Config.get("misc.hideparticles") or Config.get("antilag.hideprecise") then
-        hookEffects()
+        Effects.setFilter(effectFilter)
     else
-        unhookEffects()
+        Effects.setFilter(nil)
     end
 end
 
@@ -249,7 +206,7 @@ function Performance.init()
     Config.onChanged("antilag.hideprecise", updateEffectHook)
     Config.onChanged("misc.hideparticles", updateEffectHook)
     updateEffectHook()
-    TaskManager:Add("antilag.effects", unhookEffects) -- unload removes the hook
+    TaskManager:Add("antilag.effects", Effects.shutdown) -- unload removes the hook
     Binder.toggle("misc.disablepopups", function()
         Remotes.setPlayerSetting("PollenPopUps", false)
     end, function()

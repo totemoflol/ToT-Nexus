@@ -42,16 +42,17 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Fields = require("Game/Fields")
 local Player = require("Game/Player")
+local PreciseTargets = require("Game/PreciseTargets")
 
 local Tokens = {}
 
 local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atlas] handler 217
 
--- Precise crosshairs live a few seconds and give the Precise buff only to a
--- player standing in them when they fire (they shrink, then vanish), so they
--- come before tokens and are held until they fire.
+-- Precise targets (Game/PreciseTargets) live ~3 s and give one Precise boost
+-- each when touched, so they come before tokens; the farmer touches each and
+-- moves on (no hold; Precise Convert holds the last one, Autofarm.lua).
 Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true, precise = true }
-Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, precise = 7 } -- max seconds
+Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4 } -- max seconds
 
 -- Settings key (autofarm.<key>) for each kind, in Farm Settings order.
 Tokens.SettingKeys = {
@@ -234,13 +235,12 @@ Tokens.Providers = {
         return particles("AreaRing")
     end,
     precise = function()
-        local live = {}
-        for _, crosshair in ipairs(particles("Crosshair")) do
-            if crosshair.Size.X > 1 then -- a fired crosshair shrinks to nothing
-                table.insert(live, crosshair)
-            end
+        if PreciseTargets.tracking() then
+            return PreciseTargets.untouched()
         end
-        return live
+        -- No effect hook on this executor: every Crosshair (they grow in
+        -- from size 0, so size says nothing); each is visited once.
+        return particles("Crosshair")
     end,
     precisemark = function()
         return partsIn(workspace:FindFirstChild("Stations"), function(station)
@@ -369,6 +369,9 @@ end
 function Tokens.available(part, kind)
     if not part or not part.Parent then
         return false
+    end
+    if kind == "precise" and type(part) == "table" then
+        return PreciseTargets.isAlive(part) and not part.Touched
     end
     if kind == "tokens" or kind == "bubbles" then
         return visible(part)

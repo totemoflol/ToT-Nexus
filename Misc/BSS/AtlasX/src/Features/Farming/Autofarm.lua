@@ -24,6 +24,7 @@ local Player = require("Game/Player")
 local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Tokens = require("Game/Tokens")
+local PreciseTargets = require("Game/PreciseTargets")
 local FarmState = require("Features/Farming/FarmState")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
@@ -75,8 +76,33 @@ local function targetKinds()
             table.insert(kinds, entry.kind)
         end
     end
+    if Config.get("convert.standInPrecise") and not Config.get("autofarm.farmprecise") then
+        table.insert(kinds, "precise") -- Precise Convert needs the targets
+    end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     return kinds
+end
+
+-- [Atlas convert.standInPrecise / standInPreciseAt] Precise Convert: once
+-- the bag is this full, the farmer stays on the last target of a Precise
+-- group until it is gone, so the bee's shot lands on the player.
+local PRECISE_CONVERT_HOLD = 5 -- s; a target lives ~3 s
+local function preciseConvertActive()
+    return Config.get("convert.standInPrecise") == true
+        and Player.pollen() > 0
+        and Player.pollenPercent() >= (tonumber(Config.get("convert.standInPreciseAt")) or 100)
+end
+
+local function holdForPreciseShot(target, shouldContinue)
+    Runner.setStatus("Precise Convert: waiting for the shot")
+    local since = os.clock()
+    local deadline = since + PRECISE_CONVERT_HOLD
+    while os.clock() < deadline and shouldContinue() do
+        if not PreciseTargets.isAlive(target) or PreciseTargets.shotAt(target.Position, since) then
+            break
+        end
+        task.wait(0.1)
+    end
 end
 
 -- Stands on a HOLD target (a falling coconut, a shower, a crosshair) until
@@ -84,9 +110,6 @@ end
 local function holdOn(part, seconds, shouldContinue, kind)
     local deadline = os.clock() + seconds
     while part.Parent and os.clock() < deadline and shouldContinue() do
-        if kind == "precise" and part.Size.X < 0.5 then
-            break -- the crosshair has fired
-        end
         task.wait(0.1)
     end
 end
@@ -144,6 +167,14 @@ local function collectTargets(job, field, radiusOverride)
         })
         if switched then
             Tokens.unmarkVisited(target) -- still there: come back for it later
+        end
+        if kind == "precise" and type(target) == "table" and not switched
+            and preciseConvertActive() and PreciseTargets.othersLeft(target) == 0
+            and PreciseTargets.groupComplete(target)
+            and (arrived or target.Touched) then
+            holdForPreciseShot(target, function()
+                return Runner.shouldContinue(job)
+            end)
         end
         local hold = Tokens.HOLD[kind]
         if arrived and hold then
@@ -265,6 +296,14 @@ function Autofarm.init()
         end,
         Run = Autofarm.run,
     })
+
+    -- Precise targets are read from the game's effects while either option needs them.
+    local function updatePrecise()
+        PreciseTargets.setEnabled(Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true)
+    end
+    Config.onChanged("autofarm.farmprecise", updatePrecise)
+    Config.onChanged("convert.standInPrecise", updatePrecise)
+    updatePrecise()
 
     -- Leaves are found with events on workspace.Flowers, only while needed.
     Binder.toggle("autofarm.farmleaves", Tokens.watchLeaves, Tokens.unwatchLeaves)

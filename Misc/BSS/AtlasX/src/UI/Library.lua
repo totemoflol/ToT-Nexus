@@ -227,7 +227,7 @@ function Library.new(options)
         Parent = topBar,
     })
     local titleName = options.Title or "Atlas X"
-    local titleVersion = options.Version and (" v" .. options.Version) or ""
+    local titleVersion = "" -- the title is just the name (version: Config > About)
     local title = Create.text({
         Name = "Title",
         Text = titleName .. titleVersion,
@@ -462,14 +462,14 @@ function Library.new(options)
         Name = "ToggleButton",
         AnchorPoint = Vector2.new(0.5, 0),
         Position = UDim2.new(0.5, 0, 0, 52),
-        Size = UDim2.fromOffset(48, 42),
+        Size = UDim2.fromOffset(48, 48),
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
         ZIndex = 5,
         Parent = gui,
     })
-    Logo.create({ Size = 48, ZIndex = 5, Parent = self.ToggleButton })
+    self.ToggleIcon = Logo.create({ Size = 48, ZIndex = 5, Parent = self.ToggleButton })
     makeDraggable(self.Maid, self.ToggleButton, self.ToggleButton)
     do
         -- Only toggle on a click, not at the end of a drag.
@@ -681,6 +681,19 @@ function Window:SetToggleKey(keyName)
         return true
     end
     return false
+end
+
+-- The picture on the toggle button: a name from Logo.Icons
+-- ("Atlas X", "Windy Bee", "Precise Bee", "Buoyant Bee").
+function Window:SetToggleIcon(name)
+    if self.ToggleIconName == name and self.ToggleIcon and self.ToggleIcon.Parent then
+        return
+    end
+    if self.ToggleIcon then
+        self.ToggleIcon:Destroy()
+    end
+    self.ToggleIconName = name
+    self.ToggleIcon = Logo.createIcon(name, { Size = 48, ZIndex = 5, Parent = self.ToggleButton })
 end
 
 function Window:SetToggleButtonVisible(visible)
