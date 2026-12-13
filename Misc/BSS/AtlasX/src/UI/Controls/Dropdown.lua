@@ -22,6 +22,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Binding = require("UI/Binding")
+local Animate = require("UI/Animate")
 local Util = require("Core/Util")
 
 local ITEM_HEIGHT = 20 -- [Atlas] DropdownButton: UDim2.new(1, 0, 0, 20)
@@ -247,15 +248,15 @@ return function(section, options)
         search.Visible = #currentOptions > SEARCH_THRESHOLD
         search.Text = ""
         open = true
-        panel.Visible = true
-        arrow.Rotation = 180
         buildList()
+        Animate.reveal(panel, true) -- [QoL] grows open
+        Animate.tween(arrow, { Rotation = 180 })
     end
 
     function control:Close()
         open = false
-        panel.Visible = false
-        arrow.Rotation = 0
+        Animate.reveal(panel, false) -- [QoL] folds shut
+        Animate.tween(arrow, { Rotation = 0 })
     end
 
     function control:Refresh()

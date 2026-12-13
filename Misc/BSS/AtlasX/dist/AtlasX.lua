@@ -12494,6 +12494,7 @@ return {
     { Module = "Tabs/Webhook", Name = "Webhook" },
     { Module = "Tabs/Config", Name = "Config" },
     { Module = "Tabs/Debug", Name = "Debug" },
+    { Module = "Tabs/Special", Name = "Special" },
 }
 end
 BUNDLED_MODULES["Tabs/Planters"] = function(...)
@@ -12721,6 +12722,25 @@ return function(window)
     end)
 
     return tab
+end
+end
+BUNDLED_MODULES["Tabs/Special"] = function(...)
+--[[
+    Tabs/Special.lua
+    Features only Atlas X has; Atlas does not have them. Controls added here
+    use settings that are saved in Atlas X's own part of a config file
+    (the "atlasx" block), so Atlas never reads them.
+    It is empty for now.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+return function(window)
+    local tab = window:AddTab({ Name = "Special", Split = true })
+
+    local special = tab:AddSection("Atlas X Only")
+    special:AddLabel({ Text = "Features that only Atlas X has will be listed here.", Sub = true })
+    special:AddLabel({ Text = "Nothing here yet.", Sub = true })
 end
 end
 BUNDLED_MODULES["Tabs/Toys"] = function(...)
@@ -13025,6 +13045,156 @@ return function(window)
 
     return tab
 end
+end
+BUNDLED_MODULES["UI/Animate"] = function(...)
+--[[
+    UI/Animate.lua
+    Smooth open and close for the UI (an Atlas X extra: Atlas pops its
+    dropdowns and folders open at once).
+
+        Animate.reveal(frame, true)    grow `frame` from its current height
+                                       to its content, then let it size
+                                       itself again
+        Animate.reveal(frame, false)   shrink it to nothing, then hide it
+        Animate.set(frame, shown)      the same without animation
+        Animate.tween(object, props)   a tween that eases out
+
+    `frame` is a Frame that sizes itself to a UIListLayout (AutomaticSize Y).
+    The height is tweened on the frame while it clips, so nothing inside has
+    to know about the animation. The target is read from the layout and
+    follows it if the content changes while the animation runs (a list that
+    is filled just before it opens).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Services = require("Core/Services")
+
+local Animate = {}
+
+Animate.Time = 0.2
+Animate.Style = Enum.EasingStyle.Quint
+Animate.Direction = Enum.EasingDirection.Out
+local MIN_RETARGET_TIME = 0.06 -- seconds left when the content changes mid-animation
+local RETARGET_DISTANCE = 1 -- pixels the content must change by to restart the tween
+
+local states = setmetatable({}, { __mode = "k" })
+
+local function info(duration)
+    return TweenInfo.new(duration or Animate.Time, Animate.Style, Animate.Direction)
+end
+
+-- A tween that eases out (the Theme tween is linear, as in Atlas).
+function Animate.tween(object, properties, duration)
+    local tween = Services.TweenService:Create(object, info(duration), properties)
+    tween:Play()
+    return tween
+end
+
+local function stateOf(frame)
+    local state = states[frame]
+    if not state then
+        state = { token = 0, width = frame.Size.X }
+        states[frame] = state
+    end
+    return state
+end
+
+local function stop(state)
+    state.token += 1
+    if state.tween then
+        state.tween:Cancel()
+        state.tween = nil
+    end
+    if state.connection then
+        state.connection:Disconnect()
+        state.connection = nil
+    end
+end
+
+-- Content height: what the layout lays out plus the frame's own padding.
+local function contentHeight(frame)
+    local layout = frame:FindFirstChildOfClass("UIListLayout")
+    local padding = frame:FindFirstChildOfClass("UIPadding")
+    local height = layout and layout.AbsoluteContentSize.Y or 0
+    if padding then
+        height += padding.PaddingTop.Offset + padding.PaddingBottom.Offset
+    end
+    return height
+end
+
+local function settle(frame, state, shown)
+    frame.AutomaticSize = Enum.AutomaticSize.Y
+    frame.Size = UDim2.new(state.width.Scale, state.width.Offset, 0, 0)
+    frame.ClipsDescendants = false
+    frame.Visible = shown
+end
+
+-- Shows or hides `frame` without animation.
+function Animate.set(frame, shown)
+    local state = stateOf(frame)
+    stop(state)
+    settle(frame, state, shown)
+end
+
+-- Grows or shrinks `frame` with an animation. `onDone` runs when it has
+-- finished (not when another call replaced it).
+function Animate.reveal(frame, shown, onDone, duration)
+    local state = stateOf(frame)
+    if not shown and not frame.Visible then
+        return
+    end
+    duration = duration or Animate.Time
+    local startHeight = frame.Visible and frame.AbsoluteSize.Y or 0
+    stop(state)
+    local token = state.token
+
+    frame.ClipsDescendants = true
+    frame.AutomaticSize = Enum.AutomaticSize.None
+    frame.Size = UDim2.new(state.width.Scale, state.width.Offset, 0, startHeight)
+    frame.Visible = true
+
+    local startedAt = os.clock()
+    local target = shown and contentHeight(frame) or 0
+
+    local function run(height, time)
+        if state.tween then
+            state.tween:Cancel()
+        end
+        local tween = Services.TweenService:Create(frame, info(time), {
+            Size = UDim2.new(state.width.Scale, state.width.Offset, 0, height),
+        })
+        state.tween = tween
+        tween.Completed:Connect(function(playback)
+            if state.token ~= token or playback ~= Enum.PlaybackState.Completed then
+                return
+            end
+            stop(state)
+            settle(frame, state, shown)
+            if onDone then
+                onDone()
+            end
+        end)
+        tween:Play()
+    end
+
+    run(target, duration)
+
+    if shown then
+        local layout = frame:FindFirstChildOfClass("UIListLayout")
+        if layout then
+            state.connection = layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+                local height = contentHeight(frame)
+                if state.token == token and math.abs(height - target) >= RETARGET_DISTANCE then
+                    target = height
+                    run(height, math.max(duration - (os.clock() - startedAt), MIN_RETARGET_TIME))
+                end
+            end)
+        end
+    end
+end
+
+return Animate
 end
 BUNDLED_MODULES["UI/Binding"] = function(...)
 --[[
@@ -13374,6 +13544,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Binding = require("UI/Binding")
+local Animate = require("UI/Animate")
 local Util = require("Core/Util")
 
 local ITEM_HEIGHT = 20 -- [Atlas] DropdownButton: UDim2.new(1, 0, 0, 20)
@@ -13599,15 +13770,15 @@ return function(section, options)
         search.Visible = #currentOptions > SEARCH_THRESHOLD
         search.Text = ""
         open = true
-        panel.Visible = true
-        arrow.Rotation = 180
         buildList()
+        Animate.reveal(panel, true) -- [QoL] grows open
+        Animate.tween(arrow, { Rotation = 180 })
     end
 
     function control:Close()
         open = false
-        panel.Visible = false
-        arrow.Rotation = 0
+        Animate.reveal(panel, false) -- [QoL] folds shut
+        Animate.tween(arrow, { Rotation = 0 })
     end
 
     function control:Refresh()
@@ -14773,6 +14944,7 @@ local Maid = require("Core/Maid")
 local Logger = require("Core/Logger")
 local Env = require("Core/Env")
 local Theme = require("UI/Theme")
+local Animate = require("UI/Animate")
 local Create = require("UI/Create")
 local Logo = require("UI/Logo")
 local Notify = require("UI/Notify")
@@ -15045,6 +15217,19 @@ function Library.new(options)
         Size = UDim2.new(1, -sizes.SidebarWidth, 1, -sizes.TopBarHeight),
         Parent = main,
     })
+
+    -- [QoL] tab switch: a cover in the window colour fades out over the new
+    -- page while it slides up (Tab:Select).
+    self.TabCover = Create("Frame", {
+        Name = "TabCover",
+        BorderSizePixel = 0,
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 100,
+        Visible = false,
+        Parent = self.Content,
+    })
+    Theme.bind(self.TabCover, "BackgroundColor3", "Window")
 
     -- Overlay layer (modals) above the content.
     self.Overlay = Create("Frame", {
@@ -15377,7 +15562,7 @@ function Window:Filter(query)
         end
     end
     if query ~= "" and firstTab and not tabMatches[self.SelectedTab] then
-        firstTab:Select()
+        firstTab:Select(true)
     end
 end
 
@@ -15526,7 +15711,7 @@ function Window:_createTab(options)
         end
     end))
     self.Maid:Give(button.MouseButton1Click:Connect(function()
-        tab:Select()
+        tab:Select(true)
         if self.State then
             self.State.set("tab", "selected", tab.Name)
         end
@@ -15542,19 +15727,49 @@ end
 
 -- [Atlas] atlasSwitchSelectedTab: hide the old page, fade the old button
 -- to 0.96, highlight the new one at 0.85 and show its page.
-function Tab:Select()
+local TAB_SLIDE = 10 -- px a page rises while it fades in
+local TAB_COVER_START = 0.25 -- cover transparency when a page starts to appear
+local TAB_TIME = 0.22
+
+-- `animate` (a click, a search jump): the new page slides up and fades in.
+function Tab:Select(animate)
     local window = self.Window
     if window.SelectedTab == self then
         return
     end
+    local previous = window.SelectedTab
     for _, other in ipairs(window.Tabs) do
         local selected = other == self
         other.Frame.Visible = selected
-        if selected or other == window.SelectedTab then
+        if not selected then
+            other.Frame.Position = UDim2.new()
+        end
+        if selected or other == previous then
             tween(other.Button, { BackgroundTransparency = selected and Theme.TabTransparency.Selected or Theme.TabTransparency.Normal })
         end
     end
     window.SelectedTab = self
+
+    if animate and previous and window.Visible then
+        window.TabAnimation = (window.TabAnimation or 0) + 1
+        local token = window.TabAnimation
+        for _, running in ipairs(window.TabTweens or {}) do
+            running:Cancel()
+        end
+        local cover = window.TabCover
+        cover.BackgroundTransparency = TAB_COVER_START
+        cover.Visible = true
+        self.Frame.Position = UDim2.fromOffset(0, TAB_SLIDE)
+        local slide = Animate.tween(self.Frame, { Position = UDim2.new() }, TAB_TIME)
+        local fade = Animate.tween(cover, { BackgroundTransparency = 1 }, TAB_TIME)
+        window.TabTweens = { slide, fade }
+        fade.Completed:Connect(function(playback)
+            if playback == Enum.PlaybackState.Completed and window.TabAnimation == token then
+                cover.Visible = false
+            end
+        end)
+    end
+
     if not self.Built and window.OnTabRequested then
         task.spawn(window.OnTabRequested, self) -- [Loading] build this tab next
     end
@@ -15701,9 +15916,23 @@ Tab.AddFolder = Tab.AddSection -- Atlas name
 -- `temporary` (search) does not remember the change.
 function Section:SetCollapsed(collapsed, temporary)
     self.Collapsed = collapsed
-    self.Box.Visible = not collapsed
-    self.HeaderFill.Visible = not collapsed
-    tween(self.Arrow, { Rotation = collapsed and 90 or 0 }, Theme.SectionTweenTime)
+    if temporary then
+        -- search opening a folder: no animation
+        Animate.set(self.Box, not collapsed)
+        self.HeaderFill.Visible = not collapsed
+    elseif collapsed then
+        -- [QoL] the folder folds shut; the header keeps its square bottom
+        -- corners until it is closed
+        Animate.reveal(self.Box, false, function()
+            if self.Collapsed then
+                self.HeaderFill.Visible = false
+            end
+        end)
+    else
+        self.HeaderFill.Visible = true
+        Animate.reveal(self.Box, true)
+    end
+    Animate.tween(self.Arrow, { Rotation = collapsed and 90 or 0 }, Theme.SectionTweenTime * 2)
     local state = self.Window.State
     if state and not temporary then
         state.set("folder", self.StateKey, collapsed)

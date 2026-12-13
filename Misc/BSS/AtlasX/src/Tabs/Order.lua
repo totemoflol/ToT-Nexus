@@ -17,4 +17,5 @@ return {
     { Module = "Tabs/Webhook", Name = "Webhook" },
     { Module = "Tabs/Config", Name = "Config" },
     { Module = "Tabs/Debug", Name = "Debug" },
+    { Module = "Tabs/Special", Name = "Special" },
 }

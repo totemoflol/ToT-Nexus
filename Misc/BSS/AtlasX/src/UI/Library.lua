@@ -42,6 +42,7 @@ local Maid = require("Core/Maid")
 local Logger = require("Core/Logger")
 local Env = require("Core/Env")
 local Theme = require("UI/Theme")
+local Animate = require("UI/Animate")
 local Create = require("UI/Create")
 local Logo = require("UI/Logo")
 local Notify = require("UI/Notify")
@@ -314,6 +315,19 @@ function Library.new(options)
         Size = UDim2.new(1, -sizes.SidebarWidth, 1, -sizes.TopBarHeight),
         Parent = main,
     })
+
+    -- [QoL] tab switch: a cover in the window colour fades out over the new
+    -- page while it slides up (Tab:Select).
+    self.TabCover = Create("Frame", {
+        Name = "TabCover",
+        BorderSizePixel = 0,
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 100,
+        Visible = false,
+        Parent = self.Content,
+    })
+    Theme.bind(self.TabCover, "BackgroundColor3", "Window")
 
     -- Overlay layer (modals) above the content.
     self.Overlay = Create("Frame", {
@@ -646,7 +660,7 @@ function Window:Filter(query)
         end
     end
     if query ~= "" and firstTab and not tabMatches[self.SelectedTab] then
-        firstTab:Select()
+        firstTab:Select(true)
     end
 end
 
@@ -795,7 +809,7 @@ function Window:_createTab(options)
         end
     end))
     self.Maid:Give(button.MouseButton1Click:Connect(function()
-        tab:Select()
+        tab:Select(true)
         if self.State then
             self.State.set("tab", "selected", tab.Name)
         end
@@ -811,19 +825,49 @@ end
 
 -- [Atlas] atlasSwitchSelectedTab: hide the old page, fade the old button
 -- to 0.96, highlight the new one at 0.85 and show its page.
-function Tab:Select()
+local TAB_SLIDE = 10 -- px a page rises while it fades in
+local TAB_COVER_START = 0.25 -- cover transparency when a page starts to appear
+local TAB_TIME = 0.22
+
+-- `animate` (a click, a search jump): the new page slides up and fades in.
+function Tab:Select(animate)
     local window = self.Window
     if window.SelectedTab == self then
         return
     end
+    local previous = window.SelectedTab
     for _, other in ipairs(window.Tabs) do
         local selected = other == self
         other.Frame.Visible = selected
-        if selected or other == window.SelectedTab then
+        if not selected then
+            other.Frame.Position = UDim2.new()
+        end
+        if selected or other == previous then
             tween(other.Button, { BackgroundTransparency = selected and Theme.TabTransparency.Selected or Theme.TabTransparency.Normal })
         end
     end
     window.SelectedTab = self
+
+    if animate and previous and window.Visible then
+        window.TabAnimation = (window.TabAnimation or 0) + 1
+        local token = window.TabAnimation
+        for _, running in ipairs(window.TabTweens or {}) do
+            running:Cancel()
+        end
+        local cover = window.TabCover
+        cover.BackgroundTransparency = TAB_COVER_START
+        cover.Visible = true
+        self.Frame.Position = UDim2.fromOffset(0, TAB_SLIDE)
+        local slide = Animate.tween(self.Frame, { Position = UDim2.new() }, TAB_TIME)
+        local fade = Animate.tween(cover, { BackgroundTransparency = 1 }, TAB_TIME)
+        window.TabTweens = { slide, fade }
+        fade.Completed:Connect(function(playback)
+            if playback == Enum.PlaybackState.Completed and window.TabAnimation == token then
+                cover.Visible = false
+            end
+        end)
+    end
+
     if not self.Built and window.OnTabRequested then
         task.spawn(window.OnTabRequested, self) -- [Loading] build this tab next
     end
@@ -970,9 +1014,23 @@ Tab.AddFolder = Tab.AddSection -- Atlas name
 -- `temporary` (search) does not remember the change.
 function Section:SetCollapsed(collapsed, temporary)
     self.Collapsed = collapsed
-    self.Box.Visible = not collapsed
-    self.HeaderFill.Visible = not collapsed
-    tween(self.Arrow, { Rotation = collapsed and 90 or 0 }, Theme.SectionTweenTime)
+    if temporary then
+        -- search opening a folder: no animation
+        Animate.set(self.Box, not collapsed)
+        self.HeaderFill.Visible = not collapsed
+    elseif collapsed then
+        -- [QoL] the folder folds shut; the header keeps its square bottom
+        -- corners until it is closed
+        Animate.reveal(self.Box, false, function()
+            if self.Collapsed then
+                self.HeaderFill.Visible = false
+            end
+        end)
+    else
+        self.HeaderFill.Visible = true
+        Animate.reveal(self.Box, true)
+    end
+    Animate.tween(self.Arrow, { Rotation = collapsed and 90 or 0 }, Theme.SectionTweenTime * 2)
     local state = self.Window.State
     if state and not temporary then
         state.set("folder", self.StateKey, collapsed)
