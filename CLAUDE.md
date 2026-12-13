@@ -354,6 +354,19 @@ default.json and atlas-<player>.json were byte-identical afterwards. The format 
 the owner's theme and toggle icon (an older wrapper-format file was not understood); Galaxy and
 Precise Bee were set again by hand.
 
+Changed 2026-12-14 (fe1e37b4cb): kick investigation ("Server Error, please rejoin", also seen with Atlas, not
+tied to one build). Findings: Atlas X's remote traffic is low and ordinary (ToolCollect 1.8/s with no
+arguments, quest remotes 0.15/s), nothing it sets on the character is unusual, walk speed is ruled out
+(the owner's alts run 80 without kicks), Ignore Honey Tokens is only a client-side filter. Cause NOT
+found. New `Features/Misc/SessionLog.lua`: every 4 s and at once on GuiService.ErrorMessageChanged /
+NetworkClient.ChildRemoved it writes `AtlasX/session-<player>.json` (clean flag, status, field,
+position, settings that are on, last 25 Atlas X remote calls from `Remotes.recent()`, last log lines,
+last game errors/warnings, the kick message); a file left unclean is summarised in
+`AtlasX/last-kick-<player>.txt` and the console on the next start. Checked live with a simulated
+unclean file: report written; a clean unload marks it clean. The owner's autoexec
+(superbia/autoexec.lua, set with the Superbia SetAutoexec tool; the executor's own folder is not
+reachable from the workspace) now loads Atlas X from main.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
