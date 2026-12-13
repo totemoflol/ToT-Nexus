@@ -245,6 +245,23 @@ goes transparent to the right). `Style.shieldText(button)` hides the button's ow
 TextColor3, Font ...; used on every Button, tab button and folder header. Checked live:
 99 mirrors, colours near white, tab/button/header text matches. Not looked at on screen.
 
+Changed 2026-12-13 (6cfc2f4, 154f497): freezes while farming. Measured with a Heartbeat gap
+sampler (gap > 0.12 s) in Pepper Patch, ~80 tokens on the field: Autofarm on = 18-25 stalls per
+20 s (5-8 s lost), Autofarm off = 1. Found and fixed: (1) deleting objects the game's own scripts
+still use made them throw "X is not a valid member of Y" hundreds of times (Destroy Textures took
+AreaRing decals, Hide Marks took SignStation poles; check LogService history for such spam):
+textures now only on static map roots, towers are never built via a StationsListener.Actions hook
+(Spawn data = {Id, Radius, Targets, Model}; later calls for skipped Ids are skipped, as Atlas does),
+tokens / bees / players / fuzz bombs are hidden (LocalTransparencyModifier, emitters off) not
+deleted. (2) Garbage: Lua allocation 8.0 -> 2.7 MB/s while farming (Runner.shouldContinue ready
+cache 0.1 s, cached Util.splitPath, Tokens provider cache 0.08 s + one zone read per nearest,
+Autofarm target kinds cached 0.3 s). NOT solved: with both fixes stalls remain at ~24-30 per 20 s
+whenever tokens are being collected. Ruled out by A/B windows: Auto Dig, movement mode (Walk and
+Tween alike), Disable Pollen Pop-ups, all Anti Lag features (stalls were worse with them off).
+Every Atlas X function measured <= 1 ms per call (profile by wrapping module tables in a patched
+bundle), so the stalls are engine/game work triggered by the pickups; unknown what Atlas does
+differently. Idea not yet tried: compare with real Atlas in the same field.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
