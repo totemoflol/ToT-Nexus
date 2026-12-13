@@ -262,6 +262,26 @@ Every Atlas X function measured <= 1 ms per call (profile by wrapping module tab
 bundle), so the stalls are engine/game work triggered by the pickups; unknown what Atlas does
 differently. Idea not yet tried: compare with real Atlas in the same field.
 
+Changed 2026-12-13 (d69035fad2): Auto Progression with the owner's Atlas route (Preset 1/3: 25 steps;
+every Purchase step has "Craft": true). New: `Features/Progression/Blender.lua` (Runner job, priority
+82, only while progression.enabled): a Purchase step with Craft asks Blender.want(material, amount) for
+the first craftable missing material (BlenderRecipes.Get; ingredients short -> the ingredient is made
+first, 3 levels). Orders: `Events.ClientCall("BlenderCommand","PlaceOrder",{Recipe,Count})`, claim with
+"StopOrder" then `ClientStatCache:Set("BlenderState", nil)`; done when PlaytimeAtLoad +
+OfflineProgressTime + (GetServerTimeNow() - LoadTime) - StartTime >= Count * recipe.Time (300 s).
+`require(ReplicatedStorage.OsTime)` (= GetServerTimeNow) from the UI-building thread lowered its
+permissions and broke the Toys tab ("lacking capability Plugin"): never require game modules in code
+that runs while tabs are built. Event Bee step (Atlas handler 91): a held egg (Eggs["<name>Bee"] > 0)
+is hatched into an empty hive cell (ConstructHiveCellFromEgg with the name, then name.."Bee"); a bee
+not yet received (Purchases.Eggs / Totals.EggsReceived) is claimed at "<name> Bee Claimer" or bought
+as an event egg; 3 failures skip it. "Present" steps (Beesmas) still not run. Codes: all redeemed in
+one cycle. Checked live (real purchases, Pepper Patch account, 49 bees): codes redeemed, Festive Bee
+hatched (49 -> 50 bees), bought PlasticPlanter, Elite Barrel, Brave Guard; field steps switched
+autofarm.field1 (Blue Flower, then Bamboo Field); a SuperSmoothie order was placed, counted down,
+claimed at the Blender (0 -> 1); step 14 (Bubble Mask) is waiting on x36 BlueExtract crafted at the
+Blender (~3 h). Not checked: later purchases, crafting recursion, Present, BlenderTickets.
+The owner's config now has progression.enabled = true.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
