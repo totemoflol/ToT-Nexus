@@ -3866,6 +3866,11 @@ function Autofarm.init()
     Config.onChanged("convert.standInPrecise", updatePrecise)
     updatePrecise()
 
+    -- Ignore Honey Tokens follows its setting at once (not only on the next scan).
+    Binder.watch("autofarm.ignorehoneytokens", function(ignore)
+        Tokens.ignoreHoney = ignore == true
+    end)
+
     -- Leaves are found with events on workspace.Flowers, only while needed.
     Binder.toggle("autofarm.farmleaves", Tokens.watchLeaves, Tokens.unwatchLeaves)
 
