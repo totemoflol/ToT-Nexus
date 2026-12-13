@@ -333,6 +333,7 @@ local function buyItem(item, category)
     local spent = honey - Player.honey()
     if ok and (owned or (owned == nil and spent > 0)) then
         Logger.success("Auto Progression: bought " .. item)
+        setStatus("Bought " .. item)
         progress.attempts[item] = nil
         saveProgress()
         if Config.get("progression.equip") and AutoProgression.isUpgrade(name, category) then

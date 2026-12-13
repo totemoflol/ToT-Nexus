@@ -137,6 +137,15 @@ function Blender.want(material, amount)
 end
 
 function Blender.status()
+    local state, left = Blender.order()
+    if state then
+        if left <= 0 then
+            return ("%s x%d is ready to claim"):format(tostring(state.Recipe), tonumber(state.Count) or 0)
+        end
+        local minutes = math.ceil(left / 60)
+        return ("Crafting x%d %s (%s left)"):format(tonumber(state.Count) or 0, tostring(state.Recipe),
+            minutes >= 60 and ("%dh %dm"):format(minutes // 60, minutes % 60) or (minutes .. "m"))
+    end
     return lastText
 end
 
