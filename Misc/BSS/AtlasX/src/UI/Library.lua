@@ -159,7 +159,7 @@ function Library.new(options)
         ClipsDescendants = true,
         Parent = gui,
     }, {
-        Create.corner(6),
+        Create.corner(Theme.Sizes.WindowCorner),
     })
     self.Size = sizes.Window
     self.Main = main

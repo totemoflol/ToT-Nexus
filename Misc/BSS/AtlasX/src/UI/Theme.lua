@@ -83,7 +83,8 @@ Theme.Sizes = {
     TabTextSize = 12, -- [Atlas shot] sidebar tab names
     TitleTextSize = 15, -- [Atlas shot] "Atlas v1.0"
     SmallTextSize = 12,
-    Corner = 4, -- [Atlas] UICorner 4
+    Corner = 7, -- controls and folders (Atlas used 4; rounder on the owner's request)
+    WindowCorner = 12, -- the main window (Atlas used 6)
     TabTextInset = 8, -- px before the tab name (Atlas put a letter icon there)
     TextIndent = "   ", -- [Atlas] folder, slider and dropdown titles start with 3 spaces
     -- [Atlas shot] folder body: controls start 10 px from the left and top;

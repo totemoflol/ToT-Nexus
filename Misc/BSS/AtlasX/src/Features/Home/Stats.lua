@@ -2,23 +2,50 @@
     Features/Home/Stats.lua
     Session statistics shown on the Home tab and sent by the webhook
     (Atlas tracked honey at start / honey per hour the same way).
+
+    Honey gained adds up every rise of the honey count, checked once a
+    second, so honey spent (Auto Progression, toys, hive slots, crafting)
+    does not count against it as "now minus start" did.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Player = require("Game/Player")
 local Util = require("Core/Util")
+local TaskManager = require("Core/TaskManager")
 
 local Stats = {}
 
+local SAMPLE_INTERVAL = 1 -- seconds between honey checks
+
 local startClock = os.clock()
-local startHoney = nil
+local lastHoney = nil -- honey at the previous check
+local gained = 0
 local counters = {}
+
+local function sample()
+    local honey = Player.honey()
+    if type(honey) ~= "number" then
+        return
+    end
+    if lastHoney and honey > lastHoney then
+        gained += honey - lastHoney
+    end
+    lastHoney = honey
+end
+
+local function ensureSampling()
+    if not TaskManager:Has("stats.honey") then
+        TaskManager:Loop("stats.honey", SAMPLE_INTERVAL, sample)
+    end
+end
 
 function Stats.reset()
     startClock = os.clock()
-    startHoney = Player.honey()
+    lastHoney = nil
+    gained = 0
     table.clear(counters)
+    sample()
 end
 
 function Stats.increment(name, amount)
@@ -34,10 +61,9 @@ function Stats.uptime()
 end
 
 function Stats.honeyGained()
-    if not startHoney then
-        startHoney = Player.honey()
-    end
-    return math.max(Player.honey() - startHoney, 0)
+    ensureSampling()
+    sample()
+    return gained
 end
 
 function Stats.honeyPerHour()
@@ -45,7 +71,10 @@ function Stats.honeyPerHour()
     if hours < 1 / 120 then
         return 0
     end
-    return Stats.honeyGained() / hours
+    sample()
+ensureSampling()
+
+return Stats.honeyGained() / hours
 end
 
 -- Lines for the Home tab / webhook.
@@ -63,5 +92,8 @@ function Stats.summary()
         { "Uptime", Util.formatDuration(Stats.uptime()) },
     }
 end
+
+sample()
+ensureSampling()
 
 return Stats

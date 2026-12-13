@@ -31,13 +31,13 @@ local function buildConsoleWindow(window)
         Visible = false,
         ZIndex = 10,
         Parent = window.Gui,
-    }, { Create.corner(6) })
+    }, { Create.corner(Theme.Sizes.Corner) })
     local bar = Create("Frame", {
         Name = "TopBar",
         BorderSizePixel = 0,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.TitleBarHeight),
         Parent = frame,
-    }, { Create.corner(6) })
+    }, { Create.corner(Theme.Sizes.Corner) })
     Theme.bind(bar, "BackgroundColor3", "TopBar")
     Create.text({
         Name = "Title",

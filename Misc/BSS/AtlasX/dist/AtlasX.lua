@@ -5473,23 +5473,50 @@ BUNDLED_MODULES["Features/Home/Stats"] = function(...)
     Features/Home/Stats.lua
     Session statistics shown on the Home tab and sent by the webhook
     (Atlas tracked honey at start / honey per hour the same way).
+
+    Honey gained adds up every rise of the honey count, checked once a
+    second, so honey spent (Auto Progression, toys, hive slots, crafting)
+    does not count against it as "now minus start" did.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Player = require("Game/Player")
 local Util = require("Core/Util")
+local TaskManager = require("Core/TaskManager")
 
 local Stats = {}
 
+local SAMPLE_INTERVAL = 1 -- seconds between honey checks
+
 local startClock = os.clock()
-local startHoney = nil
+local lastHoney = nil -- honey at the previous check
+local gained = 0
 local counters = {}
+
+local function sample()
+    local honey = Player.honey()
+    if type(honey) ~= "number" then
+        return
+    end
+    if lastHoney and honey > lastHoney then
+        gained += honey - lastHoney
+    end
+    lastHoney = honey
+end
+
+local function ensureSampling()
+    if not TaskManager:Has("stats.honey") then
+        TaskManager:Loop("stats.honey", SAMPLE_INTERVAL, sample)
+    end
+end
 
 function Stats.reset()
     startClock = os.clock()
-    startHoney = Player.honey()
+    lastHoney = nil
+    gained = 0
     table.clear(counters)
+    sample()
 end
 
 function Stats.increment(name, amount)
@@ -5505,10 +5532,9 @@ function Stats.uptime()
 end
 
 function Stats.honeyGained()
-    if not startHoney then
-        startHoney = Player.honey()
-    end
-    return math.max(Player.honey() - startHoney, 0)
+    ensureSampling()
+    sample()
+    return gained
 end
 
 function Stats.honeyPerHour()
@@ -5516,7 +5542,10 @@ function Stats.honeyPerHour()
     if hours < 1 / 120 then
         return 0
     end
-    return Stats.honeyGained() / hours
+    sample()
+ensureSampling()
+
+return Stats.honeyGained() / hours
 end
 
 -- Lines for the Home tab / webhook.
@@ -5534,6 +5563,9 @@ function Stats.summary()
         { "Uptime", Util.formatDuration(Stats.uptime()) },
     }
 end
+
+sample()
+ensureSampling()
 
 return Stats
 end
@@ -9810,8 +9842,10 @@ BUNDLED_MODULES["Game/Movement"] = function(...)
              Checked live: from the hive no field's straight line crosses
              the Cave, and Pineapple Patch sends you back because of the
              10 Bee Gate, not the route.
-      Walk   uses Humanoid:MoveTo, re-issued every 2 s (Roblox drops MoveTo
-             after 8 s) and jumps when stuck.
+      Walk   uses Humanoid:MoveTo at the target's spot on the
+             character's own height, re-issued every 2 s (Roblox drops
+             MoveTo after 8 s) or at once when the character stops short,
+             and jumps when stuck.
 
     Only one movement runs at a time; starting a new one or calling
     Movement.stop() cancels the current one.
@@ -10122,6 +10156,9 @@ local function tweenTo(token, target, options)
     return glide(token, target, options, speed)
 end
 
+local STOPPED_SPEED = 2 -- studs/s: below this the humanoid has stopped
+local REISSUE_WHEN_STOPPED = 0.15 -- seconds before a stopped walk is sent again
+
 local function walkTo(token, target, options)
     local humanoid = Player.humanoid()
     local root = Player.root()
@@ -10151,15 +10188,23 @@ local function walkTo(token, target, options)
         if remaining <= tolerance then
             return true
         end
-        if os.clock() - lastIssue > 2 then
-            humanoid:MoveTo(target)
+        -- MoveTo aims at the target's spot at the character's own height:
+        -- with a floating target (a token, a bubble) the humanoid treats a
+        -- point a few studs short as reached and stops there. When it has
+        -- stopped short anyway, the order is sent again at once instead of
+        -- waiting for the 2 s refresh (Roblox drops MoveTo after 8 s).
+        local stopped = root.AssemblyLinearVelocity.Magnitude < STOPPED_SPEED
+        local refresh = os.clock() - lastIssue > 2 or (stopped and os.clock() - lastIssue > REISSUE_WHEN_STOPPED)
+        if refresh then
+            humanoid:MoveTo(Vector3.new(target.X, root.Position.Y, target.Z))
             lastIssue = os.clock()
         end
         -- Stuck detection: less than 2 studs of progress in 1.5 s -> jump.
         if os.clock() - lastProgressCheck > 1.5 then
             if lastDistance - remaining < 2 then
                 humanoid.Jump = true
-                humanoid:MoveTo(target)
+                humanoid:MoveTo(Vector3.new(target.X, root.Position.Y, target.Z))
+                lastIssue = os.clock()
             end
             lastDistance = remaining
             lastProgressCheck = os.clock()
@@ -11859,13 +11904,13 @@ local function buildConsoleWindow(window)
         Visible = false,
         ZIndex = 10,
         Parent = window.Gui,
-    }, { Create.corner(6) })
+    }, { Create.corner(Theme.Sizes.Corner) })
     local bar = Create("Frame", {
         Name = "TopBar",
         BorderSizePixel = 0,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.TitleBarHeight),
         Parent = frame,
-    }, { Create.corner(6) })
+    }, { Create.corner(Theme.Sizes.Corner) })
     Theme.bind(bar, "BackgroundColor3", "TopBar")
     Create.text({
         Name = "Title",
@@ -14727,7 +14772,7 @@ function Library.new(options)
         ClipsDescendants = true,
         Parent = gui,
     }, {
-        Create.corner(6),
+        Create.corner(Theme.Sizes.WindowCorner),
     })
     self.Size = sizes.Window
     self.Main = main
@@ -15942,7 +15987,8 @@ Theme.Sizes = {
     TabTextSize = 12, -- [Atlas shot] sidebar tab names
     TitleTextSize = 15, -- [Atlas shot] "Atlas v1.0"
     SmallTextSize = 12,
-    Corner = 4, -- [Atlas] UICorner 4
+    Corner = 7, -- controls and folders (Atlas used 4; rounder on the owner's request)
+    WindowCorner = 12, -- the main window (Atlas used 6)
     TabTextInset = 8, -- px before the tab name (Atlas put a letter icon there)
     TextIndent = "   ", -- [Atlas] folder, slider and dropdown titles start with 3 spaces
     -- [Atlas shot] folder body: controls start 10 px from the left and top;

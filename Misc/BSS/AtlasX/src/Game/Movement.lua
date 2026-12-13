@@ -18,8 +18,10 @@
              Checked live: from the hive no field's straight line crosses
              the Cave, and Pineapple Patch sends you back because of the
              10 Bee Gate, not the route.
-      Walk   uses Humanoid:MoveTo, re-issued every 2 s (Roblox drops MoveTo
-             after 8 s) and jumps when stuck.
+      Walk   uses Humanoid:MoveTo at the target's spot on the
+             character's own height, re-issued every 2 s (Roblox drops
+             MoveTo after 8 s) or at once when the character stops short,
+             and jumps when stuck.
 
     Only one movement runs at a time; starting a new one or calling
     Movement.stop() cancels the current one.
@@ -330,6 +332,9 @@ local function tweenTo(token, target, options)
     return glide(token, target, options, speed)
 end
 
+local STOPPED_SPEED = 2 -- studs/s: below this the humanoid has stopped
+local REISSUE_WHEN_STOPPED = 0.15 -- seconds before a stopped walk is sent again
+
 local function walkTo(token, target, options)
     local humanoid = Player.humanoid()
     local root = Player.root()
@@ -359,15 +364,23 @@ local function walkTo(token, target, options)
         if remaining <= tolerance then
             return true
         end
-        if os.clock() - lastIssue > 2 then
-            humanoid:MoveTo(target)
+        -- MoveTo aims at the target's spot at the character's own height:
+        -- with a floating target (a token, a bubble) the humanoid treats a
+        -- point a few studs short as reached and stops there. When it has
+        -- stopped short anyway, the order is sent again at once instead of
+        -- waiting for the 2 s refresh (Roblox drops MoveTo after 8 s).
+        local stopped = root.AssemblyLinearVelocity.Magnitude < STOPPED_SPEED
+        local refresh = os.clock() - lastIssue > 2 or (stopped and os.clock() - lastIssue > REISSUE_WHEN_STOPPED)
+        if refresh then
+            humanoid:MoveTo(Vector3.new(target.X, root.Position.Y, target.Z))
             lastIssue = os.clock()
         end
         -- Stuck detection: less than 2 studs of progress in 1.5 s -> jump.
         if os.clock() - lastProgressCheck > 1.5 then
             if lastDistance - remaining < 2 then
                 humanoid.Jump = true
-                humanoid:MoveTo(target)
+                humanoid:MoveTo(Vector3.new(target.X, root.Position.Y, target.Z))
+                lastIssue = os.clock()
             end
             lastDistance = remaining
             lastProgressCheck = os.clock()
