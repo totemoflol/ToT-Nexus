@@ -123,6 +123,23 @@ Tested live 2026-12-12 (commits 5ae9a2d, 6a83198):
   `AtlasX_Dev/backup/` in the executor workspace.
 - Build script: recreated in the session scratchpad each time (see below).
 
+Changed 2026-12-13 (commits 473afa5..9df79e0):
+- Auto Progression: GetCost can return a list (honey + materials) for
+  crafted items; planters use game names (Type .. "Planter", e.g.
+  "Blue ClayPlanter", Data.PlanterIds) and count as owned while placed
+  (LocalPlanters.CheckForNearbyHarvestablePlanters upvalue 1, IsMine);
+  missing materials pass over to the next item; unsold items are skipped;
+  Equip only when an upgrade (Accessories.Get Slot/Cost). Checked live by
+  a dry run over the owner's whole route; no purchase was made.
+- Walk: MoveTo aims at the target at the character's height and is resent
+  when it stops short. Idle while farming went 28% -> 18%; the rest is the
+  intended hold on coconuts / precise crosshairs.
+- Lag: measured; Atlas X's own work is < 0.1 ms per call and the UI and
+  Auto Dig make no measurable FPS difference. The owner's device runs the
+  game at ~13-19 FPS while farming; Anti Lag options are the lever.
+- Honey per hour sums honey rises (checked each second): spending no
+  longer lowers it. UI corners 7 (controls) / 12 (window).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
