@@ -39,16 +39,20 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
   changing anything in `src/`, rebuild them (see "Build and tests").
 - `src/Configuration/`:
   - `Defaults.lua` holds every setting.
-  - `ConfigFormat.lua` is Atlas X's own file format and paths:
-    `AtlasX/configs/<name>.json` = `{ "version": 1, "settings": {...} }`,
-    `AtlasX/autoload-<player>.json`. Atlas X does NOT read or write Atlas's
-    configs (owner's decision 2026-12-13; the old `AtlasFormat.lua` key
-    mapping was removed). Only one thing reads Atlas's files: on the very
-    first start without an Atlas X config, `ConfigManager.sharedExtras`
-    copies the `atlasx` block (settings only Atlas X has) once, read only.
-  - `ConfigManager.lua` reads and writes Atlas X's own configs. Auto
-    progression routes in Atlas's route JSON format can still be pasted
-    (a route is not a config).
+  - `AtlasFormat.lua` maps settings to Atlas's config FILE FORMAT: `SAME`
+    keys, `RENAMED` keys, `SET_MEMBERS`, and `CONVERTED` (other type, e.g.
+    `sprouts.amount` is 0 inside Atlas X and false in Atlas). Keys Atlas
+    has no slot for go into the `atlasx` block. Atlas X saves in this
+    format but ONLY in its own place (owner's decision 2026-12-13):
+    `AtlasX/configs/<name>.json`, `AtlasX/autoload-<player>.json`. It never
+    reads or writes Atlas's `atlas/` folder or `atlas-<player>.json`, except
+    once: on the very first start without an Atlas X config,
+    `ConfigManager.sharedExtras` copies the `atlasx` block (settings only
+    Atlas X has) from the config Atlas had loaded, read only.
+  - `ConfigManager.lua` reads and writes Atlas X's own configs. Import
+    Config (pasted text) accepts Atlas configs and Atlas X exports and saves
+    them as a new preset in AtlasX/configs; Auto Progression accepts routes
+    (a route list, `{route=...}` or a whole config's `toys.route`).
 - `src/Features/`:
   - `Registry.lua` lists the feature modules that are loaded.
   - `Binder.toggle(flag, start, stop)` starts and stops a feature from
@@ -339,6 +343,16 @@ atlas-<player>.json byte-identical (checked by hash after changing settings and 
 Atlas's Preset 1 was refused, an Atlas X export imported. Kick investigation: 80 walk speed on the
 owner's alts is not kicked, so walk speed is not the cause; remote rates were low (ToolCollect 1.8/s,
 quest remotes 0.15/s); cause still unknown.
+
+Changed 2026-12-13 (a9cd46d319): configs are in Atlas's file format again but only saved in Atlas X's own
+folder (the one-build `ConfigFormat.lua` wrapper was removed; files saved in it are still read). Checked
+live: importing atlas/Preset 1.json gave a new `Preset 1` in AtlasX/configs, loading it applied Atlas's
+values (field1, convertAt, 25 route steps, ignorehoneytokens=false), loading "Atlas X" brought the
+owner's config back, an export contains the Atlas keys, the `atlasx` block and `toys.route`, a whole
+Atlas config pasted into Import Route gave 25 steps, and atlas/Preset 1.json, Preset 3.json,
+default.json and atlas-<player>.json were byte-identical afterwards. The format change briefly reset
+the owner's theme and toggle icon (an older wrapper-format file was not understood); Galaxy and
+Precise Bee were set again by hand.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
