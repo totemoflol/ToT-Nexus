@@ -518,7 +518,7 @@ function Window:_buildChrome(gui, main)
         BackgroundTransparency = 1,
         Image = SHADOW_IMAGE,
         ImageColor3 = Color3.new(0, 0, 0),
-        ImageTransparency = 0.4,
+        ImageTransparency = 0.55,
         ScaleType = Enum.ScaleType.Slice,
         SliceCenter = SHADOW_SLICE,
         ZIndex = 0,

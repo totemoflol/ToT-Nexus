@@ -346,16 +346,28 @@ local TAB_TRANSPARENCY = {
     Modern = { Normal = 1, Hover = 0.9, Selected = 0.62 },
 }
 
--- Registry of instance properties that follow a theme colour.
-local bound = setmetatable({}, { __mode = "k" })
+-- The registries hold their instances strongly: a weak key would let Lua
+-- collect an instance's wrapper while the instance is still on screen, and
+-- its entry would silently vanish. Entries of destroyed instances (no
+-- parent) are dropped on the next theme change.
+-- Instance properties that follow a theme colour.
+local bound = {}
 -- Instances whose BackgroundTransparency follows Theme.Glass[key] (never
 -- below `floor`).
-local glassed = setmetatable({}, { __mode = "k" })
+local glassed = {}
 -- Instances restyled by a function on every theme change (UI/Style.lua).
-local styled = setmetatable({}, { __mode = "k" })
+local styled = {}
 -- Roots whose descendants are recoloured when the theme changes.
-local roots = setmetatable({}, { __mode = "k" })
+local roots = {}
 local listeners = {}
+
+local function prune(registry)
+    for instance in pairs(registry) do
+        if instance.Parent == nil then
+            registry[instance] = nil
+        end
+    end
+end
 
 function Theme.bind(instance, property, colorKey)
     bound[instance] = bound[instance] or {}
@@ -458,6 +470,10 @@ local function recolor(instance, maps)
 end
 
 local function refreshAll(new)
+    prune(bound)
+    prune(glassed)
+    prune(styled)
+    prune(roots)
     for instance, properties in pairs(bound) do
         if instance.Parent then
             for property, colorKey in pairs(properties) do
