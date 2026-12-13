@@ -384,6 +384,22 @@ after 2 min not at once (Wealth Clock: 2m 0s), a fake stuck job was paused after
 farming resumed in Pepper Patch. Open: why movement stopped for so long in the kicked session, and
 whether the server error is related.
 
+Changed 2026-12-14 (368d181fc3): Bug Run rebuilt like the boss fights. `Game/Bugs.lua`: the bug spawners in
+workspace.MonsterSpawners grouped by their MonsterType value (Werewolf 1, Spider 1, Scorpion 2, Mantis 3,
+Rhino Beetle 5, Ladybug 4), shown strongest first; their timers use the same TimerGui > TimerLabel as the
+bosses (the game's ClientScripts.MonsterTimers: visible "Ladybug: 3:21" while cooling, hidden when the
+bug is ready, computed from ClientStatCache MonsterTimes + MonsterTypes RespawnCooldown) through
+`Bosses.status({Spawner = name, Attachment = "TimerAttachment"})`. `Features/Combat/BugRun.lua`: for each
+switched-on bug (`combat.bugtypes.<Type>`, atlasx block) whose spawner is ready it tweens to the nearest
+ready spawner, circles it, jumps when chased, and stays until the label starts counting (bug down) or
+`combat.bugrunwait` s (default 45), then 90 s retry delay for that spawner. Removed: Bug Run Fields, Bug
+Run Every, Run Now. UI: Combat > Bug Run folder, master switch, one switch per bug with a small timer
+beside it (`Switch` option `Detail = true`, `control:SetDetail(text)`), Max Time Per Bug. Live (Pepper
+Patch account): only Ladybug on -> it visited all 4 Ladybug spawners nearest first (MushroomBush, Bush 2,
+Bush 3, Bush), a Ladybug spawned on arrival and died in seconds, each timer flipped to ~4m 15s, then it
+travelled back and resumed farming. Other bugs (Werewolf, Spider, Scorpion, Mantis, Rhino Beetle) were
+not fought live. Spawners in caves (Spider, Werewolf, Rhino Cave 1-3) not tested. Switches left off.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
