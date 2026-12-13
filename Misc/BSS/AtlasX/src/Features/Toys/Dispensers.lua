@@ -28,6 +28,12 @@ local NOT_READY_RETRY = 5 * 60
 local MISSING_RETRY = 30 * 60
 
 local nextUse = {} -- toy name -> os.time()
+local failures = {} -- toy name -> trips that failed in a row
+
+-- Seconds to leave a toy alone after `count` failed trips in a row.
+local function retryDelay(count)
+    return math.min(120 * 2 ^ (count - 1), 1800)
+end
 
 local function cachePath()
     return Info.Folder .. "/cache/toys-" .. Player.get().Name .. ".json"
@@ -78,13 +84,19 @@ function Dispensers.run(job)
         return
     end
     Runner.setStatus("Claiming " .. name)
-    local ok, reason = Toys.activate(name, function()
+    local ok, reason, why = Toys.activate(name, function()
         return Runner.shouldContinue(job)
     end)
     local now = os.time()
     if ok then
+        failures[name] = nil
         nextUse[name] = now + Data.toyCooldown(name)
         Logger.info("Used " .. name)
+    elseif reason == "could not reach" then
+        failures[name] = (failures[name] or 0) + 1
+        local wait = retryDelay(failures[name])
+        nextUse[name] = now + wait
+        Logger.warn(("%s: the trip failed (%s); trying again in %d s"):format(name, tostring(why), wait))
     elseif reason == "not found" then
         nextUse[name] = now + MISSING_RETRY
         Logger.debug(name .. " is not in this server")
@@ -121,6 +133,7 @@ function Dispensers.init()
     Runner.register({
         Name = "Toys",
         Priority = 90,
+        StuckWatch = true,
         Flag = "toys.enabled",
         Ready = function()
             return nextDueToy() ~= nil

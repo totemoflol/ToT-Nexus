@@ -40,6 +40,8 @@ local MAX_COUNT = 100 -- units per order
 local ARRIVE_TOLERANCE = 6
 
 local wanted = nil -- { material, amount }
+local blockedUntil = 0 -- os.clock(): a failed trip to the Blender waits before the next try
+local TRIP_RETRY_SECONDS = 180
 local lastText = "Idle"
 local rejected = {} -- material -> os.clock() until which it is not tried again
 local REJECT_SECONDS = 600
@@ -153,6 +155,9 @@ function Blender.busy()
 end
 
 local function ready()
+    if os.clock() < blockedUntil then
+        return false
+    end
     local state, left = Blender.order()
     if state then
         return left <= 0 -- a finished order waits to be claimed
@@ -184,7 +189,7 @@ local function goToBlender(job)
     if not position then
         return false, "the Blender is not in this server"
     end
-    local arrived = Movement.to(position, {
+    local arrived, why = Movement.to(position, {
         tolerance = ARRIVE_TOLERANCE,
         label = "Blender",
         shouldContinue = function()
@@ -192,7 +197,10 @@ local function goToBlender(job)
         end,
     })
     if not arrived then
-        return false, "could not reach the Blender"
+        if why == "cancelled" then
+            return false, "cancelled"
+        end
+        return false, "could not reach the Blender (" .. tostring(why) .. ")"
     end
     return true
 end
@@ -207,6 +215,10 @@ local function run(job)
     local arrived, reason = goToBlender(job)
     if not arrived then
         lastText = "Blender: " .. tostring(reason)
+        if reason ~= "cancelled" then
+            blockedUntil = os.clock() + TRIP_RETRY_SECONDS
+            Logger.warn("Blender: " .. tostring(reason) .. "; trying again in " .. TRIP_RETRY_SECONDS .. " s")
+        end
         if reason == "the Blender is not in this server" then
             wanted = nil
         end
@@ -243,6 +255,7 @@ function Blender.init()
     Runner.register({
         Name = "Blender",
         Priority = 82, -- between planters (80) and the wind shrine (85)
+        StuckWatch = true,
         Flag = "progression.enabled",
         Ready = ready,
         Run = run,

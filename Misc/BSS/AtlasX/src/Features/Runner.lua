@@ -16,6 +16,10 @@
         Flag      optional setting that enables the job
         Ready()   returns true when the job wants to run
         Run(job)  does the work; may yield; should return reasonably often
+        StuckWatch  optional: a trip job. If three runs in a row last 15 s or
+                  more without the character moving 5 studs, the job is
+                  paused for 5 minutes (so a trip that cannot happen never
+                  keeps the character away from farming)
 
     Features that do NOT move the character (item use, hive rolling,
     webhook ...) run as TaskManager loops instead.
@@ -58,7 +62,21 @@ function Runner.jobs()
     return jobs
 end
 
+-- Pauses `job` for `seconds` (it is not asked to run until then).
+function Runner.pause(job, seconds)
+    job.PausedUntil = os.clock() + seconds
+end
+
+local STUCK_RUN_SECONDS = 15
+local STUCK_DISTANCE = 5
+local STUCK_RUNS = 3
+local STUCK_PAUSE = 300
+local stuckRuns = {} -- job -> consecutive runs without movement
+
 local function isReady(job)
+    if job.PausedUntil and os.clock() < job.PausedUntil then
+        return false
+    end
     local ok, result = pcall(job.Ready)
     if not ok then
         Logger.debug("Ready() failed for " .. job.Name .. ": " .. tostring(result))
@@ -155,8 +173,23 @@ local function loop()
             currentJob = job
             Runner.setStatus(job.Name)
             local started = os.clock()
+            local startPosition = job.StuckWatch and Player.position() or nil
             local ok, err = xpcall(job.Run, debug.traceback, job)
             currentJob = nil
+            if startPosition then
+                local endPosition = Player.position()
+                local moved = endPosition and (endPosition - startPosition).Magnitude or math.huge
+                if os.clock() - started >= STUCK_RUN_SECONDS and moved < STUCK_DISTANCE then
+                    stuckRuns[job] = (stuckRuns[job] or 0) + 1
+                    if stuckRuns[job] >= STUCK_RUNS then
+                        stuckRuns[job] = nil
+                        Runner.pause(job, STUCK_PAUSE)
+                        Logger.warn(("%s ran %d times in a row without the character moving; paused for %d s"):format(job.Name, STUCK_RUNS, STUCK_PAUSE))
+                    end
+                else
+                    stuckRuns[job] = nil
+                end
+            end
             if not ok then
                 Logger.error(job.Name .. " failed: " .. tostring(err))
                 task.wait(2)

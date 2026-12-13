@@ -55,9 +55,16 @@ function Toys.activate(name, shouldContinue)
         end
         return false, "no platform"
     end
-    local arrived = Movement.to(position, { tolerance = 5, shouldContinue = shouldContinue })
+    local arrived, why = Movement.to(position, { tolerance = 5, shouldContinue = shouldContinue })
     if not arrived then
-        return false, "could not reach"
+        -- "cancelled" = a higher-priority job took over: try again later at once.
+        -- Anything else (timed out, sent back, zone locked) is a failed trip; the
+        -- caller waits before trying again (a trip that fails forever kept the
+        -- character away from farming for over an hour in one session).
+        if why == "cancelled" then
+            return false, "cancelled"
+        end
+        return false, "could not reach", why
     end
     task.wait(0.3)
     if Input.pressActivateButton(2) then

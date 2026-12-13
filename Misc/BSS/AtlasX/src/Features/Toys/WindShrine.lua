@@ -62,6 +62,7 @@ function WindShrine.init()
     Runner.register({
         Name = "Wind Shrine",
         Priority = 85,
+        StuckWatch = true,
         Flag = "toys.windshrine",
         Ready = function()
             return Config.get("toys.windshrine") == true and os.clock() >= nextDonation

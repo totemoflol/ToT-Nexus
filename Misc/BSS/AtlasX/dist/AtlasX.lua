@@ -7982,6 +7982,8 @@ local MAX_COUNT = 100 -- units per order
 local ARRIVE_TOLERANCE = 6
 
 local wanted = nil -- { material, amount }
+local blockedUntil = 0 -- os.clock(): a failed trip to the Blender waits before the next try
+local TRIP_RETRY_SECONDS = 180
 local lastText = "Idle"
 local rejected = {} -- material -> os.clock() until which it is not tried again
 local REJECT_SECONDS = 600
@@ -8095,6 +8097,9 @@ function Blender.busy()
 end
 
 local function ready()
+    if os.clock() < blockedUntil then
+        return false
+    end
     local state, left = Blender.order()
     if state then
         return left <= 0 -- a finished order waits to be claimed
@@ -8126,7 +8131,7 @@ local function goToBlender(job)
     if not position then
         return false, "the Blender is not in this server"
     end
-    local arrived = Movement.to(position, {
+    local arrived, why = Movement.to(position, {
         tolerance = ARRIVE_TOLERANCE,
         label = "Blender",
         shouldContinue = function()
@@ -8134,7 +8139,10 @@ local function goToBlender(job)
         end,
     })
     if not arrived then
-        return false, "could not reach the Blender"
+        if why == "cancelled" then
+            return false, "cancelled"
+        end
+        return false, "could not reach the Blender (" .. tostring(why) .. ")"
     end
     return true
 end
@@ -8149,6 +8157,10 @@ local function run(job)
     local arrived, reason = goToBlender(job)
     if not arrived then
         lastText = "Blender: " .. tostring(reason)
+        if reason ~= "cancelled" then
+            blockedUntil = os.clock() + TRIP_RETRY_SECONDS
+            Logger.warn("Blender: " .. tostring(reason) .. "; trying again in " .. TRIP_RETRY_SECONDS .. " s")
+        end
         if reason == "the Blender is not in this server" then
             wanted = nil
         end
@@ -8185,6 +8197,7 @@ function Blender.init()
     Runner.register({
         Name = "Blender",
         Priority = 82, -- between planters (80) and the wind shrine (85)
+        StuckWatch = true,
         Flag = "progression.enabled",
         Ready = ready,
         Run = run,
@@ -8630,6 +8643,10 @@ BUNDLED_MODULES["Features/Runner"] = function(...)
         Flag      optional setting that enables the job
         Ready()   returns true when the job wants to run
         Run(job)  does the work; may yield; should return reasonably often
+        StuckWatch  optional: a trip job. If three runs in a row last 15 s or
+                  more without the character moving 5 studs, the job is
+                  paused for 5 minutes (so a trip that cannot happen never
+                  keeps the character away from farming)
 
     Features that do NOT move the character (item use, hive rolling,
     webhook ...) run as TaskManager loops instead.
@@ -8672,7 +8689,21 @@ function Runner.jobs()
     return jobs
 end
 
+-- Pauses `job` for `seconds` (it is not asked to run until then).
+function Runner.pause(job, seconds)
+    job.PausedUntil = os.clock() + seconds
+end
+
+local STUCK_RUN_SECONDS = 15
+local STUCK_DISTANCE = 5
+local STUCK_RUNS = 3
+local STUCK_PAUSE = 300
+local stuckRuns = {} -- job -> consecutive runs without movement
+
 local function isReady(job)
+    if job.PausedUntil and os.clock() < job.PausedUntil then
+        return false
+    end
     local ok, result = pcall(job.Ready)
     if not ok then
         Logger.debug("Ready() failed for " .. job.Name .. ": " .. tostring(result))
@@ -8769,8 +8800,23 @@ local function loop()
             currentJob = job
             Runner.setStatus(job.Name)
             local started = os.clock()
+            local startPosition = job.StuckWatch and Player.position() or nil
             local ok, err = xpcall(job.Run, debug.traceback, job)
             currentJob = nil
+            if startPosition then
+                local endPosition = Player.position()
+                local moved = endPosition and (endPosition - startPosition).Magnitude or math.huge
+                if os.clock() - started >= STUCK_RUN_SECONDS and moved < STUCK_DISTANCE then
+                    stuckRuns[job] = (stuckRuns[job] or 0) + 1
+                    if stuckRuns[job] >= STUCK_RUNS then
+                        stuckRuns[job] = nil
+                        Runner.pause(job, STUCK_PAUSE)
+                        Logger.warn(("%s ran %d times in a row without the character moving; paused for %d s"):format(job.Name, STUCK_RUNS, STUCK_PAUSE))
+                    end
+                else
+                    stuckRuns[job] = nil
+                end
+            end
             if not ok then
                 Logger.error(job.Name .. " failed: " .. tostring(err))
                 task.wait(2)
@@ -8869,6 +8915,12 @@ local NOT_READY_RETRY = 5 * 60
 local MISSING_RETRY = 30 * 60
 
 local nextUse = {} -- toy name -> os.time()
+local failures = {} -- toy name -> trips that failed in a row
+
+-- Seconds to leave a toy alone after `count` failed trips in a row.
+local function retryDelay(count)
+    return math.min(120 * 2 ^ (count - 1), 1800)
+end
 
 local function cachePath()
     return Info.Folder .. "/cache/toys-" .. Player.get().Name .. ".json"
@@ -8919,13 +8971,19 @@ function Dispensers.run(job)
         return
     end
     Runner.setStatus("Claiming " .. name)
-    local ok, reason = Toys.activate(name, function()
+    local ok, reason, why = Toys.activate(name, function()
         return Runner.shouldContinue(job)
     end)
     local now = os.time()
     if ok then
+        failures[name] = nil
         nextUse[name] = now + Data.toyCooldown(name)
         Logger.info("Used " .. name)
+    elseif reason == "could not reach" then
+        failures[name] = (failures[name] or 0) + 1
+        local wait = retryDelay(failures[name])
+        nextUse[name] = now + wait
+        Logger.warn(("%s: the trip failed (%s); trying again in %d s"):format(name, tostring(why), wait))
     elseif reason == "not found" then
         nextUse[name] = now + MISSING_RETRY
         Logger.debug(name .. " is not in this server")
@@ -8962,6 +9020,7 @@ function Dispensers.init()
     Runner.register({
         Name = "Toys",
         Priority = 90,
+        StuckWatch = true,
         Flag = "toys.enabled",
         Ready = function()
             return nextDueToy() ~= nil
@@ -9293,10 +9352,13 @@ function MemoryMatch.run(job)
         return Runner.shouldContinue(job)
     end
     Runner.setStatus("Playing " .. entry.name)
-    local ok, reason = Toys.activate(entry.name, continue)
+    local ok, reason, why = Toys.activate(entry.name, continue)
     local now = os.time()
     if not ok then
-        if reason == "not found" then
+        if reason == "could not reach" then
+            nextPlay[entry.name] = now + 300 -- a failed trip waits before the next try
+            Logger.warn(("%s: the trip failed (%s); trying again in 5 min"):format(entry.name, tostring(why)))
+        elseif reason == "not found" then
             nextPlay[entry.name] = now + MISSING_RETRY
             Logger.debug(entry.name .. " is not in this server")
         elseif reason == "not ready" then
@@ -9459,6 +9521,7 @@ function WindShrine.init()
     Runner.register({
         Name = "Wind Shrine",
         Priority = 85,
+        StuckWatch = true,
         Flag = "toys.windshrine",
         Ready = function()
             return Config.get("toys.windshrine") == true and os.clock() >= nextDonation
@@ -12566,9 +12629,16 @@ function Toys.activate(name, shouldContinue)
         end
         return false, "no platform"
     end
-    local arrived = Movement.to(position, { tolerance = 5, shouldContinue = shouldContinue })
+    local arrived, why = Movement.to(position, { tolerance = 5, shouldContinue = shouldContinue })
     if not arrived then
-        return false, "could not reach"
+        -- "cancelled" = a higher-priority job took over: try again later at once.
+        -- Anything else (timed out, sent back, zone locked) is a failed trip; the
+        -- caller waits before trying again (a trip that fails forever kept the
+        -- character away from farming for over an hour in one session).
+        if why == "cancelled" then
+            return false, "cancelled"
+        end
+        return false, "could not reach", why
     end
     task.wait(0.3)
     if Input.pressActivateButton(2) then

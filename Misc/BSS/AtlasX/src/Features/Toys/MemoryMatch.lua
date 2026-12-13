@@ -318,10 +318,13 @@ function MemoryMatch.run(job)
         return Runner.shouldContinue(job)
     end
     Runner.setStatus("Playing " .. entry.name)
-    local ok, reason = Toys.activate(entry.name, continue)
+    local ok, reason, why = Toys.activate(entry.name, continue)
     local now = os.time()
     if not ok then
-        if reason == "not found" then
+        if reason == "could not reach" then
+            nextPlay[entry.name] = now + 300 -- a failed trip waits before the next try
+            Logger.warn(("%s: the trip failed (%s); trying again in 5 min"):format(entry.name, tostring(why)))
+        elseif reason == "not found" then
             nextPlay[entry.name] = now + MISSING_RETRY
             Logger.debug(entry.name .. " is not in this server")
         elseif reason == "not ready" then
