@@ -37,7 +37,17 @@
       antilag.enabled     Atlas "Anti Lag" (readable handler 18): rendering
                           quality Level01, still water, no shadows, no fog,
                           brightness 0, kept that way while on.
-    Every option is undone when it is switched off.
+    Removal options (Hide/Destroy Tokens, Bees, Flowers, Balloons,
+    Decorations, Textures, Particles, Other Players, Marks, Fuzz Bombs)
+    really delete the objects (Instance:Destroy) and cannot be undone: the
+    switch flips back on, and they only return when you rejoin. Mode options
+    (Anti Lag graphics, Disable 3D Rendering, Hide BSS UI, Hide Precise,
+    Pollen Pop-ups) are still undone when switched off.
+      antilag.hidemarks   Atlas "stations": the mark towers (workspace.Stations
+                          SignStation poles) and the mark rings (AreaRing).
+                          Kept while Farm Precise Mark / Farm Marks need them.
+      antilag.hidefuzz    Fuzz bombs (Particles DustBunnyInstance); kept
+                          while Farm Fuzz Bombs is on.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -49,30 +59,12 @@ local Services = require("Core/Services")
 local Player = require("Game/Player")
 local Config = require("Configuration/ConfigManager")
 local Effects = require("Game/Effects")
+local Notify = require("UI/Notify")
 
 local Performance = {}
 
-local disabledEmitters = setmetatable({}, { __mode = "k" })
-
-local function disableEmitter(instance)
-    if instance:IsA("ParticleEmitter") and instance.Name ~= "PuffshroomSpores" and instance.Enabled then
-        instance.Enabled = false
-        disabledEmitters[instance] = true
-    end
-end
-
-local hiddenParts = setmetatable({}, { __mode = "k" })
-
-local function hideCharacter(character)
-    if not character then
-        return
-    end
-    for _, part in ipairs(character:GetDescendants()) do
-        if (part:IsA("BasePart") or part:IsA("Decal")) and part.LocalTransparencyModifier < 1 then
-            part.LocalTransparencyModifier = 1
-            hiddenParts[part] = true
-        end
-    end
+local function isEmitter(instance)
+    return instance:IsA("ParticleEmitter") and instance.Name ~= "PuffshroomSpores"
 end
 
 local disabledGuis = setmetatable({}, { __mode = "k" })
@@ -99,67 +91,198 @@ local function applyLighting(lighting)
     end
 end
 
--- Hides everything under workspace[folderName] for the local player and
--- keeps hiding what is added; returns start, stop for Binder.toggle.
-local function folderHider(key, folderName)
-    local hidden = setmetatable({}, { __mode = "k" })
-    local function hide(instance)
-        if instance:IsA("BasePart") or instance:IsA("Decal") then
+-- Permanent removal ------------------------------------------------------------
+
+local DESTROY_CHUNK = 150 -- objects destroyed per frame, so a big folder does not freeze the game
+local SETTLE_SECONDS = 0.3 -- a new object gets this long to fill in its children / owner before it is judged
+
+local function destroyNow(instance)
+    pcall(function()
+        instance:Destroy()
+    end)
+end
+
+-- Destroys every child of `root` that `wanted(child)` accepts, now (spread
+-- over frames) and as new ones appear, until unload.
+local function wipeChildren(key, root, wanted)
+    local function consider(child)
+        local ok, yes = pcall(wanted, child)
+        if ok and yes and child.Parent then
+            destroyNow(child)
+        end
+    end
+    task.spawn(function()
+        for index, child in ipairs(root:GetChildren()) do
+            consider(child)
+            if index % DESTROY_CHUNK == 0 then
+                task.wait()
+            end
+        end
+    end)
+    TaskManager:Add(key, root.ChildAdded:Connect(function(child)
+        task.delay(SETTLE_SECONDS, consider, child)
+    end))
+end
+
+-- Destroys every descendant of `root` that `wanted(instance)` accepts.
+local function wipeDescendants(key, root, wanted)
+    local function consider(instance)
+        local ok, yes = pcall(wanted, instance)
+        if ok and yes and instance.Parent then
+            destroyNow(instance)
+        end
+    end
+    task.spawn(function()
+        for index, instance in ipairs(root:GetDescendants()) do
+            consider(instance)
+            if index % 2000 == 0 then
+                task.wait()
+            end
+        end
+    end)
+    TaskManager:Add(key, root.DescendantAdded:Connect(function(instance)
+        task.defer(consider, instance)
+    end))
+end
+
+-- Binds `flag` to a removal that cannot be taken back: `start` runs once
+-- when the switch goes on; switching it off puts it straight back on.
+local function permanent(flag, label, start)
+    local started = false
+    Binder.toggle(flag, function()
+        if not started then
+            started = true
+            start()
+        end
+    end, nil, { automation = false })
+    Config.onChanged(flag, function(value)
+        if value == false and started then
+            task.defer(function()
+                Config.set(flag, true)
+                Notify.show(label, "Removed for good: it only comes back when you rejoin", 4)
+            end)
+        end
+    end)
+end
+
+local function inFolder(name)
+    return workspace:FindFirstChild(name)
+end
+
+-- Folder wipes: { flag, label, folder, wanted(child) }
+local function ownsBalloon(balloon)
+    local owner = balloon:FindFirstChild("PlayerName")
+    return owner ~= nil and owner.Value == Player.get().Name
+end
+
+local FOLDER_WIPES = {
+    { "antilag.hidebees", "Hide Bees", "Bees", function()
+        return true
+    end },
+    { "antilag.hideflowers", "Hide Flowers", "Flowers", function()
+        -- Farm Leaves finds its flowers here
+        return not Config.get("autofarm.farmleaves")
+    end },
+    { "antilag.hidedecorations", "Destroy Decorations", "Decorations", function(child)
+        return child.Name ~= "Diamond Mask Hall" and child.Name ~= "30BeeZone" -- Safe Triggers' parts
+    end },
+    { "antilag.hideballoons", "Destroy Balloons", "Balloons", function(child)
+        return child.Name ~= "HiveBalloons" and child.Name ~= "FieldBalloons" -- hive balloon conversion / Farm Balloons
+    end },
+}
+
+local function wipeFieldBalloons()
+    local balloons = inFolder("Balloons")
+    local field = balloons and balloons:FindFirstChild("FieldBalloons")
+    if field then
+        -- your own balloons stay while Farm Balloons needs them
+        wipeChildren("antilag.fieldballoons", field, function(balloon)
+            return not (Config.get("autofarm.farmballoons2") and ownsBalloon(balloon))
+        end)
+    end
+end
+
+-- Tokens must stay collectable, so only what is drawn is destroyed: their
+-- decals and sounds go, the part stays (and is invisible for you).
+local function wipeTokenLooks()
+    local tokens = inFolder("Collectibles")
+    if not tokens then
+        return
+    end
+    local function strip(instance)
+        if instance:IsA("Decal") or instance:IsA("Texture") or instance:IsA("Sound") or instance:IsA("ParticleEmitter") then
+            destroyNow(instance)
+        elseif instance:IsA("BasePart") then
             pcall(function()
-                if instance.LocalTransparencyModifier < 1 then
-                    instance.LocalTransparencyModifier = 1
-                    hidden[instance] = true
-                end
+                instance.LocalTransparencyModifier = 1
             end)
         end
     end
-    local function start()
-        local folder = workspace:FindFirstChild(folderName)
-        if not folder then
-            return
-        end
-        task.spawn(function()
-            for index, instance in ipairs(folder:GetDescendants()) do
-                hide(instance)
-                if index % 2000 == 0 then
-                    task.wait()
-                end
-            end
-        end)
-        TaskManager:Add(key, folder.DescendantAdded:Connect(hide))
-    end
-    local function stop()
-        TaskManager:Cancel(key)
-        for instance in pairs(hidden) do
-            if instance.Parent then
-                pcall(function()
-                    instance.LocalTransparencyModifier = 0
-                end)
+    task.spawn(function()
+        for index, instance in ipairs(tokens:GetDescendants()) do
+            strip(instance)
+            if index % 500 == 0 then
+                task.wait()
             end
         end
-        table.clear(hidden)
-    end
-    return start, stop
+    end)
+    TaskManager:Add("antilag.hidetokens", tokens.DescendantAdded:Connect(function(instance)
+        task.defer(strip, instance)
+    end))
 end
 
-local HIDERS = {
-    { "antilag.hidetokens", "Collectibles" },
-    { "antilag.hidebees", "Bees" },
-    { "antilag.hideflowers", "Flowers" },
-    { "antilag.hideballoons", "Balloons" },
-    { "antilag.hidedecorations", "Decorations" },
-}
+-- Mark towers (Stations) and mark rings (Particles.AreaRing).
+local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749"
 
-local clearedTextures = setmetatable({}, { __mode = "k" })
+local function isPreciseMarkStation(station)
+    local sign = station:FindFirstChild("Sign")
+    local decal = sign and sign:FindFirstChild("FrontDecal")
+    return decal ~= nil and decal.Texture == PRECISE_MARK_DECAL
+end
 
-local function clearTexture(instance)
-    if (instance:IsA("Texture") or instance:IsA("Decal")) and instance.Transparency < 1 then
-        local tokens = workspace:FindFirstChild("Collectibles")
-        if tokens and instance:IsDescendantOf(tokens) then
-            return
+local function wipeMarks()
+    local stations = inFolder("Stations")
+    if stations then
+        wipeChildren("antilag.marktowers", stations, function(station)
+            -- Farm Precise Mark walks to these
+            return not (Config.get("autofarm.farmprecisemark") and isPreciseMarkStation(station))
+        end)
+    end
+    local particles = inFolder("Particles")
+    if particles then
+        wipeChildren("antilag.markrings", particles, function(child)
+            return child.Name == "AreaRing" and not Config.get("autofarm.farmmarks")
+        end)
+    end
+end
+
+local function wipeFuzzBombs()
+    local particles = inFolder("Particles")
+    if particles then
+        wipeChildren("antilag.fuzzbombs", particles, function(child)
+            return child.Name == "DustBunnyInstance" and not Config.get("autofarm.farmfuzzbombs")
+        end)
+    end
+end
+
+-- Textures and decals everywhere except on tokens.
+local function isLooseTexture(instance)
+    if not (instance:IsA("Texture") or instance:IsA("Decal")) then
+        return false
+    end
+    local tokens = workspace:FindFirstChild("Collectibles")
+    return not (tokens and instance:IsDescendantOf(tokens))
+end
+
+-- Other players: everything drawn is destroyed; the root part and humanoid stay.
+local function destroyCharacter(character)
+    if not character then
+        return
+    end
+    for _, part in ipairs(character:GetDescendants()) do
+        if part.Name ~= "HumanoidRootPart" and not part:IsA("Humanoid") and (part:IsA("BasePart") or part:IsA("Decal") or part:IsA("Accessory")) then
+            destroyNow(part)
         end
-        clearedTextures[instance] = instance.Transparency
-        instance.Transparency = 1
     end
 end
 
@@ -213,52 +336,38 @@ function Performance.init()
         Remotes.setPlayerSetting("PollenPopUps", true)
     end, { automation = false })
 
-    Binder.toggle("misc.hideparticles", function()
-        task.spawn(function()
-            for index, instance in ipairs(workspace:GetDescendants()) do
-                disableEmitter(instance)
-                if index % 2000 == 0 then
-                    task.wait() -- spread the scan over frames
-                end
+    -- Hide Particles: the effects are filtered above; emitters are destroyed.
+    permanent("misc.hideparticles", "Hide Particles", function()
+        wipeDescendants("misc.hideparticles", workspace, isEmitter)
+    end)
+    permanent("antilag.hidetokens", "Hide Tokens", wipeTokenLooks)
+    for _, wipe in ipairs(FOLDER_WIPES) do
+        local flag, label, folderName, wanted = wipe[1], wipe[2], wipe[3], wipe[4]
+        permanent(flag, label, function()
+            local folder = inFolder(folderName)
+            if folder then
+                wipeChildren(flag, folder, wanted)
+            end
+            if flag == "antilag.hideballoons" then
+                wipeFieldBalloons()
             end
         end)
-        TaskManager:Add("misc.hideparticles", workspace.DescendantAdded:Connect(disableEmitter))
-    end, function()
-        TaskManager:Cancel("misc.hideparticles")
-        for emitter in pairs(disabledEmitters) do
-            if emitter.Parent then
-                emitter.Enabled = true
-            end
-        end
-        table.clear(disabledEmitters)
-    end, { automation = false })
-
-    for _, hider in ipairs(HIDERS) do
-        local start, stop = folderHider(hider[1], hider[2])
-        Binder.toggle(hider[1], start, stop, { automation = false })
     end
-
-    Binder.toggle("antilag.textures", function()
-        task.spawn(function()
-            for index, instance in ipairs(workspace:GetDescendants()) do
-                pcall(clearTexture, instance)
-                if index % 2000 == 0 then
-                    task.wait()
+    permanent("antilag.textures", "Destroy Textures", function()
+        wipeDescendants("antilag.textures", workspace, isLooseTexture)
+    end)
+    permanent("antilag.hidemarks", "Hide Marks", wipeMarks)
+    permanent("antilag.hidefuzz", "Hide Fuzz Bombs", wipeFuzzBombs)
+    permanent("antilag.hideplayers", "Hide Other Players", function()
+        local me = Player.get()
+        TaskManager:Loop("antilag.hideplayers", 2, function()
+            for _, other in ipairs(Services.Players:GetPlayers()) do
+                if other ~= me then
+                    destroyCharacter(other.Character)
                 end
             end
         end)
-        TaskManager:Add("antilag.textures", workspace.DescendantAdded:Connect(function(instance)
-            pcall(clearTexture, instance)
-        end))
-    end, function()
-        TaskManager:Cancel("antilag.textures")
-        for instance, transparency in pairs(clearedTextures) do
-            if instance.Parent then
-                instance.Transparency = transparency
-            end
-        end
-        table.clear(clearedTextures)
-    end, { automation = false })
+    end)
 
     Binder.toggle("antilag.enabled", function()
         local lighting = Services.Lighting
@@ -317,25 +426,6 @@ function Performance.init()
         pcall(function()
             Services.RunService:Set3dRenderingEnabled(true)
         end)
-    end, { automation = false })
-
-    Binder.toggle("antilag.hideplayers", function()
-        local me = Player.get()
-        TaskManager:Loop("antilag.hideplayers", 2, function()
-            for _, other in ipairs(Services.Players:GetPlayers()) do
-                if other ~= me then
-                    hideCharacter(other.Character)
-                end
-            end
-        end)
-    end, function()
-        TaskManager:Cancel("antilag.hideplayers")
-        for part in pairs(hiddenParts) do
-            if part.Parent then
-                part.LocalTransparencyModifier = 0
-            end
-        end
-        table.clear(hiddenParts)
     end, { automation = false })
 
     Binder.toggle("antilag.hidebssui", function()

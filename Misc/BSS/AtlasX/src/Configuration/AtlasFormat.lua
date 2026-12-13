@@ -295,6 +295,7 @@ AtlasFormat.RENAMED = {
     ["antilag.hidebssui"] = "antilag.bssui",
     ["misc.hideparticles"] = "antilag.particles",
     ["antilag.hideprecise"] = "antilag.precise",
+    ["antilag.hidemarks"] = "antilag.stations",
 }
 
 -- Newly linked keys where Atlas's value is taken even if an older Atlas X
