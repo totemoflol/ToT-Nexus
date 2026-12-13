@@ -238,6 +238,13 @@ Marks 7 towers -> 1 (the kept precise-mark one), rings 5 -> 0, switching off fli
 NOT run live: tokens, particles, bees, flowers, balloons, decorations, textures, players, fuzz
 (no fuzz bomb was present). The owner's config now has hidemarks and hidefuzz on.
 
+Changed 2026-12-13 (778d1b29ce): a UIGradient also tints the TEXT of the TextButton it
+sits on, so tab names took the accent purple and folder titles faded (the header wash
+goes transparent to the right). `Style.shieldText(button)` hides the button's own text
+(TextTransparency 1) and draws it in a child "TextMirror" label that follows Text,
+TextColor3, Font ...; used on every Button, tab button and folder header. Checked live:
+99 mirrors, colours near white, tab/button/header text matches. Not looked at on screen.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
