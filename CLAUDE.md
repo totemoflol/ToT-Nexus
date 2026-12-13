@@ -196,6 +196,24 @@ fired ones are ignored, and the farmer holds inside until it fires (max 7 s).
 Live: 8 of 48 crosshairs stood in at firing over 52 s (up to 5 at once).
 The owner's Preset 1 had farmprecise = false; it was switched on.
 
+Changed 2026-12-13 (e365cc1 + follow-up): Precise. The Precise bee's token makes 3
+targets: LocalFX.ClientRun("LocalTargetPracticeBeam", {Action="Make", Player, ID,
+FEID (group), Pos}), then {Action="Touch", ID} when touched (1 boost each), then
+"Precise Shot" {Start, Goal}. Each target is a Particles "Crosshair" at Pos that
+GROWS IN from size 0 and is gone 2.6-3.6 s after Make (the old "Size > 1" filter
+skipped almost all). `Game/Effects.lua` is now the single ClientRun hook (listeners
++ Anti Lag filter); `Game/PreciseTargets.lua` tracks targets; Autofarm touches each
+untouched one, no hold. Precise Convert (Atlas convert.standInPrecise /
+standInPreciseAt, defaults true / 75 from Atlas default.json): at that bag %, the
+farmer holds the last target of a group until it is gone or shot (max 5 s).
+Live: 32/43 targets touched in 45 s (was 1/18); convert at 1%: 1 of 8 shots hit the
+player in 35 s (small sample, not confirmed as reliable).
+UI: new AX badge (round face, turning gold ring, honeycomb, AX) in `UI/Logo.lua`;
+Special > Appearance has Theme, Animated Background, Toggle Icon (`ui.toggleicon`:
+Atlas X / Windy / Precise / Buoyant Bee, thumbnails from BeeTypes.GetTypes()) and
+UI Scale; title is just "Atlas X". Checked live: icons load and swap, themes apply.
+Not looked at on screen.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
