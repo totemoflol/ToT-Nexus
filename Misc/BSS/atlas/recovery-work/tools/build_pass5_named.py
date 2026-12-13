@@ -90,6 +90,22 @@ MERGES = {
 # Field names that hold functions (aliases of these name nothing useful).
 FUNCTION_MEMBERS = {"Clone", "Destroy", "Connect", "Fire", "Wait", "find", "insert", "remove", "wait", "spawn", "delay", "new"}
 
+# Rule K: a local assigned once from one of these library constructors or
+# pure calls is named after the value it holds.
+CONSTRUCTOR_NAMES = {
+    ("TweenInfo", "new"): "tweenInfo",
+    ("DateTime", "now"): "currentDateTime",
+    ("coroutine", "wrap"): "wrappedFn",
+    ("Vector3", "new"): "vector3Value",
+    ("UDim2", "new"): "udim2Value",
+    ("CFrame", "new"): "cframeValue",
+    ("Color3", "fromRGB"): "colorValue",
+    ("string", "lower"): "lowerText",
+    ("string", "len"): "textLength",
+    ("table", "concat"): "joinedText",
+    ("os", "clock"): "clockTime",
+}
+
 LUA_KEYWORDS = set(
     "and break do else elseif end false for function if in local nil not or repeat return then true until while continue export type".split()
 )
@@ -449,6 +465,11 @@ def single_assignment_name(h, k):
         n = camel(init["index"]["value"])
         return n and (n, '= <expr>["%s"]' % init["index"]["value"])
     if (init["type"] == "AstExprCall" and init["func"]["type"] == "AstExprIndexName"
+            and init["func"]["op"] == "." and init["func"]["expr"]["type"] == "AstExprGlobal"):
+        key = (init["func"]["expr"]["global"], init["func"]["index"])
+        if key in CONSTRUCTOR_NAMES:
+            return ("K", CONSTRUCTOR_NAMES[key], "= %s.%s(...)" % key)
+    if (init["type"] == "AstExprCall" and init["func"]["type"] == "AstExprIndexName"
             and init["func"]["index"] == "new" and init["func"]["expr"]["type"] == "AstExprGlobal"
             and init["func"]["expr"]["global"] == "Instance" and len(h.name_literal.get(k, [])) == 1):
         n = camel(h.name_literal[k][0])
@@ -466,7 +487,7 @@ def decide(facts, outer_names):
             if GENERIC_LOCAL.match(h.local_decl[k]):
                 r = single_assignment_name(h, k)
                 if r:
-                    h.evidence[("local", k)].append(("S", r[0], r[1]))
+                    h.evidence[("local", k)].append(r if len(r) == 3 else ("S", r[0], r[1]))
                     keys.add(("local", k))
         for k in sorted(keys, key=str):
             if k[0] == "local":
@@ -493,6 +514,15 @@ def decide(facts, outer_names):
             name = names.pop()
             rules = h.evidence[k]
             chosen[k] = (old, name, "".join(sorted({r for r, _, _ in rules})), "; ".join(sorted({w for _, _, w in rules})))
+        # Rule A: a local that only ever holds a copy of a renamed slot.
+        for k, lname in h.local_decl.items():
+            if ("local", k) in chosen or not GENERIC_LOCAL.match(lname) or not single_valued(h, k):
+                continue
+            init = h.single_init.get(k)
+            if init is None or init["type"] != "AstExprGlobal" or ("slot", init["global"]) not in chosen:
+                continue
+            base = chosen[("slot", init["global"])][1]
+            chosen[("local", k)] = (lname, base + "Ref", "A", "only ever = %s (%s)" % (init["global"], base))
         # Names must be unique in the handler and unused by any identifier there.
         by_name = collections.defaultdict(list)
         for k, (old, name, rule, why) in chosen.items():
@@ -674,7 +704,10 @@ def build(atlas, luau_ast):
         "--   M = reviewed merge of several factory parameter names,\n"
         "--   T = toggle input (first input gating task start / :Cancel),\n"
         "--   S = single assignment from GetService / FindFirstChild / WaitForChild,\n"
-        "--       Instance.new / Clone followed by `.Name = \"...\"`, or a field read.\n"
+        "--       Instance.new / Clone followed by `.Name = \"...\"`, or a field read,\n"
+        "--   K = single assignment from a library constructor or pure call\n"
+        "--       (TweenInfo.new, DateTime.now, coroutine.wrap, string.lower, ...),\n"
+        "--   A = local that only ever holds a copy of a renamed slot (<name>Ref).\n"
         "-- u1..u53 are renamed PER HANDLER: Pass 5's pool slots are the upvalues of\n"
         "-- each handler's closure, so the same slot gets different names in\n"
         "-- different handlers. Locals are renamed only if every assignment\n"

@@ -20,7 +20,7 @@ them by hand: change the tool or its inputs and regenerate.
 | | References in Pass 5 | Renamed |
 | --- | --- | --- |
 | Handler upvalue slots `u1..u53` | 6,200 | 1,421 (22.9%): 251 slots in 151 handlers |
-| Generic locals (`scratchVal7`, `handlerInput1`, `Clone4`, ...) | 22,277 | 297 (1.3%): 43 locals |
+| Generic locals (`scratchVal7`, `handlerInput1`, `Clone4`, ...) | 22,277 | 67 locals |
 
 The most common new names are:
 
@@ -50,6 +50,8 @@ Each rename comes from one of these rules:
 | P | Usage profile. Every field the slot uses fits exactly one role, and at least one of those fields is used by that role **and by no other parameter name** anywhere in the editable factories. A single-field match also needs the field to occur at least twice there. |
 | M | Reviewed merge: one object that the factory arguments give several names. Each merge is listed in the tool's `MERGES` table with its reason (three, all in handler 236). |
 | T | Toggle input. The handler's first input decides between starting tasks (`:Get`/`:Add`) and `:Cancel` on the task manager, so it is named `enabled`. |
+| K | A single assignment from a library constructor or pure call (`TweenInfo.new` → `tweenInfo`, `coroutine.wrap` → `wrappedFn`, `string.lower` → `lowerText`, ...; table `CONSTRUCTOR_NAMES` in the tool). |
+| A | A local that only ever holds a copy of a slot renamed in the same handler: `<slotName>Ref` (e.g. `httpServiceRef`). |
 | S | A self-describing single value: `GetService("X")`, `FindFirstChild`/`WaitForChild("Name")`, `Instance.new`/`Clone` followed by `.Name = "..."`, a field read `obj.Field`, or a library member (`task.wait` → `taskWait`). |
 
 The tool refuses a rename, and lists it in the CSV, when:
