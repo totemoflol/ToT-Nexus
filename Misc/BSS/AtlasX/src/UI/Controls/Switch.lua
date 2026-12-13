@@ -22,10 +22,12 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Style = require("UI/Style")
 local Binding = require("UI/Binding")
 
 return function(section, options)
     local control = { Section = section }
+    local value = false
 
     local frame = Create("TextButton", {
         Name = "Switch",
@@ -43,7 +45,9 @@ return function(section, options)
         Size = UDim2.fromOffset(Theme.Sizes.ControlHeight, Theme.Sizes.ControlHeight),
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
-    Theme.bind(box, "BackgroundColor3", "ToggleBox")
+    Style.check(box, function()
+        return value
+    end)
     local checkmark = Create.text({
         Name = "Checkmark",
         Text = "",
@@ -90,10 +94,9 @@ return function(section, options)
         end))
     end
 
-    local value = false
-
     local function render()
         checkmark.Text = value and Theme.CheckMark or ""
+        Theme.restyle(box)
     end
 
     local function apply(newValue)

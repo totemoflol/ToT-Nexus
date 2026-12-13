@@ -125,25 +125,32 @@ end
 -------------------------------------------------------------------------------
 -- Themes
 -------------------------------------------------------------------------------
--- A theme is a full palette (every key of Theme.Colors), a "Glass" table (how
--- see-through the sidebar and folder bodies are, so an animated backdrop
--- shows through) and an optional "Backdrop" description for UI/Backdrop.lua.
--- Atlas Blue is Atlas's own look (the values above) and is the default.
+-- A theme is:
+--   Colors    a full palette (every key of Theme.Colors, plus Accent2, the
+--             second colour of gradients);
+--   Style     "Classic" (Atlas's flat look; Atlas Blue only) or "Modern"
+--             (window shadow and border, tinted title bar with an accent
+--             line, glass cards with fine edges, a pill on the selected tab,
+--             gradient buttons and check boxes; see UI/Style.lua);
+--   Glass     how see-through the title bar, sidebar and folder bodies are,
+--             so the backdrop shows through;
+--   Backdrop  what UI/Backdrop.lua draws behind the window.
 
 local function rgb(r, g, b)
     return Color3.fromRGB(r, g, b)
 end
 
 local BLACK = Color3.new(0, 0, 0)
+local WHITE = Color3.new(1, 1, 1)
 
 -- Builds a palette from a few base colours; every other surface is mixed
 -- from them.
 local function derive(spec)
-    local text = spec.text or rgb(255, 255, 255)
+    local text = spec.text or WHITE
     local accent = spec.accent
-    local palette = {
+    return {
         Window = spec.window,
-        TopBar = accent,
+        TopBar = Theme.mix(spec.window, accent, 0.22),
         Sidebar = spec.sidebar,
         SidebarDivider = Theme.mix(spec.sidebar, text, 0.12),
         Section = spec.section,
@@ -153,150 +160,199 @@ local function derive(spec)
         SliderFill = Theme.mix(spec.control, text, 0.14),
         Stroke = Theme.mix(spec.control, spec.section, 0.5),
         Text = text,
-        SubText = Theme.mix(text, spec.window, 0.2),
-        TabText = Theme.mix(text, spec.window, 0.04),
+        SubText = Theme.mix(text, spec.window, 0.22),
+        TabText = Theme.mix(text, spec.window, 0.08),
         Disabled = Theme.mix(text, spec.window, 0.55),
-        TabSelected = text,
+        TabSelected = Theme.mix(accent, WHITE, 0.25),
         Danger = Theme.Colors.Danger,
         Warning = Theme.Colors.Warning,
-        Tooltip = Theme.mix(spec.window, BLACK, 0.7),
+        Tooltip = Theme.mix(spec.window, BLACK, 0.6),
         Accent = accent,
+        Accent2 = spec.accent2 or accent,
         ToggleBox = Theme.mix(accent, spec.section, 0.4),
     }
-    return palette
 end
 
-local function theme(spec, glass, backdrop)
-    return { Colors = derive(spec), Glass = glass or { Sidebar = 0, Section = 0 }, Backdrop = backdrop }
+local MODERN_GLASS = { TopBar = 0.12, Sidebar = 0.32, Section = 0.24 }
+local NO_GLASS = { TopBar = 0, Sidebar = 0, Section = 0 }
+
+local function modern(spec, backdrop)
+    return { Colors = derive(spec), Style = "Modern", Glass = MODERN_GLASS, Backdrop = backdrop }
 end
 
 local ATLAS = {}
-for key, color in pairs(Theme.Colors) do
-    ATLAS[key] = color
+for colorKey, color in pairs(Theme.Colors) do
+    ATLAS[colorKey] = color
 end
-
-local GLASS = { Sidebar = 0.3, Section = 0.28 }
+ATLAS.Accent2 = ATLAS.Accent
 
 Theme.Themes = {
-    ["Atlas Blue"] = { Colors = ATLAS, Glass = { Sidebar = 0, Section = 0 } },
-    ["Midnight"] = theme({
-        window = rgb(3, 3, 5), sidebar = rgb(11, 11, 14), section = rgb(8, 8, 11),
-        header = rgb(24, 24, 30), control = rgb(32, 32, 40), accent = rgb(70, 110, 200),
-    }),
-    ["Honey"] = theme({
-        window = rgb(24, 21, 16), sidebar = rgb(34, 30, 22), section = rgb(30, 26, 19),
-        header = rgb(54, 46, 31), control = rgb(64, 55, 38), accent = rgb(150, 105, 25),
-        text = rgb(255, 250, 238),
-    }),
-    ["Mint"] = theme({
-        window = rgb(15, 23, 21), sidebar = rgb(22, 33, 30), section = rgb(19, 28, 25),
-        header = rgb(32, 49, 43), control = rgb(38, 59, 52), accent = rgb(35, 120, 85),
-        text = rgb(240, 255, 249),
-    }),
-    ["Ocean"] = theme({
-        window = rgb(9, 21, 31), sidebar = rgb(13, 31, 45), section = rgb(11, 26, 38),
-        header = rgb(20, 50, 72), control = rgb(26, 62, 88), accent = rgb(20, 120, 170),
-        text = rgb(238, 248, 255),
-    }),
-    ["Rose"] = theme({
-        window = rgb(24, 17, 21), sidebar = rgb(35, 23, 29), section = rgb(30, 20, 26),
-        header = rgb(53, 33, 44), control = rgb(63, 40, 53), accent = rgb(140, 50, 80),
-        text = rgb(255, 242, 247),
-    }),
-    ["Violet"] = theme({
-        window = rgb(19, 17, 26), sidebar = rgb(27, 24, 38), section = rgb(24, 21, 33),
-        header = rgb(41, 35, 59), control = rgb(49, 42, 71), accent = rgb(85, 60, 150),
-        text = rgb(246, 242, 255),
-    }),
-    ["Ember"] = theme({
-        window = rgb(24, 17, 15), sidebar = rgb(35, 23, 20), section = rgb(31, 21, 18),
-        header = rgb(55, 35, 29), control = rgb(67, 43, 36), accent = rgb(150, 65, 35),
-        text = rgb(255, 245, 238),
-    }),
-    ["Sunset"] = theme({
-        window = rgb(26, 16, 28), sidebar = rgb(38, 22, 40), section = rgb(33, 19, 36),
-        header = rgb(63, 32, 58), control = rgb(75, 38, 67), accent = rgb(205, 80, 95),
-        text = rgb(255, 240, 240),
-    }),
-    -- Animated themes: the backdrop draws behind the window and shows
-    -- through the sidebar and folder bodies.
-    ["Galaxy"] = theme({
-        window = rgb(8, 6, 20), sidebar = rgb(14, 10, 34), section = rgb(13, 9, 32),
-        header = rgb(31, 21, 68), control = rgb(40, 28, 84), accent = rgb(112, 62, 204),
-        text = rgb(242, 237, 255),
-    }, GLASS, {
+    ["Atlas Blue"] = { Colors = ATLAS, Style = "Classic", Glass = NO_GLASS },
+
+    -- Animated scenes ----------------------------------------------------------
+    ["Galaxy"] = modern({
+        window = rgb(9, 7, 22), sidebar = rgb(14, 11, 33), section = rgb(17, 13, 40),
+        header = rgb(25, 19, 56), control = rgb(35, 27, 74),
+        accent = rgb(139, 92, 246), accent2 = rgb(236, 72, 153), text = rgb(241, 237, 255),
+    }, {
         Kind = "galaxy",
-        Rotation = 60,
-        Gradient = { rgb(6, 5, 22), rgb(24, 9, 52), rgb(7, 10, 40) },
+        Gradient = { rgb(5, 4, 18), rgb(20, 9, 46), rgb(6, 9, 34) },
+        Rotation = 55,
+        Band = rgb(196, 181, 253),
         Nebulae = {
-            { X = 0.2, Y = 0.3, Size = 330, Color = rgb(150, 60, 220) },
-            { X = 0.78, Y = 0.7, Size = 380, Color = rgb(50, 90, 230) },
-            { X = 0.55, Y = 0.1, Size = 240, Color = rgb(230, 70, 160) },
+            { X = 0.18, Y = 0.28, Size = 380, Colors = { rgb(147, 51, 234), rgb(236, 72, 153) } },
+            { X = 0.82, Y = 0.74, Size = 440, Colors = { rgb(37, 99, 235), rgb(99, 102, 241) } },
+            { X = 0.58, Y = 0.06, Size = 260, Colors = { rgb(219, 39, 119), rgb(168, 85, 247) } },
         },
-        Stars = 55,
-        Shooting = true,
+        Meteor = rgb(167, 139, 250),
     }),
-    ["Aurora"] = theme({
-        window = rgb(6, 15, 19), sidebar = rgb(10, 24, 30), section = rgb(9, 21, 27),
-        header = rgb(18, 49, 57), control = rgb(24, 61, 71), accent = rgb(30, 150, 130),
-        text = rgb(236, 255, 250),
-    }, GLASS, {
+    ["Aurora"] = modern({
+        window = rgb(5, 14, 20), sidebar = rgb(8, 22, 30), section = rgb(9, 26, 34),
+        header = rgb(13, 38, 48), control = rgb(19, 53, 65),
+        accent = rgb(45, 212, 191), accent2 = rgb(167, 139, 250), text = rgb(236, 254, 250),
+    }, {
         Kind = "aurora",
+        Gradient = { rgb(3, 7, 20), rgb(6, 20, 34), rgb(9, 32, 40) },
         Rotation = 90,
-        Gradient = { rgb(4, 10, 24), rgb(6, 20, 30), rgb(5, 14, 20) },
         Bands = {
-            { Color = rgb(60, 255, 150), Y = 0.12 },
-            { Color = rgb(40, 220, 220), Y = 0.3 },
-            { Color = rgb(150, 90, 255), Y = 0.2 },
+            { Y = 0.04, Low = rgb(74, 222, 128), High = rgb(167, 139, 250), Rays = 18 },
+            { Y = 0.16, Low = rgb(45, 212, 191), High = rgb(56, 189, 248), Rays = 14 },
         },
-        Stars = 28,
-        Shooting = false,
+        Mountains = { rgb(10, 26, 34), rgb(4, 12, 18) },
     }),
-    ["Sakura"] = theme({
-        window = rgb(27, 18, 25), sidebar = rgb(40, 26, 35), section = rgb(35, 23, 31),
-        header = rgb(68, 40, 57), control = rgb(82, 48, 68), accent = rgb(200, 100, 140),
-        text = rgb(255, 241, 246),
-    }, GLASS, {
-        Kind = "particles",
+    ["Ocean"] = modern({
+        window = rgb(4, 16, 28), sidebar = rgb(6, 24, 40), section = rgb(7, 29, 47),
+        header = rgb(10, 41, 65), control = rgb(14, 55, 85),
+        accent = rgb(14, 165, 233), accent2 = rgb(45, 212, 191), text = rgb(236, 248, 255),
+    }, {
+        Kind = "ocean",
+        Gradient = { rgb(10, 70, 104), rgb(5, 34, 62), rgb(2, 12, 28) },
         Rotation = 90,
-        Gradient = { rgb(36, 20, 36), rgb(24, 15, 26) },
-        Direction = "down",
-        Shape = "petal",
-        Colors = { rgb(255, 183, 206), rgb(255, 160, 190), rgb(255, 214, 226) },
-        Interval = 0.55,
-        Max = 16,
-        Time = { 6, 10 },
+        Light = rgb(186, 230, 253),
     }),
-    ["Inferno"] = theme({
-        window = rgb(20, 10, 8), sidebar = rgb(32, 15, 11), section = rgb(28, 13, 10),
-        header = rgb(59, 26, 17), control = rgb(73, 32, 21), accent = rgb(212, 82, 22),
-        text = rgb(255, 242, 232),
-    }, GLASS, {
-        Kind = "particles",
+    ["Sakura"] = modern({
+        window = rgb(30, 18, 27), sidebar = rgb(40, 24, 36), section = rgb(45, 27, 41),
+        header = rgb(61, 36, 55), control = rgb(79, 46, 71),
+        accent = rgb(244, 114, 182), accent2 = rgb(251, 191, 136), text = rgb(255, 241, 246),
+    }, {
+        Kind = "sakura",
+        Gradient = { rgb(66, 30, 58), rgb(42, 21, 42), rgb(25, 14, 27) },
         Rotation = 90,
-        Gradient = { rgb(12, 6, 8), rgb(30, 12, 8), rgb(70, 22, 8) },
-        Direction = "up",
-        Shape = "ember",
-        Colors = { rgb(255, 150, 40), rgb(255, 100, 30), rgb(255, 205, 80) },
-        Interval = 0.22,
-        Max = 28,
-        Time = { 3.5, 6.5 },
+        Moon = rgb(255, 228, 236),
+        Petals = { rgb(255, 196, 214), rgb(251, 164, 194), rgb(255, 222, 232) },
+        Bokeh = rgb(244, 114, 182),
+    }),
+    ["Inferno"] = modern({
+        window = rgb(18, 8, 6), sidebar = rgb(28, 12, 9), section = rgb(33, 14, 10),
+        header = rgb(49, 20, 13), control = rgb(67, 28, 18),
+        accent = rgb(249, 115, 22), accent2 = rgb(250, 204, 21), text = rgb(255, 243, 235),
+    }, {
+        Kind = "inferno",
+        Gradient = { rgb(10, 4, 5), rgb(28, 9, 7), rgb(66, 18, 6) },
+        Rotation = 90,
+        Heat = { rgb(239, 68, 68), rgb(249, 115, 22), rgb(250, 204, 21) },
+    }),
+    ["Honey"] = modern({
+        window = rgb(22, 16, 8), sidebar = rgb(32, 23, 11), section = rgb(37, 26, 12),
+        header = rgb(53, 37, 16), control = rgb(71, 50, 22),
+        accent = rgb(245, 158, 11), accent2 = rgb(253, 224, 71), text = rgb(255, 248, 230),
+    }, {
+        Kind = "honey",
+        Gradient = { rgb(50, 32, 10), rgb(31, 21, 8), rgb(19, 12, 5) },
+        Rotation = 70,
+        Comb = rgb(251, 191, 36),
+        Pollen = rgb(253, 224, 71),
+    }),
+
+    -- Calm themes: a gradient and a few slow glows ------------------------------
+    ["Midnight"] = modern({
+        window = rgb(4, 4, 8), sidebar = rgb(10, 10, 15), section = rgb(13, 13, 19),
+        header = rgb(21, 21, 29), control = rgb(31, 31, 42),
+        accent = rgb(99, 102, 241), accent2 = rgb(56, 189, 248),
+    }, {
+        Kind = "ambient",
+        Gradient = { rgb(3, 3, 8), rgb(8, 8, 18) },
+        Rotation = 90,
+        Orbs = { rgb(79, 70, 229), rgb(14, 116, 144) },
+        Stars = 30,
+    }),
+    ["Mint"] = modern({
+        window = rgb(8, 20, 17), sidebar = rgb(11, 29, 25), section = rgb(12, 34, 29),
+        header = rgb(17, 48, 41), control = rgb(24, 65, 55),
+        accent = rgb(16, 185, 129), accent2 = rgb(110, 231, 183), text = rgb(236, 253, 245),
+    }, {
+        Kind = "ambient",
+        Gradient = { rgb(6, 26, 22), rgb(5, 16, 14) },
+        Rotation = 120,
+        Orbs = { rgb(16, 185, 129), rgb(20, 184, 166) },
+    }),
+    ["Rose"] = modern({
+        window = rgb(22, 10, 16), sidebar = rgb(32, 14, 23), section = rgb(37, 16, 27),
+        header = rgb(53, 22, 38), control = rgb(71, 30, 51),
+        accent = rgb(225, 29, 72), accent2 = rgb(251, 113, 133), text = rgb(255, 241, 242),
+    }, {
+        Kind = "ambient",
+        Gradient = { rgb(34, 12, 22), rgb(16, 7, 12) },
+        Rotation = 120,
+        Orbs = { rgb(225, 29, 72), rgb(219, 39, 119) },
+    }),
+    ["Violet"] = modern({
+        window = rgb(15, 10, 26), sidebar = rgb(22, 15, 38), section = rgb(26, 18, 45),
+        header = rgb(37, 25, 63), control = rgb(51, 34, 85),
+        accent = rgb(124, 58, 237), accent2 = rgb(192, 132, 252), text = rgb(245, 240, 255),
+    }, {
+        Kind = "ambient",
+        Gradient = { rgb(24, 14, 44), rgb(11, 7, 20) },
+        Rotation = 120,
+        Orbs = { rgb(124, 58, 237), rgb(192, 38, 211) },
+    }),
+    ["Ember"] = modern({
+        window = rgb(20, 11, 8), sidebar = rgb(30, 16, 11), section = rgb(35, 18, 12),
+        header = rgb(51, 26, 17), control = rgb(69, 35, 23),
+        accent = rgb(234, 88, 12), accent2 = rgb(251, 146, 60), text = rgb(255, 244, 236),
+    }, {
+        Kind = "ambient",
+        Gradient = { rgb(32, 14, 8), rgb(15, 8, 6) },
+        Rotation = 120,
+        Orbs = { rgb(234, 88, 12), rgb(220, 38, 38) },
+    }),
+    ["Sunset"] = modern({
+        window = rgb(24, 12, 24), sidebar = rgb(34, 16, 32), section = rgb(39, 18, 37),
+        header = rgb(57, 25, 51), control = rgb(77, 34, 67),
+        accent = rgb(251, 113, 133), accent2 = rgb(251, 191, 36), text = rgb(255, 242, 240),
+    }, {
+        Kind = "sunset",
+        Gradient = { rgb(46, 16, 52), rgb(92, 30, 60), rgb(150, 60, 50) },
+        Rotation = 90,
+        Sun = rgb(253, 186, 116),
+        Orbs = { rgb(244, 63, 94), rgb(168, 85, 247) },
     }),
 }
 
 Theme.Order = {
-    "Atlas Blue", "Midnight", "Honey", "Mint", "Ocean", "Rose", "Violet", "Ember", "Sunset",
-    "Galaxy", "Aurora", "Sakura", "Inferno",
+    "Atlas Blue", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
+    "Midnight", "Mint", "Rose", "Violet", "Ember", "Sunset",
 }
 
-Theme.Glass = { Sidebar = 0, Section = 0 }
 Theme.Current = "Atlas Blue"
+Theme.Glass = table.clone(NO_GLASS)
+Theme.Style = "Classic"
+Theme.Colors.Accent2 = ATLAS.Accent2
+
+-- Tab button transparency per style. [Atlas] Classic: white at 0.96 / 0.93 /
+-- 0.85. Modern: the button is an accent gradient, hidden until hovered.
+local TAB_TRANSPARENCY = {
+    Classic = { Normal = 0.96, Hover = 0.93, Selected = 0.85 },
+    Modern = { Normal = 1, Hover = 0.9, Selected = 0.62 },
+}
 
 -- Registry of instance properties that follow a theme colour.
 local bound = setmetatable({}, { __mode = "k" })
 -- Instances whose BackgroundTransparency follows Theme.Glass[key] (never
 -- below `floor`).
 local glassed = setmetatable({}, { __mode = "k" })
+-- Instances restyled by a function on every theme change (UI/Style.lua).
+local styled = setmetatable({}, { __mode = "k" })
 -- Roots whose descendants are recoloured when the theme changes.
 local roots = setmetatable({}, { __mode = "k" })
 local listeners = {}
@@ -313,6 +369,25 @@ function Theme.glass(instance, key, floor)
     glassed[instance] = { Key = key, Floor = floor or 0 }
     instance.BackgroundTransparency = math.max(floor or 0, Theme.Glass[key] or 0)
     return instance
+end
+
+-- fn(instance, style, colors) dresses `instance` for the current theme; it
+-- runs now and after every theme change (and on Theme.restyle(instance)).
+function Theme.style(instance, fn)
+    styled[instance] = fn
+    pcall(fn, instance, Theme.Style, Theme.Colors)
+    return instance
+end
+
+function Theme.restyle(instance)
+    local fn = styled[instance]
+    if fn then
+        pcall(fn, instance, Theme.Style, Theme.Colors)
+    end
+end
+
+function Theme.isModern()
+    return Theme.Style == "Modern"
 end
 
 function Theme.addRoot(instance)
@@ -340,30 +415,36 @@ local function key(color)
     return math.floor(color.R * 255 + 0.5) * 65536 + math.floor(color.G * 255 + 0.5) * 256 + math.floor(color.B * 255 + 0.5)
 end
 
-local MAPPED = {
-    "Window", "Sidebar", "SidebarDivider", "Section", "SectionHeader", "Control", "ControlHover",
-    "SliderFill", "Stroke", "Text", "SubText", "TabText", "Disabled", "Tooltip", "Accent", "ToggleBox",
+-- Which palette keys a property can hold, in priority order (when two keys
+-- share a colour in the old palette, the first wins; anything ambiguous is
+-- bound or styled explicitly, which runs after the sweep).
+local MAPS = {
+    Background = {
+        "Window", "Sidebar", "SidebarDivider", "Section", "SectionHeader", "Control", "ControlHover",
+        "SliderFill", "Stroke", "Text", "Tooltip", "Accent", "ToggleBox", "SubText", "TabText",
+    },
+    Text = { "Text", "SubText", "TabText", "Disabled", "Accent" },
+    Stroke = { "Stroke", "Text", "SubText", "TabText", "Disabled", "Control", "Accent" },
 }
 
-local SKIP = { Backdrop = true, AtlasXLogo = true }
+local SKIP = { Backdrop = true, AtlasXLogo = true, Shadow = true }
 
 local COLOR_PROPERTIES = {
-    { "GuiObject", "BackgroundColor3" },
-    { "TextLabel", "TextColor3" },
-    { "TextButton", "TextColor3" },
-    { "TextBox", "TextColor3" },
-    { "TextBox", "PlaceholderColor3" },
-    { "ImageLabel", "ImageColor3" },
-    { "ImageButton", "ImageColor3" },
-    { "ScrollingFrame", "ScrollBarImageColor3" },
-    { "UIStroke", "Color" },
+    { "GuiObject", "BackgroundColor3", "Background" },
+    { "TextLabel", "TextColor3", "Text" },
+    { "TextButton", "TextColor3", "Text" },
+    { "TextBox", "TextColor3", "Text" },
+    { "TextBox", "PlaceholderColor3", "Text" },
+    { "ImageLabel", "ImageColor3", "Text" },
+    { "ImageButton", "ImageColor3", "Text" },
+    { "ScrollingFrame", "ScrollBarImageColor3", "Stroke" },
+    { "UIStroke", "Color", "Stroke" },
 }
 
-local function recolor(instance, map)
+local function recolor(instance, maps)
     for _, entry in ipairs(COLOR_PROPERTIES) do
         if instance:IsA(entry[1]) then
-            local current = instance[entry[2]]
-            local replacement = map[key(current)]
+            local replacement = maps[entry[3]][key(instance[entry[2]])]
             if replacement then
                 instance[entry[2]] = replacement
             end
@@ -371,43 +452,12 @@ local function recolor(instance, map)
     end
     for _, child in ipairs(instance:GetChildren()) do
         if not SKIP[child.Name] then
-            recolor(child, map)
+            recolor(child, maps)
         end
     end
 end
 
--- Switches to the theme called `name`: every colour in the interface changes
--- to the matching colour of the new palette.
-function Theme.apply(name)
-    local new = Theme.Themes[name]
-    if not new then
-        return false
-    end
-    if name == Theme.Current then
-        -- same palette: nothing to recolour, but backdrops may not be shown yet
-        for _, listener in ipairs(listeners) do
-            pcall(listener, name, new)
-        end
-        return true
-    end
-    local map = {}
-    for _, colorKey in ipairs(MAPPED) do
-        local oldKey = key(Theme.Colors[colorKey])
-        if map[oldKey] == nil then
-            map[oldKey] = new.Colors[colorKey]
-        end
-    end
-    Theme.Current = name
-    for colorKey, color in pairs(new.Colors) do
-        Theme.Colors[colorKey] = color
-    end
-    Theme.Glass.Sidebar = new.Glass.Sidebar
-    Theme.Glass.Section = new.Glass.Section
-    for root in pairs(roots) do
-        if root.Parent then
-            pcall(recolor, root, map)
-        end
-    end
+local function refreshAll(new)
     for instance, properties in pairs(bound) do
         if instance.Parent then
             for property, colorKey in pairs(properties) do
@@ -424,9 +474,55 @@ function Theme.apply(name)
             end)
         end
     end
-    for _, listener in ipairs(listeners) do
-        pcall(listener, name, new)
+    for instance, fn in pairs(styled) do
+        if instance.Parent then
+            pcall(fn, instance, Theme.Style, Theme.Colors)
+        end
     end
+    for _, listener in ipairs(listeners) do
+        pcall(listener, Theme.Current, new)
+    end
+end
+
+-- Switches to the theme called `name`: every colour in the interface changes
+-- to the matching colour of the new palette, then bound, glass and styled
+-- instances are refreshed.
+function Theme.apply(name)
+    local new = Theme.Themes[name]
+    if not new then
+        return false
+    end
+    if name ~= Theme.Current then
+        local maps = {}
+        for property, keys in pairs(MAPS) do
+            local map = {}
+            for _, colorKey in ipairs(keys) do
+                local oldKey = key(Theme.Colors[colorKey])
+                if map[oldKey] == nil then
+                    map[oldKey] = new.Colors[colorKey]
+                end
+            end
+            maps[property] = map
+        end
+        Theme.Current = name
+        for colorKey, color in pairs(new.Colors) do
+            Theme.Colors[colorKey] = color
+        end
+        for glassKey, value in pairs(new.Glass) do
+            Theme.Glass[glassKey] = value
+        end
+        Theme.Style = new.Style
+        local tabs = TAB_TRANSPARENCY[new.Style]
+        Theme.TabTransparency.Normal = tabs.Normal
+        Theme.TabTransparency.Hover = tabs.Hover
+        Theme.TabTransparency.Selected = tabs.Selected
+        for root in pairs(roots) do
+            if root.Parent then
+                pcall(recolor, root, maps)
+            end
+        end
+    end
+    refreshAll(new)
     return true
 end
 

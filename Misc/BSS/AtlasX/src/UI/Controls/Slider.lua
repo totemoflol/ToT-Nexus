@@ -17,6 +17,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Services = require("Core/Services")
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Style = require("UI/Style")
 local Binding = require("UI/Binding")
 
 local function round(value, step)
@@ -68,6 +69,8 @@ return function(section, options)
         Size = UDim2.fromScale(0, 1),
         Parent = bar,
     }, { Create.corner(Theme.Sizes.Corner) })
+    Style.edge(bar, 0.88)
+    Style.fill(fill)
 
     Create.text({
         Name = "Label",

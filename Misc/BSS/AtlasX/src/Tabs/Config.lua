@@ -234,6 +234,11 @@ return function(window, app)
     -- Interface (Atlas X) ---------------------------------------------------------
     local interface = tab:AddSection("Interface", false, true)
     interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names() })
+    interface:AddSwitch({
+        Text = "Animated Background",
+        Flag = "ui.animatedbg",
+        Tooltip = "Moving stars, petals, embers and lights behind the window on the scene themes. Off keeps the still picture (a little lighter on slow devices).",
+    })
     interface:AddTextbox({ Text = "Toggle Key", Flag = "ui.togglekey", Placeholder = "RightShift" })
     interface:AddTextbox({ Text = "Stop Everything Key", Flag = "ui.stopkey", Placeholder = "None", Tooltip = "A key that turns Stop Everything on and off (for example F6). None = no key." })
     interface:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
@@ -241,6 +246,11 @@ return function(window, app)
 
     Binder.watch("ui.theme", function(name)
         Theme.apply(name)
+    end)
+    Binder.watch("ui.animatedbg", function(enabled)
+        if window.Backdrop then
+            window.Backdrop:SetAnimated(enabled ~= false)
+        end
     end)
     Binder.watch("ui.togglekey", function(key)
         if not window:SetToggleKey(key) then

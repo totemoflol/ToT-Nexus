@@ -99,5 +99,6 @@ return {
     "UI/Library",
     "UI/Logo",
     "UI/Notify",
+    "UI/Style",
     "UI/Theme",
 }

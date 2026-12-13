@@ -21,6 +21,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Style = require("UI/Style")
 local Binding = require("UI/Binding")
 local Animate = require("UI/Animate")
 local Util = require("Core/Util")
@@ -61,6 +62,7 @@ return function(section, options)
     }, {
         Create.corner(Theme.Sizes.Corner),
     })
+    Style.edge(header, 0.88)
     -- the name and value sit side by side in their own frame, so the list
     -- layout does not move the chevron
     local textRow = Create("Frame", {
@@ -141,6 +143,7 @@ return function(section, options)
         LayoutOrder = 1,
         Parent = panel,
     }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 6, 0, 10) })
+    Style.edge(search, 0.88)
 
     local list = Create("ScrollingFrame", {
         Name = "List",

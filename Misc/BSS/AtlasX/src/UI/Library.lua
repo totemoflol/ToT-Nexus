@@ -40,6 +40,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Services = require("Core/Services")
 local Maid = require("Core/Maid")
 local Backdrop = require("UI/Backdrop")
+local Style = require("UI/Style")
 local Logger = require("Core/Logger")
 local Env = require("Core/Env")
 local Theme = require("UI/Theme")
@@ -173,6 +174,7 @@ function Library.new(options)
         self.Backdrop:Set(palette.Backdrop)
     end))
     self.Backdrop:Set(Theme.current().Backdrop)
+    self:_buildChrome(gui, main)
     self.Scale = Create("UIScale", { Scale = 1, Parent = main })
 
     -- Title bar ---------------------------------------------------------------
@@ -184,6 +186,39 @@ function Library.new(options)
         Parent = main,
     })
     Theme.bind(topBar, "BackgroundColor3", "TopBar")
+    Theme.glass(topBar, "TopBar")
+    -- [Modern] the bar is a tinted gradient with a thin accent line under it
+    local accentLine = Create("Frame", {
+        Name = "AccentLine",
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.fromScale(0, 1),
+        Size = UDim2.new(1, 0, 0, 1),
+        ZIndex = 2,
+        Parent = topBar,
+    })
+    Theme.style(topBar, function(bar, style, colors)
+        if style == "Modern" then
+            bar.BackgroundColor3 = Color3.new(1, 1, 1)
+            local gradient = Style.gradient(bar)
+            gradient.Color = ColorSequence.new(Theme.mix(colors.Window, colors.Accent, 0.36), Theme.mix(colors.Window, colors.Accent2, 0.1))
+            gradient.Enabled = true
+        else
+            Style.disable(bar)
+            bar.BackgroundColor3 = colors.TopBar
+        end
+    end)
+    Theme.style(accentLine, function(line, style, colors)
+        line.Visible = style == "Modern"
+        line.BackgroundColor3 = Color3.new(1, 1, 1)
+        local gradient = Style.gradient(line)
+        gradient.Color = ColorSequence.new(colors.Accent, colors.Accent2)
+        gradient.Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.1),
+            NumberSequenceKeypoint.new(0.6, 0.35),
+            NumberSequenceKeypoint.new(1, 1),
+        })
+    end)
     Logo.create({
         Size = 22,
         ZIndex = 2,
@@ -261,6 +296,19 @@ function Library.new(options)
     })
     self.Sidebar = sidebar
     Theme.glass(sidebar, "Sidebar")
+    -- [Modern] a faint line between the sidebar and the content
+    local sideEdge = Create("Frame", {
+        Name = "SidebarEdge",
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(sizes.SidebarWidth - 1, sizes.TitleBarHeight),
+        Size = UDim2.new(0, 1, 1, -sizes.TitleBarHeight),
+        Parent = main,
+    })
+    Theme.style(sideEdge, function(line, style, colors)
+        line.Visible = style == "Modern"
+        line.BackgroundColor3 = colors.Text
+        line.BackgroundTransparency = 0.92
+    end)
 
     local searchFrame = Create("Frame", {
         Name = "SearchBox",
@@ -270,6 +318,16 @@ function Library.new(options)
         LayoutOrder = -2,
         Parent = sidebar,
     }, { Create.corner(Theme.Sizes.Corner) })
+    Theme.style(searchFrame, function(frame, style, colors)
+        if style == "Modern" then
+            frame.BackgroundColor3 = colors.Control
+            frame.BackgroundTransparency = 0.45
+        else
+            frame.BackgroundColor3 = colors.TabSelected
+            frame.BackgroundTransparency = Theme.TabTransparency.Normal
+        end
+        Style.edgeOf(frame, style, colors, 0.88)
+    end)
     -- magnifier: a ring and a short handle
     local lens = Create("Frame", {
         Name = "Icon",
@@ -446,6 +504,76 @@ function Library.new(options)
     self:UpdateScale()
 
     return self
+end
+
+-- [Modern] a soft shadow under the window and a thin border whose accent
+-- shine slowly turns. Classic (Atlas Blue) shows neither.
+local SHADOW_IMAGE = "rbxassetid://6014261993" -- 500 x 500 blurred square
+local SHADOW_SLICE = Rect.new(49, 49, 450, 450)
+local SHADOW_SPREAD = 26 -- px the shadow reaches past the window
+
+function Window:_buildChrome(gui, main)
+    local shadow = Create("ImageLabel", {
+        Name = "Shadow",
+        BackgroundTransparency = 1,
+        Image = SHADOW_IMAGE,
+        ImageColor3 = Color3.new(0, 0, 0),
+        ImageTransparency = 0.4,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = SHADOW_SLICE,
+        ZIndex = 0,
+        Visible = false,
+        Parent = gui,
+    })
+    self.Shadow = shadow
+    local function place()
+        local position, size = main.AbsolutePosition, main.AbsoluteSize
+        shadow.Position = UDim2.fromOffset(position.X - SHADOW_SPREAD, position.Y - SHADOW_SPREAD + 4)
+        shadow.Size = UDim2.fromOffset(size.X + SHADOW_SPREAD * 2, size.Y + SHADOW_SPREAD * 2)
+        shadow.Visible = main.Visible and Theme.isModern()
+    end
+    self.Maid:Give(main:GetPropertyChangedSignal("AbsolutePosition"):Connect(place))
+    self.Maid:Give(main:GetPropertyChangedSignal("AbsoluteSize"):Connect(place))
+    self.Maid:Give(main:GetPropertyChangedSignal("Visible"):Connect(place))
+
+    local border = Style.stroke(main)
+    local shine = Style.gradient(border)
+    local spin
+    Theme.style(main, function(_, style, colors)
+        place()
+        if style ~= "Modern" then
+            border.Enabled = false
+            if spin then
+                spin:Cancel()
+                spin = nil
+            end
+            return
+        end
+        border.Enabled = true
+        border.Thickness = 1
+        border.Color = Color3.new(1, 1, 1)
+        border.Transparency = 0
+        shine.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, colors.Accent),
+            ColorSequenceKeypoint.new(0.5, colors.Text),
+            ColorSequenceKeypoint.new(1, colors.Accent2),
+        })
+        shine.Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.35),
+            NumberSequenceKeypoint.new(0.5, 0.88),
+            NumberSequenceKeypoint.new(1, 0.35),
+        })
+        if not spin then
+            shine.Rotation = 0
+            spin = Services.TweenService:Create(shine, TweenInfo.new(14, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })
+            spin:Play()
+        end
+    end)
+    self.Maid:Give(function()
+        if spin then
+            spin:Cancel()
+        end
+    end)
 end
 
 function Window:UpdateScale()
@@ -782,6 +910,36 @@ function Window:_createTab(options)
         Parent = button,
     })
     Theme.bind(tab.Count, "TextColor3", "Text")
+    -- [Modern] a short accent pill left of the selected tab's name
+    tab.Indicator = Create("Frame", {
+        Name = "Indicator",
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, -Theme.Sizes.TabTextInset + 2, 0.5, 0),
+        Size = UDim2.fromOffset(3, 12),
+        Visible = false,
+        ZIndex = 2,
+        Parent = button,
+    }, { Create.corner(2) })
+    Theme.style(tab.Indicator, function(pill, _, colors)
+        pill.BackgroundColor3 = Color3.new(1, 1, 1)
+        local gradient = Style.gradient(pill)
+        gradient.Color = ColorSequence.new(colors.Accent2, colors.Accent)
+        gradient.Rotation = 90
+    end)
+    Theme.style(button, function(target, style, colors)
+        if style == "Modern" then
+            target.BackgroundColor3 = Color3.new(1, 1, 1)
+            local gradient = Style.gradient(target)
+            gradient.Color = ColorSequence.new(colors.Accent, Theme.mix(colors.Accent2, colors.Window, 0.5))
+            gradient.Rotation = 0
+            gradient.Enabled = true
+        else
+            Style.disable(target)
+            target.BackgroundColor3 = colors.TabSelected
+        end
+        tab:_paint()
+    end)
     tab.Button = button
     tab.Label = button
 
@@ -855,6 +1013,9 @@ function Tab:Select(animate)
         if selected or other == previous then
             tween(other.Button, { BackgroundTransparency = selected and Theme.TabTransparency.Selected or Theme.TabTransparency.Normal })
         end
+        if other.Indicator then
+            other.Indicator.Visible = selected and Theme.isModern()
+        end
     end
     window.SelectedTab = self
 
@@ -882,6 +1043,18 @@ function Tab:Select(animate)
         task.spawn(window.OnTabRequested, self) -- [Loading] build this tab next
     end
     self:_refresh()
+end
+
+-- Sets the tab button's look for its state right away (after a theme
+-- change).
+function Tab:_paint()
+    local selected = self.Window.SelectedTab == self
+    if self.Button then
+        self.Button.BackgroundTransparency = selected and Theme.TabTransparency.Selected or Theme.TabTransparency.Normal
+    end
+    if self.Indicator then
+        self.Indicator.Visible = selected and Theme.isModern()
+    end
 end
 
 -- [Loading] status loops: `fn` runs every `interval` seconds, but only while
@@ -970,6 +1143,53 @@ function Tab:AddSection(name, right, collapsed, options)
         Parent = header,
     })
     section.HeaderFill = fill
+    -- [Modern] glass card with a fine edge; the header is a soft accent
+    -- wash with a thin line under it and an accent pill before the name.
+    Style.edge(frame, 0.9)
+    local divider = Create("Frame", {
+        Name = "Divider",
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.fromScale(0, 1),
+        Size = UDim2.new(1, 0, 0, 1),
+        Parent = fill,
+    })
+    local pill = Create("Frame", {
+        Name = "Pill",
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 6, 0.5, 0),
+        Size = UDim2.fromOffset(3, 12),
+        ZIndex = 2,
+        Parent = header,
+    }, { Create.corner(2) })
+    Theme.style(header, function(target, style, colors)
+        local modern = style == "Modern"
+        if modern then
+            target.BackgroundColor3 = colors.Accent
+            local gradient = Style.gradient(target)
+            gradient.Color = ColorSequence.new(Color3.new(1, 1, 1))
+            gradient.Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 0.8),
+                NumberSequenceKeypoint.new(0.55, 0.95),
+                NumberSequenceKeypoint.new(1, 1),
+            })
+            gradient.Enabled = true
+        else
+            Style.disable(target)
+            target.BackgroundColor3 = uicolor or colors.SectionHeader
+        end
+        fill.BackgroundColor3 = target.BackgroundColor3
+        fill.BackgroundTransparency = modern and 1 or 0
+        divider.Visible = modern
+        divider.BackgroundColor3 = colors.Text
+        divider.BackgroundTransparency = 0.9
+        pill.Visible = modern
+        pill.BackgroundColor3 = Color3.new(1, 1, 1)
+        local pillGradient = Style.gradient(pill)
+        pillGradient.Color = ColorSequence.new(colors.Accent2, colors.Accent)
+        pillGradient.Rotation = 90
+    end)
     -- [Atlas shot] a 12 x 12 white triangle centred 15 px from the right
     local arrow = Create.triangle({
         Name = "Arrow",

@@ -17,6 +17,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Style = require("UI/Style")
 local Binding = require("UI/Binding")
 
 return function(section, options)
@@ -34,6 +35,7 @@ return function(section, options)
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     }, { Create.corner(Theme.Sizes.Corner) })
+    Style.edge(frame, 0.88)
     control.Frame = frame
 
     if hasLabel then

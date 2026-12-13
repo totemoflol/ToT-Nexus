@@ -253,6 +253,7 @@ return {
     ui = {
         togglekey = "RightShift",
         theme = "Atlas Blue",
+        animatedbg = true, -- Atlas X: moving theme backgrounds (off = still picture)
         mobilebutton = true,
         notifications = true,
         scale = 100, -- %

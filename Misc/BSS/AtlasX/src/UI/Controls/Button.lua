@@ -16,6 +16,7 @@ local Services = require("Core/Services")
 local Logger = require("Core/Logger")
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Style = require("UI/Style")
 local Notify = require("UI/Notify")
 
 -- [Atlas] click ripple (handler 236 AddButton): a circle image that grows
@@ -66,7 +67,7 @@ return function(section, options, parent)
         Create.corner(Theme.Sizes.Corner),
         Create.padding(0, Theme.Sizes.ButtonPadding, 0, Theme.Sizes.ButtonPadding),
     })
-    Theme.bind(button, "BackgroundColor3", "Accent")
+    Style.button(button)
     if options.Width then
         -- [Atlas] AddButton(text, fn, width): fixed width
         button.AutomaticSize = Enum.AutomaticSize.None
