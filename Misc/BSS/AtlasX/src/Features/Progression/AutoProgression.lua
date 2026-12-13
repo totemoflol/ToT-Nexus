@@ -554,6 +554,7 @@ local function codesStep(step)
     if game.PlaceId ~= MAIN_PLACE_ID then
         return "done"
     end
+    local redeemed = false
     for _, code in ipairs(Route.dataList(step.Data)) do
         code = tostring(code)
         if not progress.codes[code] then
@@ -565,10 +566,11 @@ local function codesStep(step)
             else
                 Logger.warn("Auto Progression: code " .. code .. " failed: " .. tostring(err))
             end
-            return "busy"
+            redeemed = true
+            task.wait(1.5) -- the game answers codes one at a time
         end
     end
-    return "done"
+    return redeemed and "busy" or "done"
 end
 
 -- One pass over the route. Field steps up to the first unfinished step
