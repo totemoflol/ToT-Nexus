@@ -159,22 +159,34 @@ mid-animation heights, final state, rapid clicks, rapid tab switches. Not
 looked at on screen. At the owner's ~13 FPS a 0.2 s animation is only a few
 frames.
 
-Changed 2026-12-13 (06acaa4, 8dac62e): Themes are full palettes now
-(`UI/Theme.lua`, `Theme.Themes` / `Theme.Order`): Atlas Blue (exact Atlas
-look), Midnight, Honey, Mint, Ocean, Rose, Violet, Ember, Sunset and the
-animated Galaxy, Aurora, Sakura, Inferno. `Theme.apply(name)` swaps every
-colour of the old palette for the new one across the whole window (compared
-by 0-255 value; palette colours must stay distinct, checked per theme; the
-Logo and Backdrop are skipped), sets `Theme.Glass` (sidebar / folder body
-see-through via `Theme.glass`) and runs `Theme.onApply` listeners.
-`UI/Backdrop.lua` draws the animated themes behind the window: Galaxy
-(gradient, nebula glows, 55 twinkling stars, a shooting star every 2.5-6 s),
-Aurora (drifting bands, stars), Sakura (falling petals), Inferno (rising
-embers). It only spawns while the window is visible and not collapsed.
-Checked live: switching through all 13 themes and back to Atlas Blue gives
-identical colours on all 2732 instances; apply takes ~30 ms; Config
-`ui.theme` drives it; shooting stars spawn; FPS 14-16 on Atlas Blue/Galaxy,
-~13 on Inferno (owner's device is slow anyway). Not looked at on screen.
+Changed 2026-12-13 (06acaa4..4d4636e): Themes (`UI/Theme.lua`, `UI/Style.lua`,
+`UI/Backdrop.lua`). Atlas Blue = Atlas's exact flat look ("Classic").
+Every other theme is "Modern": window shadow (asset 6014261993, a sibling of
+Main named "Shadow") and a thin border whose accent shine turns, a tinted
+title-bar gradient with an accent line and dimmed version, glass sidebar and
+cards (`Theme.Glass`), a fine edge on cards and inputs, an accent pill on the
+selected tab and on folder headers, accent-gradient buttons, check boxes and
+slider fills. Each theme has Accent + Accent2. Scenes: Galaxy (Milky Way
+band, two-tone nebulae, three drifting star layers with flares, shooting
+stars), Aurora (glowing ribbon + soft streaks, mountains), Ocean (light rays,
+shimmer, plankton, bubbles), Sakura (moon, blossom branch bottom-right,
+bokeh, fluttering petals), Inferno (heat glow, embers, sparks), Honey
+(honeycomb corner, pollen), Sunset (sun, haze, hills); Midnight, Mint, Rose,
+Violet, Ember are "ambient" (slow glows + a sheen). Images (checked
+in-game): glow 8992230677, soft bar 5587865193, streak 241876428. Config >
+Interface > Animated Background (`ui.animatedbg`, atlasx block) turns the
+motion off.
+How it works: `Theme.apply` sweeps colours (separate maps for background,
+text and stroke properties), then re-applies `Theme.bind`, `Theme.glass` and
+`Theme.style(instance, fn)` registrations (fn(instance, style, colors)).
+The registries hold instances strongly: weak keys lost entries while the UI
+was on screen (that is why themes once "barely changed").
+Checked live: all 13 themes round-trip to identical Atlas Blue colours
+(0 differences), apply ~45 ms, Galaxy ~13 FPS vs Atlas Blue 13-17 (noisy),
+particle themes capped. Looked at through an offline preview: dump the live
+GUI tree (position, rotation, colours, gradients, strokes, images, text) to
+JSON from the game and draw it with a Python/PIL renderer in the scratchpad;
+the scripts are not in the repo (recreate them if needed).
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
