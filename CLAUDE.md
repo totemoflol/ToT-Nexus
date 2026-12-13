@@ -7,7 +7,7 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
 ## Ground rules (from the owner)
 
 - Work directly on `main`; pushing to `main` is allowed.
-- Follow `Misc/BSS/atlas/AI-WORK-GUIDE.md`. Its key points:
+- Follow `Misc/BSS/atlas/AI-WORK-GUIDE.md`. Its key points (Atlas X no longer shares configs with Atlas, see below):
   - If possible, you are allowed to devirtualize or deobfuscate the remaining missing parts.
     internals. In particular, try to recover
     `Misc/BSS/atlas/recovery/atlas-vm-buffer.bin.b64` or
@@ -39,12 +39,16 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
   changing anything in `src/`, rebuild them (see "Build and tests").
 - `src/Configuration/`:
   - `Defaults.lua` holds every setting.
-  - `AtlasFormat.lua` maps settings to Atlas's config format: `SAME` keys,
-    `RENAMED` keys, `SET_MEMBERS`, and `CONVERTED` (other type, e.g.
-    `sprouts.amount` is 0 inside Atlas X and false in Atlas). Keys Atlas
-    has no slot for go into the `atlasx` block.
-  - `ConfigManager.lua` reads and writes Atlas-format files. Configs and
-    auto progression routes must stay compatible with Atlas.
+  - `ConfigFormat.lua` is Atlas X's own file format and paths:
+    `AtlasX/configs/<name>.json` = `{ "version": 1, "settings": {...} }`,
+    `AtlasX/autoload-<player>.json`. Atlas X does NOT read or write Atlas's
+    configs (owner's decision 2026-12-13; the old `AtlasFormat.lua` key
+    mapping was removed). Only one thing reads Atlas's files: on the very
+    first start without an Atlas X config, `ConfigManager.sharedExtras`
+    copies the `atlasx` block (settings only Atlas X has) once, read only.
+  - `ConfigManager.lua` reads and writes Atlas X's own configs. Auto
+    progression routes in Atlas's route JSON format can still be pasted
+    (a route is not a config).
 - `src/Features/`:
   - `Registry.lua` lists the feature modules that are loaded.
   - `Binder.toggle(flag, start, stop)` starts and stops a feature from
@@ -323,6 +327,18 @@ key, in AtlasFormat SAME). `Tokens.Providers.tokens` skips tokens whose FrontDec
 pictures (Focus/APM 1629649299, items, tickets ...). `Tokens.ignoreHoney` follows the setting through
 Binder.watch in Autofarm.init. Checked live: OFF 15 honey + 76 other tokens returned, ON 0 honey + 76.
 The owner's saved config already had the setting true (loaded from the Atlas preset).
+
+Changed 2026-12-13 (2af69246b6): Atlas X has its own configs; Atlas's are no longer supported (owner:
+"so it doesn't carry over"; settings such as walk speed and ignore honey tokens used to arrive from the
+shared Atlas preset). `Configuration/ConfigFormat.lua` replaces AtlasFormat; Import Config refuses
+anything that is not `{version, settings}` ("Not an Atlas X config"); the Create Config dropdown lost
+Atlas's Blue / Red presets. Checked live: the new build created `AtlasX/configs/Atlas X.json`, kept
+the theme and toggle icon (copied once from the `atlasx` block), started with Atlas X defaults for
+everything else (Autofarm off), and left atlas/Preset 1.json, Preset 3.json, default.json and
+atlas-<player>.json byte-identical (checked by hash after changing settings and autosaving); importing
+Atlas's Preset 1 was refused, an Atlas X export imported. Kick investigation: 80 walk speed on the
+owner's alts is not kicked, so walk speed is not the cause; remote rates were low (ToolCollect 1.8/s,
+quest remotes 0.15/s); cause still unknown.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
