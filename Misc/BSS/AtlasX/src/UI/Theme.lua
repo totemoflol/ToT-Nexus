@@ -180,7 +180,7 @@ local GLASS = { Sidebar = 0.3, Section = 0.28 }
 Theme.Themes = {
     ["Atlas Blue"] = { Colors = ATLAS, Glass = { Sidebar = 0, Section = 0 } },
     ["Midnight"] = theme({
-        window = rgb(0, 0, 0), sidebar = rgb(11, 11, 14), section = rgb(8, 8, 11),
+        window = rgb(3, 3, 5), sidebar = rgb(11, 11, 14), section = rgb(8, 8, 11),
         header = rgb(24, 24, 30), control = rgb(32, 32, 40), accent = rgb(70, 110, 200),
     }),
     ["Honey"] = theme({
