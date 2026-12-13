@@ -291,6 +291,14 @@ AtlasFormat.RENAMED = {
     ["antilag.hidedecorations"] = "antilag.decorations",
     ["antilag.hideplayers"] = "antilag.players",
     ["antilag.hidebssui"] = "antilag.bssui",
+    ["misc.hideparticles"] = "antilag.particles",
+    ["antilag.hideprecise"] = "antilag.precise",
+}
+
+-- Newly linked keys where Atlas's value is taken even if an older Atlas X
+-- kept its own (Atlas X's old switch did less than Atlas's).
+AtlasFormat.ATLAS_WINS = {
+    ["misc.hideparticles"] = true,
 }
 
 -- Atlas X stores the Auto Progression route here; Atlas in toys.route.
@@ -482,7 +490,7 @@ function AtlasFormat.decode(config)
     -- was saved by an older Atlas X: keep that value this once (so its
     -- switches do not flip); the next save writes it to the Atlas key.
     local function savedByOlderVersion(path)
-        return getPath(extra, path) ~= nil
+        return not AtlasFormat.ATLAS_WINS[path] and getPath(extra, path) ~= nil
     end
 
     for _, path in ipairs(AtlasFormat.SAME) do

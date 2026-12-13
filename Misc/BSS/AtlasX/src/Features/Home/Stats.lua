@@ -3,9 +3,10 @@
     Session statistics shown on the Home tab and sent by the webhook
     (Atlas tracked honey at start / honey per hour the same way).
 
-    Honey gained adds up every rise of the honey count, checked once a
-    second, so honey spent (Auto Progression, toys, hive slots, crafting)
-    does not count against it as "now minus start" did.
+    Gained is honey now minus honey at the start: spending more than was
+    earned makes it negative, and it climbs back as honey comes in.
+    Honey / hour uses honey earned instead (every rise of the honey count,
+    checked once a second), so spending does not lower it.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -20,7 +21,8 @@ local SAMPLE_INTERVAL = 1 -- seconds between honey checks
 
 local startClock = os.clock()
 local lastHoney = nil -- honey at the previous check
-local gained = 0
+local startHoney = nil
+local earned = 0
 local counters = {}
 
 local function sample()
@@ -28,8 +30,9 @@ local function sample()
     if type(honey) ~= "number" then
         return
     end
+    startHoney = startHoney or honey
     if lastHoney and honey > lastHoney then
-        gained += honey - lastHoney
+        earned += honey - lastHoney
     end
     lastHoney = honey
 end
@@ -43,7 +46,8 @@ end
 function Stats.reset()
     startClock = os.clock()
     lastHoney = nil
-    gained = 0
+    startHoney = nil
+    earned = 0
     table.clear(counters)
     sample()
 end
@@ -60,10 +64,18 @@ function Stats.uptime()
     return os.clock() - startClock
 end
 
+-- Net change since the start (negative after spending more than earned).
 function Stats.honeyGained()
     ensureSampling()
     sample()
-    return gained
+    return startHoney and (Player.honey() - startHoney) or 0
+end
+
+-- Honey earned since the start, ignoring spending.
+function Stats.honeyEarned()
+    ensureSampling()
+    sample()
+    return earned
 end
 
 function Stats.honeyPerHour()
@@ -71,10 +83,7 @@ function Stats.honeyPerHour()
     if hours < 1 / 120 then
         return 0
     end
-    sample()
-ensureSampling()
-
-return Stats.honeyGained() / hours
+    return Stats.honeyEarned() / hours
 end
 
 -- Lines for the Home tab / webhook.

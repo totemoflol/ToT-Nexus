@@ -4,9 +4,20 @@
 
       misc.disablepopups  PlayerSettingsEvent("PollenPopUps", false), the
                           same call Atlas makes; restored when switched off.
-      misc.hideparticles  disables ParticleEmitters (except puffshroom
-                          spores, which Atlas also kept). Reversible: the
-                          emitters are re-enabled when switched off.
+      misc.hideparticles  Atlas "particles" (handler 326): the game's
+                          effects (fires, ripples, ability effects ...)
+                          are not drawn, by filtering
+                          LocalFX.ClientRun(name, data) as Atlas does, and
+                          ParticleEmitters are disabled (except puffshroom
+                          spores, which Atlas also kept). Precise effects
+                          pass unless Hide Precise is on. Atlas X lets
+                          bubbles and fires through while it farms or
+                          faces them (it needs those objects; Atlas tracks
+                          them itself in its protected part).
+      antilag.hideprecise Atlas "precise": the Precise marks
+                          (LocalTargetPracticeBeam, Precise Shot,
+                          PrecisionPopUp) are not drawn.
+                          Both are reversible (the hook is removed).
       antilag.disable3d   Atlas "Disable 3D Rendering":
                           RunService:Set3dRenderingEnabled(false).
       antilag.hideplayers Atlas "Hide Other Players": other characters get
@@ -36,6 +47,9 @@ local Binder = require("Features/Binder")
 local Remotes = require("Game/Remotes")
 local Services = require("Core/Services")
 local Player = require("Game/Player")
+local Config = require("Configuration/ConfigManager")
+local GameModules = require("Game/GameModules")
+local Logger = require("Core/Logger")
 
 local Performance = {}
 
@@ -150,7 +164,91 @@ local function clearTexture(instance)
     end
 end
 
+-- Effect filter (LocalFX.ClientRun hook) ---------------------------------------
+
+-- [Atlas handler 326] Precise effects: shown unless antilag.precise.
+local PRECISE_EFFECTS = {
+    LocalTargetPracticeBeam = true,
+    ["Precise Shot"] = true,
+    PrecisionPopUp = true,
+}
+local ALWAYS_SHOWN = { CogSawProjectile = true } -- [Atlas] RBC cog saws stay
+
+local fxTarget = nil -- the hooked ClientRun
+local fxOriginal = nil
+
+local function effectAllowed(name)
+    if PRECISE_EFFECTS[name] then
+        return not Config.get("antilag.hideprecise")
+    end
+    if not Config.get("misc.hideparticles") or ALWAYS_SHOWN[name] then
+        return true
+    end
+    -- Atlas X finds bubbles and fires as objects, so keep them while it
+    -- farms or faces them.
+    if name == "Bubble" then
+        return Config.get("autofarm.farmbubbles") or Config.get("face.bubbles") or Config.get("face.gbubbles")
+    elseif name == "LocalFlames" then
+        return Config.get("autofarm.farmflames") or Config.get("face.fires")
+    end
+    return false
+end
+
+local function hookEffects()
+    if fxTarget then
+        return
+    end
+    local module = GameModules.get("LocalFX")
+    local clientRun = module and module.ClientRun
+    if type(clientRun) ~= "function" or type(hookfunction) ~= "function" then
+        Logger.warn("Anti Lag: the game's effects cannot be filtered on this executor")
+        return
+    end
+    local wrap = type(newcclosure) == "function" and newcclosure or function(f)
+        return f
+    end
+    local ok, original = pcall(hookfunction, clientRun, wrap(function(name, ...)
+        local allowed = true
+        local okAllowed, result = pcall(effectAllowed, name)
+        if okAllowed then
+            allowed = result and true or false
+        end
+        if allowed then
+            return fxOriginal(name, ...)
+        end
+        return nil
+    end))
+    if ok then
+        fxTarget, fxOriginal = clientRun, original
+    else
+        Logger.warn("Anti Lag: could not hook effects: " .. tostring(original))
+    end
+end
+
+local function unhookEffects()
+    if not fxTarget then
+        return
+    end
+    if type(restorefunction) == "function" then
+        pcall(restorefunction, fxTarget)
+    else
+        pcall(hookfunction, fxTarget, fxOriginal)
+    end
+    fxTarget, fxOriginal = nil, nil
+end
+
+local function updateEffectHook()
+    if Config.get("misc.hideparticles") or Config.get("antilag.hideprecise") then
+        hookEffects()
+    else
+        unhookEffects()
+    end
+end
+
 function Performance.init()
+    Binder.toggle("antilag.hideprecise", updateEffectHook, updateEffectHook, { automation = false })
+    Config.onChanged("misc.hideparticles", updateEffectHook)
+    TaskManager:Add("antilag.effects", unhookEffects) -- unload removes the hook
     Binder.toggle("misc.disablepopups", function()
         Remotes.setPlayerSetting("PollenPopUps", false)
     end, function()

@@ -293,6 +293,7 @@ return {
         hideballoons = false, -- Atlas "Destroy Balloons" (hidden, not destroyed)
         hidedecorations = false, -- Atlas "Destroy Decorations" (hidden, not destroyed)
         textures = false, -- Atlas "Destroy Textures" (antilag.textures)
+        hideprecise = false, -- Atlas "precise": Precise marks are not drawn
         disable3d = false, -- Atlas "Disable 3D Rendering"
         hideplayers = false, -- Atlas "Hide Other Players"
         hidebssui = false, -- Atlas "Hide BSS UI"
