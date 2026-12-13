@@ -396,15 +396,25 @@ end
 
 -- The blocked entry covering `target` while the hive still has no more
 -- bees than when the game sent us back, else nil.
+-- A spot is only treated as locked after BLOCK_STRIKES "sent back" events in
+-- a row, and the lock ends by itself after BLOCK_SECONDS (or when the hive
+-- has more bees). One stray event (a respawn, a lag spike) used to lock a
+-- field for the rest of the session, which left the farmer idle.
+local BLOCK_STRIKES = 2
+local BLOCK_SECONDS = 600
+
 local function blockedEntry(target)
     for index = #blockedTargets, 1, -1 do
         local entry = blockedTargets[index]
         if (entry.target - target).Magnitude <= BLOCKED_RADIUS then
-            if Hive.beeCount() > entry.bees then
-                table.remove(blockedTargets, index) -- more bees: try again
+            if Hive.beeCount() > entry.bees or os.clock() - entry.time > BLOCK_SECONDS then
+                table.remove(blockedTargets, index) -- more bees, or long enough: try again
                 return nil
             end
-            return entry
+            if entry.strikes >= BLOCK_STRIKES then
+                return entry
+            end
+            return nil -- one strike only: try again
         end
     end
     return nil
@@ -415,10 +425,12 @@ local function rememberBlocked(target)
     for _, entry in ipairs(blockedTargets) do
         if (entry.target - target).Magnitude <= BLOCKED_RADIUS then
             entry.bees = bees
+            entry.time = os.clock()
+            entry.strikes += 1
             return
         end
     end
-    table.insert(blockedTargets, { target = target, bees = bees })
+    table.insert(blockedTargets, { target = target, bees = bees, time = os.clock(), strikes = 1 })
 end
 
 -- Forget every remembered locked zone.
