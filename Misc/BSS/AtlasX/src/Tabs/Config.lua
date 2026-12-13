@@ -1,11 +1,11 @@
 --[[
     Tabs/Config.lua
-    Atlas's Config tab (from screenshots of Atlas v1.0): Movement on the
-    left, Settings (configs) on the right, in Atlas's order. Configs use
-    Atlas's format and folder (Atlas config handlers 32-39): the "Autoload
-    For Username", "Rename Config" and "Import Config" boxes act when you
-    press Enter. Atlas X's extras (interface, save, named configs, reload)
-    follow. " !" marks Atlas features Atlas X does not have yet.
+    The Config tab: Movement on the left, Settings (configs) on the right.
+    Configs are Atlas X's own files (Configuration/ConfigFormat.lua); nothing
+    is shared with other scripts. The "Autoload For Username", "Rename
+    Config" and "Import Config" boxes act when you press Enter. Atlas X's
+    extras (interface, save, named configs, reload) follow. " !" marks
+    features that are not available yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -20,7 +20,7 @@ local Player = require("Game/Player")
 local Theme = require("UI/Theme")
 local Notify = require("UI/Notify")
 
-local CREATE_OPTIONS = { "Default", "Copy Current", "Blue !", "Red !" }
+local CREATE_OPTIONS = { "Default", "Copy Current" }
 
 return function(window, app)
     local tab = window:AddTab({ Name = "Config", Split = true })
@@ -180,7 +180,7 @@ return function(window, app)
     local importBox
     importBox = profiles:AddTextbox({
         Placeholder = "Import Config",
-        Tooltip = "Paste a config (JSON) and press Enter. Configs from other scripts that use this format are accepted; it is saved as a new Preset N.",
+        Tooltip = "Paste an Atlas X config (the text from Export Config To Clipboard) and press Enter; it is saved as a new Preset N. Configs from other scripts are refused.",
         Callback = function(text)
             if type(text) ~= "string" or text == "" then
                 return
@@ -217,7 +217,7 @@ return function(window, app)
     })
     profiles:AddButton({
         Text = "Clear My Autoload",
-        Tooltip = "Removes the autoload file of " .. playerName,
+        Tooltip = "Removes the autoload entry of " .. playerName,
         Callback = function()
             local ok, err = Config.setAutoload(playerName, nil)
             window:Notify("Config", ok and ("Cleared autoload for " .. playerName) or tostring(err))
