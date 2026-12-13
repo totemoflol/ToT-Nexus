@@ -45,6 +45,7 @@ return {
     "Features/Misc/SafeTriggers",
     "Features/Planters/AutoPlanters",
     "Features/Progression/AutoProgression",
+    "Features/Progression/Blender",
     "Features/Progression/Route",
     "Features/Quests/AutoQuest",
     "Features/Quests/QuestFarming",

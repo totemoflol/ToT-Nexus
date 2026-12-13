@@ -53,6 +53,8 @@ local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
+local Toys = require("Game/Toys")
+local Blender = require("Features/Progression/Blender")
 
 local AutoProgression = {}
 
@@ -314,7 +316,7 @@ local function buyItem(item, category)
             table.insert(parts, ("x%d %s"):format(entry.Amount, entry.Type))
         end
         setStatus(("Auto Progression (%s): Missing %s"):format(item, table.concat(parts, ", ")))
-        return "missing", statusText
+        return "missing", statusText, missing
     end
     local honey = Player.honey()
     local cost = price.honey
@@ -359,6 +361,7 @@ local function purchaseStep(step)
     end
     local stats = GameModules.stats()
     local pending = nil -- first "Missing ..." message of this step
+    local craftRequested = false -- one Blender order per cycle
     for _, item in ipairs(Route.dataList(step.Data)) do
         if not progress.skipped[item] then
             local category = AutoProgression.category(item)
@@ -368,7 +371,19 @@ local function purchaseStep(step)
                 return "stop"
             end
             if not AutoProgression.owns(stats, item, category) then
-                local result, message = buyItem(item, category)
+                local result, message, missing = buyItem(item, category)
+                if result == "missing" and step.Craft and not craftRequested then
+                    -- [Atlas] "Craft": true makes the Blender produce what the item lacks.
+                    for _, entry in ipairs(missing) do
+                        local ok, reason = Blender.want(entry.Type, entry.Amount)
+                        if ok then
+                            craftRequested = true
+                            message = message .. " (crafting " .. entry.Type .. ")"
+                            break
+                        end
+                        logOnce(("Auto Progression: cannot craft %s: %s"):format(entry.Type, tostring(reason)))
+                    end
+                end
                 if result == "unsold" then
                     progress.skipped[item] = true
                     saveProgress()
@@ -447,6 +462,94 @@ function AutoProgression.fieldFor(step, bees)
     return nil
 end
 
+-- Event Bee ----------------------------------------------------------------------
+-- [Atlas handler 91] for each bee name in the step: a held event egg is
+-- hatched; a bee not yet received is claimed at its "<name> Bee Claimer" toy
+-- or its egg is bought in the event shop, then hatched.
+
+local EVENT_ATTEMPTS = 3
+
+local function receivedBee(stats, name)
+    local egg = name .. "Bee"
+    local purchases = type(stats.Purchases) == "table" and type(stats.Purchases.Eggs) == "table" and stats.Purchases.Eggs
+    local received = type(stats.Totals) == "table" and type(stats.Totals.EggsReceived) == "table" and stats.Totals.EggsReceived
+    return (purchases and purchases[egg] ~= nil) or (received and received[egg] ~= nil) or false
+end
+
+local function hatchEventEgg(name, stats)
+    local cells = Hive.emptyCells()
+    if #cells == 0 then
+        return false, "no empty hive cell"
+    end
+    local before = Hive.beeCount()
+    local cell = cells[1]
+    for _, eggName in ipairs({ name, name .. "Bee" }) do
+        Remotes.event("ConstructHiveCellFromEgg", cell.x, cell.y, eggName, 1, false)
+        task.wait(1.5)
+        if Hive.beeCount() > before then
+            Logger.success(("Auto Progression: hatched the %s Bee"):format(name))
+            return true
+        end
+    end
+    return false, "the egg was not accepted"
+end
+
+local function eventBeeStep(step)
+    local stats = GameModules.stats()
+    if not stats then
+        return "done"
+    end
+    for _, name in ipairs(Route.dataList(step.Data)) do
+        name = tostring(name)
+        local key = "event:" .. name
+        if not progress.skipped[key] then
+            local eggs = type(stats.Eggs) == "table" and stats.Eggs or {}
+            local fail
+            if (tonumber(eggs[name .. "Bee"]) or 0) > 0 then
+                local ok, reason = hatchEventEgg(name, stats)
+                if ok then
+                    return "busy"
+                end
+                fail = reason
+            elseif not receivedBee(stats, name) then
+                local claimer = name .. " Bee Claimer"
+                if Toys.exists(claimer) then
+                    setStatus("Claiming the " .. name .. " Bee")
+                    local ok, reason = Toys.activate(claimer, function()
+                        return Config.get("progression.enabled")
+                    end)
+                    if ok then
+                        task.wait(1)
+                        return "busy"
+                    end
+                    fail = reason
+                elseif GameModules.price(name .. "Bee", "Eggs") then
+                    local result = buyItem(name .. "Bee", "Eggs")
+                    if result == "busy" then
+                        return "busy"
+                    elseif result == "wait" then
+                        return "wait"
+                    end
+                    fail = result
+                else
+                    progress.skipped[key] = true -- not obtainable in this server (event is over)
+                    saveProgress()
+                end
+            end
+            if fail then
+                local attempts = (progress.attempts[key] or 0) + 1
+                progress.attempts[key] = attempts
+                if attempts >= EVENT_ATTEMPTS then
+                    progress.skipped[key] = true
+                    Logger.warn(("Auto Progression: skipped the %s Bee (%s)"):format(name, tostring(fail)))
+                end
+                saveProgress()
+            end
+        end
+    end
+    return "done"
+end
+
 local function codesStep(step)
     if game.PlaceId ~= MAIN_PLACE_ID then
         return "done"
@@ -486,6 +589,8 @@ function AutoProgression.cycle()
             result = "done"
         elseif step.Type == "Codes" then
             result = codesStep(step)
+        elseif step.Type == "Event Bee" then
+            result = eventBeeStep(step)
         else
             if not warnedTypes[step.Type] then
                 warnedTypes[step.Type] = true
@@ -533,7 +638,8 @@ function AutoProgression.status()
     local route = AutoProgression.route()
     local step = currentIndex and route[currentIndex]
     local position = step and ("Step %d/%d: %s"):format(currentIndex, #route, Route.label(step)) or "Route complete"
-    return position .. "\n" .. statusText
+    local blender = Blender.busy() and ("\nBlender: " .. Blender.status()) or ""
+    return position .. "\n" .. statusText .. blender
 end
 
 function AutoProgression.init()

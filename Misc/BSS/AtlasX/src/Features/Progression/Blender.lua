@@ -1,0 +1,241 @@
+--[[
+    Features/Progression/Blender.lua
+    Crafts the materials an Auto Progression purchase is missing at the
+    Blender (a route step with "Craft": true), like Atlas (handler 127 and
+    the Purchase step of handler 91).
+
+    How the game's Blender works (read from ReplicatedStorage.Gui.BlenderGui):
+        BlenderRecipes.Get(material) -> { Ingredients = { {Type, Amount,
+            Category}, ... }, Requirements, Time (s per unit) }
+        Events.ClientCall("BlenderCommand", "PlaceOrder", { Recipe, Count })
+            starts an order (one order at a time) and returns its state
+            { Recipe, Count, StartTime }; the game stores it as the stat
+            "BlenderState"
+        Events.ClientCall("BlenderCommand", "StopOrder") claims what is done
+        An order is complete when
+            PlaytimeAtLoad + OfflineProgressTime + (OsTime() - LoadTime)
+            - StartTime >= Count * Time
+
+    Atlas X flow: Auto Progression calls Blender.want(material, amount) with
+    the first craftable material a step is missing; this module's Runner job
+    walks to the Blender, claims a finished order and places the wanted one.
+    The order runs on the server while the character goes back to farming.
+    A material whose own ingredients are short is made from its ingredients
+    first (Glitter needs MagicBean, SoftWax needs Oil ...), up to DEPTH levels.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Logger = require("Core/Logger")
+local Runner = require("Features/Runner")
+local GameModules = require("Game/GameModules")
+local Movement = require("Game/Movement")
+local Toys = require("Game/Toys")
+local Services = require("Core/Services")
+
+local Blender = {}
+
+local DEPTH = 3 -- levels of ingredients made from other ingredients
+local MAX_COUNT = 100 -- units per order
+local ARRIVE_TOLERANCE = 6
+
+local wanted = nil -- { material, amount }
+local lastText = "Idle"
+local rejected = {} -- material -> os.clock() until which it is not tried again
+local REJECT_SECONDS = 600
+
+local function recipe(material)
+    local module = GameModules.get("BlenderRecipes")
+    if not module or type(module.Get) ~= "function" then
+        return nil
+    end
+    local ok, result = pcall(module.Get, material)
+    return ok and type(result) == "table" and result or nil
+end
+
+local function have(stats, material)
+    local eggs = stats and type(stats.Eggs) == "table" and stats.Eggs or {}
+    return tonumber(eggs[material]) or 0
+end
+
+-- The order in progress: state, seconds left (<= 0 when complete) or nil.
+function Blender.order()
+    local stats = GameModules.stats()
+    local state = stats and stats.BlenderState
+    if type(state) ~= "table" or not state.Recipe then
+        return nil
+    end
+    local info = recipe(state.Recipe)
+    -- ReplicatedStorage.OsTime returns a function (the server clock)
+    local okTime, osTime = pcall(function()
+        return require(Services.ReplicatedStorage.OsTime)
+    end)
+    local now = okTime and type(osTime) == "function" and osTime() or os.time()
+    local playtime = tonumber(stats.PlaytimeAtLoad)
+    local loaded = tonumber(stats.LoadTime)
+    if not (info and playtime and loaded) then
+        return state, math.huge
+    end
+    local elapsed = playtime + (tonumber(stats.OfflineProgressTime) or 0) + (now - loaded) - (tonumber(state.StartTime) or 0)
+    return state, (tonumber(state.Count) or 1) * (tonumber(info.Time) or 300) - elapsed
+end
+
+--[[
+    What to craft so that `amount` of `material` exists: returns
+    recipeName, count, or nil, reason. A short ingredient is crafted first.
+]]
+local function plan(stats, material, amount, depth)
+    local info = recipe(material)
+    if not info then
+        return nil, material .. " cannot be crafted"
+    end
+    if rejected[material] and rejected[material] > os.clock() then
+        return nil, material .. " was refused by the Blender"
+    end
+    local count = math.clamp(math.ceil(amount), 1, MAX_COUNT)
+    -- the most units the ingredients on hand make
+    local affordable = math.huge
+    local shortIngredient
+    for _, ingredient in ipairs(info.Ingredients or {}) do
+        local per = tonumber(ingredient.Amount) or 1
+        local units = math.floor(have(stats, ingredient.Type) / per)
+        if units < affordable then
+            affordable = units
+            shortIngredient = ingredient
+        end
+    end
+    if affordable >= 1 then
+        return material, math.min(count, affordable)
+    end
+    if depth >= DEPTH or not shortIngredient then
+        return nil, ("missing %s for %s"):format(tostring(shortIngredient and shortIngredient.Type), material)
+    end
+    local need = (tonumber(shortIngredient.Amount) or 1) - have(stats, shortIngredient.Type)
+    return plan(stats, shortIngredient.Type, need, depth + 1)
+end
+
+--[[
+    Asks for `amount` of `material` to be crafted. Returns true when it can
+    be done (an order will be placed, or one is running), false, reason when
+    not (not craftable, ingredients out of reach).
+]]
+function Blender.want(material, amount)
+    local stats = GameModules.stats()
+    if not stats then
+        return false, "no stats"
+    end
+    local recipeName, count = plan(stats, material, amount, 1)
+    if not recipeName then
+        return false, count -- the reason
+    end
+    wanted = { material = recipeName, amount = count }
+    return true
+end
+
+function Blender.status()
+    return lastText
+end
+
+-- True while an order is running or waits to be placed.
+function Blender.busy()
+    return Blender.order() ~= nil or wanted ~= nil
+end
+
+local function ready()
+    local state, left = Blender.order()
+    if state then
+        return left <= 0 -- a finished order waits to be claimed
+    end
+    return wanted ~= nil
+end
+
+local function call(...)
+    local events = GameModules.get("Events")
+    if not events or type(events.ClientCall) ~= "function" then
+        return false, "Events.ClientCall is missing"
+    end
+    local args = table.pack(...)
+    local ok, result = pcall(function()
+        return events.ClientCall(table.unpack(args, 1, args.n))
+    end)
+    return ok, result
+end
+
+local function setState(value)
+    local cache = GameModules.get("ClientStatCache")
+    if cache and type(cache.Set) == "function" then
+        pcall(cache.Set, cache, "BlenderState", value)
+    end
+end
+
+local function goToBlender(job)
+    local position = Toys.platformPosition("Blender")
+    if not position then
+        return false, "the Blender is not in this server"
+    end
+    local arrived = Movement.to(position, {
+        tolerance = ARRIVE_TOLERANCE,
+        label = "Blender",
+        shouldContinue = function()
+            return Runner.shouldContinue(job)
+        end,
+    })
+    if not arrived then
+        return false, "could not reach the Blender"
+    end
+    return true
+end
+
+local function run(job)
+    local state, left = Blender.order()
+    local claiming = state ~= nil and left <= 0
+    if not claiming and not wanted then
+        return
+    end
+    Runner.setStatus(claiming and "Claiming from the Blender" or "Placing a Blender order")
+    local arrived, reason = goToBlender(job)
+    if not arrived then
+        lastText = "Blender: " .. tostring(reason)
+        if reason == "the Blender is not in this server" then
+            wanted = nil
+        end
+        return
+    end
+    task.wait(0.3)
+    if claiming then
+        local ok = call("BlenderCommand", "StopOrder")
+        setState(nil)
+        lastText = ("Claimed %d %s from the Blender"):format(tonumber(state.Count) or 0, tostring(state.Recipe))
+        Logger.success("Blender: " .. lastText)
+        task.wait(1)
+        if not ok then
+            Logger.warn("Blender: StopOrder failed")
+        end
+        return
+    end
+    local order = wanted
+    wanted = nil
+    local ok, result = call("BlenderCommand", "PlaceOrder", { Recipe = order.material, Count = order.amount })
+    if ok and result then
+        setState(result)
+        lastText = ("Crafting x%d %s"):format(order.amount, order.material)
+        Logger.info("Blender: " .. lastText)
+    else
+        rejected[order.material] = os.clock() + REJECT_SECONDS
+        lastText = ("The Blender refused %s"):format(order.material)
+        Logger.warn("Blender: " .. lastText .. " (requirements or ingredients?)")
+    end
+    task.wait(1)
+end
+
+function Blender.init()
+    Runner.register({
+        Name = "Blender",
+        Priority = 82, -- between planters (80) and the wind shrine (85)
+        Flag = "progression.enabled",
+        Ready = ready,
+        Run = run,
+    })
+end
+
+return Blender
