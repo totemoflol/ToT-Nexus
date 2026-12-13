@@ -304,6 +304,19 @@ farming goes on touching green ones. The old "hold the last green target" is rem
 Patch, standInPreciseAt temporarily 1, 100 s): 75 shots (= about 25 groups), 17 landed within 4 studs of
 the character, i.e. roughly 17 of 25 groups hit (before: 1 of 8 shots). Setting restored to 10.
 
+Changed 2026-12-13 (69fda7314c): Lite Mode (`Features/Misc/Lite.lua`, setting special.lite, Special tab):
+reversible - quality level 1, no shadows/fog, post effects (PostEffect, Atmosphere) off, flat water,
+Terrain.Decoration off, all ParticleEmitter/Beam/Trail off (new ones too), the LocalFX filter in
+Performance also reads special.lite (Precise tracking still sees every effect), PollenPopUps off,
+and in the window: no animated backdrop, `Logo.Still`, `window:SetLite` stops the border shine tween.
+Everything changed is saved and restored on off (checked live: quality, shadows via Anti Lag aside,
+wave size, grass, Bloom/ColorGrading all came back; Anti Lag's lighting watcher re-forces shadows and
+fog while it is on). Spike benefit NOT measured: the game was paused (ServerTime not advancing) during
+the A/B windows. Text: user-visible strings no longer mention the other script ("Atlas X" stays as the
+product name); theme "Atlas Blue" is now "Classic Blue" (Theme.Aliases migrates old configs). Code
+comments and the config folder / file names (needed for compatibility) were not touched. Auto
+Progression follows the Atlas route format (toys.route; whole-config paste accepted).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
