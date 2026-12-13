@@ -69,7 +69,15 @@ function Autofarm.currentField()
 end
 
 -- Target kinds enabled in Farm Settings (Game/Tokens.lua SettingKeys).
+-- Read at most every KINDS_TTL seconds: the loops below ask every frame, and
+-- each answer was a new table plus ~20 settings reads.
+local KINDS_TTL = 0.3
+local kindsCache, kindsAt = nil, 0
+
 local function targetKinds()
+    if kindsCache and os.clock() - kindsAt < KINDS_TTL then
+        return kindsCache
+    end
     local kinds = {}
     for _, entry in ipairs(Tokens.SettingKeys) do
         if Config.get("autofarm." .. entry.key) then
@@ -80,6 +88,7 @@ local function targetKinds()
         table.insert(kinds, "precise") -- Precise Convert needs the targets
     end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
+    kindsCache, kindsAt = kinds, os.clock()
     return kinds
 end
 

@@ -334,22 +334,51 @@ end
     the whole field). Returns part, distance, kind.
     kinds: list of provider names, e.g. { "tokens", "bubbles" }.
 ]]
+-- Each kind's parts are listed at most every PROVIDER_TTL seconds: the
+-- farmer asks for the nearest target dozens of times a second, and a fresh
+-- scan of every token each time was most of Atlas X's garbage. Targets that
+-- vanish inside the window are caught by Tokens.available.
+local PROVIDER_TTL = 0.08
+local providerAt = {}
+local providerParts = {}
+
+local function partsOfKind(kind)
+    local now = os.clock()
+    local at = providerAt[kind]
+    if at and now - at < PROVIDER_TTL then
+        return providerParts[kind]
+    end
+    local ok, parts = pcall(Tokens.Providers[kind])
+    parts = ok and parts or {}
+    providerAt[kind], providerParts[kind] = now, parts
+    return parts
+end
+
 function Tokens.nearest(kinds, fieldName, origin, radius)
     local best, bestDistance, bestKind = nil, radius or math.huge, nil
     local bestUrgent = false
+    -- the field's rectangle, read once (plus 2 studs of margin)
+    local zone = Fields.zone(fieldName)
+    if not zone then
+        return nil, bestDistance, nil
+    end
+    local inverse = zone.CFrame:Inverse()
+    local halfX, halfZ = zone.Size.X / 2 + 2, zone.Size.Z / 2 + 2
+    local originX, originZ = origin.X, origin.Z
+    local maxRadius = radius or math.huge
     for _, kind in ipairs(kinds) do
-        local provider = Tokens.Providers[kind]
-        if provider then
-            local ok, parts = pcall(provider)
-            if ok then
-                local urgent = Tokens.URGENT[kind] == true
-                for _, part in ipairs(parts) do
-                    if not recentlyVisited(part) and Fields.contains(fieldName, part.Position, 2) then
-                        local flat = Vector3.new(part.Position.X - origin.X, 0, part.Position.Z - origin.Z)
-                        local distance = flat.Magnitude
+        if Tokens.Providers[kind] then
+            local urgent = Tokens.URGENT[kind] == true
+            for _, part in ipairs(partsOfKind(kind)) do
+                if not recentlyVisited(part) then
+                    local position = part.Position
+                    local inField = inverse * position -- the same test as Fields.contains(field, pos, 2)
+                    if math.abs(inField.X) <= halfX and math.abs(inField.Z) <= halfZ and math.abs(inField.Y) < 40 then
+                        local dx, dz = position.X - originX, position.Z - originZ
+                        local distance = math.sqrt(dx * dx + dz * dz)
                         local better
                         if urgent ~= bestUrgent then
-                            better = urgent and distance <= (radius or math.huge)
+                            better = urgent and distance <= maxRadius
                         else
                             better = distance < bestDistance
                         end

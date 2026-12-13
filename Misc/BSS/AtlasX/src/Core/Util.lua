@@ -108,10 +108,20 @@ function Util.merge(defaults, overrides, depth)
 end
 
 -- "autofarm.field1" -> { "autofarm", "field1" }
+-- "a.b.c" -> { "a", "b", "c" }. The result is cached per path and shared:
+-- callers must not change it (Config.get runs thousands of times a second
+-- while farming; a fresh table each time was a steady stream of garbage).
+local splitCache = {}
+
 function Util.splitPath(path)
-    local parts = {}
-    for part in string.gmatch(path, "[^%.]+") do
-        table.insert(parts, part)
+    local parts = splitCache[path]
+    if not parts then
+        local list = {}
+        for part in string.gmatch(path, "[^%.]+") do
+            table.insert(list, part)
+        end
+        parts = table.freeze(list)
+        splitCache[path] = parts
     end
     return parts
 end

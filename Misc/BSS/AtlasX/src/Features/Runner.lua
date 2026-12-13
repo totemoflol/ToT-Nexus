@@ -106,6 +106,25 @@ function Runner.current()
 end
 
 -- Called by running jobs between steps.
+-- Jobs are asked "ready?" through this cache: walking loops call
+-- Runner.shouldContinue every frame, and each call used to run every
+-- higher-priority job's Ready() (each reading many settings). A job's
+-- readiness does not change faster than READY_TTL, so the answer is reused.
+local READY_TTL = 0.1
+local readyAt = {} -- job -> os.clock() of the cached answer
+local readyValue = {}
+
+local function isReadyCached(job)
+    local now = os.clock()
+    local at = readyAt[job]
+    if at and now - at < READY_TTL then
+        return readyValue[job]
+    end
+    local value = isReady(job)
+    readyAt[job], readyValue[job] = now, value
+    return value
+end
+
 function Runner.shouldContinue(job)
     if not running or currentJob ~= job or paused then
         return false
@@ -115,9 +134,9 @@ function Runner.shouldContinue(job)
     end
     for _, other in ipairs(jobs) do
         if other == job then
-            return isReady(job)
+            return isReadyCached(job)
         end
-        if isReady(other) then
+        if isReadyCached(other) then
             return false -- a higher-priority job wants the character
         end
     end

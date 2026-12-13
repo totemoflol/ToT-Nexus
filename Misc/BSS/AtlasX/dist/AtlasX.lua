@@ -2246,10 +2246,20 @@ function Util.merge(defaults, overrides, depth)
 end
 
 -- "autofarm.field1" -> { "autofarm", "field1" }
+-- "a.b.c" -> { "a", "b", "c" }. The result is cached per path and shared:
+-- callers must not change it (Config.get runs thousands of times a second
+-- while farming; a fresh table each time was a steady stream of garbage).
+local splitCache = {}
+
 function Util.splitPath(path)
-    local parts = {}
-    for part in string.gmatch(path, "[^%.]+") do
-        table.insert(parts, part)
+    local parts = splitCache[path]
+    if not parts then
+        local list = {}
+        for part in string.gmatch(path, "[^%.]+") do
+            table.insert(list, part)
+        end
+        parts = table.freeze(list)
+        splitCache[path] = parts
     end
     return parts
 end
@@ -3576,7 +3586,15 @@ function Autofarm.currentField()
 end
 
 -- Target kinds enabled in Farm Settings (Game/Tokens.lua SettingKeys).
+-- Read at most every KINDS_TTL seconds: the loops below ask every frame, and
+-- each answer was a new table plus ~20 settings reads.
+local KINDS_TTL = 0.3
+local kindsCache, kindsAt = nil, 0
+
 local function targetKinds()
+    if kindsCache and os.clock() - kindsAt < KINDS_TTL then
+        return kindsCache
+    end
     local kinds = {}
     for _, entry in ipairs(Tokens.SettingKeys) do
         if Config.get("autofarm." .. entry.key) then
@@ -3587,6 +3605,7 @@ local function targetKinds()
         table.insert(kinds, "precise") -- Precise Convert needs the targets
     end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
+    kindsCache, kindsAt = kinds, os.clock()
     return kinds
 end
 
@@ -7842,6 +7861,25 @@ function Runner.current()
 end
 
 -- Called by running jobs between steps.
+-- Jobs are asked "ready?" through this cache: walking loops call
+-- Runner.shouldContinue every frame, and each call used to run every
+-- higher-priority job's Ready() (each reading many settings). A job's
+-- readiness does not change faster than READY_TTL, so the answer is reused.
+local READY_TTL = 0.1
+local readyAt = {} -- job -> os.clock() of the cached answer
+local readyValue = {}
+
+local function isReadyCached(job)
+    local now = os.clock()
+    local at = readyAt[job]
+    if at and now - at < READY_TTL then
+        return readyValue[job]
+    end
+    local value = isReady(job)
+    readyAt[job], readyValue[job] = now, value
+    return value
+end
+
 function Runner.shouldContinue(job)
     if not running or currentJob ~= job or paused then
         return false
@@ -7851,9 +7889,9 @@ function Runner.shouldContinue(job)
     end
     for _, other in ipairs(jobs) do
         if other == job then
-            return isReady(job)
+            return isReadyCached(job)
         end
-        if isReady(other) then
+        if isReadyCached(other) then
             return false -- a higher-priority job wants the character
         end
     end
@@ -11441,22 +11479,51 @@ end
     the whole field). Returns part, distance, kind.
     kinds: list of provider names, e.g. { "tokens", "bubbles" }.
 ]]
+-- Each kind's parts are listed at most every PROVIDER_TTL seconds: the
+-- farmer asks for the nearest target dozens of times a second, and a fresh
+-- scan of every token each time was most of Atlas X's garbage. Targets that
+-- vanish inside the window are caught by Tokens.available.
+local PROVIDER_TTL = 0.08
+local providerAt = {}
+local providerParts = {}
+
+local function partsOfKind(kind)
+    local now = os.clock()
+    local at = providerAt[kind]
+    if at and now - at < PROVIDER_TTL then
+        return providerParts[kind]
+    end
+    local ok, parts = pcall(Tokens.Providers[kind])
+    parts = ok and parts or {}
+    providerAt[kind], providerParts[kind] = now, parts
+    return parts
+end
+
 function Tokens.nearest(kinds, fieldName, origin, radius)
     local best, bestDistance, bestKind = nil, radius or math.huge, nil
     local bestUrgent = false
+    -- the field's rectangle, read once (plus 2 studs of margin)
+    local zone = Fields.zone(fieldName)
+    if not zone then
+        return nil, bestDistance, nil
+    end
+    local inverse = zone.CFrame:Inverse()
+    local halfX, halfZ = zone.Size.X / 2 + 2, zone.Size.Z / 2 + 2
+    local originX, originZ = origin.X, origin.Z
+    local maxRadius = radius or math.huge
     for _, kind in ipairs(kinds) do
-        local provider = Tokens.Providers[kind]
-        if provider then
-            local ok, parts = pcall(provider)
-            if ok then
-                local urgent = Tokens.URGENT[kind] == true
-                for _, part in ipairs(parts) do
-                    if not recentlyVisited(part) and Fields.contains(fieldName, part.Position, 2) then
-                        local flat = Vector3.new(part.Position.X - origin.X, 0, part.Position.Z - origin.Z)
-                        local distance = flat.Magnitude
+        if Tokens.Providers[kind] then
+            local urgent = Tokens.URGENT[kind] == true
+            for _, part in ipairs(partsOfKind(kind)) do
+                if not recentlyVisited(part) then
+                    local position = part.Position
+                    local inField = inverse * position -- the same test as Fields.contains(field, pos, 2)
+                    if math.abs(inField.X) <= halfX and math.abs(inField.Z) <= halfZ and math.abs(inField.Y) < 40 then
+                        local dx, dz = position.X - originX, position.Z - originZ
+                        local distance = math.sqrt(dx * dx + dz * dz)
                         local better
                         if urgent ~= bestUrgent then
-                            better = urgent and distance <= (radius or math.huge)
+                            better = urgent and distance <= maxRadius
                         else
                             better = distance < bestDistance
                         end
