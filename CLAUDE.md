@@ -367,6 +367,23 @@ unclean file: report written; a clean unload marks it clean. The owner's autoexe
 (superbia/autoexec.lua, set with the Superbia SetAutoexec tool; the executor's own folder is not
 reachable from the workspace) now loads Atlas X from main.
 
+Changed 2026-12-14 (21ea2fba4e): FIRST REAL KICK REPORT (AtlasX/last-kick-<player>.txt): "Server error. Please
+rejoin." after 8141 s; the last 25 log lines were `[Tween FAIL] (330, 47, 191): timed out after 20.0 s`
+every 20 s with status "Claiming Wealth Clock", character still in Pepper Patch, last remote calls only
+Sprinkler Builder every 20 min (none since 02:10, kick at 03:46). Cause of the kick itself still unknown, but
+the farmer had been stuck in a failing Toys trip for a long time: `Toys.activate` returned "could not
+reach" and `Dispensers.run` treated it like "interrupted", so the Toys job (priority 90, above Autofarm)
+retried every 20 s forever. Fixed: `Toys.activate` returns (false, "could not reach", why); Dispensers
+and Memory Match wait with exponential back-off (2 min doubling to 30 min) after a failed trip, Blender
+waits 3 min (`blockedUntil`), and `Runner` has `StuckWatch` (Toys, Blender, Wind Shrine): 3 runs of
+15 s+ without moving 5 studs pause the job 5 min (`Runner.pause`). Also `Movement` zone locks
+("sent back by the game") now need 2 strikes and expire after 10 min (one stray event used to lock a
+field until more bees, leaving Autofarm idle: seen live, cleared by Movement.clearBlocked()). Live:
+the same trip to the Wealth Clock (885 studs) works (11 s, arrives), a faked failing trip is retried
+after 2 min not at once (Wealth Clock: 2m 0s), a fake stuck job was paused after 3 runs (paused 300 s),
+farming resumed in Pepper Patch. Open: why movement stopped for so long in the kicked session, and
+whether the server error is related.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
