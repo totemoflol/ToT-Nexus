@@ -6121,8 +6121,9 @@ local function updateEffectHook()
 end
 
 function Performance.init()
-    Binder.toggle("antilag.hideprecise", updateEffectHook, updateEffectHook, { automation = false })
+    Config.onChanged("antilag.hideprecise", updateEffectHook)
     Config.onChanged("misc.hideparticles", updateEffectHook)
+    updateEffectHook()
     TaskManager:Add("antilag.effects", unhookEffects) -- unload removes the hook
     Binder.toggle("misc.disablepopups", function()
         Remotes.setPlayerSetting("PollenPopUps", false)
