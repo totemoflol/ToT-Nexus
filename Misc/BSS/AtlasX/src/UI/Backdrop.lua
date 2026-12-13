@@ -220,6 +220,22 @@ function Backdrop:_every(low, high, fn, firstDelay)
     end)
 end
 
+-- Spawns particles with spawn() every `low`..`high` seconds, at most `cap`
+-- alive at once; spawn() returns the particle's lifetime in seconds.
+function Backdrop:_spawner(low, high, cap, spawn, firstDelay)
+    local alive = 0
+    self:_every(low, high, function()
+        if alive >= cap then
+            return
+        end
+        alive += 1
+        local lifetime = spawn()
+        task.delay(lifetime or 1, function()
+            alive -= 1
+        end)
+    end, firstDelay)
+end
+
 -- A looping back-and-forth tween (animated only).
 function Backdrop:_sway(instance, duration, goal, style)
     if self.Animated then
@@ -571,6 +587,7 @@ local function bubble(self, color, static)
     ball.Position = UDim2.fromOffset(-3, 0)
     play(ball, TweenInfo.new(between(0.7, 1.3), SINE, IN_OUT, -1, true), { Position = UDim2.fromOffset(3, 0) })
     Debris:AddItem(float, time + 0.1)
+    return time
 end
 
 local function buildOcean(self, spec)
@@ -607,8 +624,8 @@ local function buildOcean(self, spec)
     local specks = starField(self, 36, { 1, 1, 2 }, { 0.45, 0.85 }, 24, nil, 3)
     twinkle(self, specks)
     if self.Animated then
-        self:_every(0.35, 0.8, function()
-            bubble(self, spec.Light, false)
+        self:_spawner(0.5, 1, 10, function()
+            return bubble(self, spec.Light, false)
         end, 0.3)
     else
         for _ = 1, 9 do
@@ -691,6 +708,7 @@ local function petal(self, colorsList, static)
     play(leaf, TweenInfo.new(between(0.45, 0.9), SINE, IN_OUT, -1, true), { Size = UDim2.fromOffset(3, 6) })
     play(leaf, TweenInfo.new(between(2, 4), SINE, IN_OUT, -1, true), { Rotation = leaf.Rotation + between(-110, 110), Position = UDim2.fromOffset(between(-14, 14), 0) })
     Debris:AddItem(fall, time + 0.1)
+    return time
 end
 
 local function buildSakura(self, spec)
@@ -702,7 +720,7 @@ local function buildSakura(self, spec)
     local inner = glow(self.Layer, spec.Moon, 120, moonPosition, 0.35, 1)
     local disc = dot(self.Layer, spec.Moon, 44, moonPosition, 0.02, 2)
     gradient(disc, { Rotation = 45, Color = colors({ WHITE, spec.Moon }) })
-    self:_sway(inner, 6, { ImageTransparency = 0.5, Size = UDim2.fromOffset(140, 140) })
+    self:_sway(inner, 6, { ImageTransparency = 0.5 })
     -- bokeh
     for _ = 1, 7 do
         local size = between(40, 140)
@@ -711,8 +729,8 @@ local function buildSakura(self, spec)
     end
     buildBranch(self, spec.Petals)
     if self.Animated then
-        self:_every(0.35, 0.65, function()
-            petal(self, spec.Petals, false)
+        self:_spawner(0.5, 0.9, 12, function()
+            return petal(self, spec.Petals, false)
         end, 0.2)
     else
         for _ = 1, 12 do
@@ -735,11 +753,11 @@ local function ember(self, heat, static)
     play(rise, TweenInfo.new(time, SINE, Enum.EasingDirection.Out), {
         Position = UDim2.fromScale(x + between(-0.08, 0.08), between(0.1, 0.6)),
     })
-    play(spark, TweenInfo.new(between(0.6, 1.2), SINE, IN_OUT, -1, true), { Position = UDim2.fromOffset(between(-8, 8), 0) })
     local fade = TweenInfo.new(time * 0.55, LINEAR, Enum.EasingDirection.In, 0, false, time * 0.45)
-    play(halo, fade, { ImageTransparency = 1, Size = UDim2.fromOffset(size * 0.4, size * 0.4) })
+    play(halo, fade, { ImageTransparency = 1 })
     play(core, fade, { BackgroundTransparency = 1 })
     Debris:AddItem(rise, time + 0.1)
+    return time
 end
 
 local function buildInferno(self, spec)
@@ -751,15 +769,12 @@ local function buildInferno(self, spec)
     }
     for _, spot in ipairs(spots) do
         local light = glow(self.Layer, spot[1], spot[4], UDim2.fromScale(spot[2], spot[3]), spot[5], 1)
-        self:_sway(light, between(2.5, 5), {
-            ImageTransparency = spot[5] + 0.18,
-            Size = UDim2.fromOffset(spot[4].X * 0.9, spot[4].Y * 0.85),
-        })
+        self:_sway(light, between(2.5, 5), { ImageTransparency = spot[5] + 0.18 })
     end
     glow(self.Layer, heat[1], Vector2.new(900, 260), UDim2.fromScale(0.5, -0.12), 0.88, 1)
     if self.Animated then
-        self:_every(0.1, 0.24, function()
-            ember(self, heat, false)
+        self:_spawner(0.2, 0.4, 14, function()
+            return ember(self, heat, false)
         end, 0.1)
         self:_every(1.2, 3, function()
             meteor(self, heat[3], true)
