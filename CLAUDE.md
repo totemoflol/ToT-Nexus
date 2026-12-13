@@ -159,6 +159,23 @@ mid-animation heights, final state, rapid clicks, rapid tab switches. Not
 looked at on screen. At the owner's ~13 FPS a 0.2 s animation is only a few
 frames.
 
+Changed 2026-12-13 (06acaa4, 8dac62e): Themes are full palettes now
+(`UI/Theme.lua`, `Theme.Themes` / `Theme.Order`): Atlas Blue (exact Atlas
+look), Midnight, Honey, Mint, Ocean, Rose, Violet, Ember, Sunset and the
+animated Galaxy, Aurora, Sakura, Inferno. `Theme.apply(name)` swaps every
+colour of the old palette for the new one across the whole window (compared
+by 0-255 value; palette colours must stay distinct, checked per theme; the
+Logo and Backdrop are skipped), sets `Theme.Glass` (sidebar / folder body
+see-through via `Theme.glass`) and runs `Theme.onApply` listeners.
+`UI/Backdrop.lua` draws the animated themes behind the window: Galaxy
+(gradient, nebula glows, 55 twinkling stars, a shooting star every 2.5-6 s),
+Aurora (drifting bands, stars), Sakura (falling petals), Inferno (rising
+embers). It only spawns while the window is visible and not collapsed.
+Checked live: switching through all 13 themes and back to Atlas Blue gives
+identical colours on all 2732 instances; apply takes ~30 ms; Config
+`ui.theme` drives it; shooting stars spawn; FPS 14-16 on Atlas Blue/Galaxy,
+~13 on Inferno (owner's device is slow anyway). Not looked at on screen.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
