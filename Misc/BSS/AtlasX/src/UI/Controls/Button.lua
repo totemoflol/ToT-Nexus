@@ -68,6 +68,7 @@ return function(section, options, parent)
         Create.padding(0, Theme.Sizes.ButtonPadding, 0, Theme.Sizes.ButtonPadding),
     })
     Style.button(button)
+    Style.shieldText(button) -- the accent gradient must not tint the label
     if options.Width then
         -- [Atlas] AddButton(text, fn, width): fixed width
         button.AutomaticSize = Enum.AutomaticSize.None

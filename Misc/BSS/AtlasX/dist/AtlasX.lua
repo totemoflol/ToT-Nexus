@@ -14954,6 +14954,7 @@ return function(section, options, parent)
         Create.padding(0, Theme.Sizes.ButtonPadding, 0, Theme.Sizes.ButtonPadding),
     })
     Style.button(button)
+    Style.shieldText(button) -- the accent gradient must not tint the label
     if options.Width then
         -- [Atlas] AddButton(text, fn, width): fixed width
         button.AutomaticSize = Enum.AutomaticSize.None
@@ -17369,6 +17370,7 @@ function Window:_createTab(options)
         end
         tab:_paint()
     end)
+    Style.shieldText(button) -- the tab's gradient must not tint its name
     tab.Button = button
     tab.Label = button
 
@@ -17561,6 +17563,7 @@ function Tab:AddSection(name, right, collapsed, options)
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
     section.Header = header
+    Style.shieldText(header) -- the header wash fades toward transparent: keep the title out of it
     -- squares off the header's bottom corners while the folder is open
     local fill = Create("Frame", {
         Name = "Fill",
@@ -18176,6 +18179,54 @@ function Style.gradient(instance)
         gradient.Parent = instance
     end
     return gradient
+end
+
+--[[
+    A UIGradient also colours the text of the TextButton it sits on (accent
+    purple/pink on tab names, and the see-through end of the header wash
+    fading the folder titles). Style.shieldText draws the text in a child
+    label instead, which the gradient does not touch: the button keeps its
+    real Text (sizing, search, code reading it) but its own text is made
+    invisible, and a child label above it follows Text, TextColor3, Font,
+    TextSize, alignment, RichText and wrapping.
+]]
+local MIRRORED = {
+    "Text", "TextColor3", "Font", "FontFace", "TextSize", "TextXAlignment", "TextYAlignment",
+    "RichText", "TextWrapped", "TextTruncate", "LineHeight",
+}
+
+function Style.shieldText(instance)
+    if instance:FindFirstChild("TextMirror") then
+        return
+    end
+    local mirror = Instance.new("TextLabel")
+    mirror.Name = "TextMirror"
+    mirror.BackgroundTransparency = 1
+    mirror.BorderSizePixel = 0
+    mirror.Size = UDim2.fromScale(1, 1)
+    mirror.Active = false
+    mirror.ZIndex = instance.ZIndex + 1
+    local function sync(property)
+        local ok, value = pcall(function()
+            return instance[property]
+        end)
+        if ok then
+            pcall(function()
+                mirror[property] = value
+            end)
+        end
+    end
+    for _, property in ipairs(MIRRORED) do
+        sync(property)
+        instance:GetPropertyChangedSignal(property):Connect(function()
+            sync(property)
+        end)
+    end
+    instance:GetPropertyChangedSignal("ZIndex"):Connect(function()
+        mirror.ZIndex = instance.ZIndex + 1
+    end)
+    instance.TextTransparency = 1
+    mirror.Parent = instance
 end
 
 -- The element's own UIStroke (made on first use).

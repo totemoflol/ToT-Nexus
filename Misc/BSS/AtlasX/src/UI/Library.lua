@@ -976,6 +976,7 @@ function Window:_createTab(options)
         end
         tab:_paint()
     end)
+    Style.shieldText(button) -- the tab's gradient must not tint its name
     tab.Button = button
     tab.Label = button
 
@@ -1168,6 +1169,7 @@ function Tab:AddSection(name, right, collapsed, options)
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
     section.Header = header
+    Style.shieldText(header) -- the header wash fades toward transparent: keep the title out of it
     -- squares off the header's bottom corners while the folder is open
     local fill = Create("Frame", {
         Name = "Fill",
