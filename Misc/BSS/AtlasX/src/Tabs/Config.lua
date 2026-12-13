@@ -1,10 +1,11 @@
 --[[
     Tabs/Config.lua
     The Config tab: Movement on the left, Settings (configs) on the right.
-    Configs are Atlas X's own files (Configuration/ConfigFormat.lua); nothing
-    is shared with other scripts. The "Autoload For Username", "Rename
-    Config" and "Import Config" boxes act when you press Enter. Atlas X's
-    extras (interface, save, named configs, reload) follow. " !" marks
+    Configs are saved in Atlas X's own folder (AtlasX/configs) in the same
+    file format Atlas uses (Configuration/AtlasFormat.lua), so a config can
+    be imported from there or exported to there. The "Autoload For Username",
+    "Rename Config" and "Import Config" boxes act when you press Enter. Atlas
+    X's extras (interface, save, named configs, reload) follow. " !" marks
     features that are not available yet.
 ]]
 
@@ -180,7 +181,7 @@ return function(window, app)
     local importBox
     importBox = profiles:AddTextbox({
         Placeholder = "Import Config",
-        Tooltip = "Paste an Atlas X config (the text from Export Config To Clipboard) and press Enter; it is saved as a new Preset N. Configs from other scripts are refused.",
+        Tooltip = "Paste a config (JSON) and press Enter; it is saved as a new Preset N here and your loaded config stays as it is",
         Callback = function(text)
             if type(text) ~= "string" or text == "" then
                 return

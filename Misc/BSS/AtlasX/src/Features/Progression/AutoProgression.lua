@@ -91,7 +91,9 @@ function AutoProgression.importRoute(text)
     if type(decoded) ~= "table" then
         return false, "Failed to import route"
     end
-    if type(decoded.route) == "table" then
+    if type(decoded.toys) == "table" and type(decoded.toys.route) == "table" then
+        decoded = decoded.toys.route -- a whole config was pasted: take its route
+    elseif type(decoded.route) == "table" then
         decoded = decoded.route
     end
     local route = Route.normalize(decoded)

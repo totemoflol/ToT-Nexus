@@ -7,10 +7,17 @@
         Config.set("autofarm.enabled", true)
         Config.onChanged("autofarm.enabled", function(value) ... end)
 
-    Configs are Atlas X's own files (Configuration/ConfigFormat.lua):
+    Configs use the same file format as Atlas (Configuration/AtlasFormat.lua)
+    but are saved only in Atlas X's own place:
         AtlasX/configs/<name>.json         one config
         AtlasX/autoload-<player>.json      the config that loads for a player
-    Nothing is read from or written to any other script's folders or files.
+    Nothing is read from or written to another script's folders. An Atlas
+    config can still be imported (Config tab > Import Config, pasted text);
+    it becomes a new preset here. Settings Atlas X has no key for are kept in
+    the file unchanged, and Atlas X settings Atlas has no key for are kept in
+    the file's "atlasx" block, so a config exported from here also imports
+    into Atlas.
+
     The first time Atlas X starts without a config of its own, the settings
     that only Atlas X has (theme, toggle icon, Lite Mode ...) are copied
     once from the "atlasx" block of the config that script had loaded; its
@@ -25,7 +32,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Defaults = require("Configuration/Defaults")
-local ConfigFormat = require("Configuration/ConfigFormat")
+local AtlasFormat = require("Configuration/AtlasFormat")
 local Info = require("Configuration/Info")
 local Util = require("Core/Util")
 local Logger = require("Core/Logger")
@@ -35,11 +42,12 @@ local Pacer = require("Loading/Pacer")
 local Config = {}
 
 local BACKUP_FOLDER = Info.Folder .. "/backups"
-local SHARED_FOLDER = "atlas" -- the other script's folder: read once, never written
+local SHARED_FOLDER = "atlas" -- the other script's folder: read once for the first start, never written
 Config.DEFAULT_NAME = "Atlas X" -- used when the player has no autoload
 local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one write
 
 local data = Util.deepCopy(Defaults)
+local base = {} -- the Atlas file the settings came from (Atlas-only keys are written back)
 local listeners = {} -- path -> { callback, ... }
 local anyListeners = {}
 local currentName = Config.DEFAULT_NAME
@@ -148,7 +156,7 @@ end
 -------------------------------------------------------------------------------
 
 local function profilePath(name)
-    return ConfigFormat.configPath(name)
+    return AtlasFormat.configPath(name)
 end
 
 local function backupPath(name)
@@ -156,7 +164,7 @@ local function backupPath(name)
 end
 
 function Config.validateName(name)
-    return ConfigFormat.validateName(name)
+    return AtlasFormat.validateName(name)
 end
 
 function Config.currentName()
@@ -170,9 +178,9 @@ end
 -- Config names saved in AtlasX/configs.
 function Config.list()
     local names = {}
-    for _, file in ipairs(FileSystem.list(ConfigFormat.Folder, ".json")) do
+    for _, file in ipairs(FileSystem.list(AtlasFormat.Folder, ".json")) do
         local name = string.gsub(file, "%.json$", "")
-        if ConfigFormat.validateName(name) then
+        if AtlasFormat.validateName(name) then
             table.insert(names, name)
         end
     end
@@ -183,9 +191,13 @@ function Config.list()
     return names
 end
 
--- The current settings as the text that is saved to a config file.
+-- The current settings as an Atlas-format table / JSON text.
+function Config.toAtlas()
+    return AtlasFormat.encode(data, base)
+end
+
 function Config.encode()
-    return Util.jsonEncode(ConfigFormat.encode(data))
+    return Util.jsonEncode(Config.toAtlas())
 end
 
 -- Writes `json` to AtlasX/configs/<name>.json, keeping the old file in AtlasX/backups.
@@ -266,9 +278,14 @@ function Config.apply(values)
     notifyAll()
 end
 
--- Applies a decoded config file (the wrapper form or an older bare profile).
+-- Applies a decoded config file: Atlas format, or a legacy Atlas X profile.
 local function applyFile(decoded)
-    Config.apply(ConfigFormat.decode(decoded))
+    if AtlasFormat.isLegacy(decoded) then
+        base = {}
+    else
+        base = Util.deepCopy(decoded)
+    end
+    Config.apply(AtlasFormat.decode(decoded))
 end
 
 local function readConfigFile(path)
@@ -306,6 +323,7 @@ function Config.load(name)
     return true
 end
 
+
 -- New config from the current settings.
 function Config.create(name)
     local okName, cleanName = Config.validateName(name)
@@ -326,8 +344,8 @@ end
 -- A new "Preset N" made from the Atlas X defaults. The current config stays
 -- loaded. Returns ok, name or message.
 function Config.createPreset()
-    local name = ConfigFormat.nextPresetName(Config.exists)
-    local json = Util.jsonEncode(ConfigFormat.encode(Util.deepCopy(Defaults)))
+    local name = AtlasFormat.nextPresetName(Config.exists)
+    local json = Util.jsonEncode(AtlasFormat.encode(Util.deepCopy(Defaults), nil))
     if not json then
         return false, "encode failed"
     end
@@ -341,7 +359,7 @@ end
 -- [QoL] a new "Preset N" holding the current settings. The current config
 -- stays loaded. Returns ok, name or message.
 function Config.createCopy()
-    local name = ConfigFormat.nextPresetName(Config.exists)
+    local name = AtlasFormat.nextPresetName(Config.exists)
     local json, err = Config.encode()
     if not json then
         return false, err
@@ -410,21 +428,26 @@ function Config.resetToDefaults()
 end
 
 --[[
-    Import JSON text (clipboard / textbox) as a new "Preset N" config. Only
-    Atlas X's own format is accepted (ConfigFormat.decodeImport). The current
-    config stays loaded. Returns ok, name-or-message.
+    Import JSON text (clipboard / textbox) as a new "Preset N" config. Accepts
+    configs in the Atlas format (Atlas X's own exports and Atlas configs) and
+    older Atlas X profiles. It is saved in Atlas X's own folder; the current
+    config stays loaded.
+    Returns ok, name-or-message.
 ]]
 function Config.import(json)
-    local decoded, err = ConfigFormat.decodeImport(json)
+    local decoded, err = AtlasFormat.decodeImport(json)
     if not decoded then
         return false, err
     end
-    ConfigFormat.stripImported(decoded.settings)
+    if AtlasFormat.isLegacy(decoded) then
+        decoded = AtlasFormat.encode(Util.merge(Defaults, decoded), nil)
+    end
+    AtlasFormat.stripImported(decoded)
     local text = Util.jsonEncode(decoded)
     if not text then
         return false, "Failed to import config"
     end
-    local name = ConfigFormat.nextPresetName(Config.exists)
+    local name = AtlasFormat.nextPresetName(Config.exists)
     local ok, writeErr = writeConfigFile(name, text)
     if not ok then
         return false, tostring(writeErr)
@@ -439,9 +462,9 @@ end
 -- Returns the autoload config for `playerName`, or nil when none is set or
 -- the stored name is not a valid config name (hand-edited file).
 function Config.getAutoload(playerName)
-    local ok, content = FileSystem.read(ConfigFormat.autoloadPath(playerName))
+    local ok, content = FileSystem.read(AtlasFormat.autoloadPath(playerName))
     if ok then
-        local name = ConfigFormat.parseAutoload(content)
+        local name = AtlasFormat.parseAutoload(content)
         if not name then
             Logger.warn("Ignoring invalid autoload file for " .. tostring(playerName))
         end
@@ -455,7 +478,7 @@ function Config.setAutoload(playerName, configName)
     if type(playerName) ~= "string" or playerName == "" then
         return false, "Invalid username"
     end
-    local path = ConfigFormat.autoloadPath(playerName)
+    local path = AtlasFormat.autoloadPath(playerName)
     if configName == nil then
         if FileSystem.exists(path) then
             return FileSystem.delete(path)
@@ -466,7 +489,7 @@ function Config.setAutoload(playerName, configName)
     if not okName then
         return false, cleanName
     end
-    return FileSystem.write(path, ConfigFormat.autoloadContent(cleanName), false)
+    return FileSystem.write(path, AtlasFormat.autoloadContent(cleanName), false)
 end
 
 -------------------------------------------------------------------------------
@@ -478,12 +501,12 @@ end
 -- settings table or nil.
 local function sharedExtras(playerName)
     local okAuto, autoload = FileSystem.read("atlas-" .. tostring(playerName) .. ".json")
-    local name = okAuto and ConfigFormat.parseAutoload(autoload) or nil
+    local name = okAuto and AtlasFormat.parseAutoload(autoload) or nil
     if not name then
         return nil
     end
     local decoded = readConfigFile(SHARED_FOLDER .. "/" .. name .. ".json")
-    local extras = decoded and decoded.atlasx
+    local extras = decoded and decoded[AtlasFormat.EXTRA_KEY]
     if type(extras) == "table" then
         return Util.merge(Defaults, extras)
     end
@@ -493,7 +516,7 @@ end
 -- Called once by the bootstrap before the UI is built.
 function Config.initialize(playerName)
     destroyed = false
-    FileSystem.ensureFolder(ConfigFormat.Folder)
+    FileSystem.ensureFolder(AtlasFormat.Folder)
     local name = Config.getAutoload(playerName) or Config.DEFAULT_NAME
     if Config.exists(name) or FileSystem.exists(backupPath(name)) then
         local ok, err = Config.load(name)
@@ -505,6 +528,7 @@ function Config.initialize(playerName)
     end
     -- First start with a config of its own: Atlas X's own extras once, the rest defaults.
     currentName = name
+    base = {}
     local extras = sharedExtras(playerName)
     if extras then
         Config.apply(extras)

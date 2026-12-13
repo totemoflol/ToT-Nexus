@@ -4,7 +4,7 @@
 ]]
 
 return {
-    "Configuration/ConfigFormat",
+    "Configuration/AtlasFormat",
     "Configuration/ConfigManager",
     "Configuration/Defaults",
     "Configuration/Info",
