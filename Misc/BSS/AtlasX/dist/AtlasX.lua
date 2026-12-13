@@ -7548,7 +7548,7 @@ BUNDLED_MODULES["Features/Progression/Blender"] = function(...)
             "BlenderState"
         Events.ClientCall("BlenderCommand", "StopOrder") claims what is done
         An order is complete when
-            PlaytimeAtLoad + OfflineProgressTime + (OsTime() - LoadTime)
+            PlaytimeAtLoad + OfflineProgressTime + (GetServerTimeNow() - LoadTime)
             - StartTime >= Count * Time
 
     Atlas X flow: Auto Progression calls Blender.want(material, amount) with
@@ -7567,7 +7567,6 @@ local Runner = require("Features/Runner")
 local GameModules = require("Game/GameModules")
 local Movement = require("Game/Movement")
 local Toys = require("Game/Toys")
-local Services = require("Core/Services")
 
 local Blender = {}
 
@@ -7602,11 +7601,10 @@ function Blender.order()
         return nil
     end
     local info = recipe(state.Recipe)
-    -- ReplicatedStorage.OsTime returns a function (the server clock)
-    local okTime, osTime = pcall(function()
-        return require(Services.ReplicatedStorage.OsTime)
-    end)
-    local now = okTime and type(osTime) == "function" and osTime() or os.time()
+    -- ReplicatedStorage.OsTime is just workspace:GetServerTimeNow(). It is not
+    -- required here: running a game module from the UI-building thread
+    -- lowered that thread's permissions (the Toys tab then failed to build).
+    local now = workspace:GetServerTimeNow()
     local playtime = tonumber(stats.PlaytimeAtLoad)
     local loaded = tonumber(stats.LoadTime)
     if not (info and playtime and loaded) then
