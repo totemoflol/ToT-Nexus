@@ -47,6 +47,7 @@ local Theme = require("UI/Theme")
 local Animate = require("UI/Animate")
 local Create = require("UI/Create")
 local Logo = require("UI/Logo")
+local ClickBurst = require("UI/ClickBurst")
 local Notify = require("UI/Notify")
 local Pacer = require("Loading/Pacer")
 local TaskManager = require("Core/TaskManager")
@@ -469,7 +470,17 @@ function Library.new(options)
         ZIndex = 5,
         Parent = gui,
     })
-    self.ToggleIcon = Logo.create({ Size = 48, ZIndex = 5, Parent = self.ToggleButton })
+    -- The icon sits in a holder that the click animation squashes and turns.
+    self.ToggleHolder = Create("Frame", {
+        Name = "IconHolder",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 5,
+        Parent = self.ToggleButton,
+    })
+    self.ToggleIcon = Logo.create({ Size = 48, ZIndex = 5, Parent = self.ToggleHolder })
     makeDraggable(self.Maid, self.ToggleButton, self.ToggleButton)
     do
         -- Only toggle on a click, not at the end of a drag.
@@ -477,12 +488,16 @@ function Library.new(options)
         self.Maid:Give(self.ToggleButton.InputBegan:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 pressPosition = input.Position
+                ClickBurst.press(self.ToggleHolder)
             end
         end))
         self.Maid:Give(self.ToggleButton.InputEnded:Connect(function(input)
             if pressPosition and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
                 if (input.Position - pressPosition).Magnitude < 8 then
                     self:SetVisible(not self.Visible)
+                    ClickBurst.release(self.ToggleHolder, self.Visible)
+                else
+                    ClickBurst.settle(self.ToggleHolder) -- dragged: no show
                 end
                 pressPosition = nil
             end
@@ -693,7 +708,7 @@ function Window:SetToggleIcon(name)
         self.ToggleIcon:Destroy()
     end
     self.ToggleIconName = name
-    self.ToggleIcon = Logo.createIcon(name, { Size = 48, ZIndex = 5, Parent = self.ToggleButton })
+    self.ToggleIcon = Logo.createIcon(name, { Size = 48, ZIndex = 5, Parent = self.ToggleHolder })
 end
 
 function Window:SetToggleButtonVisible(visible)

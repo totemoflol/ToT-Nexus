@@ -160,9 +160,9 @@ local function derive(spec)
         SliderFill = Theme.mix(spec.control, text, 0.14),
         Stroke = Theme.mix(spec.control, spec.section, 0.5),
         Text = text,
-        SubText = Theme.mix(text, spec.window, 0.22),
-        TabText = Theme.mix(text, spec.window, 0.08),
-        Disabled = Theme.mix(text, spec.window, 0.55),
+        SubText = Theme.mix(text, spec.window, 0.08), -- toggle names, values: near full brightness so scenes behind never swallow them
+        TabText = Theme.mix(text, spec.window, 0.03),
+        Disabled = Theme.mix(text, spec.window, 0.42),
         TabSelected = Theme.mix(accent, WHITE, 0.25),
         Danger = Theme.Colors.Danger,
         Warning = Theme.Colors.Warning,

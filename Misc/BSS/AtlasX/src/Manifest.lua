@@ -87,6 +87,7 @@ return {
     "UI/Animate",
     "UI/Backdrop",
     "UI/Binding",
+    "UI/ClickBurst",
     "UI/Console",
     "UI/Controls/Button",
     "UI/Controls/Dropdown",
