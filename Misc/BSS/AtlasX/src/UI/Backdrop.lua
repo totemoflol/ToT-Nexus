@@ -501,7 +501,7 @@ local function buildAurora(self, spec)
         end
         for index = 1, 4 do
             local t = (index - 0.5) / 4
-            local ribbon = glow(curtain, band.Low, Vector2.new(between(380, 520), between(70, 110)), UDim2.fromScale(t, waveAt(t)), between(0.5, 0.62), 2)
+            local ribbon = glow(curtain, band.Low, Vector2.new(between(380, 520), between(70, 110)), UDim2.fromScale(t, waveAt(t)), between(0.4, 0.52), 2)
             self:_sway(ribbon, between(5, 9), { ImageTransparency = 0.75 })
         end
         for index = 1, band.Rays do
@@ -512,7 +512,7 @@ local function buildAurora(self, spec)
                 BackgroundTransparency = 1,
                 Image = GLOW,
                 ImageColor3 = WHITE,
-                ImageTransparency = between(0.2, 0.45),
+                ImageTransparency = between(0.08, 0.3),
                 AnchorPoint = Vector2.new(0.5, 0.82),
                 Position = UDim2.fromScale(t, waveAt(t)),
                 Size = UDim2.fromOffset(between(46, 74), height),

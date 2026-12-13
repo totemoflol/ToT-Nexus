@@ -215,8 +215,8 @@ Theme.Themes = {
         Gradient = { rgb(3, 7, 20), rgb(6, 20, 34), rgb(9, 32, 40) },
         Rotation = 90,
         Bands = {
-            { Y = 0.02, Low = rgb(74, 222, 128), High = rgb(167, 139, 250), Rays = 24 },
-            { Y = 0.14, Low = rgb(45, 212, 191), High = rgb(56, 189, 248), Rays = 18 },
+            { Y = 0.12, Low = rgb(74, 222, 128), High = rgb(167, 139, 250), Rays = 24 },
+            { Y = 0.24, Low = rgb(45, 212, 191), High = rgb(56, 189, 248), Rays = 18 },
         },
         Mountains = { rgb(10, 26, 34), rgb(4, 12, 18) },
     }),
