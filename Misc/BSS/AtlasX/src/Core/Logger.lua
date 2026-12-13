@@ -13,6 +13,16 @@ local MAX_HISTORY = 300
 local history = {}
 local sinks = {}
 
+-- The last `count` log entries as "time [Level] message" lines.
+function Logger.recent(count)
+    local lines = {}
+    for index = math.max(1, #history - count + 1), #history do
+        local entry = history[index]
+        table.insert(lines, ("%s [%s] %s"):format(entry.time, entry.level, entry.message:sub(1, 160)))
+    end
+    return lines
+end
+
 Logger.debugEnabled = false
 Logger.prefix = "[Atlas X]"
 

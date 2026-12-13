@@ -41,5 +41,6 @@ return {
     "Features/Misc/Lite",
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",
+    "Features/Misc/SessionLog",
     "Features/Webhook/Webhook",
 }

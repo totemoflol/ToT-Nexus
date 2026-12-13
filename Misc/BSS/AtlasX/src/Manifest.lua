@@ -44,6 +44,7 @@ return {
     "Features/Misc/Performance",
     "Features/Misc/PlayerMods",
     "Features/Misc/SafeTriggers",
+    "Features/Misc/SessionLog",
     "Features/Planters/AutoPlanters",
     "Features/Progression/AutoProgression",
     "Features/Progression/Blender",

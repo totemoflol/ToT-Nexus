@@ -1766,6 +1766,16 @@ local MAX_HISTORY = 300
 local history = {}
 local sinks = {}
 
+-- The last `count` log entries as "time [Level] message" lines.
+function Logger.recent(count)
+    local lines = {}
+    for index = math.max(1, #history - count + 1), #history do
+        local entry = history[index]
+        table.insert(lines, ("%s [%s] %s"):format(entry.time, entry.level, entry.message:sub(1, 160)))
+    end
+    return lines
+end
+
 Logger.debugEnabled = false
 Logger.prefix = "[Atlas X]"
 
@@ -6782,6 +6792,184 @@ end
 
 return SafeTriggers
 end
+BUNDLED_MODULES["Features/Misc/SessionLog"] = function(...)
+--[[
+    Features/Misc/SessionLog.lua
+    Records what Atlas X was doing, so a kick ("Server Error, please
+    rejoin") or a crash leaves evidence instead of a mystery.
+
+    Every RECORD_INTERVAL seconds, and at once when the game shows a
+    disconnect / error message (GuiService.ErrorMessageChanged) or the
+    connection to the server drops, it writes
+        AtlasX/session-<player>.json
+    with the time, the current job, the field, every setting that is on,
+    the last remote calls Atlas X made, its last log lines and the last
+    errors / warnings the game printed. A clean unload marks the file
+    "clean". On the next start, a file that is not clean means the last
+    session ended abruptly: a summary is copied to
+        AtlasX/last-kick-<player>.txt
+    and written to the console. Nothing is sent anywhere.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Info = require("Configuration/Info")
+local Util = require("Core/Util")
+local Logger = require("Core/Logger")
+local FileSystem = require("Core/FileSystem")
+local TaskManager = require("Core/TaskManager")
+local Services = require("Core/Services")
+local Runner = require("Features/Runner")
+local Remotes = require("Game/Remotes")
+local Player = require("Game/Player")
+
+local SessionLog = {}
+
+local RECORD_INTERVAL = 4
+local GAME_LOG_MAX = 25
+local MAX_FLAGS = 90
+
+local gameLog = {} -- the last errors / warnings the game printed
+local kickMessage = nil
+local sessionStart = os.time()
+
+local function path()
+    return Info.Folder .. "/session-" .. Player.get().Name .. ".json"
+end
+
+local function kickPath()
+    return Info.Folder .. "/last-kick-" .. Player.get().Name .. ".txt"
+end
+
+-- Every boolean setting that is on, as "category.key" (window settings left out).
+local function activeFlags()
+    local list = {}
+    for category, values in pairs(Config.snapshot()) do
+        if type(values) == "table" and category ~= "ui" and category ~= "webhook" then
+            for key, value in pairs(values) do
+                if value == true then
+                    table.insert(list, category .. "." .. key)
+                end
+            end
+        end
+    end
+    table.sort(list)
+    while #list > MAX_FLAGS do
+        table.remove(list)
+    end
+    return list
+end
+
+local function position()
+    local root = Player.root()
+    if not root then
+        return nil
+    end
+    local p = root.Position
+    return ("%.0f, %.0f, %.0f"):format(p.X, p.Y, p.Z)
+end
+
+local function write(clean, message)
+    if not FileSystem.available() then
+        return
+    end
+    local record = {
+        clean = clean,
+        time = os.time(),
+        startedAt = sessionStart,
+        version = Info.Version,
+        placeId = game.PlaceId,
+        status = Runner.status(),
+        field = Config.get("autofarm.field1"),
+        position = position(),
+        message = message,
+        settings = activeFlags(),
+        remotes = Remotes.recent(),
+        log = Logger.recent(25),
+        game = gameLog,
+    }
+    local json = Util.jsonEncode(record)
+    if json then
+        FileSystem.write(path(), json, false)
+    end
+end
+
+-- Report on the previous session if it did not end cleanly.
+local function reportPrevious()
+    local ok, content = FileSystem.read(path())
+    local previous = ok and Util.jsonDecode(content) or nil
+    if type(previous) ~= "table" or previous.clean ~= false then
+        return
+    end
+    local lines = {
+        ("Last session ended without unloading (kick, crash or closed game)."),
+        ("Last record: %s, up %d s"):format(os.date("%Y-%m-%d %H:%M:%S", tonumber(previous.time) or 0), (tonumber(previous.time) or 0) - (tonumber(previous.startedAt) or 0)),
+        "Message shown by the game: " .. tostring(previous.message),
+        "Status: " .. tostring(previous.status) .. " | field: " .. tostring(previous.field) .. " | at: " .. tostring(previous.position),
+        "Settings on: " .. table.concat(type(previous.settings) == "table" and previous.settings or {}, ", "),
+        "Last remote calls:",
+    }
+    for _, line in ipairs(type(previous.remotes) == "table" and previous.remotes or {}) do
+        table.insert(lines, "  " .. tostring(line))
+    end
+    table.insert(lines, "Last log lines:")
+    for _, line in ipairs(type(previous.log) == "table" and previous.log or {}) do
+        table.insert(lines, "  " .. tostring(line))
+    end
+    table.insert(lines, "Last game errors / warnings:")
+    for _, line in ipairs(type(previous.game) == "table" and previous.game or {}) do
+        table.insert(lines, "  " .. tostring(line))
+    end
+    FileSystem.write(kickPath(), table.concat(lines, "\n"), false)
+    Logger.warn(("The last session ended abruptly (%s). Details: %s"):format(tostring(previous.message or "no message seen"), kickPath()))
+end
+
+function SessionLog.init()
+    if not FileSystem.available() then
+        return
+    end
+    reportPrevious()
+    write(false, nil)
+
+    pcall(function()
+        TaskManager:Add("sessionlog.messages", Services.LogService.MessageOut:Connect(function(text, kind)
+            if kind == Enum.MessageType.MessageError or kind == Enum.MessageType.MessageWarning then
+                table.insert(gameLog, os.date("%H:%M:%S") .. " " .. tostring(text):sub(1, 160))
+                if #gameLog > GAME_LOG_MAX then
+                    table.remove(gameLog, 1)
+                end
+            end
+        end))
+    end)
+
+    -- The disconnect / kick prompt: record it the moment it appears.
+    pcall(function()
+        TaskManager:Add("sessionlog.error", Services.GuiService.ErrorMessageChanged:Connect(function()
+            local message = Services.GuiService:GetErrorMessage()
+            if message and message ~= "" then
+                kickMessage = message
+                write(false, message)
+            end
+        end))
+    end)
+    pcall(function()
+        TaskManager:Add("sessionlog.network", Services.NetworkClient.ChildRemoved:Connect(function()
+            write(false, kickMessage or "connection to the server was closed")
+        end))
+    end)
+
+    TaskManager:Loop("sessionlog", RECORD_INTERVAL, function()
+        write(false, kickMessage)
+    end)
+    -- A normal unload (Reload, or the script turned off) marks the file clean.
+    TaskManager:Add("sessionlog.exit", function()
+        write(true, nil)
+    end)
+end
+
+return SessionLog
+end
 BUNDLED_MODULES["Features/Planters/AutoPlanters"] = function(...)
 --[[
     Features/Planters/AutoPlanters.lua
@@ -8419,6 +8607,7 @@ return {
     "Features/Misc/Lite",
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",
+    "Features/Misc/SessionLog",
     "Features/Webhook/Webhook",
 }
 end
@@ -11799,8 +11988,26 @@ function Remotes.exists(name)
     return Remotes.find(name) ~= nil
 end
 
+-- The last remote calls Atlas X made (name, first argument), newest last.
+-- Session recorder (Features/Misc/SessionLog.lua) reads it after a kick.
+local RECENT_MAX = 25
+local recent = {}
+
+function Remotes.recent()
+    return recent
+end
+
+local function remember(name, first)
+    local text = type(first) == "table" and (first.Name or first.Type or first.Recipe) or first
+    table.insert(recent, ("%s %s%s"):format(os.date("%H:%M:%S"), tostring(name), text ~= nil and (" " .. tostring(text)) or ""))
+    if #recent > RECENT_MAX then
+        table.remove(recent, 1)
+    end
+end
+
 -- Returns (ok, result). Never throws.
 function Remotes.event(name, ...)
+    remember(name, (...))
     local remote = Remotes.find(name)
     if not remote then
         Logger.debug("Remote not found: " .. tostring(name))

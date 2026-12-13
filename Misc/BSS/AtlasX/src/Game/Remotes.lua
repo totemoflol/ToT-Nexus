@@ -40,8 +40,26 @@ function Remotes.exists(name)
     return Remotes.find(name) ~= nil
 end
 
+-- The last remote calls Atlas X made (name, first argument), newest last.
+-- Session recorder (Features/Misc/SessionLog.lua) reads it after a kick.
+local RECENT_MAX = 25
+local recent = {}
+
+function Remotes.recent()
+    return recent
+end
+
+local function remember(name, first)
+    local text = type(first) == "table" and (first.Name or first.Type or first.Recipe) or first
+    table.insert(recent, ("%s %s%s"):format(os.date("%H:%M:%S"), tostring(name), text ~= nil and (" " .. tostring(text)) or ""))
+    if #recent > RECENT_MAX then
+        table.remove(recent, 1)
+    end
+end
+
 -- Returns (ok, result). Never throws.
 function Remotes.event(name, ...)
+    remember(name, (...))
     local remote = Remotes.find(name)
     if not remote then
         Logger.debug("Remote not found: " .. tostring(name))
