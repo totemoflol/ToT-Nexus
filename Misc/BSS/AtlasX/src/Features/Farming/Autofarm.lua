@@ -95,23 +95,57 @@ end
 -- [Atlas convert.standInPrecise / standInPreciseAt] Precise Convert: once
 -- the bag is this full, the farmer stays on the last target of a Precise
 -- group until it is gone, so the bee's shot lands on the player.
-local PRECISE_CONVERT_HOLD = 5 -- s; a target lives ~3 s
 local function preciseConvertActive()
     return Config.get("convert.standInPrecise") == true
         and Player.pollen() > 0
         and Player.pollenPercent() >= (tonumber(Config.get("convert.standInPreciseAt")) or 100)
 end
 
-local function holdForPreciseShot(target, shouldContinue)
-    Runner.setStatus("Precise Convert: waiting for the shot")
-    local since = os.clock()
-    local deadline = since + PRECISE_CONVERT_HOLD
-    while os.clock() < deadline and shouldContinue() do
-        if not PreciseTargets.isAlive(target) or PreciseTargets.shotAt(target.Position, since) then
+local PURPLE_ARRIVE = 2.5 -- studs: close enough to count as standing in it
+local PURPLE_MAX_SECONDS = 4
+
+--[[
+    Precise Convert, once the bag is full enough: stand on a PURPLE target
+    (the group turned purple, the bee shoots it next) until its shot has
+    landed or it is gone. Returns true when it moved or waited for one, so the
+    caller looks again; false when no purple target is up (the farmer then
+    goes on touching green ones, which turns the group purple).
+]]
+local function standInPurple(job)
+    local acted = false
+    local deadline = os.clock() + PURPLE_MAX_SECONDS
+    while os.clock() < deadline and Runner.shouldContinue(job) and preciseConvertActive() do
+        local here = Player.position()
+        if not here then
             break
         end
-        task.wait(0.1)
+        local best, bestDistance
+        for _, target in ipairs(PreciseTargets.purple()) do
+            local dx, dz = target.Position.X - here.X, target.Position.Z - here.Z
+            local distance = math.sqrt(dx * dx + dz * dz)
+            if not bestDistance or distance < bestDistance then
+                best, bestDistance = target, distance
+            end
+        end
+        if not best then
+            break
+        end
+        acted = true
+        Runner.setStatus("Precise Convert: standing in a purple target")
+        if bestDistance > PURPLE_ARRIVE then
+            Movement.to(best.Position, {
+                mode = "Walk",
+                tolerance = 1.5,
+                timeout = 1.2,
+                shouldContinue = function()
+                    return Runner.shouldContinue(job) and PreciseTargets.isAlive(best) and not best.Shot
+                end,
+            })
+        else
+            task.wait(0.05)
+        end
     end
+    return acted
 end
 
 -- Stands on a HOLD target (a falling coconut, a shower, a crosshair) until
@@ -134,6 +168,9 @@ local function collectTargets(job, field, radiusOverride)
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
+        end
+        if not radiusOverride and preciseConvertActive() and standInPurple(job) then
+            continue
         end
         local position = Player.position()
         if not position then
@@ -176,14 +213,6 @@ local function collectTargets(job, field, radiusOverride)
         })
         if switched then
             Tokens.unmarkVisited(target) -- still there: come back for it later
-        end
-        if kind == "precise" and type(target) == "table" and not switched
-            and preciseConvertActive() and PreciseTargets.othersLeft(target) == 0
-            and PreciseTargets.groupComplete(target)
-            and (arrived or target.Touched) then
-            holdForPreciseShot(target, function()
-                return Runner.shouldContinue(job)
-            end)
         end
         local hold = Tokens.HOLD[kind]
         if arrived and hold then

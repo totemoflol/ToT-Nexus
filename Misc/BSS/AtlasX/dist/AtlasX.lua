@@ -3612,23 +3612,57 @@ end
 -- [Atlas convert.standInPrecise / standInPreciseAt] Precise Convert: once
 -- the bag is this full, the farmer stays on the last target of a Precise
 -- group until it is gone, so the bee's shot lands on the player.
-local PRECISE_CONVERT_HOLD = 5 -- s; a target lives ~3 s
 local function preciseConvertActive()
     return Config.get("convert.standInPrecise") == true
         and Player.pollen() > 0
         and Player.pollenPercent() >= (tonumber(Config.get("convert.standInPreciseAt")) or 100)
 end
 
-local function holdForPreciseShot(target, shouldContinue)
-    Runner.setStatus("Precise Convert: waiting for the shot")
-    local since = os.clock()
-    local deadline = since + PRECISE_CONVERT_HOLD
-    while os.clock() < deadline and shouldContinue() do
-        if not PreciseTargets.isAlive(target) or PreciseTargets.shotAt(target.Position, since) then
+local PURPLE_ARRIVE = 2.5 -- studs: close enough to count as standing in it
+local PURPLE_MAX_SECONDS = 4
+
+--[[
+    Precise Convert, once the bag is full enough: stand on a PURPLE target
+    (the group turned purple, the bee shoots it next) until its shot has
+    landed or it is gone. Returns true when it moved or waited for one, so the
+    caller looks again; false when no purple target is up (the farmer then
+    goes on touching green ones, which turns the group purple).
+]]
+local function standInPurple(job)
+    local acted = false
+    local deadline = os.clock() + PURPLE_MAX_SECONDS
+    while os.clock() < deadline and Runner.shouldContinue(job) and preciseConvertActive() do
+        local here = Player.position()
+        if not here then
             break
         end
-        task.wait(0.1)
+        local best, bestDistance
+        for _, target in ipairs(PreciseTargets.purple()) do
+            local dx, dz = target.Position.X - here.X, target.Position.Z - here.Z
+            local distance = math.sqrt(dx * dx + dz * dz)
+            if not bestDistance or distance < bestDistance then
+                best, bestDistance = target, distance
+            end
+        end
+        if not best then
+            break
+        end
+        acted = true
+        Runner.setStatus("Precise Convert: standing in a purple target")
+        if bestDistance > PURPLE_ARRIVE then
+            Movement.to(best.Position, {
+                mode = "Walk",
+                tolerance = 1.5,
+                timeout = 1.2,
+                shouldContinue = function()
+                    return Runner.shouldContinue(job) and PreciseTargets.isAlive(best) and not best.Shot
+                end,
+            })
+        else
+            task.wait(0.05)
+        end
     end
+    return acted
 end
 
 -- Stands on a HOLD target (a falling coconut, a shower, a crosshair) until
@@ -3651,6 +3685,9 @@ local function collectTargets(job, field, radiusOverride)
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
+        end
+        if not radiusOverride and preciseConvertActive() and standInPurple(job) then
+            continue
         end
         local position = Player.position()
         if not position then
@@ -3693,14 +3730,6 @@ local function collectTargets(job, field, radiusOverride)
         })
         if switched then
             Tokens.unmarkVisited(target) -- still there: come back for it later
-        end
-        if kind == "precise" and type(target) == "table" and not switched
-            and preciseConvertActive() and PreciseTargets.othersLeft(target) == 0
-            and PreciseTargets.groupComplete(target)
-            and (arrived or target.Touched) then
-            holdForPreciseShot(target, function()
-                return Runner.shouldContinue(job)
-            end)
         end
         local hold = Tokens.HOLD[kind]
         if arrived and hold then
@@ -11339,7 +11368,9 @@ local GROUP_SPREAD = 1.2 -- s; a group's three Makes came up to 0.8 s apart
 
 local targets = {} -- ID -> target
 local groupCount = {} -- FEID -> targets made
-local lastShot = nil -- { Goal, Time }
+local shots = {} -- recent "Precise Shot" goals: { Goal, Time }
+local SHOT_MATCH = 3 -- studs between a shot's Goal and a target
+local SHOT_KEEP = 6 -- seconds
 local listening = false
 
 local function findCrosshair(position)
@@ -11381,9 +11412,24 @@ local function onEffect(name, data)
             end)
         elseif data.Action == "Touch" and targets[data.ID] then
             targets[data.ID].Touched = true
+        elseif data.Action == "TurnPurple" and targets[data.ID] then
+            -- Seen live: after the first touches the whole group of three turns
+            -- purple at once, and the bee shoots the three goals within ~0.7 s.
+            targets[data.ID].Purple = true
         end
     elseif name == "Precise Shot" and typeof(data.Goal) == "Vector3" then
-        lastShot = { Goal = data.Goal, Time = os.clock() }
+        local now = os.clock()
+        table.insert(shots, { Goal = data.Goal, Time = now })
+        for index = #shots, 1, -1 do
+            if now - shots[index].Time > SHOT_KEEP then
+                table.remove(shots, index)
+            end
+        end
+        for _, target in pairs(targets) do
+            if (target.Position - data.Goal).Magnitude <= SHOT_MATCH then
+                target.Shot = true
+            end
+        end
     end
 end
 
@@ -11411,6 +11457,7 @@ function PreciseTargets.setEnabled(enabled)
     if not enabled then
         targets = {}
         groupCount = {}
+        shots = {}
     end
 end
 
@@ -11452,7 +11499,24 @@ end
 
 -- True when a Precise Shot landed on `position` since `since`.
 function PreciseTargets.shotAt(position, since)
-    return lastShot ~= nil and lastShot.Time >= since and (lastShot.Goal - position).Magnitude <= 3
+    for _, shot in ipairs(shots) do
+        if shot.Time >= since and (shot.Goal - position).Magnitude <= SHOT_MATCH then
+            return true
+        end
+    end
+    return false
+end
+
+-- Purple targets the bee has not shot yet (alive): standing on one when its
+-- shot arrives gives the Precise boost.
+function PreciseTargets.purple()
+    local list = {}
+    for _, target in pairs(targets) do
+        if alive(target) and target.Purple and not target.Shot then
+            table.insert(list, target)
+        end
+    end
+    return list
 end
 
 return PreciseTargets

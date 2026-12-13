@@ -35,7 +35,9 @@ local GROUP_SPREAD = 1.2 -- s; a group's three Makes came up to 0.8 s apart
 
 local targets = {} -- ID -> target
 local groupCount = {} -- FEID -> targets made
-local lastShot = nil -- { Goal, Time }
+local shots = {} -- recent "Precise Shot" goals: { Goal, Time }
+local SHOT_MATCH = 3 -- studs between a shot's Goal and a target
+local SHOT_KEEP = 6 -- seconds
 local listening = false
 
 local function findCrosshair(position)
@@ -77,9 +79,24 @@ local function onEffect(name, data)
             end)
         elseif data.Action == "Touch" and targets[data.ID] then
             targets[data.ID].Touched = true
+        elseif data.Action == "TurnPurple" and targets[data.ID] then
+            -- Seen live: after the first touches the whole group of three turns
+            -- purple at once, and the bee shoots the three goals within ~0.7 s.
+            targets[data.ID].Purple = true
         end
     elseif name == "Precise Shot" and typeof(data.Goal) == "Vector3" then
-        lastShot = { Goal = data.Goal, Time = os.clock() }
+        local now = os.clock()
+        table.insert(shots, { Goal = data.Goal, Time = now })
+        for index = #shots, 1, -1 do
+            if now - shots[index].Time > SHOT_KEEP then
+                table.remove(shots, index)
+            end
+        end
+        for _, target in pairs(targets) do
+            if (target.Position - data.Goal).Magnitude <= SHOT_MATCH then
+                target.Shot = true
+            end
+        end
     end
 end
 
@@ -107,6 +124,7 @@ function PreciseTargets.setEnabled(enabled)
     if not enabled then
         targets = {}
         groupCount = {}
+        shots = {}
     end
 end
 
@@ -148,7 +166,24 @@ end
 
 -- True when a Precise Shot landed on `position` since `since`.
 function PreciseTargets.shotAt(position, since)
-    return lastShot ~= nil and lastShot.Time >= since and (lastShot.Goal - position).Magnitude <= 3
+    for _, shot in ipairs(shots) do
+        if shot.Time >= since and (shot.Goal - position).Magnitude <= SHOT_MATCH then
+            return true
+        end
+    end
+    return false
+end
+
+-- Purple targets the bee has not shot yet (alive): standing on one when its
+-- shot arrives gives the Precise boost.
+function PreciseTargets.purple()
+    local list = {}
+    for _, target in pairs(targets) do
+        if alive(target) and target.Purple and not target.Shot then
+            table.insert(list, target)
+        end
+    end
+    return list
 end
 
 return PreciseTargets
