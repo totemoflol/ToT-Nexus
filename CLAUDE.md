@@ -214,6 +214,15 @@ Atlas X / Windy / Precise / Buoyant Bee, thumbnails from BeeTypes.GetTypes()) an
 UI Scale; title is just "Atlas X". Checked live: icons load and swap, themes apply.
 Not looked at on screen.
 
+Changed 2026-12-13 (9853c7a): scene-theme text was the Disabled/SubText grey (74%
+bright) on dark glass + nebulae; derive() now mixes SubText 8% / TabText 3% /
+Disabled 42% toward the window (all Modern themes). Toggle-icon click animation
+`UI/ClickBurst.lua`: press dips to 0.84, release pops with overshoot (Back), the
+icon turns once (right = opened, left = hidden), two gold rings and 8 honey
+sparks; a drag only settles. The icon lives in `window.ToggleHolder`. Checked
+live through VirtualInputManager: scale 0.84 -> 1.01 -> 1, 2 rings, 8 sparks, all
+removed after 1 s. Not looked at on screen.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
