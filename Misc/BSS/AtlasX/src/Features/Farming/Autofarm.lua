@@ -88,6 +88,7 @@ local function targetKinds()
         table.insert(kinds, "precise") -- Precise Convert needs the targets
     end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
+    Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true
     kindsCache, kindsAt = kinds, os.clock()
     return kinds
 end

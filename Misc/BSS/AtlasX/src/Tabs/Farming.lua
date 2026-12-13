@@ -64,6 +64,11 @@ return function(window)
     farmSettings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
     farmSettings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
     farmSettings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
+    farmSettings:AddSwitch({
+        Text = "Ignore Honey Tokens",
+        Flag = "autofarm.ignorehoneytokens",
+        Tooltip = "Leaves the plain honey tokens alone so only the power tokens are picked up",
+    })
     local sprinklerLabel = farmSettings:AddLabel({ Text = "Sprinkler: ...", Sub = true })
     tab:Loop("farming.sprinkler", 2, function()
         sprinklerLabel:Set("Sprinkler: " .. (Sprinklers.equipped() or "none equipped") .. " (detected)")

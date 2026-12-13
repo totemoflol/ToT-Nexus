@@ -46,6 +46,10 @@ local PreciseTargets = require("Game/PreciseTargets")
 
 local Tokens = {}
 
+-- The picture on a plain honey token: the game's own honey icon
+-- (ReplicatedStorage.ItemPackages.Honey.HoneyIcon). Power tokens use other pictures.
+local HONEY_TOKEN_DECAL = "rbxassetid://1472135114"
+
 local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atlas] handler 217
 
 -- Precise targets (Game/PreciseTargets) live ~3 s and give one Precise boost
@@ -189,10 +193,19 @@ end
 
 -- Options read by providers (set by Autofarm from the settings).
 Tokens.comboAmount = 0
+-- Set by Autofarm from autofarm.ignorehoneytokens: plain honey tokens are left
+-- on the ground so only the power tokens are picked up.
+Tokens.ignoreHoney = false
 
 Tokens.Providers = {
     tokens = function()
-        return partsIn(workspace:FindFirstChild("Collectibles"), nil, true)
+        if not Tokens.ignoreHoney then
+            return partsIn(workspace:FindFirstChild("Collectibles"), nil, true)
+        end
+        return partsIn(workspace:FindFirstChild("Collectibles"), function(token)
+            local decal = token:FindFirstChild("FrontDecal")
+            return not (decal and decal.Texture == HONEY_TOKEN_DECAL)
+        end, true)
     end,
     bubbles = function()
         return partsIn(workspace:FindFirstChild("Particles"), function(child)

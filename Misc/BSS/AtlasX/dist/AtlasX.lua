@@ -193,6 +193,7 @@ AtlasFormat.SAME = {
     "autofarm.farmballoons2",
     "autofarm.farmleaves",
     "autofarm.farmmarks",
+    "autofarm.ignorehoneytokens",
     "autofarm.farmprecise",
     "autofarm.farmprecisemark",
     "autofarm.farmfuzzbombs",
@@ -1206,6 +1207,7 @@ return {
         pattern = "Snake",
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
+        ignorehoneytokens = false, -- Atlas key: skip plain honey tokens, take only the power ones
         farmbubbles = true,
         farmflames = false,
         farmclouds = false,
@@ -3608,6 +3610,7 @@ local function targetKinds()
         table.insert(kinds, "precise") -- Precise Convert needs the targets
     end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
+    Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true
     kindsCache, kindsAt = kinds, os.clock()
     return kinds
 end
@@ -11932,6 +11935,10 @@ local PreciseTargets = require("Game/PreciseTargets")
 
 local Tokens = {}
 
+-- The picture on a plain honey token: the game's own honey icon
+-- (ReplicatedStorage.ItemPackages.Honey.HoneyIcon). Power tokens use other pictures.
+local HONEY_TOKEN_DECAL = "rbxassetid://1472135114"
+
 local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atlas] handler 217
 
 -- Precise targets (Game/PreciseTargets) live ~3 s and give one Precise boost
@@ -12075,10 +12082,19 @@ end
 
 -- Options read by providers (set by Autofarm from the settings).
 Tokens.comboAmount = 0
+-- Set by Autofarm from autofarm.ignorehoneytokens: plain honey tokens are left
+-- on the ground so only the power tokens are picked up.
+Tokens.ignoreHoney = false
 
 Tokens.Providers = {
     tokens = function()
-        return partsIn(workspace:FindFirstChild("Collectibles"), nil, true)
+        if not Tokens.ignoreHoney then
+            return partsIn(workspace:FindFirstChild("Collectibles"), nil, true)
+        end
+        return partsIn(workspace:FindFirstChild("Collectibles"), function(token)
+            local decal = token:FindFirstChild("FrontDecal")
+            return not (decal and decal.Texture == HONEY_TOKEN_DECAL)
+        end, true)
     end,
     bubbles = function()
         return partsIn(workspace:FindFirstChild("Particles"), function(child)
@@ -13400,6 +13416,11 @@ return function(window)
     farmSettings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
     farmSettings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
     farmSettings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
+    farmSettings:AddSwitch({
+        Text = "Ignore Honey Tokens",
+        Flag = "autofarm.ignorehoneytokens",
+        Tooltip = "Leaves the plain honey tokens alone so only the power tokens are picked up",
+    })
     local sprinklerLabel = farmSettings:AddLabel({ Text = "Sprinkler: ...", Sub = true })
     tab:Loop("farming.sprinkler", 2, function()
         sprinklerLabel:Set("Sprinkler: " .. (Sprinklers.equipped() or "none equipped") .. " (detected)")

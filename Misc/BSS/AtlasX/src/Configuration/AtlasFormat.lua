@@ -153,6 +153,7 @@ AtlasFormat.SAME = {
     "autofarm.farmballoons2",
     "autofarm.farmleaves",
     "autofarm.farmmarks",
+    "autofarm.ignorehoneytokens",
     "autofarm.farmprecise",
     "autofarm.farmprecisemark",
     "autofarm.farmfuzzbombs",
