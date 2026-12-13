@@ -317,6 +317,13 @@ product name); theme "Atlas Blue" is now "Classic Blue" (Theme.Aliases migrates 
 comments and the config folder / file names (needed for compatibility) were not touched. Auto
 Progression follows the Atlas route format (toys.route; whole-config paste accepted).
 
+Changed 2026-12-13 (e1f592b696): Farm Settings > Ignore Honey Tokens (autofarm.ignorehoneytokens, Atlas's own
+key, in AtlasFormat SAME). `Tokens.Providers.tokens` skips tokens whose FrontDecal is the game's honey icon
+(rbxassetid://1472135114 = ReplicatedStorage.ItemPackages.Honey.HoneyIcon); other field tokens use other
+pictures (Focus/APM 1629649299, items, tickets ...). `Tokens.ignoreHoney` follows the setting through
+Binder.watch in Autofarm.init. Checked live: OFF 15 honey + 76 other tokens returned, ON 0 honey + 76.
+The owner's saved config already had the setting true (loaded from the Atlas preset).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
