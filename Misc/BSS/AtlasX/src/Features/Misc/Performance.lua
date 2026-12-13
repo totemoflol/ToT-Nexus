@@ -37,17 +37,24 @@
       antilag.enabled     Atlas "Anti Lag" (readable handler 18): rendering
                           quality Level01, still water, no shadows, no fog,
                           brightness 0, kept that way while on.
-    Removal options (Hide/Destroy Tokens, Bees, Flowers, Balloons,
-    Decorations, Textures, Particles, Other Players, Marks, Fuzz Bombs)
-    really delete the objects (Instance:Destroy) and cannot be undone: the
-    switch flips back on, and they only return when you rejoin. Mode options
-    (Anti Lag graphics, Disable 3D Rendering, Hide BSS UI, Hide Precise,
-    Pollen Pop-ups) are still undone when switched off.
-      antilag.hidemarks   Atlas "stations": the mark towers (workspace.Stations
-                          SignStation poles) and the mark rings (AreaRing).
-                          Kept while Farm Precise Mark / Farm Marks need them.
+    Removal options cannot be switched off (the switch flips back on) and
+    only undo when you rejoin. Two kinds, chosen by whether the game's own
+    scripts keep using the object (deleting those made the game throw
+    "X is not a valid member of Y" errors hundreds of times a second, which
+    froze it):
+      deleted (Instance:Destroy): Flowers, Balloons, Decorations, particle
+        emitters, textures and decals on the static map, mark towers (never
+        built: the StationsListener Spawn hook, as in Atlas)
+      hidden for good (drawn invisible, emitters off, kept so the game's
+        scripts keep working): Tokens (they must stay collectable), Bees,
+        Other Players, Fuzz Bombs
+    Mode options (Anti Lag graphics, Disable 3D Rendering, Hide BSS UI,
+    Hide Precise, Pollen Pop-ups) are still undone when switched off.
+      antilag.hidemarks   Atlas "stations": mark towers are not built.
+                          Precise-mark towers are built while Farm Precise
+                          Mark is on.
       antilag.hidefuzz    Fuzz bombs (Particles DustBunnyInstance); kept
-                          while Farm Fuzz Bombs is on.
+                          visible while Farm Fuzz Bombs is on.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -60,6 +67,8 @@ local Player = require("Game/Player")
 local Config = require("Configuration/ConfigManager")
 local Effects = require("Game/Effects")
 local Notify = require("UI/Notify")
+local GameModules = require("Game/GameModules")
+local Logger = require("Core/Logger")
 
 local Performance = {}
 
@@ -176,9 +185,6 @@ local function ownsBalloon(balloon)
 end
 
 local FOLDER_WIPES = {
-    { "antilag.hidebees", "Hide Bees", "Bees", function()
-        return true
-    end },
     { "antilag.hideflowers", "Hide Flowers", "Flowers", function()
         -- Farm Leaves finds its flowers here
         return not Config.get("autofarm.farmleaves")
@@ -202,86 +208,162 @@ local function wipeFieldBalloons()
     end
 end
 
--- Tokens must stay collectable, so only what is drawn is destroyed: their
--- decals and sounds go, the part stays (and is invisible for you).
-local function wipeTokenLooks()
-    local tokens = inFolder("Collectibles")
-    if not tokens then
-        return
+-- Hidden for good: parts drawn invisible for you (LocalTransparencyModifier)
+-- and emitters off, nothing deleted, so the game's scripts keep working.
+local function hideLooks(instance)
+    if instance:IsA("BasePart") or instance:IsA("Decal") or instance:IsA("Texture") then
+        pcall(function()
+            instance.LocalTransparencyModifier = 1
+        end)
+    elseif instance:IsA("ParticleEmitter") or instance:IsA("Beam") or instance:IsA("Trail") then
+        pcall(function()
+            instance.Enabled = false
+        end)
     end
-    local function strip(instance)
-        if instance:IsA("Decal") or instance:IsA("Texture") or instance:IsA("Sound") or instance:IsA("ParticleEmitter") then
-            destroyNow(instance)
-        elseif instance:IsA("BasePart") then
-            pcall(function()
-                instance.LocalTransparencyModifier = 1
-            end)
+end
+
+-- Hides `root` and everything in it now (spread over frames) and as new
+-- things appear, for those descendants `wanted` accepts.
+local function hideDescendants(key, root, wanted)
+    local function consider(instance)
+        if not wanted or wanted(instance) then
+            hideLooks(instance)
         end
     end
     task.spawn(function()
-        for index, instance in ipairs(tokens:GetDescendants()) do
-            strip(instance)
+        consider(root)
+        for index, instance in ipairs(root:GetDescendants()) do
+            consider(instance)
             if index % 500 == 0 then
                 task.wait()
             end
         end
     end)
-    TaskManager:Add("antilag.hidetokens", tokens.DescendantAdded:Connect(function(instance)
-        task.defer(strip, instance)
+    TaskManager:Add(key, root.DescendantAdded:Connect(function(instance)
+        task.defer(consider, instance)
     end))
 end
 
--- Mark towers (Stations) and mark rings (Particles.AreaRing).
+-- Tokens must stay collectable: hidden, never deleted.
+local function hideTokens()
+    local tokens = inFolder("Collectibles")
+    if tokens then
+        hideDescendants("antilag.hidetokens", tokens)
+    end
+end
+
+-- Mark towers (Stations) ----------------------------------------------------------
+-- Atlas hooks StationsListener.Actions.* so a tower is never built; Atlas X
+-- does the same. Spawn gets { Id, Radius, Targets, Model }. Towers that are
+-- skipped are remembered by Id and their later calls (AnimDestroy ...) are
+-- skipped too, since the game would look for parts that were never built.
+-- Towers that already stand are left to the game.
 local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749"
+local STATION_ACTIONS = { "Spawn", "AnimCreate", "AnimDestroy", "Destroy", "Activate", "Deactivate" }
+local stationHooks = {} -- action name -> { fn, original }
+local skippedStations = {} -- Id -> true
 
-local function isPreciseMarkStation(station)
-    local sign = station:FindFirstChild("Sign")
-    local decal = sign and sign:FindFirstChild("FrontDecal")
-    return decal ~= nil and decal.Texture == PRECISE_MARK_DECAL
-end
-
-local function wipeMarks()
-    local stations = inFolder("Stations")
-    if stations then
-        wipeChildren("antilag.marktowers", stations, function(station)
-            -- Farm Precise Mark walks to these
-            return not (Config.get("autofarm.farmprecisemark") and isPreciseMarkStation(station))
-        end)
-    end
-    local particles = inFolder("Particles")
-    if particles then
-        wipeChildren("antilag.markrings", particles, function(child)
-            return child.Name == "AreaRing" and not Config.get("autofarm.farmmarks")
-        end)
-    end
-end
-
-local function wipeFuzzBombs()
-    local particles = inFolder("Particles")
-    if particles then
-        wipeChildren("antilag.fuzzbombs", particles, function(child)
-            return child.Name == "DustBunnyInstance" and not Config.get("autofarm.farmfuzzbombs")
-        end)
-    end
-end
-
--- Textures and decals everywhere except on tokens.
-local function isLooseTexture(instance)
-    if not (instance:IsA("Texture") or instance:IsA("Decal")) then
+local function keepStation(data)
+    if not Config.get("autofarm.farmprecisemark") then
         return false
     end
-    local tokens = workspace:FindFirstChild("Collectibles")
-    return not (tokens and instance:IsDescendantOf(tokens))
+    local model = type(data) == "table" and data.Model
+    local sign = model and model:FindFirstChild("Sign")
+    local decal = sign and sign:FindFirstChild("FrontDecal")
+    return decal == nil or decal.Texture == PRECISE_MARK_DECAL -- unknown sign: build it, to be safe
 end
 
--- Other players: everything drawn is destroyed; the root part and humanoid stay.
-local function destroyCharacter(character)
-    if not character then
+local function unhookStations()
+    for name, hook in pairs(stationHooks) do
+        pcall(hookfunction, hook.fn, hook.original)
+        stationHooks[name] = nil
+    end
+end
+
+local function hideMarks()
+    local listener = GameModules.get("ClientScripts/Listeners/StationsListener")
+    local actions = listener and listener.Actions
+    if type(actions) ~= "table" or type(hookfunction) ~= "function" then
+        Logger.warn("Hide Marks: the game's mark towers cannot be intercepted on this executor")
         return
     end
-    for _, part in ipairs(character:GetDescendants()) do
-        if part.Name ~= "HumanoidRootPart" and not part:IsA("Humanoid") and (part:IsA("BasePart") or part:IsA("Decal") or part:IsA("Accessory")) then
-            destroyNow(part)
+    local wrap = type(newcclosure) == "function" and newcclosure or function(f)
+        return f
+    end
+    for _, name in ipairs(STATION_ACTIONS) do
+        local fn = actions[name]
+        if type(fn) == "function" then
+            local original
+            local ok, previous = pcall(hookfunction, fn, wrap(function(data, ...)
+                local id = type(data) == "table" and data.Id
+                if name == "Spawn" and id ~= nil and not keepStation(data) then
+                    skippedStations[id] = true
+                    local model = data.Model
+                    if model then
+                        task.defer(destroyNow, model) -- the empty shell the game made
+                    end
+                    return nil
+                end
+                if id ~= nil and skippedStations[id] then
+                    if name == "AnimDestroy" or name == "Destroy" then
+                        skippedStations[id] = nil
+                    end
+                    return nil
+                end
+                return original(data, ...)
+            end))
+            if ok then
+                original = previous
+                stationHooks[name] = { fn = fn, original = previous }
+            end
+        end
+    end
+    TaskManager:Add("antilag.marks", unhookStations)
+end
+
+-- Fuzz bombs: hidden for good (their script keeps using them).
+local function hideFuzzBombs()
+    local particles = inFolder("Particles")
+    if not particles then
+        return
+    end
+    local function consider(child)
+        if child.Name == "DustBunnyInstance" and not Config.get("autofarm.farmfuzzbombs") then
+            hideDescendants("antilag.fuzz." .. tostring(child), child)
+        end
+    end
+    for _, child in ipairs(particles:GetChildren()) do
+        consider(child)
+    end
+    TaskManager:Add("antilag.fuzzbombs", particles.ChildAdded:Connect(function(child)
+        task.delay(0.05, consider, child)
+    end))
+end
+
+-- Textures and decals on the static map only. Anything under the game's
+-- moving parts (Particles, Stations, Collectibles, Gadgets ...) is left
+-- alone: its scripts read those decals and threw errors when they went.
+local TEXTURE_ROOTS = {
+    "Map", "Decorations", "FieldDecos", "HiveDeco", "Honeycombs", "Platforms",
+    "HivePlatforms", "Territories", "Paths", "Cave", "Models", "Campsite",
+}
+
+local function wipeTextures()
+    for _, rootName in ipairs(TEXTURE_ROOTS) do
+        local root = inFolder(rootName)
+        if root then
+            wipeDescendants("antilag.textures." .. rootName, root, function(instance)
+                return instance:IsA("Texture") or instance:IsA("Decal")
+            end)
+        end
+    end
+end
+
+-- Other players: hidden for good (their characters' scripts keep running).
+local function hideCharacter(character)
+    if character then
+        for _, part in ipairs(character:GetDescendants()) do
+            hideLooks(part)
         end
     end
 end
@@ -340,7 +422,7 @@ function Performance.init()
     permanent("misc.hideparticles", "Hide Particles", function()
         wipeDescendants("misc.hideparticles", workspace, isEmitter)
     end)
-    permanent("antilag.hidetokens", "Hide Tokens", wipeTokenLooks)
+    permanent("antilag.hidetokens", "Hide Tokens", hideTokens)
     for _, wipe in ipairs(FOLDER_WIPES) do
         local flag, label, folderName, wanted = wipe[1], wipe[2], wipe[3], wipe[4]
         permanent(flag, label, function()
@@ -353,17 +435,21 @@ function Performance.init()
             end
         end)
     end
-    permanent("antilag.textures", "Destroy Textures", function()
-        wipeDescendants("antilag.textures", workspace, isLooseTexture)
+    permanent("antilag.textures", "Destroy Textures", wipeTextures)
+    permanent("antilag.hidebees", "Hide Bees", function()
+        local bees = inFolder("Bees")
+        if bees then
+            hideDescendants("antilag.hidebees", bees)
+        end
     end)
-    permanent("antilag.hidemarks", "Hide Marks", wipeMarks)
-    permanent("antilag.hidefuzz", "Hide Fuzz Bombs", wipeFuzzBombs)
+    permanent("antilag.hidemarks", "Hide Marks", hideMarks)
+    permanent("antilag.hidefuzz", "Hide Fuzz Bombs", hideFuzzBombs)
     permanent("antilag.hideplayers", "Hide Other Players", function()
         local me = Player.get()
         TaskManager:Loop("antilag.hideplayers", 2, function()
             for _, other in ipairs(Services.Players:GetPlayers()) do
                 if other ~= me then
-                    destroyCharacter(other.Character)
+                    hideCharacter(other.Character)
                 end
             end
         end)
