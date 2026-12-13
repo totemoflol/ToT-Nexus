@@ -74,12 +74,22 @@ function Remotes.purchase(itemType, category, amount)
 end
 
 -- Equips an accessory (mask) or collector.
+-- Equips on the server, then updates the local stat cache the way the game's
+-- own shop does (ItemPackages.Equip(package, stats)), so the stats Atlas X
+-- reads agree with what is worn. The local call may throw inside the game's
+-- gate-colour refresh; the cache is already changed by then.
 function Remotes.equip(itemType, category)
-    return Remotes.event("ItemPackageEvent", "Equip", {
-        Mute = true,
-        Type = itemType,
-        Category = category or "Accessory",
-    })
+    local package = { Mute = true, Type = itemType, Category = category or "Accessory" }
+    local ok, result = Remotes.event("ItemPackageEvent", "Equip", package)
+    if ok and result then
+        local GameModules = require("Game/GameModules")
+        local module = GameModules.get("ItemPackages")
+        local stats = GameModules.stats()
+        if module and type(module.Equip) == "function" and stats then
+            pcall(module.Equip, { Type = itemType, Category = package.Category }, stats)
+        end
+    end
+    return ok, result
 end
 
 function Remotes.setPlayerSetting(name, value)

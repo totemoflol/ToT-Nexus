@@ -7119,7 +7119,7 @@ end
     and a collector only when the one held costs less in the shop (one with
     no shop price, such as an event or quest collector, is kept).
 ]]
-function AutoProgression.isUpgrade(name, category)
+function AutoProgression.isUpgrade(name, category, equippedBefore)
     local stats = GameModules.stats()
     if type(stats) ~= "table" then
         return false
@@ -7129,7 +7129,10 @@ function AutoProgression.isUpgrade(name, category)
         if not info or type(info.Slot) ~= "string" then
             return false
         end
-        local equipped = type(stats.EquippedAccessories) == "table" and stats.EquippedAccessories[info.Slot]
+        local equipped = equippedBefore
+        if equipped == nil then
+            equipped = type(stats.EquippedAccessories) == "table" and stats.EquippedAccessories[info.Slot]
+        end
         if not equipped or equipped == "" then
             return true
         end
@@ -7137,7 +7140,10 @@ function AutoProgression.isUpgrade(name, category)
         return current ~= nil and tonumber(current.Cost) ~= nil and tonumber(info.Cost) ~= nil
             and tonumber(info.Cost) > tonumber(current.Cost)
     elseif category == "Collector" then
-        local equipped = stats.EquippedCollector
+        local equipped = equippedBefore
+        if equipped == nil then
+            equipped = stats.EquippedCollector
+        end
         if not equipped or equipped == "" then
             return true
         end
@@ -7145,6 +7151,22 @@ function AutoProgression.isUpgrade(name, category)
         return new ~= nil and current ~= nil and new.honey > current.honey
     end
     return false
+end
+
+-- What is worn in the slot `name` would take (accessory) or as the collector.
+function AutoProgression.wornIn(name, category)
+    local stats = GameModules.stats()
+    if type(stats) ~= "table" then
+        return nil
+    end
+    if category == "Accessory" then
+        local info = accessoryInfo(name)
+        return info and type(info.Slot) == "string" and type(stats.EquippedAccessories) == "table"
+            and stats.EquippedAccessories[info.Slot] or nil
+    elseif category == "Collector" then
+        return stats.EquippedCollector
+    end
+    return nil
 end
 
 -- Materials in `price` the player lacks: { { Type, missing } }.
@@ -7187,6 +7209,9 @@ local function buyItem(item, category)
         return "wait"
     end
 
+    -- The game wears whatever is bought at once (ItemPackages Accessory
+    -- PurchaseEffect -> Equip); remember what was worn to put it back.
+    local wornBefore = AutoProgression.wornIn(name, category)
     Logger.info("Purchasing " .. item)
     local ok, err = Remotes.purchase(name, category, 1)
     task.wait(1.5)
@@ -7197,9 +7222,14 @@ local function buyItem(item, category)
         setStatus("Bought " .. item)
         progress.attempts[item] = nil
         saveProgress()
-        if Config.get("progression.equip") and AutoProgression.isUpgrade(name, category) then
-            Remotes.equip(name, category)
-            Logger.info("Auto Progression: equipped " .. item)
+        if wornBefore and wornBefore ~= "" then
+            if Config.get("progression.equip") and AutoProgression.isUpgrade(name, category, wornBefore) then
+                Logger.info("Auto Progression: wearing " .. item)
+            else
+                task.wait(0.5)
+                Remotes.equip(wornBefore, category)
+                Logger.info(("Auto Progression: kept %s on (%s is not an upgrade)"):format(wornBefore, item))
+            end
         end
         return "busy"
     end
@@ -11578,12 +11608,22 @@ function Remotes.purchase(itemType, category, amount)
 end
 
 -- Equips an accessory (mask) or collector.
+-- Equips on the server, then updates the local stat cache the way the game's
+-- own shop does (ItemPackages.Equip(package, stats)), so the stats Atlas X
+-- reads agree with what is worn. The local call may throw inside the game's
+-- gate-colour refresh; the cache is already changed by then.
 function Remotes.equip(itemType, category)
-    return Remotes.event("ItemPackageEvent", "Equip", {
-        Mute = true,
-        Type = itemType,
-        Category = category or "Accessory",
-    })
+    local package = { Mute = true, Type = itemType, Category = category or "Accessory" }
+    local ok, result = Remotes.event("ItemPackageEvent", "Equip", package)
+    if ok and result then
+        local GameModules = require("Game/GameModules")
+        local module = GameModules.get("ItemPackages")
+        local stats = GameModules.stats()
+        if module and type(module.Equip) == "function" and stats then
+            pcall(module.Equip, { Type = itemType, Category = package.Category }, stats)
+        end
+    end
+    return ok, result
 end
 
 function Remotes.setPlayerSetting(name, value)
