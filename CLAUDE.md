@@ -293,6 +293,17 @@ server answers `true` but ClientStatCache.EquippedAccessories stays stale withou
 owner's gear was restored by hand (Coconut Canister, Cobalt Guard). NOT run live yet (the client
 disconnected before the test): a real purchase that is not an upgrade, and the equip round trip.
 
+Changed 2026-12-13 (2df6b573c2): Precise Convert stands in a PURPLE target. Seen live: a group of 3 green
+targets all get {Action="TurnPurple", ID} together about 1.4 s after the first touches, then the bee
+shoots the three goals ("Precise Shot" {Start, Goal}) within ~0.7 s of each other; a shot only helps if
+you stand on its goal. `PreciseTargets` now sets target.Purple (TurnPurple) and target.Shot (a shot Goal
+within 3 studs), `PreciseTargets.purple()` lists live purple unshot targets, `shotAt` scans the last 6 s
+of shots. `Autofarm.standInPurple(job)` runs at the top of each collect iteration while the bag is at
+standInPreciseAt: walk to the nearest purple unshot target, stay until shot/gone (max 4 s); with none up,
+farming goes on touching green ones. The old "hold the last green target" is removed. Live (Pepper
+Patch, standInPreciseAt temporarily 1, 100 s): 75 shots (= about 25 groups), 17 landed within 4 studs of
+the character, i.e. roughly 17 of 25 groups hit (before: 1 of 8 shots). Setting restored to 10.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
