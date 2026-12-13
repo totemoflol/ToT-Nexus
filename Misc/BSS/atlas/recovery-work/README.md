@@ -19,6 +19,7 @@ the paced payload's SHA-256 on every run.
 | 7 | **Editable source**: 124 named, documented Atlas closure factories with the lost-upvalue-write bug fixed, verified against the working build; the Pass 5 pacer as a module | [`editable/`](editable) (see its README and CHANGELOG) |
 | 8 | **Integration map and harness**: per-factory integration map, Roblox/executor/Atlas-helper test doubles, native backend with the editable API, scenarios wired as the readable handlers wire them | [`editable/INTEGRATION-MAP.md`](editable/INTEGRATION-MAP.md), [`editable/INTEGRATION-STATUS.md`](editable/INTEGRATION-STATUS.md), [`harness/`](harness) |
 | 9 | **Pass 5 with identified names**: the same program with 251 per-handler upvalue slots and 43 locals renamed from evidence, proven a pure renaming by AST alpha-equivalence | [`named/pass5-named.lua`](named/pass5-named.lua), [`named/README.md`](named/README.md) |
+| 10 | **Devirtualiser (work in progress)**: opcode tables of the four dispatch loops extracted from the interpreter, a symbolic lifter (self-decrypting code, flattened control flow, key tracking) and an offline trace harness. Checked against the real interpreter on the root prototype; does not yet produce readable source | [`devirt/`](devirt), [`devirt/README.md`](devirt/README.md) |
 
 ## Key findings
 
