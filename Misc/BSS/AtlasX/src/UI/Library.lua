@@ -226,9 +226,11 @@ function Library.new(options)
         Position = UDim2.new(0, 7, 0.5, 0),
         Parent = topBar,
     })
-    Create.text({
+    local titleName = options.Title or "Atlas X"
+    local titleVersion = options.Version and (" v" .. options.Version) or ""
+    local title = Create.text({
         Name = "Title",
-        Text = (options.Title or "Atlas X") .. (options.Version and (" v" .. options.Version) or ""),
+        Text = titleName .. titleVersion,
         Font = Theme.Fonts.Bold,
         TextSize = sizes.TitleTextSize,
         Position = UDim2.fromOffset(35, 0),
@@ -236,6 +238,12 @@ function Library.new(options)
         ZIndex = 2,
         Parent = topBar,
     })
+    -- [Modern] the version is dimmed next to the name
+    Theme.style(title, function(label, style)
+        local modern = style == "Modern" and titleVersion ~= ""
+        label.RichText = modern
+        label.Text = modern and (titleName .. '<font transparency="0.45">' .. titleVersion .. "</font>") or (titleName .. titleVersion)
+    end)
     -- Loading progress and the running task, right-aligned and dimmed.
     self.StatusLabel = Create.text({
         Name = "Status",

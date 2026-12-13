@@ -443,9 +443,9 @@ local function buildGalaxy(self, spec)
         ZIndex = 1,
         Parent = self.Layer,
     })
-    gradient(band, { Rotation = 90, Transparency = sequence({ { 0, 1 }, { 0.5, 0.9 }, { 1, 1 } }) })
-    for _ = 1, 5 do
-        glow(band, spec.Band, Vector2.new(between(170, 280), between(70, 120)), UDim2.fromScale(between(0.22, 0.78), 0.5 + bell() * 0.12), between(0.8, 0.88), 1)
+    gradient(band, { Rotation = 90, Transparency = sequence({ { 0, 1 }, { 0.5, 0.83 }, { 1, 1 } }) })
+    for _ = 1, 6 do
+        glow(band, spec.Band, Vector2.new(between(180, 300), between(70, 120)), UDim2.fromScale(between(0.2, 0.8), 0.5 + bell() * 0.12), between(0.74, 0.84), 1)
     end
     for _ = 1, 70 do
         dot(band, pick(STAR_TINTS), random:NextNumber() < 0.85 and 1 or 2, UDim2.fromScale(between(0.15, 0.85), 0.5 + bell() * 0.3), between(0.3, 0.8), 2)
@@ -490,34 +490,42 @@ local function buildAurora(self, spec)
     local stars = starField(self, 45, { 1, 1, 2 }, { 0.25, 0.75 }, 10, Rect.new(0, 0, 1, 0.65), 1)
     twinkle(self, stars)
 
-    -- curtains: soft rays along a wave, green at the foot fading to violet
+    -- curtains: a glowing ribbon with soft streaks rising from it, green at
+    -- the foot fading to violet at the top, swaying slowly
     for bandIndex, band in ipairs(spec.Bands) do
         local curtain = holder(self.Layer, "Curtain", 2, UDim2.fromScale(1.3, 0.62), UDim2.fromScale(0.5, band.Y))
         curtain.AnchorPoint = Vector2.new(0.5, 0)
         local phase = between(0, math.pi * 2)
+        local function waveAt(t)
+            return 0.72 + math.sin(t * math.pi * 2.2 + phase) * 0.13
+        end
+        for index = 1, 4 do
+            local t = (index - 0.5) / 4
+            local ribbon = glow(curtain, band.Low, Vector2.new(between(380, 520), between(70, 110)), UDim2.fromScale(t, waveAt(t)), between(0.5, 0.62), 2)
+            self:_sway(ribbon, between(5, 9), { ImageTransparency = 0.75 })
+        end
         for index = 1, band.Rays do
-            local t = (index - 0.5) / band.Rays
-            local wave = math.sin(t * math.pi * 2.3 + phase)
-            local height = between(0.55, 0.95)
-            local ray = Create("ImageLabel", {
-                Name = "Ray",
+            local t = (index - 0.5) / band.Rays + between(-0.01, 0.01)
+            local height = between(110, 210)
+            local streak = Create("ImageLabel", {
+                Name = "Streak",
                 BackgroundTransparency = 1,
-                Image = SOFT_BAR,
+                Image = GLOW,
                 ImageColor3 = WHITE,
-                ImageTransparency = between(0.25, 0.5),
-                AnchorPoint = Vector2.new(0.5, 1),
-                Position = UDim2.fromScale(t, 0.78 + wave * 0.14),
-                Size = UDim2.new(0, between(24, 44), height, 0),
+                ImageTransparency = between(0.2, 0.45),
+                AnchorPoint = Vector2.new(0.5, 0.82),
+                Position = UDim2.fromScale(t, waveAt(t)),
+                Size = UDim2.fromOffset(between(46, 74), height),
                 ZIndex = 2,
                 Parent = curtain,
             })
-            gradient(ray, {
+            gradient(streak, {
                 Rotation = 90,
-                Color = colors({ band.High, Theme.mix(band.High, band.Low, 0.6), band.Low }),
-                Transparency = sequence({ { 0, 1 }, { 0.45, 0.55 }, { 0.82, 0.2 }, { 1, 0.9 } }),
+                Color = colors({ band.High, Theme.mix(band.High, band.Low, 0.55), band.Low }),
+                Transparency = sequence({ { 0, 1 }, { 0.35, 0.6 }, { 0.75, 0.05 }, { 1, 0.5 } }),
             })
-            self:_sway(ray, between(3, 7), {
-                Size = UDim2.new(0, ray.Size.X.Offset, math.clamp(height + between(-0.2, 0.2), 0.4, 1), 0),
+            self:_sway(streak, between(3, 7), {
+                Size = UDim2.fromOffset(streak.Size.X.Offset, math.clamp(height + between(-60, 60), 80, 240)),
                 ImageTransparency = between(0.45, 0.75),
             })
         end
@@ -566,23 +574,35 @@ local function bubble(self, color, static)
 end
 
 local function buildOcean(self, spec)
-    glow(self.Layer, spec.Light, Vector2.new(1200, 260), UDim2.fromScale(0.5, -0.06), 0.55, 1)
-    for _ = 1, 7 do
+    glow(self.Layer, spec.Light, Vector2.new(1200, 260), UDim2.fromScale(0.5, -0.06), 0.45, 1)
+    -- shimmer on the surface
+    for _ = 1, 5 do
+        local position = UDim2.fromScale(between(0, 1), between(-0.04, 0.04))
+        local shimmer = glow(self.Layer, WHITE, Vector2.new(between(160, 280), between(26, 44)), position, 0.72, 2)
+        self:_sway(shimmer, between(3, 6), { Position = position + UDim2.fromOffset(between(-50, 50), 0), ImageTransparency = 0.9 })
+    end
+    for _ = 1, 8 do
         local ray = Create("ImageLabel", {
             Name = "LightRay",
             BackgroundTransparency = 1,
             Image = SOFT_BAR,
             ImageColor3 = spec.Light,
-            ImageTransparency = between(0.72, 0.84),
+            ImageTransparency = between(0.5, 0.68),
             AnchorPoint = Vector2.new(0.5, 0),
             Position = UDim2.fromScale(between(0, 1), -0.12),
-            Size = UDim2.new(0, between(40, 95), 1.3, 0),
+            Size = UDim2.new(0, between(60, 130), 1.3, 0),
             Rotation = between(-26, -12),
             ZIndex = 2,
             Parent = self.Layer,
         })
         gradient(ray, { Rotation = 90, Transparency = sequence({ { 0, 0.15 }, { 0.7, 0.8 }, { 1, 1 } }) })
-        self:_sway(ray, between(6, 11), { Rotation = ray.Rotation + between(5, 9), ImageTransparency = 0.92 })
+        self:_sway(ray, between(6, 11), { Rotation = ray.Rotation + between(5, 9), ImageTransparency = 0.85 })
+    end
+    -- glowing plankton drifting about
+    for _ = 1, 9 do
+        local position = UDim2.fromScale(between(0.03, 0.97), between(0.3, 0.95))
+        local mote = glow(self.Layer, spec.Light, between(6, 12), position, between(0.2, 0.5), 3)
+        self:_sway(mote, between(6, 11), { Position = position + UDim2.fromOffset(between(-30, 30), between(-24, 24)), ImageTransparency = 0.8 })
     end
     local specks = starField(self, 36, { 1, 1, 2 }, { 0.45, 0.85 }, 24, nil, 3)
     twinkle(self, specks)
@@ -597,42 +617,53 @@ local function buildOcean(self, spec)
     end
 end
 
--- A blossom branch reaching in from the top-left corner.
+-- A blossom branch reaching in from the bottom-right corner: segments are
+-- { parent segment, at (0-1 along it), length, angle (degrees), thickness }.
 local BRANCH = {
-    -- start x, start y, length, angle (degrees), thickness
-    { -20, 30, 300, 16, 6 },
-    { 120, 70, 120, -18, 4 },
-    { 200, 95, 110, 42, 3 },
-    { 60, 48, 90, 58, 3 },
+    { 0, 0, 330, 204, 7 },
+    { 1, 0.35, 120, 250, 4 },
+    { 1, 0.6, 130, 172, 4 },
+    { 1, 0.82, 90, 232, 3 },
+    { 3, 0.6, 70, 140, 2 },
 }
 
 local function buildBranch(self, petals)
-    local bark = Color3.fromRGB(40, 20, 32)
-    for _, segment in ipairs(BRANCH) do
-        local x, y, length, angle, thickness = table.unpack(segment)
+    local bark = Color3.fromRGB(46, 22, 38)
+    local size = self:_size()
+    local starts, directions, lengths = {}, {}, {}
+    for index, segment in ipairs(BRANCH) do
+        local parentIndex, at, length, angle, thickness = table.unpack(segment)
+        local start
+        if parentIndex == 0 then
+            start = Vector2.new(size.X + 16, size.Y - 26)
+        else
+            start = starts[parentIndex] + directions[parentIndex] * lengths[parentIndex] * at
+        end
         local radians = math.rad(angle)
-        local dx, dy = math.cos(radians), math.sin(radians)
+        local direction = Vector2.new(math.cos(radians), math.sin(radians))
+        starts[index], directions[index], lengths[index] = start, direction, length
+        local middle = start + direction * length / 2
         Create("Frame", {
             Name = "Branch",
             BorderSizePixel = 0,
             BackgroundColor3 = bark,
             AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromOffset(x + dx * length / 2, y + dy * length / 2),
+            Position = UDim2.fromOffset(middle.X, middle.Y),
             Size = UDim2.fromOffset(length, thickness),
             Rotation = angle,
             ZIndex = 3,
             Parent = self.Layer,
         }, { Create.corner(math.ceil(thickness / 2)) })
-        local blooms = math.floor(length / 22)
-        for index = 1, blooms do
-            local t = (index - 0.3 + random:NextNumber() * 0.6) / blooms
-            local bx = x + dx * length * t + between(-8, 8)
-            local by = y + dy * length * t + between(-8, 8)
-            local size = random:NextInteger(5, 10)
-            dot(self.Layer, pick(petals), size, UDim2.fromOffset(bx, by), between(0.05, 0.3), 4)
-            if random:NextNumber() < 0.35 then
-                glow(self.Layer, petals[1], size * 3, UDim2.fromOffset(bx, by), 0.75, 3)
+        local blooms = math.floor(length / 20)
+        for bloom = 1, blooms do
+            local t = (bloom - 0.3 + random:NextNumber() * 0.6) / blooms
+            local point = start + direction * length * t + Vector2.new(between(-9, 9), between(-9, 9))
+            local bloomSize = random:NextInteger(6, 11)
+            if random:NextNumber() < 0.4 then
+                glow(self.Layer, petals[1], bloomSize * 3.2, UDim2.fromOffset(point.X, point.Y), 0.7, 3)
             end
+            local flower = dot(self.Layer, pick(petals), bloomSize, UDim2.fromOffset(point.X, point.Y), between(0, 0.2), 4)
+            gradient(flower, { Rotation = 45, Color = colors({ WHITE, pick(petals) }) })
         end
     end
 end
@@ -666,7 +697,7 @@ local function buildSakura(self, spec)
     local stars = starField(self, 18, { 1 }, { 0.4, 0.8 }, 0, Rect.new(0, 0, 1, 0.5), 1)
     twinkle(self, stars)
     -- the moon: a wide halo, an inner glow and a pale disc
-    local moonPosition = UDim2.fromScale(0.83, 0.17)
+    local moonPosition = UDim2.fromScale(0.56, 0.74)
     glow(self.Layer, spec.Moon, 300, moonPosition, 0.62, 1)
     local inner = glow(self.Layer, spec.Moon, 120, moonPosition, 0.35, 1)
     local disc = dot(self.Layer, spec.Moon, 44, moonPosition, 0.02, 2)

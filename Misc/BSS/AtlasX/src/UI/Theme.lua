@@ -173,7 +173,7 @@ local function derive(spec)
     }
 end
 
-local MODERN_GLASS = { TopBar = 0.12, Sidebar = 0.32, Section = 0.24 }
+local MODERN_GLASS = { TopBar = 0.12, Sidebar = 0.42, Section = 0.3 }
 local NO_GLASS = { TopBar = 0, Sidebar = 0, Section = 0 }
 
 local function modern(spec, backdrop)
@@ -215,8 +215,8 @@ Theme.Themes = {
         Gradient = { rgb(3, 7, 20), rgb(6, 20, 34), rgb(9, 32, 40) },
         Rotation = 90,
         Bands = {
-            { Y = 0.04, Low = rgb(74, 222, 128), High = rgb(167, 139, 250), Rays = 18 },
-            { Y = 0.16, Low = rgb(45, 212, 191), High = rgb(56, 189, 248), Rays = 14 },
+            { Y = 0.02, Low = rgb(74, 222, 128), High = rgb(167, 139, 250), Rays = 24 },
+            { Y = 0.14, Low = rgb(45, 212, 191), High = rgb(56, 189, 248), Rays = 18 },
         },
         Mountains = { rgb(10, 26, 34), rgb(4, 12, 18) },
     }),
@@ -236,7 +236,7 @@ Theme.Themes = {
         accent = rgb(244, 114, 182), accent2 = rgb(251, 191, 136), text = rgb(255, 241, 246),
     }, {
         Kind = "sakura",
-        Gradient = { rgb(66, 30, 58), rgb(42, 21, 42), rgb(25, 14, 27) },
+        Gradient = { rgb(98, 42, 82), rgb(60, 27, 60), rgb(30, 16, 33) },
         Rotation = 90,
         Moon = rgb(255, 228, 236),
         Petals = { rgb(255, 196, 214), rgb(251, 164, 194), rgb(255, 222, 232) },
