@@ -140,6 +140,15 @@ Changed 2026-12-13 (commits 473afa5..9df79e0):
 - Honey per hour sums honey rises (checked each second): spending no
   longer lowers it. UI corners 7 (controls) / 12 (window).
 
+Changed 2026-12-13 (26d88ae, 5e0de7b): Hide Particles (misc.hideparticles
+<-> Atlas antilag.particles, Atlas's value wins via ATLAS_WINS) also hooks
+LocalFX.ClientRun like Atlas handler 326; new Hide Precise (antilag.hideprecise
+<-> antilag.precise). Effect names seen live: LocalFlames, WaterRipple,
+OrbExplode, Bubble/Spawn, SweepArch... Checked: hook on at load, off/on with
+the switch, ~22% fewer instances created. Hide Precise not seen in action.
+Home "Gained" = honey now - start (can be negative); Honey / hour uses honey
+earned (Stats.honeyEarned).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
