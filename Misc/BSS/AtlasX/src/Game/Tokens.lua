@@ -47,8 +47,11 @@ local Tokens = {}
 
 local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atlas] handler 217
 
-Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true }
-Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, precise = 3 } -- max seconds
+-- Precise crosshairs live a few seconds and give the Precise buff only to a
+-- player standing in them when they fire (they shrink, then vanish), so they
+-- come before tokens and are held until they fire.
+Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true, precise = true }
+Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, precise = 7 } -- max seconds
 
 -- Settings key (autofarm.<key>) for each kind, in Farm Settings order.
 Tokens.SettingKeys = {
@@ -231,7 +234,13 @@ Tokens.Providers = {
         return particles("AreaRing")
     end,
     precise = function()
-        return particles("Crosshair")
+        local live = {}
+        for _, crosshair in ipairs(particles("Crosshair")) do
+            if crosshair.Size.X > 1 then -- a fired crosshair shrinks to nothing
+                table.insert(live, crosshair)
+            end
+        end
+        return live
     end,
     precisemark = function()
         return partsIn(workspace:FindFirstChild("Stations"), function(station)

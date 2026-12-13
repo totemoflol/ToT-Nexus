@@ -3580,9 +3580,12 @@ end
 
 -- Stands on a HOLD target (a falling coconut, a shower, a crosshair) until
 -- it is gone or its time is up.
-local function holdOn(part, seconds, shouldContinue)
+local function holdOn(part, seconds, shouldContinue, kind)
     local deadline = os.clock() + seconds
     while part.Parent and os.clock() < deadline and shouldContinue() do
+        if kind == "precise" and part.Size.X < 0.5 then
+            break -- the crosshair has fired
+        end
         task.wait(0.1)
     end
 end
@@ -3645,7 +3648,7 @@ local function collectTargets(job, field, radiusOverride)
         if arrived and hold then
             holdOn(target, hold, function()
                 return Runner.shouldContinue(job)
-            end)
+            end, kind)
         end
     end
     return true
@@ -10786,8 +10789,11 @@ local Tokens = {}
 
 local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atlas] handler 217
 
-Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true }
-Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, precise = 3 } -- max seconds
+-- Precise crosshairs live a few seconds and give the Precise buff only to a
+-- player standing in them when they fire (they shrink, then vanish), so they
+-- come before tokens and are held until they fire.
+Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true, precise = true }
+Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, precise = 7 } -- max seconds
 
 -- Settings key (autofarm.<key>) for each kind, in Farm Settings order.
 Tokens.SettingKeys = {
@@ -10970,7 +10976,13 @@ Tokens.Providers = {
         return particles("AreaRing")
     end,
     precise = function()
-        return particles("Crosshair")
+        local live = {}
+        for _, crosshair in ipairs(particles("Crosshair")) do
+            if crosshair.Size.X > 1 then -- a fired crosshair shrinks to nothing
+                table.insert(live, crosshair)
+            end
+        end
+        return live
     end,
     precisemark = function()
         return partsIn(workspace:FindFirstChild("Stations"), function(station)
@@ -17499,6 +17511,20 @@ local function disable(instance)
 end
 Style.disable = disable
 
+local function luminance(color)
+    return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
+end
+
+-- Text colour that stays readable on the accent gradient: the theme's text
+-- on dark accents, a near-black on bright ones (Honey, Mint, Sakura...).
+function Style.onAccent(colors)
+    local bright = math.max(luminance(colors.Accent), luminance(colors.Accent2 or colors.Accent))
+    if bright > 0.55 then
+        return Theme.mix(colors.Window, Color3.new(0, 0, 0), 0.4)
+    end
+    return colors.Text
+end
+
 -- Fills `instance` with the accent gradient (Modern) or `classicKey`
 -- (Classic).
 local function accentFill(instance, style, colors, classicKey, rotation)
@@ -17537,6 +17563,7 @@ function Style.button(button)
     return Theme.style(button, function(instance, style, colors)
         accentFill(instance, style, colors, "Accent", 0)
         edge(instance, style, colors, 0.82)
+        instance.TextColor3 = style == "Modern" and Style.onAccent(colors) or colors.Text
     end)
 end
 
@@ -17551,6 +17578,10 @@ end
 -- box with an edge while off and an accent gradient while on.
 function Style.check(box, getValue)
     return Theme.style(box, function(instance, style, colors)
+        local mark = instance:FindFirstChild("Checkmark")
+        if mark then
+            mark.TextColor3 = (style == "Modern" and getValue()) and Style.onAccent(colors) or colors.Text
+        end
         if style == "Modern" then
             if getValue() then
                 accentFill(instance, style, colors, "ToggleBox", 45)
@@ -17765,11 +17796,13 @@ local function derive(spec)
     }
 end
 
-local MODERN_GLASS = { TopBar = 0.12, Sidebar = 0.42, Section = 0.3 }
+local MODERN_GLASS = { TopBar = 0.12, Sidebar = 0.34, Section = 0.26 }
+-- bright scenes show less through, so text stays readable
+local BRIGHT_GLASS = { TopBar = 0.08, Sidebar = 0.18, Section = 0.14 }
 local NO_GLASS = { TopBar = 0, Sidebar = 0, Section = 0 }
 
-local function modern(spec, backdrop)
-    return { Colors = derive(spec), Style = "Modern", Glass = MODERN_GLASS, Backdrop = backdrop }
+local function modern(spec, backdrop, glass)
+    return { Colors = derive(spec), Style = "Modern", Glass = glass or MODERN_GLASS, Backdrop = backdrop }
 end
 
 local ATLAS = {}
@@ -17918,7 +17951,7 @@ Theme.Themes = {
         Rotation = 90,
         Sun = rgb(253, 186, 116),
         Orbs = { rgb(244, 63, 94), rgb(168, 85, 247) },
-    }),
+    }, BRIGHT_GLASS),
 }
 
 Theme.Order = {

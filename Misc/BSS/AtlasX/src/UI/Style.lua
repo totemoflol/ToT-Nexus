@@ -61,6 +61,20 @@ local function disable(instance)
 end
 Style.disable = disable
 
+local function luminance(color)
+    return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
+end
+
+-- Text colour that stays readable on the accent gradient: the theme's text
+-- on dark accents, a near-black on bright ones (Honey, Mint, Sakura...).
+function Style.onAccent(colors)
+    local bright = math.max(luminance(colors.Accent), luminance(colors.Accent2 or colors.Accent))
+    if bright > 0.55 then
+        return Theme.mix(colors.Window, Color3.new(0, 0, 0), 0.4)
+    end
+    return colors.Text
+end
+
 -- Fills `instance` with the accent gradient (Modern) or `classicKey`
 -- (Classic).
 local function accentFill(instance, style, colors, classicKey, rotation)
@@ -99,6 +113,7 @@ function Style.button(button)
     return Theme.style(button, function(instance, style, colors)
         accentFill(instance, style, colors, "Accent", 0)
         edge(instance, style, colors, 0.82)
+        instance.TextColor3 = style == "Modern" and Style.onAccent(colors) or colors.Text
     end)
 end
 
@@ -113,6 +128,10 @@ end
 -- box with an edge while off and an accent gradient while on.
 function Style.check(box, getValue)
     return Theme.style(box, function(instance, style, colors)
+        local mark = instance:FindFirstChild("Checkmark")
+        if mark then
+            mark.TextColor3 = (style == "Modern" and getValue()) and Style.onAccent(colors) or colors.Text
+        end
         if style == "Modern" then
             if getValue() then
                 accentFill(instance, style, colors, "ToggleBox", 45)

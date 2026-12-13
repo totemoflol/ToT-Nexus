@@ -81,9 +81,12 @@ end
 
 -- Stands on a HOLD target (a falling coconut, a shower, a crosshair) until
 -- it is gone or its time is up.
-local function holdOn(part, seconds, shouldContinue)
+local function holdOn(part, seconds, shouldContinue, kind)
     local deadline = os.clock() + seconds
     while part.Parent and os.clock() < deadline and shouldContinue() do
+        if kind == "precise" and part.Size.X < 0.5 then
+            break -- the crosshair has fired
+        end
         task.wait(0.1)
     end
 end
@@ -146,7 +149,7 @@ local function collectTargets(job, field, radiusOverride)
         if arrived and hold then
             holdOn(target, hold, function()
                 return Runner.shouldContinue(job)
-            end)
+            end, kind)
         end
     end
     return true

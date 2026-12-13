@@ -173,11 +173,13 @@ local function derive(spec)
     }
 end
 
-local MODERN_GLASS = { TopBar = 0.12, Sidebar = 0.42, Section = 0.3 }
+local MODERN_GLASS = { TopBar = 0.12, Sidebar = 0.34, Section = 0.26 }
+-- bright scenes show less through, so text stays readable
+local BRIGHT_GLASS = { TopBar = 0.08, Sidebar = 0.18, Section = 0.14 }
 local NO_GLASS = { TopBar = 0, Sidebar = 0, Section = 0 }
 
-local function modern(spec, backdrop)
-    return { Colors = derive(spec), Style = "Modern", Glass = MODERN_GLASS, Backdrop = backdrop }
+local function modern(spec, backdrop, glass)
+    return { Colors = derive(spec), Style = "Modern", Glass = glass or MODERN_GLASS, Backdrop = backdrop }
 end
 
 local ATLAS = {}
@@ -326,7 +328,7 @@ Theme.Themes = {
         Rotation = 90,
         Sun = rgb(253, 186, 116),
         Orbs = { rgb(244, 63, 94), rgb(168, 85, 247) },
-    }),
+    }, BRIGHT_GLASS),
 }
 
 Theme.Order = {
