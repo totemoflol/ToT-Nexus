@@ -13,9 +13,10 @@
             Default = false,             -- used when there is no Flag
             Tooltip = "Farms the selected field",
             Callback = function(enabled) end,  -- optional
+            Detail = true,                     -- optional: a small text on the right
         })
 
-    Returns { Set(value), Get(), Frame }.
+    Returns { Set(value), Get(), SetDetail(text), Frame }.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -60,6 +61,7 @@ return function(section, options)
     })
 
     local hasInfo = options.Tooltip ~= nil and options.Tooltip ~= ""
+    local detailWidth = options.Detail and 62 or 0
     Create.text({
         Name = "Label",
         Text = tostring(options.Text or ""),
@@ -68,9 +70,26 @@ return function(section, options)
         TextColor3 = Theme.Colors.SubText,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Position = UDim2.fromOffset(Theme.Sizes.ControlHeight + 5, 0),
-        Size = UDim2.new(1, -(Theme.Sizes.ControlHeight + 5) - (hasInfo and 32 or 0), 1, 0),
+        Size = UDim2.new(1, -(Theme.Sizes.ControlHeight + 5) - (hasInfo and 32 or 0) - detailWidth, 1, 0),
         Parent = frame,
     })
+
+    -- a small text on the right (a timer, a count ...), set with control:SetDetail
+    local detail
+    if options.Detail then
+        detail = Create.text({
+            Name = "Detail",
+            Text = "",
+            Font = Theme.Fonts.Regular,
+            TextSize = 11,
+            TextColor3 = Theme.Colors.SubText,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, hasInfo and -30 or -8, 0, 0),
+            Size = UDim2.new(0, detailWidth, 1, 0),
+            Parent = frame,
+        })
+    end
 
     if hasInfo then
         -- [Atlas shot] round "i" button: shows the description (touch screens
@@ -122,6 +141,12 @@ return function(section, options)
 
     function control:Get()
         return value
+    end
+
+    function control:SetDetail(text)
+        if detail then
+            detail.Text = tostring(text)
+        end
     end
 
     return control

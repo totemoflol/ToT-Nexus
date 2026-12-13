@@ -1247,16 +1247,15 @@ return {
         killtunnelbear = false, -- Tunnel Bear
         killkingbeetle = false, -- King Beetle
         bugrun = false,
-        bugrunfields = {
-            ["Strawberry Field"] = true,
-            ["Mushroom Field"] = true,
-            ["Spider Field"] = true,
-            ["Bamboo Field"] = true,
-            ["Clover Field"] = true,
-            ["Blue Flower Field"] = true,
+        bugtypes = { -- which bugs Bug Run goes for (strongest first in the UI)
+            Werewolf = false,
+            Spider = false,
+            Scorpion = false,
+            Mantis = false,
+            ["Rhino Beetle"] = false,
+            Ladybug = false,
         },
-        bugruninterval = 5, -- minutes between bug runs
-        bugrunwait = 12, -- max seconds to stay in each field
+        bugrunwait = 45, -- max seconds to stay at a bug spawner
     },
 
     autoquest = {
@@ -2601,80 +2600,103 @@ end
 BUNDLED_MODULES["Features/Combat/BugRun"] = function(...)
 --[[
     Features/Combat/BugRun.lua
-    Visits the selected bug fields every few minutes so the player's bees
-    kill the bugs that spawn there (Atlas "bug killer targets": Ladybug,
-    Rhino Beetle, Spider, Mantis, Scorpion, Werewolf).
+    Bug Run: kills the bugs you switch on (Combat tab > Bug Run).
 
-    In each field the character walks around until no monster is chasing it
-    any more (or combat.bugrunwait seconds pass), dodging by jumping.
+    Works like the boss fights (Features/Combat/BossKiller.lua): each bug
+    spawner has a timer (Game/Bugs.lua). When a switched-on bug's timer says
+    it is ready, the character goes to its spawner and stays there, walking
+    around and jumping, while the bees fight; the fight ends when the timer
+    starts counting again (the bug is down) or after combat.bugrunwait
+    seconds. Stronger bugs go first (Werewolf, Spider, Scorpion, Mantis,
+    Rhino Beetle, Ladybug); when several spawners of one bug are ready the
+    nearest goes first. A spawner whose bug did not go down is left alone
+    for RETRY_AFTER seconds.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
-local Util = require("Core/Util")
 local Runner = require("Features/Runner")
-local Fields = require("Game/Fields")
+local Bugs = require("Game/Bugs")
 local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
 local Input = require("Game/Input")
+local Player = require("Game/Player")
 
 local BugRun = {}
 
-local nextRun = 0
+local RETRY_AFTER = 90
+local CIRCLE_RADIUS = 10
+local retryAt = {} -- spawner name -> os.clock()
 
-function BugRun.runNow()
-    nextRun = 0
-end
-
-local function patrolField(job, field)
-    local deadline = os.clock() + math.max(Config.get("combat.bugrunwait"), 3)
-    local quietSince = nil
-    local continue = function()
-        return Runner.shouldContinue(job)
+-- The strongest switched-on bug with a ready spawner, and that spawner (the
+-- nearest one when several are ready). Returns typeName, spawner or nil.
+function BugRun.next()
+    if Config.get("combat.bugrun") ~= true then
+        return nil
     end
-    while os.clock() < deadline and continue() do
-        local chasing = #Monsters.chasingPlayer() > 0
-        if chasing then
-            quietSince = nil
-            Input.jump()
-        else
-            quietSince = quietSince or os.clock()
-            -- Give bugs 3 s to spawn and notice the player.
-            if os.clock() - quietSince > 3 then
-                return
+    local here = Player.position()
+    for _, typeName in ipairs(Bugs.Types) do
+        if Config.get("combat.bugtypes." .. typeName) == true then
+            local best, bestDistance = nil, math.huge
+            for _, spawner in ipairs(Bugs.spawners(typeName)) do
+                if os.clock() >= (retryAt[spawner.Name] or 0) and Bugs.isReady(spawner) then
+                    local distance = here and (spawner.Position - here).Magnitude or 0
+                    if distance < bestDistance then
+                        best, bestDistance = spawner, distance
+                    end
+                end
+            end
+            if best then
+                return typeName, best
             end
         end
-        local point = Fields.randomPoint(field, 8)
-        if point then
-            Movement.to(point, { mode = "Walk", tolerance = 3, timeout = 2, shouldContinue = continue })
-        end
-        task.wait(0.1)
     end
+    return nil
 end
 
 function BugRun.run(job)
-    local fields = Util.setToList(Config.get("combat.bugrunfields"))
-    for _, field in ipairs(fields) do
-        if not Runner.shouldContinue(job) then
-            return -- resumes on the next run
-        end
-        local center = Fields.center(field)
-        if center then
-            Runner.setStatus("Bug run: " .. field)
-            if Movement.to(center + Vector3.new(0, 3, 0), {
-                tolerance = 8,
-                shouldContinue = function()
-                    return Runner.shouldContinue(job)
-                end,
-            }) then
-                patrolField(job, field)
-            end
-        end
+    local typeName, spawner = BugRun.next()
+    if not spawner then
+        return
     end
-    nextRun = os.clock() + math.max(Config.get("combat.bugruninterval"), 1) * 60
-    Logger.info("Bug run finished")
+    local continue = function()
+        return Runner.shouldContinue(job) and Bugs.isReady(spawner)
+    end
+    Runner.setStatus("Bug run: " .. typeName)
+    local arrived = Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
+        tolerance = 8,
+        label = typeName,
+        shouldContinue = continue,
+    })
+    if not arrived then
+        if Bugs.isReady(spawner) and Runner.shouldContinue(job) then
+            retryAt[spawner.Name] = os.clock() + RETRY_AFTER -- could not get there
+        end
+        return
+    end
+
+    Logger.info("Bug run: fighting " .. typeName)
+    local started = os.clock()
+    local limit = math.max(tonumber(Config.get("combat.bugrunwait")) or 45, 5)
+    local angle = 0
+    while continue() and os.clock() - started < limit do
+        if #Monsters.chasingPlayer() > 0 then
+            Input.jump()
+        end
+        angle += math.pi / 3
+        local target = spawner.Position + Vector3.new(math.cos(angle) * CIRCLE_RADIUS, 0, math.sin(angle) * CIRCLE_RADIUS)
+        Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 2, shouldContinue = continue })
+        task.wait(0.2)
+    end
+
+    if not Bugs.isReady(spawner) then
+        Logger.success(typeName .. " is down")
+    elseif os.clock() - started >= limit then
+        Logger.warn(typeName .. " did not go down in " .. limit .. " s; trying again later")
+        retryAt[spawner.Name] = os.clock() + RETRY_AFTER
+    end
 end
 
 function BugRun.init()
@@ -2683,7 +2705,7 @@ function BugRun.init()
         Priority = 60,
         Flag = "combat.bugrun",
         Ready = function()
-            return Config.get("combat.bugrun") == true and os.clock() >= nextRun
+            return BugRun.next() ~= nil
         end,
         Run = BugRun.run,
     })
@@ -9806,6 +9828,76 @@ end
 
 return Bosses
 end
+BUNDLED_MODULES["Game/Bugs"] = function(...)
+--[[
+    Game/Bugs.lua
+    The bug spawners (workspace.MonsterSpawners) and their timers, read the
+    same way as the boss timers (Game/Bosses.lua): each spawner carries a
+    TimerGui > TimerLabel that the game fills in itself. The label shows
+    "Ladybug: 3:21" while the spawner is cooling down and is hidden when the
+    bug is ready to spawn.
+
+    Spawners are grouped by their MonsterType value (several spawners can
+    make the same bug, for example four Ladybug bushes). Bugs.Types lists
+    the bugs strongest first (longest respawn first).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Bosses = require("Game/Bosses")
+
+local Bugs = {}
+
+-- The bug types, strongest first.
+Bugs.Types = { "Werewolf", "Spider", "Scorpion", "Mantis", "Rhino Beetle", "Ladybug" }
+
+-- { { Name = spawner name, Position = Vector3 }, ... } for one bug type.
+function Bugs.spawners(typeName)
+    local folder = workspace:FindFirstChild("MonsterSpawners")
+    local list = {}
+    if not folder then
+        return list
+    end
+    for _, spawner in ipairs(folder:GetChildren()) do
+        local kind = spawner:FindFirstChild("MonsterType")
+        if kind and kind.Value == typeName and spawner:IsA("BasePart") then
+            table.insert(list, { Name = spawner.Name, Position = spawner.Position })
+        end
+    end
+    return list
+end
+
+-- Status of one spawner: text ("4m 05s", Bosses.READY or "?") and seconds
+-- left (0 when ready, nil when unknown).
+function Bugs.spawnerStatus(spawner)
+    return Bosses.status({ Spawner = spawner.Name, Attachment = "TimerAttachment" })
+end
+
+function Bugs.isReady(spawner)
+    return Bugs.spawnerStatus(spawner) == Bosses.READY
+end
+
+-- Status of a bug type: ready when any of its spawners is; otherwise the
+-- shortest time left. Returns text, seconds.
+function Bugs.status(typeName)
+    local soonest = nil
+    for _, spawner in ipairs(Bugs.spawners(typeName)) do
+        local text, seconds = Bugs.spawnerStatus(spawner)
+        if text == Bosses.READY then
+            return Bosses.READY, 0
+        end
+        if seconds and (not soonest or seconds < soonest) then
+            soonest = seconds
+        end
+    end
+    if soonest then
+        return Bosses.formatSeconds(soonest), soonest
+    end
+    return "?", nil
+end
+
+return Bugs
+end
 BUNDLED_MODULES["Game/Data"] = function(...)
 --[[
     Game/Data.lua
@@ -13062,8 +13154,7 @@ BUNDLED_MODULES["Tabs/Combat"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Data = require("Game/Data")
-local BugRun = require("Features/Combat/BugRun")
+local Bugs = require("Game/Bugs")
 local Bosses = require("Game/Bosses")
 
 return function(window)
@@ -13086,18 +13177,21 @@ return function(window)
 
     local monsters = tab:AddSection("Monsters", false, true)
     monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "Jump when a chasing monster gets close" })
-    -- Atlas X: timed visits to the bug fields
-    monsters:AddSwitch({ Text = "Bug Run", Flag = "combat.bugrun", Tooltip = "Visit bug fields so your bees kill the bugs" })
-    monsters:AddModal({ Text = "Bug Run Fields", Flag = "combat.bugrunfields", Options = Data.BugFields })
-    monsters:AddSlider({ Text = "Bug Run Every", Flag = "combat.bugruninterval", Min = 1, Max = 30, Suffix = "m" })
-    monsters:AddSlider({ Text = "Max Time Per Field", Flag = "combat.bugrunwait", Min = 3, Max = 60, Suffix = "s" })
-    monsters:AddButton({
-        Text = "Run Now",
-        Callback = function()
-            BugRun.runNow()
-            window:Notify("Bug Run", "Bug run queued (needs Bug Run enabled)")
-        end,
-    })
+
+    -- Bug Run: strongest bugs first, each with the time until it spawns
+    -- (Game/Bugs.lua reads the spawner timers like the boss timers).
+    local bugs = tab:AddSection("Bug Run", false, true)
+    bugs:AddSwitch({ Text = "Bug Run", Flag = "combat.bugrun", Tooltip = "Goes to the switched-on bugs when they spawn and stays until they are down" })
+    local bugSwitches = {}
+    for _, typeName in ipairs(Bugs.Types) do
+        bugSwitches[typeName] = bugs:AddSwitch({ Text = typeName, Flag = "combat.bugtypes." .. typeName, Detail = true })
+    end
+    bugs:AddSlider({ Text = "Max Time Per Bug", Flag = "combat.bugrunwait", Min = 10, Max = 120, Suffix = "s" })
+    tab:Loop("ui.bugtimers", 1, function()
+        for typeName, switch in pairs(bugSwitches) do
+            switch:SetDetail((Bugs.status(typeName)))
+        end
+    end)
 
     local vicious = tab:AddSection("Vicious Bee", false, true)
     vicious:AddSwitch({ Text = "Kill Vicious Bee", Flag = "combat.killvicious" })
@@ -17134,9 +17228,10 @@ BUNDLED_MODULES["UI/Controls/Switch"] = function(...)
             Default = false,             -- used when there is no Flag
             Tooltip = "Farms the selected field",
             Callback = function(enabled) end,  -- optional
+            Detail = true,                     -- optional: a small text on the right
         })
 
-    Returns { Set(value), Get(), Frame }.
+    Returns { Set(value), Get(), SetDetail(text), Frame }.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -17181,6 +17276,7 @@ return function(section, options)
     })
 
     local hasInfo = options.Tooltip ~= nil and options.Tooltip ~= ""
+    local detailWidth = options.Detail and 62 or 0
     Create.text({
         Name = "Label",
         Text = tostring(options.Text or ""),
@@ -17189,9 +17285,26 @@ return function(section, options)
         TextColor3 = Theme.Colors.SubText,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Position = UDim2.fromOffset(Theme.Sizes.ControlHeight + 5, 0),
-        Size = UDim2.new(1, -(Theme.Sizes.ControlHeight + 5) - (hasInfo and 32 or 0), 1, 0),
+        Size = UDim2.new(1, -(Theme.Sizes.ControlHeight + 5) - (hasInfo and 32 or 0) - detailWidth, 1, 0),
         Parent = frame,
     })
+
+    -- a small text on the right (a timer, a count ...), set with control:SetDetail
+    local detail
+    if options.Detail then
+        detail = Create.text({
+            Name = "Detail",
+            Text = "",
+            Font = Theme.Fonts.Regular,
+            TextSize = 11,
+            TextColor3 = Theme.Colors.SubText,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, hasInfo and -30 or -8, 0, 0),
+            Size = UDim2.new(0, detailWidth, 1, 0),
+            Parent = frame,
+        })
+    end
 
     if hasInfo then
         -- [Atlas shot] round "i" button: shows the description (touch screens
@@ -17243,6 +17356,12 @@ return function(section, options)
 
     function control:Get()
         return value
+    end
+
+    function control:SetDetail(text)
+        if detail then
+            detail.Text = tostring(text)
+        end
     end
 
     return control

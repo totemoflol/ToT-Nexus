@@ -59,6 +59,7 @@ return {
     "Features/Toys/WindShrine",
     "Features/Webhook/Webhook",
     "Game/Bosses",
+    "Game/Bugs",
     "Game/Data",
     "Game/Effects",
     "Game/Fields",

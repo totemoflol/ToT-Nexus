@@ -99,16 +99,15 @@ return {
         killtunnelbear = false, -- Tunnel Bear
         killkingbeetle = false, -- King Beetle
         bugrun = false,
-        bugrunfields = {
-            ["Strawberry Field"] = true,
-            ["Mushroom Field"] = true,
-            ["Spider Field"] = true,
-            ["Bamboo Field"] = true,
-            ["Clover Field"] = true,
-            ["Blue Flower Field"] = true,
+        bugtypes = { -- which bugs Bug Run goes for (strongest first in the UI)
+            Werewolf = false,
+            Spider = false,
+            Scorpion = false,
+            Mantis = false,
+            ["Rhino Beetle"] = false,
+            Ladybug = false,
         },
-        bugruninterval = 5, -- minutes between bug runs
-        bugrunwait = 12, -- max seconds to stay in each field
+        bugrunwait = 45, -- max seconds to stay at a bug spawner
     },
 
     autoquest = {
