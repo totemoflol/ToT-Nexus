@@ -149,6 +149,16 @@ the switch, ~22% fewer instances created. Hide Precise not seen in action.
 Home "Gained" = honey now - start (can be negative); Honey / hour uses honey
 earned (Stats.honeyEarned).
 
+Changed 2026-12-13 (c16c63a): UI animations (`UI/Animate.lua`): dropdown
+lists and folders grow/fold with an ease-out tween that follows content
+changes (the box is clipped and tweened, then returns to AutomaticSize Y);
+tab clicks slide the new page up 10 px under a fading cover (`Tab:Select(true)`;
+plain `Select()` is instant). New "Special" tab (`Tabs/Special.lua`, last in
+`Tabs/Order.lua`) for Atlas X-only features; empty for now. Checked live:
+mid-animation heights, final state, rapid clicks, rapid tab switches. Not
+looked at on screen. At the owner's ~13 FPS a 0.2 s animation is only a few
+frames.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
