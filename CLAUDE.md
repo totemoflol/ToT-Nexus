@@ -282,6 +282,17 @@ claimed at the Blender (0 -> 1); step 14 (Bubble Mask) is waiting on x36 BlueExt
 Blender (~3 h). Not checked: later purchases, crafting recursion, Present, BlenderTickets.
 The owner's config now has progression.enabled = true.
 
+Changed 2026-12-13 (72c04fbfe5): buying an accessory/collector makes the GAME wear it at once
+(ItemPackages.Accessory.PurchaseEffect -> Equip), so Auto Progression put Elite Barrel over the owner's
+Coconut Canister and Brave Guard over Cobalt Guard (the log never showed an "equipped" line). Now
+buyItem snapshots what is worn in the slot (`AutoProgression.wornIn`) and re-equips it when the new
+item is not an upgrade (`isUpgrade(name, category, wornBefore)`) or progression.equip is off.
+`Remotes.equip` also updates the local stat cache like the game's shop (ItemPackages.Equip(package,
+stats); it throws inside the game's gate-colour refresh after the cache change, so it is pcall'd): the
+server answers `true` but ClientStatCache.EquippedAccessories stays stale without that call. The
+owner's gear was restored by hand (Coconut Canister, Cobalt Guard). NOT run live yet (the client
+disconnected before the test): a real purchase that is not an upgrade, and the equip round trip.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
