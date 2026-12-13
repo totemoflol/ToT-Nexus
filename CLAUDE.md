@@ -223,6 +223,21 @@ sparks; a drag only settles. The icon lives in `window.ToggleHolder`. Checked
 live through VirtualInputManager: scale 0.84 -> 1.01 -> 1, 2 rings, 8 sparks, all
 removed after 1 s. Not looked at on screen.
 
+Changed 2026-12-13 (0c1bbfc): Anti Lag removals are permanent (`Features/Misc/Performance.lua`
+`permanent()`): Hide Tokens (decals/sounds deleted, part stays collectable and invisible),
+Hide Particles (emitters deleted + effect filter), Hide Bees, Hide Flowers (not while Farm
+Leaves is on), Destroy Balloons (HiveBalloons kept; own FieldBalloons kept while Farm
+Balloons), Destroy Decorations (Safe Triggers parts kept), Destroy Textures, Hide Other
+Players: Instance:Destroy, the switch flips back on, back only after rejoin. New Hide Marks
+(antilag.hidemarks <-> Atlas antilag.stations): workspace.Stations SignStation towers (1x15x1
+pole + sign) and Particles AreaRing; precise-mark stations kept while Farm Precise Mark is on,
+rings while Farm Marks is on. New Hide Fuzz Bombs (antilag.hidefuzz, atlasx block):
+Particles DustBunnyInstance, kept while Farm Fuzz Bombs is on. Mode switches stay reversible
+(Anti Lag graphics, Disable 3D, Hide BSS UI, Hide Precise, Pollen Pop-ups). Checked live: Hide
+Marks 7 towers -> 1 (the kept precise-mark one), rings 5 -> 0, switching off flips back on.
+NOT run live: tokens, particles, bees, flowers, balloons, decorations, textures, players, fuzz
+(no fuzz bomb was present). The owner's config now has hidemarks and hidefuzz on.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
