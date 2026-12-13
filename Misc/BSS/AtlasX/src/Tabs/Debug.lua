@@ -41,7 +41,7 @@ local function buildConsoleWindow(window)
     Theme.bind(bar, "BackgroundColor3", "TopBar")
     Create.text({
         Name = "Title",
-        Text = "Atlas X Console",
+        Text = "Console",
         Font = Theme.Fonts.Bold,
         TextSize = Theme.Sizes.TextSize,
         Position = UDim2.fromOffset(10, 0),
@@ -98,13 +98,13 @@ return function(window)
     debug:AddMissing("Switch", "Anonymous Mode")
     debug:AddSwitch({ Text = "Farm Multiple Fields", Flag = "autofarm.rotate", Tooltip = "Cycle Field -> Field 2 -> Field 3 (Farming > Farm Settings)" })
     debug:AddSwitch({ Text = "Mobile Toggle Button", Flag = "ui.mobilebutton" })
-    debug:AddSwitch({ Text = "Show Atlas X Console", Flag = "ui.console" })
+    debug:AddSwitch({ Text = "Show Console", Flag = "ui.console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
     -- Atlas X
     debug:AddSwitch({
         Text = "Show Missing Features",
         Flag = "ui.showmissing",
-        Tooltip = "Shows the Atlas features Atlas X does not have yet, marked with !",
+        Tooltip = "Shows the features that are not available yet, marked with !",
     })
     debug:AddSwitch({ Text = "Debug Log", Flag = "ui.debuglog", Tooltip = "Also log debug lines in the console" })
     debug:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
@@ -143,7 +143,7 @@ return function(window)
     antiLag:AddSwitch({ Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" })
     antiLag:AddMissing("Switch", "Hide Precise Targets")
     antiLag:AddMissing("Switch", "Hide Duped Tokens")
-    antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built (Atlas does the same). Precise-mark towers still appear while Farm Precise Mark is on." })
+    antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Farm Precise Mark is on." })
     antiLag:AddSwitch({ Text = "Hide Fuzz Bombs", Flag = "antilag.hidefuzz", Tooltip = HIDDEN .. "fuzz bombs, except while Farm Fuzz Bombs is on." })
     antiLag:AddSwitch({ Text = "Hide Bees", Flag = "antilag.hidebees", Tooltip = HIDDEN .. "every bee model." })
     antiLag:AddSwitch({ Text = "Hide Flowers", Flag = "antilag.hideflowers", Tooltip = FOREVER .. "Not done while Farm Leaves is on." })
@@ -152,7 +152,7 @@ return function(window)
     antiLag:AddSwitch({ Text = "Destroy Decorations", Flag = "antilag.hidedecorations", Tooltip = FOREVER .. "Safe Triggers' parts stay." })
     antiLag:AddSwitch({ Text = "Disable 3D Rendering", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
     antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = HIDDEN .. "other players' characters." })
-    antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; Atlas X stays" })
+    antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; this window stays" })
     antiLag:AddSwitch({ Text = "Anti Lag", Flag = "antilag.enabled", Tooltip = "Lowest graphics quality, still water, no shadows or fog" })
     -- Atlas X
     antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })

@@ -137,7 +137,7 @@ function Bootstrap.start(launcher)
         if type(launcher.reload) == "function" then
             task.spawn(launcher.reload)
         else
-            Logger.warn("Reload is not available for this launch mode; run Atlas X again")
+            Logger.warn("Reload is not available for this launch mode; run the script again")
         end
     end
 
@@ -198,7 +198,7 @@ function Bootstrap.start(launcher)
             -- the module failed before AddTab: drop the placeholder text
             entry.Tab.Built = true
             if entry.Tab.Placeholder then
-                entry.Tab.Placeholder.Text = "This tab failed to load (see Debug > Show Atlas X Console)"
+                entry.Tab.Placeholder.Text = "This tab failed to load (see Debug > Show Console)"
             end
         end
     end

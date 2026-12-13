@@ -1131,7 +1131,7 @@ function Config.migrateLegacy(playerName)
         end
     end
     if migrated > 0 then
-        Logger.info(("Copied %d Atlas X profile(s) to atlas/ (Atlas format)"):format(migrated))
+        Logger.info(("Copied %d profile(s) to the configs folder"):format(migrated))
     end
     return migrated
 end
@@ -1155,7 +1155,7 @@ function Config.initialize(playerName)
     local template = Config.template()
     if template then
         applyFile(template) -- keeps Atlas's default keys, so the new file is a full Atlas config
-        Logger.info("New config " .. name .. " (from atlas/default.json)")
+        Logger.info("New config " .. name .. " (from the default config)")
     end
     -- Write the new config once startup has finished, so it can be listed,
     -- loaded again and autoloaded even if no setting is changed.
@@ -1433,9 +1433,12 @@ return {
         userid = "",
     },
 
+    special = {
+        lite = false, -- Lite Mode: reversible heavy optimisation (Special tab)
+    },
     ui = {
         togglekey = "RightShift",
-        theme = "Atlas Blue",
+        theme = "Classic Blue",
         animatedbg = true, -- Atlas X: moving theme backgrounds (off = still picture)
         mobilebutton = true,
         toggleicon = "Atlas X", -- toggle button picture: Atlas X, Windy Bee, Precise Bee, Buoyant Bee
@@ -5971,6 +5974,187 @@ end
 
 return FollowPlayer
 end
+BUNDLED_MODULES["Features/Misc/Lite"] = function(...)
+--[[
+    Features/Misc/Lite.lua
+    Lite Mode (Special tab, setting special.lite): one switch that makes the
+    game as light as it can be made WITHOUT deleting anything, so it can be
+    switched off again and everything comes back:
+
+      graphics       quality level 1, no shadows, no fog
+      post effects   Bloom, Blur, SunRays, DepthOfField, ColorCorrection and
+                     the Atmosphere haze in Lighting are turned off
+      water / grass  flat still water, no grass decoration on the terrain
+      particles      every ParticleEmitter, Beam and Trail is turned off
+                     (and new ones as they appear)
+      effects        the game's own effects are not played (the filter in
+                     Features/Misc/Performance.lua reads special.lite);
+                     Atlas X still sees them, so Precise tracking, bubbles
+                     and flames keep working
+      pop-ups        pollen pop-ups off (PollenPopUps player setting)
+      this window    no animated background, no turning logo rings, no
+                     turning border (Tabs/Special.lua)
+
+    What it cannot do: remove the work the game itself does when tokens are
+    picked up. The permanent clean-ups (Hide Flowers, Hide Bees, ...) stay in
+    Debug > Anti Lag, because they cannot be undone before a rejoin.
+
+    Every changed value is saved first and put back when Lite is turned off.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Binder = require("Features/Binder")
+local TaskManager = require("Core/TaskManager")
+local Services = require("Core/Services")
+local Remotes = require("Game/Remotes")
+
+local Lite = {}
+
+local SCAN_CHUNK = 2000 -- instances looked at per frame during the first sweep
+
+local saved = nil
+local looks = setmetatable({}, { __mode = "k" }) -- emitter / beam / trail -> true
+
+local function isLook(instance)
+    return (instance:IsA("ParticleEmitter") and instance.Name ~= "PuffshroomSpores")
+        or instance:IsA("Beam")
+        or instance:IsA("Trail")
+end
+
+local function switchOff(instance)
+    if isLook(instance) and instance.Enabled then
+        looks[instance] = true
+        instance.Enabled = false
+    end
+end
+
+local function remember(instance, properties)
+    local record = { instance = instance, values = {} }
+    for _, property in ipairs(properties) do
+        local ok, value = pcall(function()
+            return instance[property]
+        end)
+        if ok then
+            record.values[property] = value
+        end
+    end
+    table.insert(saved.records, record)
+    return record
+end
+
+local function set(instance, property, value)
+    pcall(function()
+        instance[property] = value
+    end)
+end
+
+local function start()
+    saved = { records = {} }
+    local lighting = Services.Lighting
+
+    -- graphics
+    pcall(function()
+        local rendering = settings().Rendering
+        saved.quality = rendering.QualityLevel
+        rendering.QualityLevel = Enum.QualityLevel.Level01
+    end)
+    remember(lighting, { "GlobalShadows", "FogEnd", "FogStart" })
+    set(lighting, "GlobalShadows", false)
+    set(lighting, "FogEnd", math.huge)
+    set(lighting, "FogStart", math.huge)
+
+    -- post effects and haze
+    local function lightsOut(parent)
+        for _, child in ipairs(parent:GetChildren()) do
+            if child:IsA("PostEffect") then
+                remember(child, { "Enabled" })
+                set(child, "Enabled", false)
+            elseif child:IsA("Atmosphere") then
+                remember(child, { "Density", "Haze", "Glare" })
+                set(child, "Density", 0)
+                set(child, "Haze", 0)
+                set(child, "Glare", 0)
+            end
+        end
+    end
+    lightsOut(lighting)
+    if workspace.CurrentCamera then
+        lightsOut(workspace.CurrentCamera)
+    end
+
+    -- water and grass
+    local terrain = workspace:FindFirstChildOfClass("Terrain")
+    if terrain then
+        remember(terrain, { "WaterWaveSize", "WaterWaveSpeed", "WaterReflectance", "WaterTransparency", "Decoration" })
+        set(terrain, "WaterWaveSize", 0)
+        set(terrain, "WaterWaveSpeed", 0)
+        set(terrain, "WaterReflectance", 0)
+        set(terrain, "Decoration", false)
+    end
+
+    -- pollen pop-ups
+    Remotes.setPlayerSetting("PollenPopUps", false)
+    saved.popups = true
+
+    -- particles
+    task.spawn(function()
+        for index, instance in ipairs(workspace:GetDescendants()) do
+            if saved == nil then
+                return -- switched off while sweeping
+            end
+            switchOff(instance)
+            if index % SCAN_CHUNK == 0 then
+                task.wait()
+            end
+        end
+    end)
+    TaskManager:Add("lite.particles", workspace.DescendantAdded:Connect(function(instance)
+        task.defer(switchOff, instance)
+    end))
+end
+
+local function stop()
+    TaskManager:Cancel("lite.particles")
+    local state = saved
+    saved = nil
+    if not state then
+        return
+    end
+    pcall(function()
+        if state.quality then
+            settings().Rendering.QualityLevel = state.quality
+        end
+    end)
+    for _, record in ipairs(state.records) do
+        if record.instance.Parent then
+            for property, value in pairs(record.values) do
+                set(record.instance, property, value)
+            end
+        end
+    end
+    for instance in pairs(looks) do
+        if instance.Parent then
+            set(instance, "Enabled", true)
+        end
+    end
+    table.clear(looks)
+    if state.popups then
+        Remotes.setPlayerSetting("PollenPopUps", true)
+    end
+end
+
+function Lite.active()
+    return saved ~= nil
+end
+
+function Lite.init()
+    Binder.toggle("special.lite", start, stop, { automation = false })
+    TaskManager:Add("lite.restore", stop) -- unload gives everything back
+end
+
+return Lite
+end
 BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
 --[[
     Features/Misc/Performance.lua
@@ -6353,10 +6537,11 @@ local PRECISE_EFFECTS = {
 local ALWAYS_SHOWN = { CogSawProjectile = true } -- [Atlas] RBC cog saws stay
 
 local function effectAllowed(name)
+    local lite = Config.get("special.lite")
     if PRECISE_EFFECTS[name] then
-        return not Config.get("antilag.hideprecise")
+        return not (lite or Config.get("antilag.hideprecise"))
     end
-    if not Config.get("misc.hideparticles") or ALWAYS_SHOWN[name] then
+    if not (lite or Config.get("misc.hideparticles")) or ALWAYS_SHOWN[name] then
         return true
     end
     -- Atlas X finds bubbles and fires as objects, so keep them while it
@@ -6374,7 +6559,7 @@ local function effectFilter(name)
 end
 
 local function updateEffectHook()
-    if Config.get("misc.hideparticles") or Config.get("antilag.hideprecise") then
+    if Config.get("misc.hideparticles") or Config.get("antilag.hideprecise") or Config.get("special.lite") then
         Effects.setFilter(effectFilter)
     else
         Effects.setFilter(nil)
@@ -6384,6 +6569,7 @@ end
 function Performance.init()
     Config.onChanged("antilag.hideprecise", updateEffectHook)
     Config.onChanged("misc.hideparticles", updateEffectHook)
+    Config.onChanged("special.lite", updateEffectHook)
     updateEffectHook()
     TaskManager:Add("antilag.effects", Effects.shutdown) -- unload removes the hook
     Binder.toggle("misc.disablepopups", function()
@@ -7308,7 +7494,7 @@ local function purchaseStep(step)
                 if result == "unsold" then
                     progress.skipped[item] = true
                     saveProgress()
-                    Logger.warn(("Auto Progression: %s is not sold in a shop Atlas X can use; skipped"):format(item))
+                    Logger.warn(("Auto Progression: %s is not sold in a shop that can be used; skipped"):format(item))
                 elseif result == "missing" then
                     pending = pending or message
                 elseif result ~= "done" then
@@ -7517,7 +7703,7 @@ function AutoProgression.cycle()
         else
             if not warnedTypes[step.Type] then
                 warnedTypes[step.Type] = true
-                Logger.warn(("Auto Progression: '%s' steps are kept in the route but not run by Atlas X"):format(tostring(step.Type)))
+                Logger.warn(("Auto Progression: '%s' steps are kept in the route but not run"):format(tostring(step.Type)))
             end
             result = "done"
         end
@@ -8256,6 +8442,7 @@ return {
     "Features/Misc/AntiAfk",
     "Features/Misc/PlayerMods",
     "Features/Misc/Performance",
+    "Features/Misc/Lite",
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",
     "Features/Webhook/Webhook",
@@ -12340,7 +12527,7 @@ function Bootstrap.start(launcher)
         if type(launcher.reload) == "function" then
             task.spawn(launcher.reload)
         else
-            Logger.warn("Reload is not available for this launch mode; run Atlas X again")
+            Logger.warn("Reload is not available for this launch mode; run the script again")
         end
     end
 
@@ -12401,7 +12588,7 @@ function Bootstrap.start(launcher)
             -- the module failed before AddTab: drop the placeholder text
             entry.Tab.Built = true
             if entry.Tab.Placeholder then
-                entry.Tab.Placeholder.Text = "This tab failed to load (see Debug > Show Atlas X Console)"
+                entry.Tab.Placeholder.Text = "This tab failed to load (see Debug > Show Console)"
             end
         end
     end
@@ -12728,7 +12915,7 @@ return function(window, app)
     movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
     movement:AddLabel("Speeds above 70 and 8 are not recommended")
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
-    movement:AddMissing("Button", "Copy Discord", { Note = "Atlas's Discord link is Atlas's own; Atlas X does not copy it." })
+    movement:AddMissing("Button", "Copy Discord", { Note = "Not available." })
     -- Atlas X
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
@@ -12757,7 +12944,7 @@ return function(window, app)
     local autoloadBox
     autoloadBox = profiles:AddTextbox({
         Placeholder = "Autoload For Username",
-        Tooltip = "Type a username and press Enter: that player loads the selected config (atlas-<user>.json)",
+        Tooltip = "Type a username and press Enter: that player loads the selected config",
         Callback = function(text)
             if text == nil or text == "" then
                 return
@@ -12859,7 +13046,7 @@ return function(window, app)
             elseif choice == "Copy Current" then
                 ok, result = Config.createCopy()
             else
-                window:Notify("Create Config", "Atlas downloads the " .. (string.gsub(choice, " !", "")) .. " preset from its own server; it is not in Atlas X.")
+                window:Notify("Create Config", "The " .. (string.gsub(choice, " !", "")) .. " preset is not available.")
                 return
             end
             window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
@@ -12871,7 +13058,7 @@ return function(window, app)
     local importBox
     importBox = profiles:AddTextbox({
         Placeholder = "Import Config",
-        Tooltip = "Paste a config (JSON) and press Enter. Atlas and Atlas X configs are accepted; it is saved as a new Preset N.",
+        Tooltip = "Paste a config (JSON) and press Enter. Configs from other scripts that use this format are accepted; it is saved as a new Preset N.",
         Callback = function(text)
             if type(text) ~= "string" or text == "" then
                 return
@@ -12908,7 +13095,7 @@ return function(window, app)
     })
     profiles:AddButton({
         Text = "Clear My Autoload",
-        Tooltip = "Removes atlas-" .. playerName .. ".json",
+        Tooltip = "Removes the autoload file of " .. playerName,
         Callback = function()
             local ok, err = Config.setAutoload(playerName, nil)
             window:Notify("Config", ok and ("Cleared autoload for " .. playerName) or tostring(err))
@@ -12958,7 +13145,7 @@ return function(window, app)
     local about = tab:AddSection(Info.Name, true, true)
     about:AddLabel({ Text = ("Version %s - executor: %s"):format(Info.Version, Env.executorName()), Sub = true })
     about:AddLabel({
-        Text = Env.hasFileSystem() and "Configs: workspace/atlas (Atlas format); backups and caches: workspace/" .. Info.Folder
+        Text = Env.hasFileSystem() and "Configs, backups and caches are saved in your executor's workspace folder."
             or "This executor has no file API: settings will not be saved.",
         Sub = true,
     })
@@ -13023,7 +13210,7 @@ local function buildConsoleWindow(window)
     Theme.bind(bar, "BackgroundColor3", "TopBar")
     Create.text({
         Name = "Title",
-        Text = "Atlas X Console",
+        Text = "Console",
         Font = Theme.Fonts.Bold,
         TextSize = Theme.Sizes.TextSize,
         Position = UDim2.fromOffset(10, 0),
@@ -13080,13 +13267,13 @@ return function(window)
     debug:AddMissing("Switch", "Anonymous Mode")
     debug:AddSwitch({ Text = "Farm Multiple Fields", Flag = "autofarm.rotate", Tooltip = "Cycle Field -> Field 2 -> Field 3 (Farming > Farm Settings)" })
     debug:AddSwitch({ Text = "Mobile Toggle Button", Flag = "ui.mobilebutton" })
-    debug:AddSwitch({ Text = "Show Atlas X Console", Flag = "ui.console" })
+    debug:AddSwitch({ Text = "Show Console", Flag = "ui.console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
     -- Atlas X
     debug:AddSwitch({
         Text = "Show Missing Features",
         Flag = "ui.showmissing",
-        Tooltip = "Shows the Atlas features Atlas X does not have yet, marked with !",
+        Tooltip = "Shows the features that are not available yet, marked with !",
     })
     debug:AddSwitch({ Text = "Debug Log", Flag = "ui.debuglog", Tooltip = "Also log debug lines in the console" })
     debug:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
@@ -13125,7 +13312,7 @@ return function(window)
     antiLag:AddSwitch({ Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" })
     antiLag:AddMissing("Switch", "Hide Precise Targets")
     antiLag:AddMissing("Switch", "Hide Duped Tokens")
-    antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built (Atlas does the same). Precise-mark towers still appear while Farm Precise Mark is on." })
+    antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Farm Precise Mark is on." })
     antiLag:AddSwitch({ Text = "Hide Fuzz Bombs", Flag = "antilag.hidefuzz", Tooltip = HIDDEN .. "fuzz bombs, except while Farm Fuzz Bombs is on." })
     antiLag:AddSwitch({ Text = "Hide Bees", Flag = "antilag.hidebees", Tooltip = HIDDEN .. "every bee model." })
     antiLag:AddSwitch({ Text = "Hide Flowers", Flag = "antilag.hideflowers", Tooltip = FOREVER .. "Not done while Farm Leaves is on." })
@@ -13134,7 +13321,7 @@ return function(window)
     antiLag:AddSwitch({ Text = "Destroy Decorations", Flag = "antilag.hidedecorations", Tooltip = FOREVER .. "Safe Triggers' parts stay." })
     antiLag:AddSwitch({ Text = "Disable 3D Rendering", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
     antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = HIDDEN .. "other players' characters." })
-    antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; Atlas X stays" })
+    antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; this window stays" })
     antiLag:AddSwitch({ Text = "Anti Lag", Flag = "antilag.enabled", Tooltip = "Lowest graphics quality, still water, no shadows or fog" })
     -- Atlas X
     antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
@@ -13268,7 +13455,7 @@ return function(window)
     -- Atlas misc.custompatterns. Atlas X's own patterns are JSON point lists.
     local patterns = tab:AddSection("Natro Patterns", false, true)
     patterns:AddMissing("Button", "Load Natro Patterns")
-    patterns:AddLabel({ Text = 'Atlas X patterns (JSON): {"name":"Zigzag","points":[[-1,-1],[1,0],[-1,1]]} (x, z from -1 to 1)', Sub = true })
+    patterns:AddLabel({ Text = 'Custom patterns (JSON): {"name":"Zigzag","points":[[-1,-1],[1,0],[-1,1]]} (x, z from -1 to 1)', Sub = true })
     local patternInput = patterns:AddTextbox({ Placeholder = "Pattern JSON...", Wide = true })
     local patternRow = patterns:AddRow()
     patternRow:AddButton({
@@ -13463,7 +13650,7 @@ return function(window)
 
     local about = tab:AddSection("About", true)
     about:AddLabel({
-        Text = ("%s v%s - readable, modular rebuild of Atlas for Bee Swarm Simulator. Press %s or the AX button to hide/show."):format(
+        Text = ("%s v%s - Bee Swarm Simulator automation. Press %s or the AX button to hide/show."):format(
             Info.Name,
             Info.Version,
             tostring(Config.get("ui.togglekey"))
@@ -13518,7 +13705,7 @@ return function(window)
 
     local main = tab:AddSection("Planters")
     main:AddSwitch({ Text = "Auto Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
-    main:AddMissing("Dropdown", "Planter Method", { Note = "Atlas X plants the three manual slots below." })
+    main:AddMissing("Dropdown", "Planter Method", { Note = "The three manual slots below are used." })
     main:AddMissing("Switch", "Auto Quest Planters")
     main:AddMissing("Dropdown", "Nectar Priority")
     main:AddMissing("Slider", "Planter Cycles")
@@ -13739,11 +13926,23 @@ BUNDLED_MODULES["Tabs/Special"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Binder = require("Features/Binder")
+local Config = require("Configuration/ConfigManager")
 local Theme = require("UI/Theme")
 local Logo = require("UI/Logo")
 
 return function(window)
     local tab = window:AddTab({ Name = "Special", Split = true })
+
+    local lite = tab:AddSection("Lite")
+    lite:AddSwitch({
+        Text = "Lite Mode",
+        Flag = "special.lite",
+        Tooltip = "Makes the game and this window as light as possible; switch it off and everything comes back",
+    })
+    lite:AddLabel({ Text = "Lowest graphics, no shadows, fog, post effects or grass", Sub = true })
+    lite:AddLabel({ Text = "Particles, the game's effects and pollen pop-ups off", Sub = true })
+    lite:AddLabel({ Text = "No animated background, turning logo or turning border here", Sub = true })
+    lite:AddLabel({ Text = "Fully reversible. Hide Flowers / Bees etc. (Debug > Anti Lag) are not part of it: they cannot be undone", Sub = true })
 
     local appearance = tab:AddSection("Appearance")
     appearance:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names() })
@@ -13760,13 +13959,21 @@ return function(window)
     })
     appearance:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
 
+    if Config.get("ui.theme") == "Atlas Blue" then
+        Config.set("ui.theme", "Classic Blue") -- renamed theme
+    end
     Binder.watch("ui.theme", function(name)
         Theme.apply(name)
     end)
-    Binder.watch("ui.animatedbg", function(enabled)
+    local function updateBackground()
         if window.Backdrop then
-            window.Backdrop:SetAnimated(enabled ~= false)
+            window.Backdrop:SetAnimated(Config.get("ui.animatedbg") ~= false and not Config.get("special.lite"))
         end
+    end
+    Binder.watch("ui.animatedbg", updateBackground)
+    Binder.watch("special.lite", function(enabled)
+        window:SetLite(enabled == true)
+        updateBackground()
     end)
     Binder.watch("ui.toggleicon", function(name)
         window:SetToggleIcon(name)
@@ -13926,7 +14133,7 @@ return function(window)
         Flag = "progression.enabled",
         Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes",
     })
-    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Atlas X does not craft with the Blender." })
+    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Not available." })
     local routeBox
     routeBox = progression:AddTextbox({
         Placeholder = "Import Route",
@@ -14068,17 +14275,17 @@ return function(window)
     webhook:AddButton({
         Text = "Send Test",
         Callback = function()
-            local ok, err = Webhook.send("Atlas X webhook test")
+            local ok, err = Webhook.send("Webhook test")
             window:Notify("Webhook", ok and "Test message sent" or tostring(err))
         end,
     })
     webhook:AddLabel({ Text = "Sends honey, honey gained, honey per hour, pollen, conversions, uptime and the current task.", Sub = true })
-    webhook:AddLabel({ Text = "Imported configs never bring a webhook with them (Atlas's import rule).", Sub = true })
+    webhook:AddLabel({ Text = "Imported configs never bring a webhook with them.", Sub = true })
 
     -- Atlas's online dashboard (a third-party service Atlas X does not use)
     local dashboard = tab:AddSection("Dashboard", true, true, { Missing = true })
-    dashboard:AddMissing("Switch", "Dashboard", { Note = "Atlas X does not send data to Atlas's online dashboard." })
-    dashboard:AddMissing("Textbox", "Dashboard Key", { Note = "Atlas X does not send data to Atlas's online dashboard." })
+    dashboard:AddMissing("Switch", "Dashboard", { Note = "Not available." })
+    dashboard:AddMissing("Textbox", "Dashboard Key", { Note = "Not available." })
 
     return tab
 end
@@ -16154,7 +16361,7 @@ function Missing.build(section, kind, name, options)
     frame:SetAttribute("Missing", tostring(name))
     local window = section.Window
     window.Maid:Give(frame.MouseButton1Click:Connect(function()
-        window:Notify(tostring(name), options.Note or "This Atlas feature is not in Atlas X yet.", 3)
+        window:Notify(tostring(name), options.Note or "This feature is not available yet.", 3)
     end))
     section:_register(frame, text, options.Tooltip)
     window:_trackMissing(frame)
@@ -17577,6 +17784,7 @@ function Window:_buildChrome(gui, main)
 
     local border = Style.stroke(main)
     local shine = Style.gradient(border)
+    local shineAnimated = true -- off in Lite Mode
     local spin
     Theme.style(main, function(_, style, colors)
         place()
@@ -17602,12 +17810,23 @@ function Window:_buildChrome(gui, main)
             NumberSequenceKeypoint.new(0.5, 0.88),
             NumberSequenceKeypoint.new(1, 0.35),
         })
-        if not spin then
+        if not spin and shineAnimated then
             shine.Rotation = 0
             spin = Services.TweenService:Create(shine, TweenInfo.new(14, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })
             spin:Play()
         end
     end)
+    -- Lite Mode: the border's turning shine stops (and starts again when off).
+    self.SetBorderAnimated = function(_, animated)
+        shineAnimated = animated
+        if not animated and spin then
+            spin:Cancel()
+            spin = nil
+        elseif animated and not spin and border.Enabled then
+            spin = Services.TweenService:Create(shine, TweenInfo.new(14, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })
+            spin:Play()
+        end
+    end
     self.Maid:Give(function()
         if spin then
             spin:Cancel()
@@ -17631,6 +17850,15 @@ end
 function Window:SetUserScale(scale)
     self.UserScale = math.clamp(scale, 0.5, 1.5)
     self:UpdateScale()
+end
+
+-- Lite Mode for the window: no turning logo rings, no turning border shine
+-- (the animated background follows ui.animatedbg and Lite, see Tabs/Special).
+function Window:SetLite(enabled)
+    Logo.Still = enabled == true
+    if self.SetBorderAnimated then
+        self:SetBorderAnimated(enabled ~= true)
+    end
 end
 
 function Window:SetVisible(visible)
@@ -18471,11 +18699,17 @@ local function hexagon(width, color, transparency, zIndex, parent)
 end
 
 -- Turns `gradient` while `owner` exists.
+-- Logo.Still = true (Lite Mode) leaves the rings standing still.
+Logo.Still = false
+
 local function spin(gradient, owner)
     local connection
     connection = Services.RunService.Heartbeat:Connect(function(dt)
         if not owner.Parent then
             connection:Disconnect()
+            return
+        end
+        if Logo.Still then
             return
         end
         gradient.Rotation = (gradient.Rotation + RING_SPEED * dt) % 360
@@ -19176,7 +19410,7 @@ end
 ATLAS.Accent2 = ATLAS.Accent
 
 Theme.Themes = {
-    ["Atlas Blue"] = { Colors = ATLAS, Style = "Classic", Glass = NO_GLASS },
+    ["Classic Blue"] = { Colors = ATLAS, Style = "Classic", Glass = NO_GLASS },
 
     -- Animated scenes ----------------------------------------------------------
     ["Galaxy"] = modern({
@@ -19319,11 +19553,11 @@ Theme.Themes = {
 }
 
 Theme.Order = {
-    "Atlas Blue", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
+    "Classic Blue", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
     "Midnight", "Mint", "Rose", "Violet", "Ember", "Sunset",
 }
 
-Theme.Current = "Atlas Blue"
+Theme.Current = "Classic Blue"
 Theme.Glass = table.clone(NO_GLASS)
 Theme.Style = "Classic"
 Theme.Colors.Accent2 = ATLAS.Accent2
@@ -19492,7 +19726,11 @@ end
 -- Switches to the theme called `name`: every colour in the interface changes
 -- to the matching colour of the new palette, then bound, glass and styled
 -- instances are refreshed.
+-- Saved configs from before the rename.
+Theme.Aliases = { ["Atlas Blue"] = "Classic Blue" }
+
 function Theme.apply(name)
+    name = Theme.Aliases[name] or name
     local new = Theme.Themes[name]
     if not new then
         return false

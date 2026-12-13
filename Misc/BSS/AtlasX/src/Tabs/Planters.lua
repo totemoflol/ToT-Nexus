@@ -18,7 +18,7 @@ return function(window)
 
     local main = tab:AddSection("Planters")
     main:AddSwitch({ Text = "Auto Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
-    main:AddMissing("Dropdown", "Planter Method", { Note = "Atlas X plants the three manual slots below." })
+    main:AddMissing("Dropdown", "Planter Method", { Note = "The three manual slots below are used." })
     main:AddMissing("Switch", "Auto Quest Planters")
     main:AddMissing("Dropdown", "Nectar Priority")
     main:AddMissing("Slider", "Planter Cycles")

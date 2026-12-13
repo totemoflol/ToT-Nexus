@@ -561,6 +561,7 @@ function Window:_buildChrome(gui, main)
 
     local border = Style.stroke(main)
     local shine = Style.gradient(border)
+    local shineAnimated = true -- off in Lite Mode
     local spin
     Theme.style(main, function(_, style, colors)
         place()
@@ -586,12 +587,23 @@ function Window:_buildChrome(gui, main)
             NumberSequenceKeypoint.new(0.5, 0.88),
             NumberSequenceKeypoint.new(1, 0.35),
         })
-        if not spin then
+        if not spin and shineAnimated then
             shine.Rotation = 0
             spin = Services.TweenService:Create(shine, TweenInfo.new(14, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })
             spin:Play()
         end
     end)
+    -- Lite Mode: the border's turning shine stops (and starts again when off).
+    self.SetBorderAnimated = function(_, animated)
+        shineAnimated = animated
+        if not animated and spin then
+            spin:Cancel()
+            spin = nil
+        elseif animated and not spin and border.Enabled then
+            spin = Services.TweenService:Create(shine, TweenInfo.new(14, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })
+            spin:Play()
+        end
+    end
     self.Maid:Give(function()
         if spin then
             spin:Cancel()
@@ -615,6 +627,15 @@ end
 function Window:SetUserScale(scale)
     self.UserScale = math.clamp(scale, 0.5, 1.5)
     self:UpdateScale()
+end
+
+-- Lite Mode for the window: no turning logo rings, no turning border shine
+-- (the animated background follows ui.animatedbg and Lite, see Tabs/Special).
+function Window:SetLite(enabled)
+    Logo.Still = enabled == true
+    if self.SetBorderAnimated then
+        self:SetBorderAnimated(enabled ~= true)
+    end
 end
 
 function Window:SetVisible(visible)

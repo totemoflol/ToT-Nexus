@@ -119,7 +119,7 @@ return function(window)
     -- Atlas misc.custompatterns. Atlas X's own patterns are JSON point lists.
     local patterns = tab:AddSection("Natro Patterns", false, true)
     patterns:AddMissing("Button", "Load Natro Patterns")
-    patterns:AddLabel({ Text = 'Atlas X patterns (JSON): {"name":"Zigzag","points":[[-1,-1],[1,0],[-1,1]]} (x, z from -1 to 1)', Sub = true })
+    patterns:AddLabel({ Text = 'Custom patterns (JSON): {"name":"Zigzag","points":[[-1,-1],[1,0],[-1,1]]} (x, z from -1 to 1)', Sub = true })
     local patternInput = patterns:AddTextbox({ Placeholder = "Pattern JSON...", Wide = true })
     local patternRow = patterns:AddRow()
     patternRow:AddButton({

@@ -418,7 +418,7 @@ local function purchaseStep(step)
                 if result == "unsold" then
                     progress.skipped[item] = true
                     saveProgress()
-                    Logger.warn(("Auto Progression: %s is not sold in a shop Atlas X can use; skipped"):format(item))
+                    Logger.warn(("Auto Progression: %s is not sold in a shop that can be used; skipped"):format(item))
                 elseif result == "missing" then
                     pending = pending or message
                 elseif result ~= "done" then
@@ -627,7 +627,7 @@ function AutoProgression.cycle()
         else
             if not warnedTypes[step.Type] then
                 warnedTypes[step.Type] = true
-                Logger.warn(("Auto Progression: '%s' steps are kept in the route but not run by Atlas X"):format(tostring(step.Type)))
+                Logger.warn(("Auto Progression: '%s' steps are kept in the route but not run"):format(tostring(step.Type)))
             end
             result = "done"
         end

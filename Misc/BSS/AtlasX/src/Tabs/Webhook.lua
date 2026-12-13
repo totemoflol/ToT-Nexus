@@ -31,17 +31,17 @@ return function(window)
     webhook:AddButton({
         Text = "Send Test",
         Callback = function()
-            local ok, err = Webhook.send("Atlas X webhook test")
+            local ok, err = Webhook.send("Webhook test")
             window:Notify("Webhook", ok and "Test message sent" or tostring(err))
         end,
     })
     webhook:AddLabel({ Text = "Sends honey, honey gained, honey per hour, pollen, conversions, uptime and the current task.", Sub = true })
-    webhook:AddLabel({ Text = "Imported configs never bring a webhook with them (Atlas's import rule).", Sub = true })
+    webhook:AddLabel({ Text = "Imported configs never bring a webhook with them.", Sub = true })
 
     -- Atlas's online dashboard (a third-party service Atlas X does not use)
     local dashboard = tab:AddSection("Dashboard", true, true, { Missing = true })
-    dashboard:AddMissing("Switch", "Dashboard", { Note = "Atlas X does not send data to Atlas's online dashboard." })
-    dashboard:AddMissing("Textbox", "Dashboard Key", { Note = "Atlas X does not send data to Atlas's online dashboard." })
+    dashboard:AddMissing("Switch", "Dashboard", { Note = "Not available." })
+    dashboard:AddMissing("Textbox", "Dashboard Key", { Note = "Not available." })
 
     return tab
 end

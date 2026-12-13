@@ -37,7 +37,7 @@ return function(window, app)
     movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
     movement:AddLabel("Speeds above 70 and 8 are not recommended")
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
-    movement:AddMissing("Button", "Copy Discord", { Note = "Atlas's Discord link is Atlas's own; Atlas X does not copy it." })
+    movement:AddMissing("Button", "Copy Discord", { Note = "Not available." })
     -- Atlas X
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
@@ -66,7 +66,7 @@ return function(window, app)
     local autoloadBox
     autoloadBox = profiles:AddTextbox({
         Placeholder = "Autoload For Username",
-        Tooltip = "Type a username and press Enter: that player loads the selected config (atlas-<user>.json)",
+        Tooltip = "Type a username and press Enter: that player loads the selected config",
         Callback = function(text)
             if text == nil or text == "" then
                 return
@@ -168,7 +168,7 @@ return function(window, app)
             elseif choice == "Copy Current" then
                 ok, result = Config.createCopy()
             else
-                window:Notify("Create Config", "Atlas downloads the " .. (string.gsub(choice, " !", "")) .. " preset from its own server; it is not in Atlas X.")
+                window:Notify("Create Config", "The " .. (string.gsub(choice, " !", "")) .. " preset is not available.")
                 return
             end
             window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
@@ -180,7 +180,7 @@ return function(window, app)
     local importBox
     importBox = profiles:AddTextbox({
         Placeholder = "Import Config",
-        Tooltip = "Paste a config (JSON) and press Enter. Atlas and Atlas X configs are accepted; it is saved as a new Preset N.",
+        Tooltip = "Paste a config (JSON) and press Enter. Configs from other scripts that use this format are accepted; it is saved as a new Preset N.",
         Callback = function(text)
             if type(text) ~= "string" or text == "" then
                 return
@@ -217,7 +217,7 @@ return function(window, app)
     })
     profiles:AddButton({
         Text = "Clear My Autoload",
-        Tooltip = "Removes atlas-" .. playerName .. ".json",
+        Tooltip = "Removes the autoload file of " .. playerName,
         Callback = function()
             local ok, err = Config.setAutoload(playerName, nil)
             window:Notify("Config", ok and ("Cleared autoload for " .. playerName) or tostring(err))
@@ -267,7 +267,7 @@ return function(window, app)
     local about = tab:AddSection(Info.Name, true, true)
     about:AddLabel({ Text = ("Version %s - executor: %s"):format(Info.Version, Env.executorName()), Sub = true })
     about:AddLabel({
-        Text = Env.hasFileSystem() and "Configs: workspace/atlas (Atlas format); backups and caches: workspace/" .. Info.Folder
+        Text = Env.hasFileSystem() and "Configs, backups and caches are saved in your executor's workspace folder."
             or "This executor has no file API: settings will not be saved.",
         Sub = true,
     })

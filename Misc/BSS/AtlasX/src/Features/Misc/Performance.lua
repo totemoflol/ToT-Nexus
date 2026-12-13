@@ -379,10 +379,11 @@ local PRECISE_EFFECTS = {
 local ALWAYS_SHOWN = { CogSawProjectile = true } -- [Atlas] RBC cog saws stay
 
 local function effectAllowed(name)
+    local lite = Config.get("special.lite")
     if PRECISE_EFFECTS[name] then
-        return not Config.get("antilag.hideprecise")
+        return not (lite or Config.get("antilag.hideprecise"))
     end
-    if not Config.get("misc.hideparticles") or ALWAYS_SHOWN[name] then
+    if not (lite or Config.get("misc.hideparticles")) or ALWAYS_SHOWN[name] then
         return true
     end
     -- Atlas X finds bubbles and fires as objects, so keep them while it
@@ -400,7 +401,7 @@ local function effectFilter(name)
 end
 
 local function updateEffectHook()
-    if Config.get("misc.hideparticles") or Config.get("antilag.hideprecise") then
+    if Config.get("misc.hideparticles") or Config.get("antilag.hideprecise") or Config.get("special.lite") then
         Effects.setFilter(effectFilter)
     else
         Effects.setFilter(nil)
@@ -410,6 +411,7 @@ end
 function Performance.init()
     Config.onChanged("antilag.hideprecise", updateEffectHook)
     Config.onChanged("misc.hideparticles", updateEffectHook)
+    Config.onChanged("special.lite", updateEffectHook)
     updateEffectHook()
     TaskManager:Add("antilag.effects", Effects.shutdown) -- unload removes the hook
     Binder.toggle("misc.disablepopups", function()

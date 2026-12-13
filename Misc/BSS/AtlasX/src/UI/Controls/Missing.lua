@@ -167,7 +167,7 @@ function Missing.build(section, kind, name, options)
     frame:SetAttribute("Missing", tostring(name))
     local window = section.Window
     window.Maid:Give(frame.MouseButton1Click:Connect(function()
-        window:Notify(tostring(name), options.Note or "This Atlas feature is not in Atlas X yet.", 3)
+        window:Notify(tostring(name), options.Note or "This feature is not available yet.", 3)
     end))
     section:_register(frame, text, options.Tooltip)
     window:_trackMissing(frame)

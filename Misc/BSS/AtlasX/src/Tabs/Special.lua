@@ -12,11 +12,23 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Binder = require("Features/Binder")
+local Config = require("Configuration/ConfigManager")
 local Theme = require("UI/Theme")
 local Logo = require("UI/Logo")
 
 return function(window)
     local tab = window:AddTab({ Name = "Special", Split = true })
+
+    local lite = tab:AddSection("Lite")
+    lite:AddSwitch({
+        Text = "Lite Mode",
+        Flag = "special.lite",
+        Tooltip = "Makes the game and this window as light as possible; switch it off and everything comes back",
+    })
+    lite:AddLabel({ Text = "Lowest graphics, no shadows, fog, post effects or grass", Sub = true })
+    lite:AddLabel({ Text = "Particles, the game's effects and pollen pop-ups off", Sub = true })
+    lite:AddLabel({ Text = "No animated background, turning logo or turning border here", Sub = true })
+    lite:AddLabel({ Text = "Fully reversible. Hide Flowers / Bees etc. (Debug > Anti Lag) are not part of it: they cannot be undone", Sub = true })
 
     local appearance = tab:AddSection("Appearance")
     appearance:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names() })
@@ -33,13 +45,21 @@ return function(window)
     })
     appearance:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
 
+    if Config.get("ui.theme") == "Atlas Blue" then
+        Config.set("ui.theme", "Classic Blue") -- renamed theme
+    end
     Binder.watch("ui.theme", function(name)
         Theme.apply(name)
     end)
-    Binder.watch("ui.animatedbg", function(enabled)
+    local function updateBackground()
         if window.Backdrop then
-            window.Backdrop:SetAnimated(enabled ~= false)
+            window.Backdrop:SetAnimated(Config.get("ui.animatedbg") ~= false and not Config.get("special.lite"))
         end
+    end
+    Binder.watch("ui.animatedbg", updateBackground)
+    Binder.watch("special.lite", function(enabled)
+        window:SetLite(enabled == true)
+        updateBackground()
     end)
     Binder.watch("ui.toggleicon", function(name)
         window:SetToggleIcon(name)

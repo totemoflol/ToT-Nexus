@@ -189,7 +189,7 @@ end
 ATLAS.Accent2 = ATLAS.Accent
 
 Theme.Themes = {
-    ["Atlas Blue"] = { Colors = ATLAS, Style = "Classic", Glass = NO_GLASS },
+    ["Classic Blue"] = { Colors = ATLAS, Style = "Classic", Glass = NO_GLASS },
 
     -- Animated scenes ----------------------------------------------------------
     ["Galaxy"] = modern({
@@ -332,11 +332,11 @@ Theme.Themes = {
 }
 
 Theme.Order = {
-    "Atlas Blue", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
+    "Classic Blue", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
     "Midnight", "Mint", "Rose", "Violet", "Ember", "Sunset",
 }
 
-Theme.Current = "Atlas Blue"
+Theme.Current = "Classic Blue"
 Theme.Glass = table.clone(NO_GLASS)
 Theme.Style = "Classic"
 Theme.Colors.Accent2 = ATLAS.Accent2
@@ -505,7 +505,11 @@ end
 -- Switches to the theme called `name`: every colour in the interface changes
 -- to the matching colour of the new palette, then bound, glass and styled
 -- instances are refreshed.
+-- Saved configs from before the rename.
+Theme.Aliases = { ["Atlas Blue"] = "Classic Blue" }
+
 function Theme.apply(name)
+    name = Theme.Aliases[name] or name
     local new = Theme.Themes[name]
     if not new then
         return false

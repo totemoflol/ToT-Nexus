@@ -545,7 +545,7 @@ function Config.migrateLegacy(playerName)
         end
     end
     if migrated > 0 then
-        Logger.info(("Copied %d Atlas X profile(s) to atlas/ (Atlas format)"):format(migrated))
+        Logger.info(("Copied %d profile(s) to the configs folder"):format(migrated))
     end
     return migrated
 end
@@ -569,7 +569,7 @@ function Config.initialize(playerName)
     local template = Config.template()
     if template then
         applyFile(template) -- keeps Atlas's default keys, so the new file is a full Atlas config
-        Logger.info("New config " .. name .. " (from atlas/default.json)")
+        Logger.info("New config " .. name .. " (from the default config)")
     end
     -- Write the new config once startup has finished, so it can be listed,
     -- loaded again and autoloaded even if no setting is changed.

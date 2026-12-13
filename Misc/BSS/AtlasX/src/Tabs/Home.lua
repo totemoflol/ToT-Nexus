@@ -76,7 +76,7 @@ return function(window)
 
     local about = tab:AddSection("About", true)
     about:AddLabel({
-        Text = ("%s v%s - readable, modular rebuild of Atlas for Bee Swarm Simulator. Press %s or the AX button to hide/show."):format(
+        Text = ("%s v%s - Bee Swarm Simulator automation. Press %s or the AX button to hide/show."):format(
             Info.Name,
             Info.Version,
             tostring(Config.get("ui.togglekey"))

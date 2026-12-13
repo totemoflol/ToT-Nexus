@@ -38,6 +38,7 @@ return {
     "Features/Misc/AntiAfk",
     "Features/Misc/PlayerMods",
     "Features/Misc/Performance",
+    "Features/Misc/Lite",
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",
     "Features/Webhook/Webhook",

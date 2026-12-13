@@ -80,11 +80,17 @@ local function hexagon(width, color, transparency, zIndex, parent)
 end
 
 -- Turns `gradient` while `owner` exists.
+-- Logo.Still = true (Lite Mode) leaves the rings standing still.
+Logo.Still = false
+
 local function spin(gradient, owner)
     local connection
     connection = Services.RunService.Heartbeat:Connect(function(dt)
         if not owner.Parent then
             connection:Disconnect()
+            return
+        end
+        if Logo.Still then
             return
         end
         gradient.Rotation = (gradient.Rotation + RING_SPEED * dt) % 360

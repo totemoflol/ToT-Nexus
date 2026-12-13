@@ -252,9 +252,12 @@ return {
         userid = "",
     },
 
+    special = {
+        lite = false, -- Lite Mode: reversible heavy optimisation (Special tab)
+    },
     ui = {
         togglekey = "RightShift",
-        theme = "Atlas Blue",
+        theme = "Classic Blue",
         animatedbg = true, -- Atlas X: moving theme backgrounds (off = still picture)
         mobilebutton = true,
         toggleicon = "Atlas X", -- toggle button picture: Atlas X, Windy Bee, Precise Bee, Buoyant Bee

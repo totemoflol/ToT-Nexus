@@ -143,7 +143,7 @@ return function(window)
         Flag = "progression.enabled",
         Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes",
     })
-    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Atlas X does not craft with the Blender." })
+    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Not available." })
     local routeBox
     routeBox = progression:AddTextbox({
         Placeholder = "Import Route",
