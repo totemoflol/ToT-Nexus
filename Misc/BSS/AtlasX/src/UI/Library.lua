@@ -39,6 +39,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
 local Maid = require("Core/Maid")
+local Backdrop = require("UI/Backdrop")
 local Logger = require("Core/Logger")
 local Env = require("Core/Env")
 local Theme = require("UI/Theme")
@@ -164,6 +165,14 @@ function Library.new(options)
     })
     self.Size = sizes.Window
     self.Main = main
+    -- animated theme backdrop (stars, aurora, petals...) behind everything
+    self.Backdrop = Backdrop.new(main, gui, self)
+    self.Maid:Give(self.Backdrop)
+    Theme.addRoot(gui)
+    self.Maid:Give(Theme.onApply(function(_, palette)
+        self.Backdrop:Set(palette.Backdrop)
+    end))
+    self.Backdrop:Set(Theme.current().Backdrop)
     self.Scale = Create("UIScale", { Scale = 1, Parent = main })
 
     -- Title bar ---------------------------------------------------------------
@@ -251,6 +260,7 @@ function Library.new(options)
         Create.padding(sizes.TopBarHeight - sizes.TitleBarHeight, 5, 5, 5),
     })
     self.Sidebar = sidebar
+    Theme.glass(sidebar, "Sidebar")
 
     local searchFrame = Create("Frame", {
         Name = "SearchBox",
@@ -924,7 +934,6 @@ function Tab:AddSection(name, right, collapsed, options)
     local frame = Create("Frame", {
         Name = "Section_" .. name,
         BackgroundColor3 = Theme.Colors.Section,
-        BackgroundTransparency = background and 0.4 or 0,
         Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
@@ -933,6 +942,7 @@ function Tab:AddSection(name, right, collapsed, options)
         Create.corner(Theme.Sizes.Corner),
         Create.list(0),
     })
+    Theme.glass(frame, "Section", background and 0.4 or 0)
     section.Frame = frame
 
     local header = Create("TextButton", {

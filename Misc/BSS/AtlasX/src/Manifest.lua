@@ -83,6 +83,7 @@ return {
     "Tabs/Toys",
     "Tabs/Webhook",
     "UI/Animate",
+    "UI/Backdrop",
     "UI/Binding",
     "UI/Console",
     "UI/Controls/Button",

@@ -11922,14 +11922,14 @@ return function(window, app)
 
     -- Interface (Atlas X) ---------------------------------------------------------
     local interface = tab:AddSection("Interface", false, true)
-    interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.accentNames() })
+    interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names() })
     interface:AddTextbox({ Text = "Toggle Key", Flag = "ui.togglekey", Placeholder = "RightShift" })
     interface:AddTextbox({ Text = "Stop Everything Key", Flag = "ui.stopkey", Placeholder = "None", Tooltip = "A key that turns Stop Everything on and off (for example F6). None = no key." })
     interface:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
     interface:AddSwitch({ Text = "Notifications", Flag = "ui.notifications" })
 
     Binder.watch("ui.theme", function(name)
-        Theme.setAccent(name)
+        Theme.apply(name)
     end)
     Binder.watch("ui.togglekey", function(key)
         if not window:SetToggleKey(key) then
@@ -13195,6 +13195,378 @@ function Animate.reveal(frame, shown, onDone, duration)
 end
 
 return Animate
+end
+BUNDLED_MODULES["UI/Backdrop"] = function(...)
+--[[
+    UI/Backdrop.lua
+    The moving picture behind the window for the animated themes (Theme.lua,
+    "Backdrop" of a theme):
+
+        galaxy     a dark gradient, soft nebula glows, twinkling stars and a
+                   shooting star every few seconds
+        aurora     slow drifting light bands over a few twinkling stars
+        particles  petals falling or embers rising
+
+    It sits behind every other part of the window; the sidebar and folder
+    bodies are see-through on these themes (Theme.glass), so it shows through.
+    It is cheap on purpose (a few dozen frames, short tweens) and stops
+    drawing new things while the window is hidden or collapsed.
+
+        local backdrop = Backdrop.new(main, gui, window)
+        backdrop:Set(Theme.current().Backdrop) -- nil = no backdrop
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Create = require("UI/Create")
+local Theme = require("UI/Theme")
+
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+
+local Backdrop = {}
+Backdrop.__index = Backdrop
+
+local random = Random.new()
+
+local function between(low, high)
+    return low + random:NextNumber() * (high - low)
+end
+
+local function pick(list)
+    return list[random:NextInteger(1, #list)]
+end
+
+local function play(instance, info, goal)
+    local tween = TweenService:Create(instance, info, goal)
+    tween:Play()
+    return tween
+end
+
+local function circle(parent, properties)
+    properties.BorderSizePixel = 0
+    properties.Parent = parent
+    return Create("Frame", properties, { Create.corner(999) })
+end
+
+function Backdrop.new(main, gui, window)
+    local self = setmetatable({}, Backdrop)
+    self.Main = main
+    self.Gui = gui
+    self.Window = window
+    self.Token = 0
+    self.Threads = {}
+
+    self.Root = Create("Frame", {
+        Name = "Backdrop",
+        Active = false,
+        BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 0,
+        ClipsDescendants = true,
+        Visible = false,
+        Parent = main,
+    }, {
+        Create.corner(Theme.Sizes.WindowCorner),
+    })
+    self.Gradient = Create("UIGradient", { Parent = self.Root })
+    self.Layer = Create("Frame", {
+        Name = "Layer",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+        Parent = self.Root,
+    })
+    return self
+end
+
+-- True while the window is on screen and open (nothing new is drawn
+-- otherwise).
+function Backdrop:_active()
+    local window = self.Window
+    return self.Root.Visible and self.Main.Visible and not (window and window.Minimized) and self.Gui.Enabled
+end
+
+function Backdrop:_clear()
+    self.Token += 1
+    for _, thread in ipairs(self.Threads) do
+        if coroutine.status(thread) ~= "dead" and thread ~= coroutine.running() then
+            pcall(task.cancel, thread)
+        end
+    end
+    self.Threads = {}
+    self.Layer:ClearAllChildren()
+end
+
+-- Runs `body(alive)` in its own thread until the backdrop changes.
+function Backdrop:_run(body)
+    local token = self.Token
+    local thread = task.spawn(function()
+        body(function()
+            return self.Token == token
+        end)
+    end)
+    table.insert(self.Threads, thread)
+end
+
+function Backdrop:_size()
+    local size = self.Root.AbsoluteSize
+    if size.X < 10 then
+        size = Vector2.new(790, 420)
+    end
+    return size
+end
+
+-------------------------------------------------------------------------------
+-- Effects
+-------------------------------------------------------------------------------
+
+local function addStars(self, count)
+    local stars, bases = {}, {}
+    for index = 1, count do
+        local roll = random:NextNumber()
+        local size = roll < 0.7 and 1 or (roll < 0.95 and 2 or 3)
+        local tint = random:NextNumber()
+        local color = tint < 0.7 and Color3.fromRGB(255, 255, 255)
+            or (tint < 0.85 and Color3.fromRGB(190, 210, 255) or Color3.fromRGB(255, 232, 190))
+        stars[index] = Create("Frame", {
+            Name = "Star",
+            BorderSizePixel = 0,
+            BackgroundColor3 = color,
+            BackgroundTransparency = between(0.1, 0.7),
+            Position = UDim2.new(random:NextNumber(), 0, random:NextNumber(), 0),
+            Size = UDim2.fromOffset(size, size),
+            ZIndex = 2,
+            Parent = self.Layer,
+        })
+        bases[index] = stars[index].BackgroundTransparency
+    end
+    -- a few stars twinkle at a time
+    self:_run(function(alive)
+        while alive() do
+            task.wait(between(0.12, 0.3))
+            if alive() and self:_active() and #stars > 0 then
+                local index = random:NextInteger(1, #stars)
+                local star, base = stars[index], bases[index]
+                play(star, TweenInfo.new(between(0.25, 0.6), Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, 0, true), {
+                    BackgroundTransparency = math.min(1, base + 0.5),
+                })
+            end
+        end
+    end)
+end
+
+local function addNebulae(self, nebulae)
+    for _, nebula in ipairs(nebulae or {}) do
+        local holder = Create("Frame", {
+            Name = "Nebula",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(nebula.X, nebula.Y),
+            Size = UDim2.fromOffset(nebula.Size, nebula.Size),
+            ZIndex = 1,
+            Parent = self.Layer,
+        })
+        -- a few stacked discs fake a soft glow
+        for ring = 1, 6 do
+            local scale = 1 - (ring - 1) * 0.15
+            circle(holder, {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromScale(scale, scale),
+                BackgroundColor3 = nebula.Color,
+                BackgroundTransparency = 0.955,
+            })
+        end
+        -- slow drift
+        local start = holder.Position
+        play(holder, TweenInfo.new(between(11, 17), Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+            Position = UDim2.new(start.X.Scale, between(-26, 26), start.Y.Scale, between(-18, 18)),
+        })
+    end
+end
+
+-- One shooting star: a thin bright streak with a fading tail.
+local function shoot(self)
+    local size = self:_size()
+    local goingRight = random:NextNumber() < 0.5
+    local angle = goingRight and between(15, 38) or 180 - between(15, 38)
+    local startX = goingRight and between(0, size.X * 0.55) or between(size.X * 0.45, size.X)
+    local startY = between(0, size.Y * 0.45)
+    local distance = between(260, 460)
+    local radians = math.rad(angle)
+    local length = between(60, 120)
+    local travel = between(0.5, 0.9)
+    local streak = Create("Frame", {
+        Name = "ShootingStar",
+        BorderSizePixel = 0,
+        BackgroundColor3 = Color3.fromRGB(235, 240, 255),
+        BackgroundTransparency = 0.05,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(startX, startY),
+        Size = UDim2.fromOffset(length, 2),
+        Rotation = angle,
+        ZIndex = 3,
+        Parent = self.Layer,
+    }, {
+        Create("UIGradient", {
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(0.75, 0.55),
+                NumberSequenceKeypoint.new(1, 0),
+            }),
+        }),
+        Create.corner(1),
+    })
+    local info = TweenInfo.new(travel, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    play(streak, info, {
+        Position = UDim2.fromOffset(startX + math.cos(radians) * distance, startY + math.sin(radians) * distance),
+    })
+    play(streak, TweenInfo.new(travel * 0.35, Enum.EasingStyle.Linear, Enum.EasingDirection.In, 0, false, travel * 0.65), {
+        BackgroundTransparency = 1,
+    })
+    Debris:AddItem(streak, travel + 0.15)
+end
+
+local function addShootingStars(self)
+    self:_run(function(alive)
+        task.wait(1.2)
+        while alive() do
+            if self:_active() then
+                shoot(self)
+                if random:NextNumber() < 0.2 then
+                    task.wait(between(0.15, 0.4))
+                    if alive() then
+                        shoot(self)
+                    end
+                end
+            end
+            task.wait(between(2.5, 6))
+        end
+    end)
+end
+
+local function buildGalaxy(self, spec)
+    addNebulae(self, spec.Nebulae)
+    addStars(self, spec.Stars or 50)
+    if spec.Shooting ~= false then
+        addShootingStars(self)
+    end
+end
+
+local function buildAurora(self, spec)
+    for index, band in ipairs(spec.Bands or {}) do
+        local frame = Create("Frame", {
+            Name = "Band",
+            BorderSizePixel = 0,
+            BackgroundColor3 = band.Color,
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.fromScale(0.5 + (index - 2) * 0.12, band.Y),
+            Size = UDim2.fromScale(1.5, 0.5),
+            Rotation = (index - 2) * 5,
+            ZIndex = 1,
+            Parent = self.Layer,
+        }, {
+            Create("UIGradient", {
+                Rotation = 90,
+                Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 1),
+                    NumberSequenceKeypoint.new(0.45, 0.86),
+                    NumberSequenceKeypoint.new(0.6, 0.9),
+                    NumberSequenceKeypoint.new(1, 1),
+                }),
+            }),
+        })
+        local sway = TweenInfo.new(between(9, 15), Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
+        play(frame, sway, {
+            Position = UDim2.fromScale(0.5 - (index - 2) * 0.1, band.Y + between(-0.08, 0.1)),
+            Rotation = -(index - 2) * 6 + between(-4, 4),
+            Size = UDim2.fromScale(1.5, between(0.35, 0.7)),
+        })
+    end
+    addStars(self, spec.Stars or 24)
+end
+
+local function buildParticles(self, spec)
+    local down = spec.Direction ~= "up"
+    local petal = spec.Shape == "petal"
+    local alive = 0
+    self:_run(function(running)
+        while running() do
+            task.wait(spec.Interval * between(0.6, 1.4))
+            if running() and self:_active() and alive < spec.Max then
+                alive += 1
+                local x = between(-0.05, 1.05)
+                local drift = between(-0.2, 0.2)
+                local time = between(spec.Time[1], spec.Time[2])
+                local size = petal and Vector2.new(random:NextInteger(6, 9), random:NextInteger(4, 6))
+                    or Vector2.new(random:NextInteger(2, 4), random:NextInteger(2, 4))
+                local startY = down and -0.06 or 1.06
+                local endY = down and 1.08 or -0.08
+                local particle = circle(self.Layer, {
+                    Name = "Particle",
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    BackgroundColor3 = pick(spec.Colors),
+                    BackgroundTransparency = petal and between(0.05, 0.3) or between(0, 0.25),
+                    Position = UDim2.fromScale(x, startY),
+                    Size = UDim2.fromOffset(size.X, size.Y),
+                    Rotation = between(0, 360),
+                    ZIndex = 2,
+                })
+                local fall = TweenInfo.new(time, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+                play(particle, fall, {
+                    Position = UDim2.fromScale(x + drift, endY),
+                    Rotation = particle.Rotation + (petal and between(-260, 260) or 0),
+                })
+                if not petal then
+                    -- embers die out as they rise
+                    play(particle, TweenInfo.new(time * 0.5, Enum.EasingStyle.Linear, Enum.EasingDirection.In, 0, false, time * 0.5), {
+                        BackgroundTransparency = 1,
+                    })
+                end
+                task.delay(time + 0.1, function()
+                    alive = math.max(0, alive - 1)
+                    particle:Destroy()
+                end)
+            end
+        end
+    end)
+end
+
+local BUILDERS = {
+    galaxy = buildGalaxy,
+    aurora = buildAurora,
+    particles = buildParticles,
+}
+
+-- Shows the backdrop described by `spec` (nil hides it).
+function Backdrop:Set(spec)
+    self:_clear()
+    local builder = spec and BUILDERS[spec.Kind]
+    if not builder then
+        self.Root.Visible = false
+        return
+    end
+    local keypoints = {}
+    local count = #spec.Gradient
+    for index, color in ipairs(spec.Gradient) do
+        keypoints[index] = ColorSequenceKeypoint.new(count == 1 and 0 or (index - 1) / (count - 1), color)
+    end
+    if count == 1 then
+        keypoints[2] = ColorSequenceKeypoint.new(1, spec.Gradient[1])
+    end
+    self.Gradient.Color = ColorSequence.new(keypoints)
+    self.Gradient.Rotation = spec.Rotation or 90
+    self.Root.Visible = true
+    builder(self, spec)
+end
+
+function Backdrop:Destroy()
+    self:_clear()
+    self.Root:Destroy()
+end
+
+return Backdrop
 end
 BUNDLED_MODULES["UI/Binding"] = function(...)
 --[[
@@ -14941,6 +15313,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
 local Maid = require("Core/Maid")
+local Backdrop = require("UI/Backdrop")
 local Logger = require("Core/Logger")
 local Env = require("Core/Env")
 local Theme = require("UI/Theme")
@@ -15066,6 +15439,14 @@ function Library.new(options)
     })
     self.Size = sizes.Window
     self.Main = main
+    -- animated theme backdrop (stars, aurora, petals...) behind everything
+    self.Backdrop = Backdrop.new(main, gui, self)
+    self.Maid:Give(self.Backdrop)
+    Theme.addRoot(gui)
+    self.Maid:Give(Theme.onApply(function(_, palette)
+        self.Backdrop:Set(palette.Backdrop)
+    end))
+    self.Backdrop:Set(Theme.current().Backdrop)
     self.Scale = Create("UIScale", { Scale = 1, Parent = main })
 
     -- Title bar ---------------------------------------------------------------
@@ -15153,6 +15534,7 @@ function Library.new(options)
         Create.padding(sizes.TopBarHeight - sizes.TitleBarHeight, 5, 5, 5),
     })
     self.Sidebar = sidebar
+    Theme.glass(sidebar, "Sidebar")
 
     local searchFrame = Create("Frame", {
         Name = "SearchBox",
@@ -15826,7 +16208,6 @@ function Tab:AddSection(name, right, collapsed, options)
     local frame = Create("Frame", {
         Name = "Section_" .. name,
         BackgroundColor3 = Theme.Colors.Section,
-        BackgroundTransparency = background and 0.4 or 0,
         Size = UDim2.new(1, 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
@@ -15835,6 +16216,7 @@ function Tab:AddSection(name, right, collapsed, options)
         Create.corner(Theme.Sizes.Corner),
         Create.list(0),
     })
+    Theme.glass(frame, "Section", background and 0.4 or 0)
     section.Frame = frame
 
     local header = Create("TextButton", {
@@ -16254,9 +16636,10 @@ BUNDLED_MODULES["UI/Theme"] = function(...)
     Colours, fonts, sizes and timings used by the interface, matched to
     Atlas's UI.
 
-    Change colours here, or add a theme to `Theme.Accents` and it appears in
-    Config > Interface > Theme. Elements registered with Theme.bind() are
-    recoloured live when the theme changes.
+    Change colours here, or add a theme to `Theme.Themes` (and `Theme.Order`)
+    and it appears in Config > Interface > Theme. Theme.apply(name) recolours
+    the whole window live: every colour that belongs to the old palette is
+    swapped for the matching colour of the new one.
 ]]
 
 local Theme = {}
@@ -16294,16 +16677,7 @@ Theme.Colors = {
     ToggleBox = Color3.fromRGB(36, 57, 86), -- [Atlas shot] check box (the accent 40% of the way to the folder colour)
 }
 
--- Accent presets (Config > Interface > Theme). The accent colours the title
--- bar, the buttons and (darkened) the check boxes.
-Theme.Accents = {
-    ["Atlas Blue"] = Color3.fromRGB(42, 74, 123),
-    ["Honey"] = Color3.fromRGB(150, 105, 25),
-    ["Mint"] = Color3.fromRGB(35, 120, 85),
-    ["Rose"] = Color3.fromRGB(140, 50, 80),
-    ["Violet"] = Color3.fromRGB(85, 60, 150),
-    ["Ember"] = Color3.fromRGB(150, 65, 35),
-}
+-- Theme presets are defined further down (Theme.Themes).
 
 -- Fonts. Roblox draws Gotham with Montserrat.
 Theme.Fonts = {
@@ -16381,8 +16755,184 @@ function Theme.atlasOverrides()
     return typeof(color) == "Color3" and color or nil, background and true or false
 end
 
+-------------------------------------------------------------------------------
+-- Themes
+-------------------------------------------------------------------------------
+-- A theme is a full palette (every key of Theme.Colors), a "Glass" table (how
+-- see-through the sidebar and folder bodies are, so an animated backdrop
+-- shows through) and an optional "Backdrop" description for UI/Backdrop.lua.
+-- Atlas Blue is Atlas's own look (the values above) and is the default.
+
+local function rgb(r, g, b)
+    return Color3.fromRGB(r, g, b)
+end
+
+local BLACK = Color3.new(0, 0, 0)
+
+-- Builds a palette from a few base colours; every other surface is mixed
+-- from them.
+local function derive(spec)
+    local text = spec.text or rgb(255, 255, 255)
+    local accent = spec.accent
+    local palette = {
+        Window = spec.window,
+        TopBar = accent,
+        Sidebar = spec.sidebar,
+        SidebarDivider = Theme.mix(spec.sidebar, text, 0.12),
+        Section = spec.section,
+        SectionHeader = spec.header,
+        Control = spec.control,
+        ControlHover = Theme.mix(spec.control, text, 0.07),
+        SliderFill = Theme.mix(spec.control, text, 0.14),
+        Stroke = Theme.mix(spec.control, spec.section, 0.5),
+        Text = text,
+        SubText = Theme.mix(text, spec.window, 0.2),
+        TabText = Theme.mix(text, spec.window, 0.04),
+        Disabled = Theme.mix(text, spec.window, 0.55),
+        TabSelected = text,
+        Danger = Theme.Colors.Danger,
+        Warning = Theme.Colors.Warning,
+        Tooltip = Theme.mix(spec.window, BLACK, 0.7),
+        Accent = accent,
+        ToggleBox = Theme.mix(accent, spec.section, 0.4),
+    }
+    return palette
+end
+
+local function theme(spec, glass, backdrop)
+    return { Colors = derive(spec), Glass = glass or { Sidebar = 0, Section = 0 }, Backdrop = backdrop }
+end
+
+local ATLAS = {}
+for key, color in pairs(Theme.Colors) do
+    ATLAS[key] = color
+end
+
+local GLASS = { Sidebar = 0.3, Section = 0.28 }
+
+Theme.Themes = {
+    ["Atlas Blue"] = { Colors = ATLAS, Glass = { Sidebar = 0, Section = 0 } },
+    ["Midnight"] = theme({
+        window = rgb(0, 0, 0), sidebar = rgb(11, 11, 14), section = rgb(8, 8, 11),
+        header = rgb(24, 24, 30), control = rgb(32, 32, 40), accent = rgb(70, 110, 200),
+    }),
+    ["Honey"] = theme({
+        window = rgb(24, 21, 16), sidebar = rgb(34, 30, 22), section = rgb(30, 26, 19),
+        header = rgb(54, 46, 31), control = rgb(64, 55, 38), accent = rgb(150, 105, 25),
+        text = rgb(255, 250, 238),
+    }),
+    ["Mint"] = theme({
+        window = rgb(15, 23, 21), sidebar = rgb(22, 33, 30), section = rgb(19, 28, 25),
+        header = rgb(32, 49, 43), control = rgb(38, 59, 52), accent = rgb(35, 120, 85),
+        text = rgb(240, 255, 249),
+    }),
+    ["Ocean"] = theme({
+        window = rgb(9, 21, 31), sidebar = rgb(13, 31, 45), section = rgb(11, 26, 38),
+        header = rgb(20, 50, 72), control = rgb(26, 62, 88), accent = rgb(20, 120, 170),
+        text = rgb(238, 248, 255),
+    }),
+    ["Rose"] = theme({
+        window = rgb(24, 17, 21), sidebar = rgb(35, 23, 29), section = rgb(30, 20, 26),
+        header = rgb(53, 33, 44), control = rgb(63, 40, 53), accent = rgb(140, 50, 80),
+        text = rgb(255, 242, 247),
+    }),
+    ["Violet"] = theme({
+        window = rgb(19, 17, 26), sidebar = rgb(27, 24, 38), section = rgb(24, 21, 33),
+        header = rgb(41, 35, 59), control = rgb(49, 42, 71), accent = rgb(85, 60, 150),
+        text = rgb(246, 242, 255),
+    }),
+    ["Ember"] = theme({
+        window = rgb(24, 17, 15), sidebar = rgb(35, 23, 20), section = rgb(31, 21, 18),
+        header = rgb(55, 35, 29), control = rgb(67, 43, 36), accent = rgb(150, 65, 35),
+        text = rgb(255, 245, 238),
+    }),
+    ["Sunset"] = theme({
+        window = rgb(26, 16, 28), sidebar = rgb(38, 22, 40), section = rgb(33, 19, 36),
+        header = rgb(63, 32, 58), control = rgb(75, 38, 67), accent = rgb(205, 80, 95),
+        text = rgb(255, 240, 240),
+    }),
+    -- Animated themes: the backdrop draws behind the window and shows
+    -- through the sidebar and folder bodies.
+    ["Galaxy"] = theme({
+        window = rgb(8, 6, 20), sidebar = rgb(14, 10, 34), section = rgb(13, 9, 32),
+        header = rgb(31, 21, 68), control = rgb(40, 28, 84), accent = rgb(112, 62, 204),
+        text = rgb(242, 237, 255),
+    }, GLASS, {
+        Kind = "galaxy",
+        Rotation = 60,
+        Gradient = { rgb(6, 5, 22), rgb(24, 9, 52), rgb(7, 10, 40) },
+        Nebulae = {
+            { X = 0.2, Y = 0.3, Size = 330, Color = rgb(150, 60, 220) },
+            { X = 0.78, Y = 0.7, Size = 380, Color = rgb(50, 90, 230) },
+            { X = 0.55, Y = 0.1, Size = 240, Color = rgb(230, 70, 160) },
+        },
+        Stars = 55,
+        Shooting = true,
+    }),
+    ["Aurora"] = theme({
+        window = rgb(6, 15, 19), sidebar = rgb(10, 24, 30), section = rgb(9, 21, 27),
+        header = rgb(18, 49, 57), control = rgb(24, 61, 71), accent = rgb(30, 150, 130),
+        text = rgb(236, 255, 250),
+    }, GLASS, {
+        Kind = "aurora",
+        Rotation = 90,
+        Gradient = { rgb(4, 10, 24), rgb(6, 20, 30), rgb(5, 14, 20) },
+        Bands = {
+            { Color = rgb(60, 255, 150), Y = 0.12 },
+            { Color = rgb(40, 220, 220), Y = 0.3 },
+            { Color = rgb(150, 90, 255), Y = 0.2 },
+        },
+        Stars = 28,
+        Shooting = false,
+    }),
+    ["Sakura"] = theme({
+        window = rgb(27, 18, 25), sidebar = rgb(40, 26, 35), section = rgb(35, 23, 31),
+        header = rgb(68, 40, 57), control = rgb(82, 48, 68), accent = rgb(200, 100, 140),
+        text = rgb(255, 241, 246),
+    }, GLASS, {
+        Kind = "particles",
+        Rotation = 90,
+        Gradient = { rgb(36, 20, 36), rgb(24, 15, 26) },
+        Direction = "down",
+        Shape = "petal",
+        Colors = { rgb(255, 183, 206), rgb(255, 160, 190), rgb(255, 214, 226) },
+        Interval = 0.55,
+        Max = 16,
+        Time = { 6, 10 },
+    }),
+    ["Inferno"] = theme({
+        window = rgb(20, 10, 8), sidebar = rgb(32, 15, 11), section = rgb(28, 13, 10),
+        header = rgb(59, 26, 17), control = rgb(73, 32, 21), accent = rgb(212, 82, 22),
+        text = rgb(255, 242, 232),
+    }, GLASS, {
+        Kind = "particles",
+        Rotation = 90,
+        Gradient = { rgb(12, 6, 8), rgb(30, 12, 8), rgb(70, 22, 8) },
+        Direction = "up",
+        Shape = "ember",
+        Colors = { rgb(255, 150, 40), rgb(255, 100, 30), rgb(255, 205, 80) },
+        Interval = 0.22,
+        Max = 28,
+        Time = { 3.5, 6.5 },
+    }),
+}
+
+Theme.Order = {
+    "Atlas Blue", "Midnight", "Honey", "Mint", "Ocean", "Rose", "Violet", "Ember", "Sunset",
+    "Galaxy", "Aurora", "Sakura", "Inferno",
+}
+
+Theme.Glass = { Sidebar = 0, Section = 0 }
+Theme.Current = "Atlas Blue"
+
 -- Registry of instance properties that follow a theme colour.
 local bound = setmetatable({}, { __mode = "k" })
+-- Instances whose BackgroundTransparency follows Theme.Glass[key] (never
+-- below `floor`).
+local glassed = setmetatable({}, { __mode = "k" })
+-- Roots whose descendants are recoloured when the theme changes.
+local roots = setmetatable({}, { __mode = "k" })
+local listeners = {}
 
 function Theme.bind(instance, property, colorKey)
     bound[instance] = bound[instance] or {}
@@ -16391,14 +16941,106 @@ function Theme.bind(instance, property, colorKey)
     return instance
 end
 
-function Theme.setAccent(name)
-    local color = Theme.Accents[name]
-    if not color then
+-- Makes `instance` see-through by the theme's Glass[key] (at least `floor`).
+function Theme.glass(instance, key, floor)
+    glassed[instance] = { Key = key, Floor = floor or 0 }
+    instance.BackgroundTransparency = math.max(floor or 0, Theme.Glass[key] or 0)
+    return instance
+end
+
+function Theme.addRoot(instance)
+    roots[instance] = true
+end
+
+-- fn(name, theme) runs after every theme change; returns a function that
+-- removes it.
+function Theme.onApply(fn)
+    table.insert(listeners, fn)
+    return function()
+        local index = table.find(listeners, fn)
+        if index then
+            table.remove(listeners, index)
+        end
+    end
+end
+
+function Theme.current()
+    return Theme.Themes[Theme.Current]
+end
+
+-- Colours are compared by their 0-255 values (an instance stores floats).
+local function key(color)
+    return math.floor(color.R * 255 + 0.5) * 65536 + math.floor(color.G * 255 + 0.5) * 256 + math.floor(color.B * 255 + 0.5)
+end
+
+local MAPPED = {
+    "Window", "Sidebar", "SidebarDivider", "Section", "SectionHeader", "Control", "ControlHover",
+    "SliderFill", "Stroke", "Text", "SubText", "TabText", "Disabled", "Tooltip", "Accent", "ToggleBox",
+}
+
+local SKIP = { Backdrop = true, AtlasXLogo = true }
+
+local COLOR_PROPERTIES = {
+    { "GuiObject", "BackgroundColor3" },
+    { "TextLabel", "TextColor3" },
+    { "TextButton", "TextColor3" },
+    { "TextBox", "TextColor3" },
+    { "TextBox", "PlaceholderColor3" },
+    { "ImageLabel", "ImageColor3" },
+    { "ImageButton", "ImageColor3" },
+    { "ScrollingFrame", "ScrollBarImageColor3" },
+    { "UIStroke", "Color" },
+}
+
+local function recolor(instance, map)
+    for _, entry in ipairs(COLOR_PROPERTIES) do
+        if instance:IsA(entry[1]) then
+            local current = instance[entry[2]]
+            local replacement = map[key(current)]
+            if replacement then
+                instance[entry[2]] = replacement
+            end
+        end
+    end
+    for _, child in ipairs(instance:GetChildren()) do
+        if not SKIP[child.Name] then
+            recolor(child, map)
+        end
+    end
+end
+
+-- Switches to the theme called `name`: every colour in the interface changes
+-- to the matching colour of the new palette.
+function Theme.apply(name)
+    local new = Theme.Themes[name]
+    if not new then
         return false
     end
-    Theme.Colors.Accent = color
-    Theme.Colors.TopBar = color
-    Theme.Colors.ToggleBox = Theme.mix(color, Theme.Colors.Section, 0.4)
+    if name == Theme.Current then
+        -- same palette: nothing to recolour, but backdrops may not be shown yet
+        for _, listener in ipairs(listeners) do
+            pcall(listener, name, new)
+        end
+        return true
+    end
+    local map = {}
+    for _, colorKey in ipairs(MAPPED) do
+        local oldKey = key(Theme.Colors[colorKey])
+        if map[oldKey] == nil then
+            map[oldKey] = new.Colors[colorKey]
+        end
+    end
+    Theme.Current = name
+    for colorKey, color in pairs(new.Colors) do
+        Theme.Colors[colorKey] = color
+    end
+    Theme.Glass.Sidebar = new.Glass.Sidebar
+    Theme.Glass.Section = new.Glass.Section
+    for root in pairs(roots) do
+        if root.Parent then
+            pcall(recolor, root, map)
+        end
+    end
     for instance, properties in pairs(bound) do
         if instance.Parent then
             for property, colorKey in pairs(properties) do
@@ -16408,17 +17050,26 @@ function Theme.setAccent(name)
             end
         end
     end
+    for instance, info in pairs(glassed) do
+        if instance.Parent then
+            pcall(function()
+                instance.BackgroundTransparency = math.max(info.Floor, Theme.Glass[info.Key] or 0)
+            end)
+        end
+    end
+    for _, listener in ipairs(listeners) do
+        pcall(listener, name, new)
+    end
     return true
 end
 
-function Theme.accentNames()
-    local names = {}
-    for name in pairs(Theme.Accents) do
-        table.insert(names, name)
-    end
-    table.sort(names)
-    return names
+Theme.setAccent = Theme.apply -- old name
+
+function Theme.names()
+    return table.clone(Theme.Order)
 end
+
+Theme.accentNames = Theme.names -- old name
 
 return Theme
 end

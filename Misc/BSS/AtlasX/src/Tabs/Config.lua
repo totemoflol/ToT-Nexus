@@ -233,14 +233,14 @@ return function(window, app)
 
     -- Interface (Atlas X) ---------------------------------------------------------
     local interface = tab:AddSection("Interface", false, true)
-    interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.accentNames() })
+    interface:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names() })
     interface:AddTextbox({ Text = "Toggle Key", Flag = "ui.togglekey", Placeholder = "RightShift" })
     interface:AddTextbox({ Text = "Stop Everything Key", Flag = "ui.stopkey", Placeholder = "None", Tooltip = "A key that turns Stop Everything on and off (for example F6). None = no key." })
     interface:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
     interface:AddSwitch({ Text = "Notifications", Flag = "ui.notifications" })
 
     Binder.watch("ui.theme", function(name)
-        Theme.setAccent(name)
+        Theme.apply(name)
     end)
     Binder.watch("ui.togglekey", function(key)
         if not window:SetToggleKey(key) then
