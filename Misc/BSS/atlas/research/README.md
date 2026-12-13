@@ -34,6 +34,7 @@ running on the **Roblox Delta** executor (Android).
 | [07-limitations-open-questions.md](07-limitations-open-questions.md) | Known limitations and unresolved issues |
 | [08-recommendations.md](08-recommendations.md) | Safe cleanup and verification roadmap |
 | [09-appendix-raw-scans.md](09-appendix-raw-scans.md) | Verbatim scanner outputs (primary evidence for the above) |
+| [10-devirtualiser-findings.md](10-devirtualiser-findings.md) | Offline devirtualiser results: interpreter structure, encryption, protection layer, where the lift stops (work in progress) |
 
 ## Related material in this repository
 
