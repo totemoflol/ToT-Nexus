@@ -188,6 +188,14 @@ GUI tree (position, rotation, colours, gradients, strokes, images, text) to
 JSON from the game and draw it with a Python/PIL renderer in the scratchpad;
 the scripts are not in the repo (recreate them if needed).
 
+Changed 2026-12-13 (0bc11f4): text on accent fills (buttons, ticked boxes)
+turns near-black when the accent is bright (`Style.onAccent`); Sunset uses
+less glass. Precise: crosshairs are workspace.Particles "Crosshair"
+MeshParts (8.5 wide) that shrink to ~0 when they fire; they are now URGENT,
+fired ones are ignored, and the farmer holds inside until it fires (max 7 s).
+Live: 8 of 48 crosshairs stood in at firing over 52 s (up to 5 at once).
+The owner's Preset 1 had farmprecise = false; it was switched on.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
