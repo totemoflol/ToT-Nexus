@@ -472,7 +472,11 @@ cannon/portal/slingshot actions) and follows the result in handler 185 (36917-37
 Atlas X needs its own source (PathfindingService plus a small hand-checked route table). `Misc/BSS/chatgpt.md` was REPLACED by a
 brief for ChatGPT for this one task (design, performance rules, four probe scripts for the owner to run in the game because the
 map cannot be seen offline, build/test steps, live test list). The probes were only compile-checked. Nothing in Atlas X was
-changed for this yet.
+changed for this yet. Owner then asked for a more complex, better solution (executor Astra 6.3): the brief now describes a
+layered system (straight-line raycast fast path; own recorded navigation graph with A*, built in the game by a background
+builder/recorder and stored in `AtlasX/nav/graph.json`; `PathfindingService`; a small hand-checked route table; a recovery
+ladder) with gate/bee-count edges, load-time and per-frame rules, settings (`walk.pathfinding`, `walk.showpath`) and five probes
+(A-E). Executor functions must be detected at runtime, not assumed.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from

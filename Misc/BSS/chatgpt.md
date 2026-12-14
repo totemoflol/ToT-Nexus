@@ -4,6 +4,10 @@ This replaces the earlier brief. The one task is: make Atlas X's **Walk**
 movement find its way around obstacles instead of pushing into them. Read all
 of this before you change anything.
 
+Aim high: the owner wants the best solution, not the smallest, and runs a powerful
+executor (Astra 6.3). Build a layered navigation system (section 4), but keep it
+lean at load time and per frame (section 5).
+
 Atlas X is the owner's private Bee Swarm Simulator script (Roblox, Luau, run
 through an executor). Game logic must not be guessed: where a fact is missing
 this brief gives a probe script for the owner to run (section 6). Ask for the
@@ -126,79 +130,167 @@ reset when everything fails.
 - Walk speed is often high (70 in the owner's config): paths with sharp corners
   overshoot; arrival tolerance and corner cutting matter.
 
-## 4. What to build
+## 4. What to build (a full navigation system, not a patch)
 
-A new module `src/Game/Pathing.lua` and a rewritten `walkTo` in `Movement.lua`
-that uses it. Keep `Movement.to`'s signature, its return values `(ok, reason)`
-and its reason strings ("cancelled", "timed out", "sent back by the game",
-"zone locked", "no character"), its `options` (`tolerance`, `timeout`,
-`shouldContinue`, `label`, `mode`, `fallbackTween`, `speed`, `direct`), the
-`Movement.lastResult` record and the logging. Add a log tag for Walk results,
-for example `[Walk OK] reached X (n studs, t s)` and `[Walk FAIL] <reason>`
-(today a Walk trip is logged under the "[Tween ...]" tag).
+The owner runs a powerful executor (Astra 6.3) and wants the best result, not the
+smallest one. Build a layered navigation system. Keep `Movement.to`'s signature,
+its return values `(ok, reason)` and its reason strings ("cancelled", "timed out",
+"sent back by the game", "zone locked", "no character", plus new "stuck" and
+"no path"), its `options` (`tolerance`, `timeout`, `shouldContinue`, `label`,
+`mode`, `fallbackTween`, `speed`, `direct`), `Movement.lastResult` and the
+logging. A Walk trip is currently logged under the "[Tween ...]" tag; give it its
+own: `[Walk OK] reached X (n studs, t s, via <planner>)` and
+`[Walk FAIL] <reason>`.
 
-Recommended design (change it only with a written reason):
+### 4.1 Layers (try in this order, stop at the first that works)
 
-1. **Fast path (free).** Before planning, test whether the straight line is
-   walkable: a raycast at foot height and one at chest height from the root to
-   the target (filter: the character, `workspace.Particles`, `workspace.Collectibles`,
-   and anything not collidable), plus a short downward ray at the end point and a
-   couple of points along a long line to catch gaps. If clear, behave exactly as
-   today (`MoveTo` straight). Most in-field moves and short hops stay on this
-   path and cost almost nothing.
-2. **Plan with Roblox `PathfindingService`** when the line is blocked or the trip is
-   long (hive to field, toys, NPCs): `CreatePath({ AgentRadius = 2, AgentHeight
-   = 5, AgentCanJump = true, AgentCanClimb = false, WaypointSpacing = 4..8 })`
-   (tune from the probes), `path:ComputeAsync(start, goal)` inside `pcall`,
-   `path.Status == Enum.PathStatus.Success`, `path:GetWaypoints()`; each
-   `PathWaypoint` has `Position`, `Action` (`Walk`, `Jump`, `Custom`) and
-   `Label`. Compute off the movement thread (`task.spawn`) and yield with a
-   timeout; never block a frame. Check the probes (section 6) to see whether
-   PathfindingService works in this game at all and over what distances; if a
-   single long path fails, split the trip into legs through known waypoints
-   (see 4).
-3. **Known-route table for the hard spots.** Use a small static table of
-   hand-checked waypoints for places a navmesh handles badly (leaving the hive
-   platform, field entrances, the Cave route that `caveWaypoint` already knows).
-   The owner's probe output tells you the real coordinates; do not invent them.
-4. **Follow the path.** For each waypoint `MoveTo` and wait until within a small
-   tolerance (about 3 studs, 4 for the last) or `Humanoid.MoveToFinished`; skip
-   waypoints already passed (cut corners when the next one is already visible by
-   raycast); on `Action == Jump` jump when the character is grounded; throttle
-   re-issuing `MoveTo` (the old code resends every 2 s or when stopped).
-5. **Stuck handling.** If progress stalls (no movement for 0.5-1 s, or distance to
-   the next waypoint not shrinking), in order: jump, step a few studs to the side
-   then re-send, **re-plan** from the current position (at most 2-3 times), then
-   fall back (`options.fallbackTween` when set, else return `false, "stuck"`).
-   Keep the existing "sent back" detection so a bee-gate teleport ends the
-   trip as "sent back by the game" and is remembered.
-6. **`Path.Blocked` event**: when a waypoint further ahead becomes blocked,
-   re-plan once. Disconnect it when the trip ends.
-7. **Cache** plans for repeated trips (hive to the same field): key by rounded
-   start and goal (for example to the nearest 8 studs); reuse while the
-   character is near the stored start; drop the entry when a trip along it failed.
-   Keep the cache small (about 32 entries).
-8. **Cleanup.** Every connection, task and cached `Path` object must be released
-   when a trip ends or is cancelled (`Movement.stop()`), and everything on
-   unload. A new `Movement.to` must cancel the running walk (the file uses a
-   `generation` token for this: check `Movement.isCurrent(token)`).
+0. **Fast path (free).** Straight line check: raycasts at foot and chest height from
+   the root to the target (filter: the character, `workspace.Particles`,
+   `workspace.Collectibles`, non-collidable parts), a downward ray at the end point,
+   and downward rays every ~12 studs along long lines to catch gaps and drops. If
+   clear: the old straight `MoveTo` (most in-field moves and short hops).
+1. **Own navigation graph (the strongest layer).** A saved graph of ground nodes and
+   typed edges, like Atlas's own, searched with A\* at runtime. Section 4.2.
+2. **Roblox `PathfindingService`** for trips the graph does not cover or when the
+   graph file is missing: `CreatePath({ AgentRadius, AgentHeight, AgentCanJump =
+   true, AgentCanClimb = false, WaypointSpacing, Costs })`, `ComputeAsync` in
+   `pcall` with a timeout, `GetWaypoints()` (`Position`, `Action`, `Label`).
+   Tune parameters from the probes. If one long path fails, split the trip into
+   legs through graph nodes or the route table.
+3. **Route table** (small, static, hand-checked from the owner's probe output) for
+   the hard spots: leaving the hive platform, field entrances, the Cave route that
+   `Movement.caveWaypoint` already knows, gates. Never invent coordinates.
+4. **Recovery ladder** when a leg stalls: jump; step sideways/back then re-send;
+   re-plan from the current spot (at most 3 times, each with the blocked segment
+   penalised so the next plan differs); `options.fallbackTween` if set; finally
+   `false, "stuck"` with the position logged. Never leave the character pushing
+   against an obstacle: a stall is detected within about 1 s.
+
+### 4.2 The navigation graph and how it is made
+
+Atlas's own graph is protected, so Atlas X records its own from the real map.
+
+- **Node**: a ground point (`Vector3`, standing height). **Edge**: `{ to, cost,
+  kind }` with kind `walk`, `jump`, `drop`, `step`, `gate`, `wait`, or `action`
+  for special transport (cannon, portal, slingshot; the existing Atlas X code for
+  those is `Game/Toys.lua` and the Red/Blue cannon handlers 143 and 166-170 in the
+  Atlas file; implement an edge kind only when the owner asks).
+- **Builder (in game, background, spread over frames, off by default)**: a Debug
+  or Config button "Build Nav Graph". It samples ground on a grid across the
+  walkable area (use the bounds from probe E), keeps points where a downward
+  raycast lands on collidable ground not in `workspace.Gates`/water, connects
+  neighbours when a character-sized capsule sweep (raycast fan or
+  `workspace:Blockcast`/`Spherecast` if available; check at runtime) is clear,
+  marks `jump` edges where the height difference is within the jump height, `drop`
+  edges where the character can fall safely, and rejects steep or blocked links.
+  It must work in small time slices (about 4 ms per frame, as `Loading/Pacer.lua`
+  does), show progress in the UI, be cancellable, and never run unless the owner
+  starts it.
+- **Recorder (optional, cheap, high value)**: a switch "Record Route" saves
+  positions while the owner walks by hand (one node per ~4 studs, jump flagged
+  when the humanoid jumps), merging them into the graph. Successful Walk trips can
+  also feed the graph (store the followed waypoints), so it improves with use.
+- **Storage**: one compact JSON file `AtlasX/nav/graph.json` through
+  `Core/FileSystem.lua` (arrays of numbers, not nested objects with string keys;
+  positions rounded to 0.5 stud). Guard every executor call (`isfile`, `readfile`,
+  `writefile`, `makefolder`) and fall back to layers 0, 2, 3 when files are not
+  available. Version the file.
+- **Loading**: lazily on the first Walk trip, decoded in slices on a background
+  task (never a single long decode); build a spatial hash (cell about 24 studs)
+  for nearest-node queries. Do not touch the file at startup.
+- **Search**: A\* with a binary heap, a hash grid for the start and goal snap
+  (nearest node reachable by raycast within 100 studs, like Atlas handler 191), a
+  straight-line heuristic, edge costs from distance plus a penalty for jumps and a
+  large penalty for edges flagged blocked in this session. Reuse tables between
+  searches to keep garbage near zero. Cache whole results for repeated trips (hive
+  to the same field), about 32 entries, dropped when a trip along one fails.
+- **Gates and bee counts**: edges through `workspace.Gates` carry the gate's bee
+  requirement (the gate names say it: "5 Bee Gate" ... "35 Bee Gate"). With too few
+  bees (`Hive.beeCount()`) those edges are not used, so the character does not run
+  into a closed gate; a trip that needs one fails as "zone locked" without walking.
+  The existing "sent back" detection stays as the safety net.
+
+### 4.3 Following a route well
+
+- Per waypoint `MoveTo` and wait until within a small tolerance (about 3 studs,
+  the caller's `tolerance` for the last one) or `Humanoid.MoveToFinished`; skip
+  waypoints already passed; cut corners when the next waypoint is already visible
+  by raycast (important at high walk speeds, the owner uses 70, where sharp
+  corners overshoot).
+- Jumps are timed like Atlas's (handler 185): wait until grounded, jump when the
+  next waypoint is higher than about 2 studs or flagged, and re-issue `MoveTo`
+  after landing.
+- **Unstuck detection** from velocity and progress together (not only distance):
+  no movement for 0.5 s, or the distance to the next waypoint not shrinking over
+  1 s, starts the recovery ladder. Record where the character got stuck (rounded)
+  and the kind of obstacle (the raycast hit's full name) in the log and in
+  `Movement.lastResult`; `Features/Misc/SessionLog.lua` already writes recent log
+  lines, so a bad spot can be fixed later from a kick/stuck report.
+- `Path.Blocked`, if layer 2 is in use: re-plan once when a waypoint ahead gets
+  blocked; disconnect it when the trip ends.
+- Dynamic obstacles (monsters, other players, moving platforms): a short sideways
+  step and re-plan, not a long detour; do not path through the hive/field of
+  another player's balloon or the like (unknown; use the probes).
+- Optional **path preview** for debugging: draw the waypoints as small neon parts
+  or beams in `workspace` while a Debug switch "Show Path" is on (default off,
+  cleaned up on trip end and on unload; never created when the switch is off).
+
+### 4.4 Settings and UI
+
+Add only what is needed, each with a default in `Configuration/Defaults.lua`
+(Atlas X-only keys go in the `atlasx` block automatically) and a tooltip:
+
+- `walk.pathfinding` (switch, default true): turn the whole system off to get the old
+  straight walk.
+- `walk.showpath` (switch, default false) and the buttons "Build Nav Graph",
+  "Clear Nav Data" and the switch "Record Route", in a Debug (or Config >
+  Movement) section. Replace no existing control; use the section API
+  (`AddSwitch`, `AddButton`, `AddLabel`) so every control goes through the load
+  pacer.
+- A status label for the graph ("not built", "n nodes, built DD HH:MM",
+  "building 42%").
+
+### 4.5 Files (suggested split; keep each file focused)
+
+`Game/Nav/Graph.lua` (store, spatial hash, load/save), `Game/Nav/Search.lua`
+(A\*, heap), `Game/Nav/Builder.lua` (sampler and recorder), `Game/Pathing.lua`
+(facade: `Pathing.plan(from, to, options)` returns waypoints or nil, reason),
+`Game/Walker.lua` (follows a route with the recovery ladder), and `walkTo` in
+`Movement.lua` reduced to a call into the walker. Any new module goes through
+`require("Game/...")`; `Features/Registry.lua` is only for feature modules with an
+`init()`; navigation modules are libraries and are loaded by `Movement.lua`.
+
+### 4.6 The executor
+
+The owner's executor is Astra 6.3 and is described as very capable. Do not rely on
+memory about its API: detect every function at runtime with guarded checks
+(`typeof(writefile) == "function"`, `pcall`) and give each a fallback. The code
+must still work, with fewer layers, when a function is missing. `Core/Env.lua` and
+`Core/FileSystem.lua` already wrap the common ones; extend them rather than
+calling executor globals everywhere.
 
 ## 5. Performance and load time
 
-- `init`/require time: `Pathing.lua` must create nothing and call no service
-  methods at load. Get `PathfindingService` lazily the first time a trip needs it.
-  Never `require` a game ModuleScript from code that can run while the UI is being
-  built (this once broke the Toys tab).
-- No work per frame except the follow loop, which should poll at 0.05-0.1 s
-  (`task.wait`) like the old one, with no table or closure creation per tick.
-- At most one `ComputeAsync` in flight; a hard timeout of about 5 s per plan.
-- Raycast parameters objects are created once and reused.
-- A plan is computed only when the fast path says the line is blocked or the
-  trip is longer than a threshold (start with 60 studs).
+- Nothing at load: no file reads, no service calls, no raycasts, no graph decode.
+  `Pathing` and the nav modules create nothing until the first Walk trip.
+  Get `PathfindingService` lazily. Never `require` a game ModuleScript from code
+  that can run while the UI is being built (this once broke the Toys tab).
+- The graph file is decoded and indexed on a background task in slices of about
+  3-4 ms per frame; a trip that starts before it is ready uses layers 0, 2, 3 and
+  the graph joins in when ready.
+- The follow loop polls at 0.05-0.1 s with no table or closure creation per tick;
+  raycast parameter objects and A\* scratch tables are created once and reused.
+- At most one `ComputeAsync` and one graph search in flight; hard timeouts (about
+  5 s for a plan, 1 s for a graph search).
+- A plan is made only when the fast path says the line is blocked or the trip is
+  longer than a threshold (start with 60 studs). Short in-area moves (circling a
+  boss, sprinkler spots, puffshroom hunting) must stay on the free path.
+- Builder and recorder work only while they are switched on; the graph in memory is
+  freed when `walk.pathfinding` is turned off.
 
-## 6. Probes the owner must run first (Luau, in the executor)
+## 6. Probes the owner must run first (A to E, Luau, in the executor)
 
-You cannot see the map. Give the owner these four probe scripts, ask them to run
+You cannot see the map. Give the owner these five probe scripts, ask them to run
 each in the game while standing in their hive, and wait for the printed output.
 Use the output to set the agent parameters, to decide whether PathfindingService
 alone is enough, and to fill the known-route table. If the owner's executor lacks
@@ -277,7 +369,42 @@ for _, gate in ipairs(workspace.Gates:GetChildren()) do
 end
 ```
 
-Ask the owner for the output of A, B, D once, and for C for the fields that
+
+Probe E: map size and ground coverage (to size the navigation graph).
+
+```lua
+local map = workspace:FindFirstChild("Map")
+local zones = workspace.FlowerZones
+local minX, minZ, maxX, maxZ = math.huge, math.huge, -math.huge, -math.huge
+for _, zone in ipairs(zones:GetChildren()) do
+    if zone:IsA("BasePart") then
+        minX = math.min(minX, zone.Position.X - zone.Size.X / 2); maxX = math.max(maxX, zone.Position.X + zone.Size.X / 2)
+        minZ = math.min(minZ, zone.Position.Z - zone.Size.Z / 2); maxZ = math.max(maxZ, zone.Position.Z + zone.Size.Z / 2)
+    end
+end
+print(("field bounds X %d..%d Z %d..%d"):format(minX, maxX, minZ, maxZ))
+local params = RaycastParams.new()
+params.FilterDescendantsInstances = { game.Players.LocalPlayer.Character }
+local step, samples, hits, t = 50, 0, 0, os.clock()
+local minY, maxY = math.huge, -math.huge
+for x = minX - 200, maxX + 200, step do
+    for z = minZ - 200, maxZ + 200, step do
+        samples += 1
+        local hit = workspace:Raycast(Vector3.new(x, 600, z), Vector3.new(0, -1200, 0), params)
+        if hit and hit.Instance.CanCollide and hit.Material ~= Enum.Material.Water then
+            hits += 1; minY = math.min(minY, hit.Position.Y); maxY = math.max(maxY, hit.Position.Y)
+        end
+    end
+    task.wait()
+end
+print(("samples %d ground hits %d (%.0f%%) height %d..%d in %.1fs, Map exists: %s"):format(
+    samples, hits, hits / samples * 100, minY, maxY, os.clock() - t, tostring(map ~= nil)))
+print("Blockcast", pcall(function() return workspace.Blockcast end), "Spherecast", pcall(function() return workspace.Spherecast end))
+print("executor:", identifyexecutor and identifyexecutor() or "unknown",
+    "writefile", typeof(writefile), "isfile", typeof(isfile), "makefolder", typeof(makefolder))
+```
+
+Ask the owner for the output of A, B, D and E once, and for C for the fields that
 fail (the owner knows which; the usual symptom is "walks into the wall").
 
 ## 7. Build and checks (offline)
@@ -306,8 +433,12 @@ byte-identical bundle (`git diff` shows nothing new). Then:
 
 ## 8. Order of work and what to hand back
 
-1. Send the owner the four probes and wait for the output.
-2. Write `Game/Pathing.lua` and the new `walkTo`; keep the straight fast path.
+1. Send the owner the five probes and wait for the output.
+2. Build in this order, committing each step so it can be tested on its own:
+   (a) layer 0 plus layer 2 (`Pathing`, `Walker`, recovery ladder, `[Walk OK/FAIL]`
+   logs), which already fixes most wall hits; (b) the route table for the spots
+   the probes show are bad; (c) the navigation graph (store, search, builder,
+   recorder, UI), which is the largest part; (d) the path preview and polish.
 3. Keep callers unchanged unless one needs `fallbackTween` or a bigger timeout.
 4. Rebuild, compile, lint; commit on `main` with a message about what changed in
    Atlas X; add a "Changed ..." paragraph to the repository's `CLAUDE.md` saying
@@ -326,3 +457,7 @@ byte-identical bundle (`git diff` shows nothing new). Then:
 - No work at load; no per-frame allocations; cleaned up on cancel and unload.
 - A trip that cannot be completed ends with a clear reason within a bounded time
   and never leaves the character pushing against an obstacle forever.
+- With `walk.pathfinding` off the old straight walk is back; with the graph file
+  missing or unreadable the system still works through layers 0, 2 and 3.
+- The live test list names exactly what the owner should press and what the log
+  must show, and says plainly which layers could only be compiled, not run.
