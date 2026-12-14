@@ -400,6 +400,19 @@ Bush 3, Bush), a Ladybug spawned on arrival and died in seconds, each timer flip
 travelled back and resumed farming. Other bugs (Werewolf, Spider, Scorpion, Mantis, Rhino Beetle) were
 not fought live. Spawners in caves (Spider, Werewolf, Rhino Cave 1-3) not tested. Switches left off.
 
+Changed 2026-12-14 (4efb4c4284): SECOND KICK REPORT: "Server error. Please rejoin." after 20984 s (5.8 h), status
+"Farming Pepper Patch", position in the field, nothing unusual: Sprinkler Builder every 30 min was the only
+remote call, no game errors. So the kick is not tied to a stuck loop (the first report's cause) and no Atlas
+X action just before it stands out; kicks came after 2.3 h and 5.8 h of uptime. The record now also holds
+`server = { version (workspace.ServerVersion), age (GetServerTimeNow - ServerStartTime), players, ping
+(Stats Data Ping), jobId, shutdown (PlayerGui.ShutdownGUI TimerLabel when the game announces a server
+shutdown via the ServerShutdown event) }`, and the next last-kick report prints them next to the current
+game version, to show whether the server was shutting down or the game had updated. The Wealth Clock
+trip fails every 30 min in that long session ("timed out after 19.4 s", Toys paused by StuckWatch); in
+live tests the same trip works both ways (364 studs in 4.5 s from the hive, 11 s clock -> Pepper Patch)
+except one natural "sent back by the game after 7.3 s (sent to (-115, 5, 272))" on a return trip right
+after Convert had been running, not reproduced on demand; cause open.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
