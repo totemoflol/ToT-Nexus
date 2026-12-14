@@ -227,6 +227,47 @@ end
 
 Autofarm.collectTargets = collectTargets
 
+-- Pattern Start (Atlas autofarm.patternstart; Atlas handler 141 maps the four
+-- corner names to start 1-4 and anything else to 5). Atlas X mirrors the whole
+-- pattern so its first point lands in the chosen corner; the path keeps its
+-- shape and order. "Closest" picks the mirror whose first point is nearest to
+-- the character. Best guess for what Atlas's start 5 does.
+local START_CORNERS = {
+    ["Top Left"] = { -1, -1 },
+    ["Top Right"] = { 1, -1 },
+    ["Bottom Left"] = { -1, 1 },
+    ["Bottom Right"] = { 1, 1 },
+}
+local MIRRORS = { { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } }
+
+local function startMirror(field, first, halfX, halfZ)
+    local start = Config.get("autofarm.patternstart")
+    local corner = START_CORNERS[start]
+    if corner then
+        local mx = (first[1] ~= 0 and first[1] * corner[1] < 0) and -1 or 1
+        local mz = (first[2] ~= 0 and first[2] * corner[2] < 0) and -1 or 1
+        return mx, mz
+    end
+    if start ~= "Closest" then
+        return 1, 1
+    end
+    local here = Player.position()
+    if not here then
+        return 1, 1
+    end
+    local bestX, bestZ, bestDistance = 1, 1, math.huge
+    for _, mirror in ipairs(MIRRORS) do
+        local world = Fields.toWorld(field, first[1] * mirror[1] * halfX, first[2] * mirror[2] * halfZ)
+        if world then
+            local distance = (Vector3.new(world.X, 0, world.Z) - Vector3.new(here.X, 0, here.Z)).Magnitude
+            if distance < bestDistance then
+                bestX, bestZ, bestDistance = mirror[1], mirror[2], distance
+            end
+        end
+    end
+    return bestX, bestZ
+end
+
 local function patternTargets(field)
     local size = Fields.size(field)
     if not size then
@@ -236,14 +277,21 @@ local function patternTargets(field)
     local halfX = math.max(size.X / 2 - 4, 2) * scale
     local halfZ = math.max(size.Z / 2 - 4, 2) * scale
     local targets = {}
-    for _, point in ipairs(Patterns.get(Config.get("autofarm.pattern"))) do
-        local world = Fields.toWorld(field, point[1] * halfX, point[2] * halfZ)
+    local points = Patterns.get(Config.get("autofarm.pattern"))
+    local mirrorX, mirrorZ = 1, 1
+    if points[1] then
+        mirrorX, mirrorZ = startMirror(field, points[1], halfX, halfZ)
+    end
+    for _, point in ipairs(points) do
+        local world = Fields.toWorld(field, point[1] * mirrorX * halfX, point[2] * mirrorZ * halfZ)
         if world then
             table.insert(targets, world)
         end
     end
     return targets
 end
+
+Autofarm.patternTargets = patternTargets
 
 function Autofarm.run(job)
     local field = Autofarm.currentField()

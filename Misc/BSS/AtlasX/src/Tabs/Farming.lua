@@ -36,7 +36,12 @@ return function(window)
     -- Atlas autofarm.* keys
     local farmSettings = tab:AddSection("Farm Settings", false, true)
     farmSettings:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
-    farmSettings:AddMissing("Dropdown", "Pattern Start")
+    farmSettings:AddDropdown({
+        Text = "Pattern Start",
+        Flag = "autofarm.patternstart",
+        Options = { "Top Left", "Top Right", "Bottom Left", "Bottom Right", "Closest" },
+        Tooltip = "Corner of the field where the pattern begins; Closest starts at the corner nearest to you",
+    })
     farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
     farmSettings:AddDropdown({ Text = "Field 2", Flag = "autofarm.field2", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
     farmSettings:AddDropdown({ Text = "Field 3", Flag = "autofarm.field3", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })

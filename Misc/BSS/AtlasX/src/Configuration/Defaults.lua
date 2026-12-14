@@ -23,6 +23,7 @@ return {
         rotate = false, -- rotate between field 1-3 (Atlas "Field Interval")
         fieldinterval = 15, -- minutes per field when rotating
         pattern = "Snake",
+        patternstart = "Top Left", -- Atlas key: corner the pattern starts in (Top Left/Top Right/Bottom Left/Bottom Right/Closest)
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
         farmbadges = false, -- collect finished badges and farm the field of the closest one

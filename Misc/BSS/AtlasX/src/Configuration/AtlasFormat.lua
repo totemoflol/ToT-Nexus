@@ -139,6 +139,7 @@ AtlasFormat.SAME = {
     "autofarm.enabled",
     "autofarm.field1",
     "autofarm.pattern",
+    "autofarm.patternstart",
     "autofarm.farmbubbles",
     "autofarm.farmclouds",
     "autofarm.autosprinkler",
