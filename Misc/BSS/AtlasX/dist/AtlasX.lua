@@ -1453,6 +1453,7 @@ return {
         hidedecorations = false, -- Atlas "Destroy Decorations" (hidden, not destroyed)
         textures = false, -- Atlas "Destroy Textures" (antilag.textures)
         hidemarks = false, -- Atlas "stations": destroy mark towers and rings (permanent until rejoin)
+        hideprecisetargets = false, -- Atlas X: draw the Precise bee's crosshair targets invisible (until rejoin)
         hidefuzz = false, -- Atlas X: destroy fuzz bombs (permanent until rejoin)
         hideprecise = false, -- Atlas "precise": Precise marks are not drawn
         disable3d = false, -- Atlas "Disable 3D Rendering"
@@ -6479,6 +6480,7 @@ BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
       antilag.hidemarks   Atlas "stations": mark towers are not built.
                           Precise-mark towers are built while Farm Precise
                           Mark is on.
+      antilag.hideprecisetargets  Precise "Crosshair" targets drawn invisible
       antilag.hidefuzz    Fuzz bombs (Particles DustBunnyInstance); kept
                           visible while Farm Fuzz Bombs is on.
 ]]
@@ -6766,6 +6768,32 @@ local function hideFuzzBombs()
     end))
 end
 
+-- Precise targets: the "Crosshair" parts the Precise bee's token makes in
+-- workspace.Particles. They are only drawn invisible (LocalTransparencyModifier);
+-- Atlas X's own Precise tracking reads the game's effect events, not these
+-- parts, so Autofarm still touches and stands in the targets. Each crosshair
+-- lives only a few seconds, so no per-part connection is kept.
+local function hidePreciseTargets()
+    local particles = inFolder("Particles")
+    if not particles then
+        return
+    end
+    local function consider(child)
+        if child.Name == "Crosshair" and child.Parent then
+            hideLooks(child)
+            for _, descendant in ipairs(child:GetDescendants()) do
+                hideLooks(descendant)
+            end
+        end
+    end
+    for _, child in ipairs(particles:GetChildren()) do
+        consider(child)
+    end
+    TaskManager:Add("antilag.crosshairs", particles.ChildAdded:Connect(function(child)
+        task.defer(consider, child)
+    end))
+end
+
 -- Textures and decals on the static map only. Anything under the game's
 -- moving parts (Particles, Stations, Collectibles, Gadgets ...) is left
 -- alone: its scripts read those decals and threw errors when they went.
@@ -6872,6 +6900,7 @@ function Performance.init()
     end)
     permanent("antilag.hidemarks", "Hide Marks", hideMarks)
     permanent("antilag.hidefuzz", "Hide Fuzz Bombs", hideFuzzBombs)
+    permanent("antilag.hideprecisetargets", "Hide Precise Targets", hidePreciseTargets)
     permanent("antilag.hideplayers", "Hide Other Players", function()
         local me = Player.get()
         TaskManager:Loop("antilag.hideplayers", 2, function()
@@ -13982,7 +14011,7 @@ return function(window)
     antiLag:AddSwitch({ Text = "Hide Tokens", Flag = "antilag.hidetokens", Tooltip = HIDDEN .. "tokens are drawn invisible but stay collectable." })
     antiLag:AddSwitch({ Text = "Hide Particles", Flag = "misc.hideparticles", Tooltip = FOREVER .. "Particle emitters are deleted and the game's effects (fires, ripples, ability effects) are not played." })
     antiLag:AddSwitch({ Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" })
-    antiLag:AddMissing("Switch", "Hide Precise Targets")
+    antiLag:AddSwitch({ Text = "Hide Precise Targets", Flag = "antilag.hideprecisetargets", Tooltip = HIDDEN .. "the Precise bee's crosshair targets are drawn invisible; Farm Precise still touches them." })
     antiLag:AddMissing("Switch", "Hide Duped Tokens")
     antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Farm Precise Mark is on." })
     antiLag:AddSwitch({ Text = "Hide Fuzz Bombs", Flag = "antilag.hidefuzz", Tooltip = HIDDEN .. "fuzz bombs, except while Farm Fuzz Bombs is on." })

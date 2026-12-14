@@ -53,6 +53,7 @@
       antilag.hidemarks   Atlas "stations": mark towers are not built.
                           Precise-mark towers are built while Farm Precise
                           Mark is on.
+      antilag.hideprecisetargets  Precise "Crosshair" targets drawn invisible
       antilag.hidefuzz    Fuzz bombs (Particles DustBunnyInstance); kept
                           visible while Farm Fuzz Bombs is on.
 ]]
@@ -340,6 +341,32 @@ local function hideFuzzBombs()
     end))
 end
 
+-- Precise targets: the "Crosshair" parts the Precise bee's token makes in
+-- workspace.Particles. They are only drawn invisible (LocalTransparencyModifier);
+-- Atlas X's own Precise tracking reads the game's effect events, not these
+-- parts, so Autofarm still touches and stands in the targets. Each crosshair
+-- lives only a few seconds, so no per-part connection is kept.
+local function hidePreciseTargets()
+    local particles = inFolder("Particles")
+    if not particles then
+        return
+    end
+    local function consider(child)
+        if child.Name == "Crosshair" and child.Parent then
+            hideLooks(child)
+            for _, descendant in ipairs(child:GetDescendants()) do
+                hideLooks(descendant)
+            end
+        end
+    end
+    for _, child in ipairs(particles:GetChildren()) do
+        consider(child)
+    end
+    TaskManager:Add("antilag.crosshairs", particles.ChildAdded:Connect(function(child)
+        task.defer(consider, child)
+    end))
+end
+
 -- Textures and decals on the static map only. Anything under the game's
 -- moving parts (Particles, Stations, Collectibles, Gadgets ...) is left
 -- alone: its scripts read those decals and threw errors when they went.
@@ -446,6 +473,7 @@ function Performance.init()
     end)
     permanent("antilag.hidemarks", "Hide Marks", hideMarks)
     permanent("antilag.hidefuzz", "Hide Fuzz Bombs", hideFuzzBombs)
+    permanent("antilag.hideprecisetargets", "Hide Precise Targets", hidePreciseTargets)
     permanent("antilag.hideplayers", "Hide Other Players", function()
         local me = Player.get()
         TaskManager:Loop("antilag.hideplayers", 2, function()

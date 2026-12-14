@@ -302,6 +302,7 @@ return {
         hidedecorations = false, -- Atlas "Destroy Decorations" (hidden, not destroyed)
         textures = false, -- Atlas "Destroy Textures" (antilag.textures)
         hidemarks = false, -- Atlas "stations": destroy mark towers and rings (permanent until rejoin)
+        hideprecisetargets = false, -- Atlas X: draw the Precise bee's crosshair targets invisible (until rejoin)
         hidefuzz = false, -- Atlas X: destroy fuzz bombs (permanent until rejoin)
         hideprecise = false, -- Atlas "precise": Precise marks are not drawn
         disable3d = false, -- Atlas "Disable 3D Rendering"
