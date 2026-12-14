@@ -465,6 +465,15 @@ Precise tracking reads the effect events, not the parts. Checked live with fake 
 another name: untouched); real precise targets not watched. The test left the setting on in the owner's saved config; it was
 set back to false by editing the config file and Atlas X was reloaded.
 
+Changed 2026-12-14: Walk mode walks into walls (owner report). `Game/Movement.lua` `walkTo` is a straight `Humanoid:MoveTo` with
+a jump when stuck: no path planning. Read for the fix: Atlas does not use PathfindingService in its readable part; it runs its
+own A* over a waypoint graph (handler 191, lines 37976-38229; edge labels "", Jump, Jump1, CoconutJump, MultiJump, Drop, Wait and
+cannon/portal/slingshot actions) and follows the result in handler 185 (36917-37105); the graph data itself is protected, so
+Atlas X needs its own source (PathfindingService plus a small hand-checked route table). `Misc/BSS/chatgpt.md` was REPLACED by a
+brief for ChatGPT for this one task (design, performance rules, four probe scripts for the owner to run in the game because the
+map cannot be seen offline, build/test steps, live test list). The probes were only compile-checked. Nothing in Atlas X was
+changed for this yet.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
