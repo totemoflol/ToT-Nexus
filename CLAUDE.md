@@ -459,6 +459,12 @@ anything else -> 5); Atlas X mirrors the whole pattern so its first point is in 
 Checked live in Pepper Patch: the five settings gave first points (-26,-36) (26,-36) (-26,36) (26,36) and, for Closest with the
 player at (17,-41), (26,-36). The farmer walking the mirrored pattern was not watched.
 
+Changed 2026-12-14: Hide Precise Targets (Debug > Anti Lag, `antilag.hideprecisetargets`, atlasx block, permanent like Hide Fuzz
+Bombs): workspace.Particles "Crosshair" parts are drawn invisible (LocalTransparencyModifier 1), no per-part connection kept.
+Precise tracking reads the effect events, not the parts. Checked live with fake Crosshair parts (existing and added later: hidden;
+another name: untouched); real precise targets not watched. The test left the setting on in the owner's saved config; it was
+set back to false by editing the config file and Atlas X was reloaded.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
