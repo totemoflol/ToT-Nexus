@@ -25,6 +25,7 @@ return {
         pattern = "Snake",
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
+        farmbadges = false, -- collect finished badges and farm the field of the closest one
         ignorehoneytokens = false, -- Atlas key: skip plain honey tokens, take only the power ones
         farmbubbles = true,
         farmflames = false,

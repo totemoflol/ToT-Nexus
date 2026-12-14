@@ -433,6 +433,12 @@ local function rememberBlocked(target)
     table.insert(blockedTargets, { target = target, bees = bees, time = os.clock(), strikes = 1 })
 end
 
+-- True while the game keeps sending the character back from `target`
+-- (a bee-gated zone the hive has too few bees for).
+function Movement.isBlocked(target)
+    return blockedEntry(target) ~= nil
+end
+
 -- Forget every remembered locked zone.
 function Movement.clearBlocked()
     table.clear(blockedTargets)

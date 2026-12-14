@@ -24,6 +24,7 @@ return {
     "Features/Combat/RoboChallenge",
     "Features/Farming/AutoDig",
     "Features/Farming/Autofarm",
+    "Features/Farming/Badges",
     "Features/Farming/Convert",
     "Features/Farming/Face",
     "Features/Farming/FarmState",

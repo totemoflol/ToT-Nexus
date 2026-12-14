@@ -15,6 +15,7 @@ return {
     "Features/Farming/Face",
     "Features/Farming/AutoDig",
     "Features/Farming/Sprouts",
+    "Features/Farming/Badges",
     "Features/Toys/Dispensers",
     "Features/Toys/WindShrine",
     "Features/Toys/StickerStacker",

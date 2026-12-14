@@ -19,6 +19,7 @@ local Convert = require("Features/Farming/Convert")
 local Config = require("Configuration/ConfigManager")
 local FollowPlayer = require("Features/Misc/FollowPlayer")
 local Sprouts = require("Features/Farming/Sprouts")
+local Badges = require("Features/Farming/Badges")
 local Face = require("Features/Farming/Face")
 
 return function(window)
@@ -234,8 +235,16 @@ return function(window)
     end)
 
     -- Atlas "Farm Badges"
-    local badges = tab:AddSection("Badges", true, true, { Missing = true })
-    badges:AddMissing("Switch", "Farm Badges")
+    local badges = tab:AddSection("Badges", true, true)
+    badges:AddSwitch({
+        Text = "Farm Badges",
+        Flag = "autofarm.farmbadges",
+        Tooltip = "Collects finished badges and farms the field whose next badge is closest to done",
+    })
+    local badgeStatus = badges:AddLabel({ Text = Badges.status(), Sub = true })
+    tab:Loop("ui.badges", 2, function()
+        badgeStatus:Set(Badges.status())
+    end)
 
     return tab
 end
