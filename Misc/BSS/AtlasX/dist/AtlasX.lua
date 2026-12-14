@@ -40,20 +40,16 @@ local BUNDLED_MODULES = {}
 BUNDLED_MODULES["Configuration/AtlasFormat"] = function(...)
 --[[
     Configuration/AtlasFormat.lua
-    Reads and writes configs in Atlas's own file format, so Atlas X uses
-    the same files Atlas does.
+    Reads and writes configs in Atlas's file format, but only in Atlas X's
+    own folder (AtlasX/configs, AtlasX/autoload-<player>.json). It never
+    touches Atlas's own files; Atlas configs come in only by pasted import.
 
     Atlas file layout (recovered from the readable Atlas handlers; see
     Misc/BSS/atlas/recovery-work/named/pass5-named.lua):
-      atlas/<name>.json        one config (handler 263 writes
-                               "atlas/" .. config .. ".json" with JSONEncode)
-      atlas/default.json       Atlas's template; never listed as a config and
-                               never written by Atlas X (handler 33 copies
-                               it for a "Default" preset)
-      atlas-<player>.json      autoload: the plain text "<name>.json"
-                               (handlers 35 and 39 write it)
-      atlascache-<player>.json Atlas's cache (handler 263); Atlas X leaves
-                               it alone
+      <name>.json              one config, JSONEncode of the settings table
+      autoload file            the plain text "<name>.json" (Atlas keeps it
+                               in atlas-<player>.json; Atlas X uses its own
+                               AtlasX/autoload-<player>.json)
 
     Atlas rules kept here:
       * config names: not empty, not "default" (any case), at most 50

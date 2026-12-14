@@ -418,6 +418,15 @@ Per Bug" slider and combat.bugrunwait are gone; it fights until the spawner time
 a 300 s safety cap (FIGHT_CAP, like the bosses' MAX_FIGHT) so a bug that never spawns cannot hold the
 character for ever.
 
+Changed 2026-12-14: cleanup and ChatGPT brief. `Misc/BSS/AtlasX/` was checked: only `.lua` files, no module
+unreferenced by `Main.lua`/`src`; the stale header of `Configuration/AtlasFormat.lua` (it still said Atlas X
+used Atlas's files) was corrected. The build script is now in the repo: `Misc/BSS/tools/atlasx_build.py <AtlasX dir>`
+(same output as the scratchpad copy; a rebuild of unchanged sources is byte-identical). `Misc/BSS/chatgpt.md`
+(outside `AtlasX/` on purpose, which stays Lua only) is the brief for ChatGPT to implement the " !" features:
+rules, load-time/performance rules, code layout, and per feature which Atlas handler (line ranges in
+`pass5-named.lua`) and config keys apply, marked READABLE / PARTIAL / PROTECTED. Offline only: nothing in the
+brief was run in the game.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
