@@ -14412,8 +14412,12 @@ BUNDLED_MODULES["Tabs/Toys"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Env = require("Core/Env")
+local Logger = require("Core/Logger")
+local Util = require("Core/Util")
+local Pacer = require("Loading/Pacer")
 local Config = require("Configuration/ConfigManager")
 local Data = require("Game/Data")
+local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local MemoryMatch = require("Features/Toys/MemoryMatch")
 local Dispensers = require("Features/Toys/Dispensers")
@@ -14509,7 +14513,26 @@ return function(window)
     shrine:AddSwitch({ Text = "Auto Wind Shrine", Flag = "toys.windshrine" })
     shrine:AddDropdown({ Text = "Item", Flag = "toys.windshrineitem", Options = Data.WindShrineItems })
     shrine:AddSlider({ Text = "Amount", Flag = "toys.windshrineamount", Min = 1, Max = 100 })
-    shrine:AddMissing("Switch", "Wind Shrine Favour")
+    -- Atlas handler 66 displays the player's cached Wind Shrine favour.
+    local favour = shrine:AddLabel({ Text = "Favour: -", Sub = true })
+    local warnedFavour = false
+    tab:Loop("ui.toys.favour", 5, function()
+        if shrine.Collapsed or not Pacer.isComplete() then
+            return
+        end
+        local stats = GameModules.stats()
+        local wind = stats and stats.WindShrine
+        local value = type(wind) == "table" and tonumber(wind.WindyFavor)
+        if value then
+            favour:Set("Favour: " .. Util.formatNumber(value))
+        else
+            favour:Set("Favour: Unavailable")
+            if not warnedFavour then
+                warnedFavour = true
+                Logger.warn("[Wind Shrine Favour FAIL] Favour is unavailable in player stats")
+            end
+        end
+    end)
     -- Atlas X
     shrine:AddSlider({ Text = "Every", Flag = "toys.windshrineinterval", Min = 5, Max = 240, Step = 5, Suffix = "m" })
     shrine:AddButton({

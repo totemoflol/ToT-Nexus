@@ -427,6 +427,19 @@ rules, load-time/performance rules, code layout, and per feature which Atlas han
 `pass5-named.lua`) and config keys apply, marked READABLE / PARTIAL / PROTECTED. Offline only: nothing in the
 brief was run in the game.
 
+Changed 2026-12-14 — Toys > Wind Shrine now shows a read-only Favour label in
+`Misc/BSS/AtlasX/src/Tabs/Toys.lua`. It uses the cached value identified in
+handler 66. After startup it checks every five seconds while the tab is visible
+and the section is expanded. Missing data shows "Unavailable" and logs one
+warning. The label is independent of Auto Wind Shrine and has no saved setting.
+
+Offline checks passed for the label with simulated stats, including zero, missing
+data, recovery and hidden panels. The bundle compiled and rebuilt identically.
+The Toys module linted cleanly. Existing bundle diagnostics were unchanged.
+Live check still needed. With Auto Wind Shrine off, open Toys > Wind Shrine
+and check that Favour appears within five seconds and updates when favour
+changes. The remaining 16 Toys placeholders are unchanged.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
