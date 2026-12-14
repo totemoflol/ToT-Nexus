@@ -75,6 +75,31 @@ local function position()
     return ("%.0f, %.0f, %.0f"):format(p.X, p.Y, p.Z)
 end
 
+-- Facts about the server that explain a kick that is not Atlas X's doing: the
+-- game version (a game update restarts servers), how old the server is, the
+-- player count, the ping, and the game's own shutdown countdown (it creates
+-- "ShutdownGUI" in PlayerGui when the server is closing).
+local function serverFacts()
+    local facts = { jobId = game.JobId, players = #Services.Players:GetPlayers() }
+    pcall(function()
+        facts.version = workspace.ServerVersion.Value
+    end)
+    pcall(function()
+        facts.age = math.floor(workspace:GetServerTimeNow() - workspace.ServerStartTime.Value)
+    end)
+    pcall(function()
+        facts.ping = math.floor(Services.Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+    end)
+    pcall(function()
+        local gui = Player.get().PlayerGui:FindFirstChild("ShutdownGUI")
+        if gui then
+            local label = gui:FindFirstChild("TimerLabel", true)
+            facts.shutdown = label and label.Text or "ShutdownGUI is showing"
+        end
+    end)
+    return facts
+end
+
 local function write(clean, message)
     if not FileSystem.available() then
         return
@@ -89,6 +114,7 @@ local function write(clean, message)
         field = Config.get("autofarm.field1"),
         position = position(),
         message = message,
+        server = serverFacts(),
         settings = activeFlags(),
         remotes = Remotes.recent(),
         log = Logger.recent(25),
@@ -111,6 +137,13 @@ local function reportPrevious()
         ("Last session ended without unloading (kick, crash or closed game)."),
         ("Last record: %s, up %d s"):format(os.date("%Y-%m-%d %H:%M:%S", tonumber(previous.time) or 0), (tonumber(previous.time) or 0) - (tonumber(previous.startedAt) or 0)),
         "Message shown by the game: " .. tostring(previous.message),
+        (function()
+            local server = type(previous.server) == "table" and previous.server or {}
+            local now = serverFacts()
+            return ("Server then: version %s, age %s s, %s players, ping %s ms, shutdown notice: %s | game version now: %s"):format(
+                tostring(server.version), tostring(server.age), tostring(server.players), tostring(server.ping),
+                tostring(server.shutdown), tostring(now.version))
+        end)(),
         "Status: " .. tostring(previous.status) .. " | field: " .. tostring(previous.field) .. " | at: " .. tostring(previous.position),
         "Settings on: " .. table.concat(type(previous.settings) == "table" and previous.settings or {}, ", "),
         "Last remote calls:",
