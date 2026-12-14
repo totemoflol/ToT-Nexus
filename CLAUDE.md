@@ -452,6 +452,13 @@ sets, picked Hive Hub (Hub Field) as closest, set and cleared the override with 
 not-ready badge is accepted and changes nothing. NOT seen live: a real collect of a finished tier (none was ready),
 and the farmer actually walking to the badge field.
 
+Changed 2026-12-14: Pattern Start (`autofarm.patternstart`, Atlas's own key, in AtlasFormat SAME; values Top Left / Top Right /
+Bottom Left / Bottom Right / Closest, default Top Left = the old behaviour). From Atlas handler 141 (four corner names -> start 1-4,
+anything else -> 5); Atlas X mirrors the whole pattern so its first point is in the chosen corner (`startMirror` in
+`Autofarm.lua`), "Closest" takes the mirror whose first point is nearest the character (a best guess for Atlas's start 5).
+Checked live in Pepper Patch: the five settings gave first points (-26,-36) (26,-36) (-26,36) (26,36) and, for Closest with the
+player at (17,-41), (26,-36). The farmer walking the mirrored pattern was not watched.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
