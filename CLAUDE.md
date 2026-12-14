@@ -440,6 +440,18 @@ Live check still needed. With Auto Wind Shrine off, open Toys > Wind Shrine
 and check that Favour appears within five seconds and updates when favour
 changes. The remaining 16 Toys placeholders are unchanged.
 
+Changed 2026-12-14: Farm Badges (`Features/Farming/Badges.lua`, setting `autofarm.farmbadges`, atlasx block, Farming
+tab > Badges). The game's badges (Badge Bearers Guild; ReplicatedStorage.Badges, Gui/BadgeMenu, BadgeListener):
+25 sets x 5 tiers (Honey, Quest, Battle, Ability, Goo, Playtime, Sticker Stack, and one Collect Pollen set per
+field, task zone = a workspace.FlowerZones name). `Badges.GetSetData(name, stats)` gives NextTier / CurrentAmount /
+GoalAmount / Collectible; claiming is `Events.ClientCall("BadgeEvent","Collect", name)` from anywhere (the menu bar
+click); the server re-checks the goal and raises stats.Badges[name]. Atlas X: every 8 s collect finished badges,
+then FarmState override "badges" (priority 15) to the field badge with the least pollen left (skips fields
+`Movement.isBlocked`, new). Checked live (owner's account, test bundle by commit hash): scan found the unfinished
+sets, picked Hive Hub (Hub Field) as closest, set and cleared the override with the switch, the Collect call on a
+not-ready badge is accepted and changes nothing. NOT seen live: a real collect of a finished tier (none was ready),
+and the farmer actually walking to the badge field.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
