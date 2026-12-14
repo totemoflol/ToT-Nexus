@@ -205,7 +205,10 @@ local function writeConfigFile(name, json)
     local path = profilePath(name)
     if FileSystem.exists(path) then
         local okOld, old = FileSystem.read(path)
-        if okOld and old ~= json then
+        if okOld and old == json then
+            return true
+        end
+        if okOld then
             FileSystem.write(backupPath(name), old, false)
         end
     end
@@ -241,6 +244,9 @@ function Config.scheduleSave()
     saveScheduled = true
     task.delay(SAVE_DELAY, function()
         saveScheduled = false
+        if destroyed or not autosave then
+            return
+        end
         if Pacer.isComplete() then
             Config.save()
         else
