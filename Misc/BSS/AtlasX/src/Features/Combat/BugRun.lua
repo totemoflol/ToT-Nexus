@@ -6,8 +6,10 @@
     spawner has a timer (Game/Bugs.lua). When a switched-on bug's timer says
     it is ready, the character goes to its spawner and stays there, walking
     around and jumping, while the bees fight; the fight ends when the timer
-    starts counting again (the bug is down) or after combat.bugrunwait
-    seconds. Stronger bugs go first (Werewolf, Spider, Scorpion, Mantis,
+    starts counting again (the bug is down). There is no time setting: it
+    fights until the bug is dead. Only a safety cap (FIGHT_CAP, 5 minutes,
+    like the bosses) keeps a bug that never spawns or never dies from
+    holding the character for ever. Stronger bugs go first (Werewolf, Spider, Scorpion, Mantis,
     Rhino Beetle, Ladybug); when several spawners of one bug are ready the
     nearest goes first. A spawner whose bug did not go down is left alone
     for RETRY_AFTER seconds.
@@ -27,6 +29,7 @@ local Player = require("Game/Player")
 local BugRun = {}
 
 local RETRY_AFTER = 90
+local FIGHT_CAP = 300 -- s; safety only, not a setting
 local CIRCLE_RADIUS = 10
 local retryAt = {} -- spawner name -> os.clock()
 
@@ -79,7 +82,7 @@ function BugRun.run(job)
 
     Logger.info("Bug run: fighting " .. typeName)
     local started = os.clock()
-    local limit = math.max(tonumber(Config.get("combat.bugrunwait")) or 45, 5)
+    local limit = FIGHT_CAP
     local angle = 0
     while continue() and os.clock() - started < limit do
         if #Monsters.chasingPlayer() > 0 then

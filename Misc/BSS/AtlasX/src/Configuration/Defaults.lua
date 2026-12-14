@@ -107,7 +107,6 @@ return {
             ["Rhino Beetle"] = false,
             Ladybug = false,
         },
-        bugrunwait = 45, -- max seconds to stay at a bug spawner
     },
 
     autoquest = {

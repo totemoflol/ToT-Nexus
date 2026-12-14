@@ -35,12 +35,11 @@ return function(window)
     -- Bug Run: strongest bugs first, each with the time until it spawns
     -- (Game/Bugs.lua reads the spawner timers like the boss timers).
     local bugs = tab:AddSection("Bug Run", false, true)
-    bugs:AddSwitch({ Text = "Bug Run", Flag = "combat.bugrun", Tooltip = "Goes to the switched-on bugs when they spawn and stays until they are down" })
+    bugs:AddSwitch({ Text = "Bug Run", Flag = "combat.bugrun", Tooltip = "Goes to the switched-on bugs when they spawn and fights until they are dead" })
     local bugSwitches = {}
     for _, typeName in ipairs(Bugs.Types) do
         bugSwitches[typeName] = bugs:AddSwitch({ Text = typeName, Flag = "combat.bugtypes." .. typeName, Detail = true })
     end
-    bugs:AddSlider({ Text = "Max Time Per Bug", Flag = "combat.bugrunwait", Min = 10, Max = 120, Suffix = "s" })
     tab:Loop("ui.bugtimers", 1, function()
         for typeName, switch in pairs(bugSwitches) do
             switch:SetDetail((Bugs.status(typeName)))

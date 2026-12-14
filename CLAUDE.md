@@ -413,6 +413,11 @@ live tests the same trip works both ways (364 studs in 4.5 s from the hive, 11 s
 except one natural "sent back by the game after 7.3 s (sent to (-115, 5, 272))" on a return trip right
 after Convert had been running, not reproduced on demand; cause open.
 
+Changed 2026-12-14: Bug Run has no time setting any more (owner: "it should kill until its dead"): the "Max Time
+Per Bug" slider and combat.bugrunwait are gone; it fights until the spawner timer starts counting, with only
+a 300 s safety cap (FIGHT_CAP, like the bosses' MAX_FIGHT) so a bug that never spawns cannot hold the
+character for ever.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
