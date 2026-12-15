@@ -558,6 +558,22 @@ Patch is a plateau at y=120 above terraces (14/20/23/37/40 -> 47 -> 68 -> 78-87 
 more than the 16-stud jump and not connected by ramps the planner accepts; the glide from the cannon lands on the y=46 terrace and the
 planner finds no path onward from there either. How a player walks up is not known yet (ask the owner).
 
+Changed 2026-12-15 (Pepper climb): the owner walked and jumped from Hive1 (the hive slot nearest the Noob Bear; the game's Hive1 is at
+x=-3, Hive6 at x=-187 nearest the Red Cannon, while the owner calls the Red-Cannon-side slot "1") to Pepper Patch by hand while a
+temporary recorder (executor workspace `AtlasX_Dev/recording.json`, samples every 0.1 s with state, floor part, jump keys and E
+presses; stopped and destroyed after use) logged it. Route (22 s): west along the hive row to its end, jump onto
+BlackBearCave.Wedge, up and along the BlackBearCave roof (y 17), ten jumps up Map.Ground.StrongHill, onto Toys.35BeeGate.Platform
+(y 55; needs 35 bees), Map.Ground.35Zone (CoconutGround1, UnderSpiritBear), past NPCs.Spirit Bear, into Pepper Patch at
+(-443,123,518). Rises per jump 5-17.5 studs; jump power 77 (formula 15.4) really clears 17.5 (apex 17.4 above the take-off, a
+running jump and the humanoid's step-up), so `WalkPath.jumpHeight` is now `h * 1.15 + 0.8`. The route is data in
+`Game/RecordedRoutes.lua` (steps with jump / landing); `Movement.transports()` offers it (and the Red Cannon) to `WalkPath.plan` as an
+edge used only when walking alone finds nothing, entry (-197,5.9,330) to exit (-443,123,518), needs 35+ bees (or unknown count).
+`toSteps` expands it into plain walk / jump steps tagged `route` and `routeIndex`; if a leg of a recorded route stalls, the walker
+starts the route over from its first step (2 retries) before the usual replan. Live (harness, character walked): hive -> Pepper
+Patch on foot with 10 jumps 5 times (17-25 s; two runs needed one restart at step 3, the wedge landing), Pepper -> hive on foot
+(walking down, 11.4 s) every time. Other recorded routes can be added to `RecordedRoutes.list` the same way (Stump Field is the
+other field still using the Tween fallback).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
