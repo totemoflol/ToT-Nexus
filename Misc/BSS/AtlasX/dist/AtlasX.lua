@@ -13931,7 +13931,7 @@ local cacheCount = 0
 -- dropped when it grows too big or when the bee gates change (a gate that
 -- opens stops being a wall).
 local MEMO_LIMIT = 160000
-local memoCells, memoTops, memoCount, memoGates = {}, {}, 0, nil
+local memoCells, memoTops, memoFloors, memoCount, memoGates = {}, {}, {}, 0, nil
 
 local function gateSignature()
     local gates = workspace:FindFirstChild("Gates")
@@ -13950,7 +13950,7 @@ end
 local function refreshMemo()
     local signature = gateSignature()
     if memoGates ~= signature or memoCount > MEMO_LIMIT then
-        memoCells, memoTops, memoCount, memoGates = {}, {}, 0, signature
+        memoCells, memoTops, memoFloors, memoCount, memoGates = {}, {}, {}, 0, signature
     end
 end
 
@@ -14049,13 +14049,20 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
 
     -- Floor below (x, z) reachable from height y, or nil.
     function search.floor(x, z, y)
+        -- remembered per cell and 3-stud band of the starting height (the map is static)
+        local fk = ((math.floor(x / CELL + 0.5) + 16384) * 32768 + (math.floor(z / CELL + 0.5) + 16384)) * 64
+            + math.clamp(math.floor(y / 3) + 16, 0, 63)
+        local known = memoFloors[fk]
+        if known ~= nil then
+            return known or nil
+        end
         budget.tick()
         local top = y + STEP_UP + 0.4
         local hit = workspace:Raycast(Vector3.new(x, top, z), Vector3.new(0, -(STEP_UP + 0.4 + DROP_MAX), 0), rayParams)
-        if not hit or hit.Normal.Y < MIN_NORMAL_Y then
-            return nil
-        end
-        return hit.Position.Y
+        local result = hit and hit.Normal.Y >= MIN_NORMAL_Y and hit.Position.Y or false
+        memoFloors[fk] = result
+        memoCount += 1
+        return result or nil
     end
 
     -- Parts in the body box over a floor at (x, floorY, z).
@@ -14542,7 +14549,7 @@ end
 function WalkPath.clearCache()
     table.clear(cache)
     cacheCount = 0
-    memoCells, memoTops, memoCount, memoGates = {}, {}, 0, nil
+    memoCells, memoTops, memoFloors, memoCount, memoGates = {}, {}, {}, 0, nil
 end
 
 return WalkPath
