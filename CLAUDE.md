@@ -617,6 +617,26 @@ Spider, Strawberry, Rose, Stump, Mountain Top), 3-10 s in the air; through `Move
 Pineapple Patch 16.5 s, both `[Walk OK]` with "Glide: landed 0/4 studs from the goal". Not tested: through the full Atlas X,
 without a glider, below 25 bees, with another glider (its Speed / Float are read from the game's Parachutes data).
 
+Changed 2026-12-15 (Pepper timing + glide downhill): a Heartbeat tracer over the hive -> Pepper walk showed where the 20.0 s went
+(ideal 472 studs / 33.35 = 14.2 s): 3.7 s standing at the start (the cold plan: WalkPath tried the walking-only search, which
+uses its whole budget on Pepper's plateau, before the recorded route; now `WalkPath.plan` goes straight to the transports when a
+recorded route starts within 150 studs of the start and ends within 100 of the goal) and 2.2 s on the ledge at (-325, 67, 414): the
+first jump of a chained pair landed while `jumpTo` had already returned (horizontally near the landing, still in the air), so the next
+`Jump = true` was lost in mid-air until the stuck handler jumped at 0.8 s. `jumpTo` now waits for the ground (`waitGrounded`, FloorMaterial)
+and asks for the jump again for 0.6 s until the humanoid leaves the ground. Live (harness, 33.35 walk speed): hive -> Pepper 13.7 / 13.8 /
+13.9 s (was 16-20 s), no stuck line. Straight shortcuts between the recorded steps were checked (`WalkPath.straightOk`): none; the route is
+already tight.
+Glide Downhill (`Game/Glide.lua` `shortcuts` / `descend`, setting `vars.walkglide`, Config > Movement > Glide Downhill, default on): the
+planned walk is cut into nodes (start, steps, a point every 30 studs); a glide edge joins a higher node to a lower one when the lower is
+within the reach (distance <= drop * 70/24 * 0.97), the Blockcast-checked flight is clear (`Glide.plan`, bent when too high) and it saves
+>= 1.5 s (flight time = drop/24 + 1 s to jump and open); the fastest chain by DP wins; steps become `{ glide = { goal } }` + a plain step at
+the landing; a glide that fails replans on foot. Needs a glider equipped; at most 24 flights are checked per walk, time-sliced, results memoised
+10 min. Estimates over all fields (hive <-> field, owner's map): worth it only on long drops: Mountain Top -> hive 12.6 s (829-stud walk),
+Pine Tree -> hive 4.3 s, Clover 1.9 s, Pineapple 1.8 s; hills block the rest (Pepper -> hive: StrongHill / 35 Zone sit above the glide line, only
+short flights are clear and they save < 1.5 s). Live: Mountain Top -> hive 12.7 s (glide 9.1 s, landed 1 stud from the goal; the walk would be
+829 studs), Pine Tree -> hive 15.6 s with 3.2 s of glide ("about 4 s faster, planned in 22 ms"), Clover -> hive 11.0 s ("2 s faster"). Not tested:
+through the full Atlas X, without a glider, the failure path (glider not opening).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
