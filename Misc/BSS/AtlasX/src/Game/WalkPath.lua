@@ -81,7 +81,7 @@ local cacheCount = 0
 -- dropped when it grows too big or when the bee gates change (a gate that
 -- opens stops being a wall).
 local MEMO_LIMIT = 160000
-local memoCells, memoTops, memoFloors, memoCount, memoGates = {}, {}, {}, 0, nil
+local memoCells, memoTops, memoFloors, memoLandings, memoCount, memoGates = {}, {}, {}, {}, 0, nil
 
 local function gateSignature()
     local gates = workspace:FindFirstChild("Gates")
@@ -100,7 +100,7 @@ end
 local function refreshMemo()
     local signature = gateSignature()
     if memoGates ~= signature or memoCount > MEMO_LIMIT then
-        memoCells, memoTops, memoFloors, memoCount, memoGates = {}, {}, {}, 0, signature
+        memoCells, memoTops, memoFloors, memoLandings, memoCount, memoGates = {}, {}, {}, {}, 0, signature
     end
 end
 
@@ -139,25 +139,46 @@ local function params()
 end
 
 -- Jump height of the local character (studs), conservative.
-local function jumpHeight()
+-- Jump physics of the local character. Measured from a hand-recorded run (owner's jump
+-- power 77, walk speed 33, gravity 192.5): the apex above the take-off was 17.4 studs
+-- (77^2 / (2 * 192.5) = 15.4, so the effective take-off speed is about 1.065 x the jump
+-- power) and the jumps covered 14-25 studs sideways while rising 5-17 studs: that matches
+-- flight time t = (v0 + sqrt(v0^2 - 2 g dy)) / g at the walk speed.
+local JUMP_SPEED_FACTOR = 1.065
+local MAX_JUMP_CELLS = 9 -- farthest landing tried, in cells (36 studs)
+
+local function jumpPhysics()
     local character = Players.LocalPlayer and Players.LocalPlayer.Character
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    local height = 6
+    local gravity = workspace.Gravity
+    local v0, speed = 77, 33
     if humanoid then
-        local ok, value = pcall(function()
+        local ok, power, walk = pcall(function()
+            local power
             if humanoid.UseJumpPower then
-                return humanoid.JumpPower ^ 2 / (2 * workspace.Gravity)
+                power = humanoid.JumpPower
+            else
+                power = math.sqrt(2 * workspace.Gravity * humanoid.JumpHeight)
             end
-            return humanoid.JumpHeight
+            return power, humanoid.WalkSpeed
         end)
-        if ok and type(value) == "number" and value > 0 then
-            height = value
+        if ok and type(power) == "number" and power > 0 then
+            v0, speed = power, math.clamp(walk, 12, 90)
         end
     end
-    -- The apex plus the ledge the humanoid steps onto at the end (about a stud).
-    -- Measured: with a jump power giving 15.4 the owner cleared ledges up to 17.5 (a running
-    -- jump, and the humanoid steps onto an edge it reaches while still rising).
-    return math.min(height * 1.15 + 0.8, MAX_JUMP_HEIGHT)
+    v0 *= JUMP_SPEED_FACTOR
+    local apex = v0 * v0 / (2 * gravity)
+    return {
+        v0 = v0, g = gravity, speed = speed, apex = apex,
+        max = math.min(apex + 0.8, MAX_JUMP_HEIGHT), -- highest ledge landed on (the humanoid steps up the last stud)
+    }
+end
+
+-- Flight time and the sideways distance (with a margin) for a landing dy above the take-off.
+local function jumpFlight(physics, dy)
+    local d = math.min(dy, physics.apex - 0.05)
+    local t = (physics.v0 + math.sqrt(math.max(physics.v0 * physics.v0 - 2 * physics.g * d, 0))) / physics.g
+    return t, physics.speed * t * 0.88
 end
 
 -- Top of a part in world space (from its eight corners).
@@ -268,25 +289,51 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked, transports)
     -- the body, or nil.
     function search.landing(cx, cz, node)
         local x, z = cx * CELL, cz * CELL
+        local lk = ((cx + 16384) * 32768 + (cz + 16384)) * 64 + math.clamp(math.floor(node.y / 3) + 16, 0, 63)
+        local known = memoLandings[lk]
+        if known ~= nil then
+            return known or nil
+        end
         budget.tick()
         local top = node.y + jumpMax + 0.4
         local hit = workspace:Raycast(Vector3.new(x, top, z), Vector3.new(0, -(jumpMax + 0.4 + DROP_MAX), 0), rayParams)
-        if not hit or hit.Normal.Y < MIN_NORMAL_Y then
-            return nil
-        end
-        local k = key(cx, cz, hit.Position.Y)
-        local info = search.cells[k]
-        if info == nil then
-            search.evaluated += 1
-            if #search.blockers(x, hit.Position.Y, z) == 0 then
-                info = { cx = cx, cz = cz, y = hit.Position.Y }
-            else
-                info = false
+        local result = false
+        if hit and hit.Normal.Y >= MIN_NORMAL_Y then
+            local k = key(cx, cz, hit.Position.Y)
+            local info = search.cells[k]
+            if info == nil then
+                search.evaluated += 1
+                if #search.blockers(x, hit.Position.Y, z) == 0 then
+                    info = { cx = cx, cz = cz, y = hit.Position.Y }
+                else
+                    info = false
+                end
+                search.cells[k] = info
+                memoCount += 1
             end
-            search.cells[k] = info
-            memoCount += 1
+            result = info
         end
-        return info or nil
+        memoLandings[lk] = result
+        memoCount += 1
+        return result or nil
+    end
+
+    -- The jump arc from `node` to `landing` (dy higher) is free of solids: the body box is
+    -- tested at a quarter, half and three quarters of the way along the arc.
+    function search.arcClear(node, landing, dy, physics)
+        local t = jumpFlight(physics, dy)
+        local fromX, fromZ = node.cx * CELL, node.cz * CELL
+        local toX, toZ = landing.cx * CELL, landing.cz * CELL
+        for _, fraction in ipairs({ 0.25, 0.5, 0.75 }) do
+            local tt = t * fraction
+            local height = node.y + physics.v0 * tt - 0.5 * physics.g * tt * tt
+            local x, z = fromX + (toX - fromX) * fraction, fromZ + (toZ - fromZ) * fraction
+            budget.tick()
+            if #workspace:GetPartBoundsInBox(CFrame.new(x, height + BODY_LIFT, z), BODY, overlapParams) > 0 then
+                return false
+            end
+        end
+        return true
     end
 
     -- A cell that is solid at its own floor may still be a ramp up from where
@@ -404,7 +451,7 @@ local function makeBudget(yieldFn)
 end
 
 -- One A* run inside a corridor. Returns the node chain or nil, reason.
-local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLimit, transports)
+local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLimit, transports, physics)
     local search = makeSearch(from, to, pad, jumpMax, budget, blocked, transports)
     params()
     local startCx, startCz = math.floor(from.X / CELL + 0.5), math.floor(from.Z / CELL + 0.5)
@@ -423,6 +470,21 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
     local open, best, closed = { startNode }, {}, {}
     best[startKey] = startNode
     local nearest, nearestH = startNode, math.huge
+
+    -- Adds the edge node -> info (a neighbour found by walking, dropping or jumping).
+    local function push(node, info, cost, isJump)
+        local k = search.key(info.cx, info.cz, info.y)
+        local g = node.g + cost + (info.y < node.y - 6 and (3 + (node.y - info.y) * 0.05) or 0)
+        local known = best[k]
+        if not known or g < known.g then
+            local neighbour = {
+                cx = info.cx, cz = info.cz, y = info.y, g = g, key = k,
+                f = g + toGoal(info.cx, info.cz, info.y) * HEURISTIC_WEIGHT, parent = node, jump = isJump,
+            }
+            best[k] = neighbour
+            heapPush(open, neighbour)
+        end
+    end
 
     while #open > 0 do
         if budget.cancelled then
@@ -450,7 +512,6 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                     local cost = (diagonal and 1.4142 or 1) * CELL
                     local fromX, fromZ = node.cx * CELL, node.cz * CELL
                     local info = search.node(ncx, ncz, node.y, fromX, fromZ)
-                    local jump = false
                     -- Corner cutting: both side cells must be walkable too.
                     if info and diagonal then
                         local a = search.node(node.cx + d[1], node.cz, node.y, fromX, fromZ)
@@ -463,36 +524,46 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                     if info and info.y - node.y > RAMP_RISE then
                         info = false
                     end
-                    if info == false and not diagonal then
-                        -- Jump up onto a ledge, or over something low and thin:
-                        -- land one or two cells on (the surface may be higher
-                        -- than the take-off floor, up to the jump height).
-                        local _, floorY, k = search.node(ncx, ncz, node.y, fromX, fromZ)
-                        local top = k and search.tops[k]
-                        if top and top - node.y <= jumpMax then
-                            for reach = 1, 2 do
-                                local landing = search.landing(node.cx + d[1] * reach, node.cz + d[2] * reach, node)
-                                if landing and landing.y - node.y <= jumpMax then
-                                    info, ncx, ncz, jump = landing, landing.cx, landing.cz, true
-                                    cost = CELL * (reach + 1) + 6 + math.max(landing.y - node.y, 0) * 0.5
-                                    break
+                    -- A jump: up onto a ledge, over something low, or across a gap to a floor at about
+                    -- the same height (the neighbour is blocked, or a drop of more than 4 studs).
+                    local jumpInfo, jumpCost
+                    local wantsJump = info == false
+                    if info and info.y < node.y - 4 then
+                        wantsJump = true -- also consider crossing instead of dropping
+                    end
+                    if wantsJump then
+                        local top
+                        if info == false then
+                            local _, _, k = search.node(ncx, ncz, node.y, fromX, fromZ)
+                            top = k and search.tops[k]
+                            if top and top - node.y > jumpMax then
+                                wantsJump = false -- too tall to jump over
+                            end
+                        end
+                    end
+                    if wantsJump and (info == false or info) then
+                        local stepLength = (diagonal and 1.4142 or 1) * CELL
+                        for reach = 1, MAX_JUMP_CELLS do
+                            local distance = reach * stepLength
+                            local landing = search.landing(node.cx + d[1] * reach, node.cz + d[2] * reach, node)
+                            if landing then
+                                local dy = landing.y - node.y
+                                if dy <= jumpMax and dy >= -6 and (dy > STEP_UP or reach > 1 or info == false) then
+                                    local _, reachable = jumpFlight(physics, dy)
+                                    if distance <= reachable and search.arcClear(node, landing, dy, physics) then
+                                        jumpInfo = landing
+                                        jumpCost = distance + 6 + math.max(dy, 0) * 0.6
+                                        break
+                                    end
                                 end
                             end
                         end
                     end
                     if info then
-                        local k = info.cx and search.key(info.cx, info.cz, info.y)
-                        local g = node.g + cost + (info.y < node.y - 6 and (3 + (node.y - info.y) * 0.05) or 0)
-                        local known = best[k]
-                        if not known or g < known.g then
-                            local nh = toGoal(info.cx, info.cz, info.y)
-                            local neighbour = {
-                                cx = info.cx, cz = info.cz, y = info.y, g = g, key = k,
-                                f = g + nh * HEURISTIC_WEIGHT, parent = node, jump = jump,
-                            }
-                            best[k] = neighbour
-                            heapPush(open, neighbour)
-                        end
+                        push(node, info, cost, false)
+                    end
+                    if jumpInfo then
+                        push(node, jumpInfo, jumpCost, true)
                     end
                 end
             end
@@ -706,7 +777,8 @@ function WalkPath.plan(from, to, options)
     local budget = makeBudget(options.yield)
     params()
     refreshMemo()
-    local jumpMax = jumpHeight()
+    local physics = jumpPhysics()
+    local jumpMax = physics.max
     local chain, evaluated
     -- Walking only first; when that finds nothing, transports (a cannon) are allowed.
     local attempts = { false }
@@ -717,7 +789,7 @@ function WalkPath.plan(from, to, options)
         local used = 0
         for _, pad in ipairs(PADDING) do
             chain, evaluated = runSearch(from, to, pad, jumpMax, budget, options.trace, options.blocked, MAX_NODES - used,
-                withTransports and options.transports or nil)
+                withTransports and options.transports or nil, physics)
             if chain or evaluated == "cancelled" or budget.cancelled then
                 break
             end
@@ -767,7 +839,7 @@ end
 function WalkPath.clearCache()
     table.clear(cache)
     cacheCount = 0
-    memoCells, memoTops, memoFloors, memoCount, memoGates = {}, {}, {}, 0, nil
+    memoCells, memoTops, memoFloors, memoLandings, memoCount, memoGates = {}, {}, {}, {}, 0, nil
 end
 
 return WalkPath
