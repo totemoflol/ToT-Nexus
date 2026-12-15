@@ -537,6 +537,27 @@ Clover, Spider, Cactus, Blue Flower, Pumpkin, Pine Tree, Bamboo, Strawberry, Wea
 of `Route.lua`, 'around'/'over' routes of 400-800 studs, arrived at remaining 0) for Pineapple, Stump, Pepper, Mountain Top and
 back. NOT tested: through the full Atlas X (UI, Runner jobs, NavWarmup), at the owner's low FPS, the kick question.
 
+Changed 2026-12-15 (cannon): Walk uses the Red Cannon. Facts read live: `workspace.Toys["Red Cannon"]` (Platform at (-240,14,345), needs
+25 discovered bees, Cooldown 5, Force 515) has a ClientEffect that puts the character at the barrel Mount (-233,28,331) and
+sets AssemblyLinearVelocity = unit(ShootAt - Mount) * Force: it lands in Mountain Top Field at about (75,175,-191) after ~2.5 s
+(apex y 250). The toy is used by walking onto its Platform and pressing the Activate key (E, `Input.pressActivateButton`).
+No fall damage in the game, so every cliff is a way down (`WalkPath.DROP_MAX` 220, small cost per stud). Glider (the owner has
+EquippedParachute = "Glider": Speed 70, Float -24): in the air, TWO jump presses (the Controls script needs the second JumpRequest
+while in Freefall) open it (a `Glider` child appears); the character then flies along its look direction (MoveTo turns it) at 74
+studs/s losing 24 studs/s. Cannon + glider aimed at Pepper Patch from the apex landed at (-344,46,354), ~215 studs short and 77
+studs below the field. Other landings (ballistic simulation): Blue Cannon (-274,79,29) -> (574,1,314), Yellow Cannon (256,118,-16)
+-> (-295,16,412); Red Portal (-357,17,187) -> (315,141,20), Blue Portal (325,1,112) -> (-282,38,380).
+Code: `WalkPath.plan` gets `options.transports` ({name, from, to, cost}); walking is searched first, and only when it finds nothing
+a second search may take a transport edge (corridor = start->goal plus start->launch spot plus landing->goal). `toSteps` makes a
+step { position = launch spot, transport = name, landing = to }; `Movement.walkTo` walks there, `useTransport` presses E, presses
+Space at 0.9 s like Atlas and waits for a landing within 45 studs, then the walk goes on from where it landed (the next steps were
+planned from the landing). The cannon is only offered with 25+ bees (or when the bee count is unknown) and when the toy exists.
+Live (owner's account, harness): hive -> Pineapple Patch via the cannon (993 studs, 16 s, arrived) and back on foot down from Level 3
+(803 studs, 22 s); hive -> Mountain Top via the cannon 9 s. STILL falls back to Tween (works): Pepper Patch and Stump Field. Pepper
+Patch is a plateau at y=120 above terraces (14/20/23/37/40 -> 47 -> 68 -> 78-87 -> 95 -> 108 -> 120) whose steps are 20-33 studs,
+more than the 16-stud jump and not connected by ramps the planner accepts; the glide from the cannon lands on the y=46 terrace and the
+planner finds no path onward from there either. How a player walks up is not known yet (ask the owner).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
