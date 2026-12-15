@@ -714,6 +714,12 @@ hops (pattern points and token hops, `avoid = false`) no longer fall back to a T
 skipped for 10 minutes (`unreachable` in Features/Farming/Autofarm.lua, log line "Autofarm: (x, z) could not be reached, skipped"). Compiled and linted; not run
 in the game yet.
 
+Changed 2026-12-16 (crab platform like Atlas's, UNTESTED): `BossKiller.fightOnPlatform` now builds the platform at the field's own size (120 x 84 for the Coconut
+Field, like Atlas's) and walks about on it to stay above the crab (`Monsters.find(boss.Name)`, clamped 4 studs inside the edge, every 0.4 s), instead of standing in
+the field's centre. Reason: Atlas killed the crab at 2.4-3.8k hp/s from 12 studs of its lane against 750 hp/s from 26 studs; whether the distance is the cause is a
+guess. Compiled and linted only; to check in the game: crab hp per second on the platform and that the character stays on it. Ability tokens still land on the ground
+(Atlas's too), so no token pickup was added.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
