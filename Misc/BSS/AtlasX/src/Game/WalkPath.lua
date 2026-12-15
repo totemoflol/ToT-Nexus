@@ -388,8 +388,13 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
     -- The start stands wherever the character is; use its own floor height.
     local startFloor = search.floor(from.X, from.Z, from.Y - 1) or (from.Y - 3)
     local startKey = search.key(startCx, startCz, startFloor)
+    local goalFloor = to.Y - 3 -- the floor under the goal (root height is about 3 above it)
+    local function toGoal(cx, cz, y)
+        -- horizontal distance plus half the height difference: a goal on a cliff top is not "near" its foot
+        return ((cx - goalCx) ^ 2 + (cz - goalCz) ^ 2) ^ 0.5 * CELL + math.abs(y - goalFloor) * 0.5
+    end
     local startNode = { cx = startCx, cz = startCz, y = startFloor, g = 0, key = startKey }
-    startNode.f = ((startCx - goalCx) ^ 2 + (startCz - goalCz) ^ 2) ^ 0.5 * CELL * HEURISTIC_WEIGHT
+    startNode.f = toGoal(startCx, startCz, startFloor) * HEURISTIC_WEIGHT
     local open, best, closed = { startNode }, {}, {}
     best[startKey] = startNode
     local nearest, nearestH = startNode, math.huge
@@ -404,11 +409,11 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
         local node = heapPop(open)
         if not closed[node.key] then
             closed[node.key] = true
-            local h = ((node.cx - goalCx) ^ 2 + (node.cz - goalCz) ^ 2) ^ 0.5 * CELL
+            local h = toGoal(node.cx, node.cz, node.y)
             if h < nearestH then
                 nearest, nearestH = node, h
             end
-            if h <= CELL * 1.5 then
+            if h <= CELL * 1.5 + 4 then
                 nearest = node
                 break
             end
@@ -455,7 +460,7 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                         local g = node.g + cost + (info.y < node.y - 6 and 3 or 0)
                         local known = best[k]
                         if not known or g < known.g then
-                            local nh = ((info.cx - goalCx) ^ 2 + (info.cz - goalCz) ^ 2) ^ 0.5 * CELL
+                            local nh = toGoal(info.cx, info.cz, info.y)
                             local neighbour = {
                                 cx = info.cx, cz = info.cz, y = info.y, g = g, key = k,
                                 f = g + nh * HEURISTIC_WEIGHT, parent = node, jump = jump,
@@ -468,7 +473,7 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
             end
         end
     end
-    local reached = nearestH <= CELL * 2.5
+    local reached = nearestH <= CELL * 2.5 + 6
     if not reached then
         if trace then
             trace(("search stopped %d cells (pad %d), nearest %.0f studs from the goal at (%d, %d, %d)"):format(

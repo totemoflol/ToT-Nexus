@@ -395,11 +395,12 @@ local STUCK_CHECK = 0.8
 local STUCK_PROGRESS = 1.2
 local MAX_REPLANS = 3
 local PLAN_MIN_DISTANCE = 30 -- shorter walks are not planned
+local ARRIVE_HEIGHT = 25 -- a planned walk has arrived only when within this height of the goal too
 local SENT_BACK_WALK = 40 -- one-frame jump (studs) that means the game sent us back
 
 -- Walks to one point. Returns true, or false and a reason ("stuck",
 -- "timed out", "cancelled", "no character", "sent back by the game" + where).
-local function walkLeg(token, target, options, tolerance, deadline)
+local function walkLeg(token, target, options, tolerance, deadline, verticalLimit)
     local humanoid = Player.humanoid()
     local root = Player.root()
     if not humanoid or not root then
@@ -434,7 +435,7 @@ local function walkLeg(token, target, options, tolerance, deadline)
             return false, "stuck", position
         end
         local remaining = distance(position, target)
-        if remaining <= tolerance then
+        if remaining <= tolerance and (not verticalLimit or math.abs(position.Y - target.Y) <= verticalLimit) then
             return true
         end
         -- MoveTo aims at the target's spot at the character's own height:
@@ -573,7 +574,7 @@ local function walkTo(token, target, options)
     while index <= #steps do
         local step = steps[index]
         local last = index == #steps
-        local ok, reason, where = walkLeg(token, step.position, options, last and tolerance or (step.jump and 2.5 or 4), deadline)
+        local ok, reason, where = walkLeg(token, step.position, options, last and tolerance or (step.jump and 2.5 or 4), deadline, planned and last and ARRIVE_HEIGHT or nil)
         if ok then
             if step.jump and step.landing then
                 jumpTo(token, step.landing, options)
