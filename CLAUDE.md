@@ -662,6 +662,17 @@ logic tested with stub modules in a Luau interpreter; NOTHING of this was seen i
   `Misc/BSS/tools/BakeRoutes.lua` (executor script, uses the test loader getgenv().AXG) writes the entries for every field both ways to AtlasX_Recordings/baked-routes.lua
   and the clipboard. TO DO in the game: run it, paste the text into BakedRoutes.list, walk every route once, keep the ones that arrive.
 
+Changed 2026-12-15 (Coconut Crab kill method): the owner pointed at Atlas's crab kill: an invisible platform above the field the crab cannot
+reach, the character stands on it. Read in Atlas: the setting `crabmethod` (original.lua.txt line 2573: "Tween kill method requires tween movement";
+INTEGRATION-MAP `atlasSetCoconutCrabMethod`) and platforms of its other boss fights (an Anchored, CanCollide, Transparency 1 Part kept in
+runtimeFlags.platform: handler 106 near (284, 75, -61), the Commando Chick at (530, 68, 160), the stick bug 200x1x200); the crab's own platform
+code (height, size, where it stands) is in the protected part, so the numbers here are GUESSES. Atlas X: Combat > Coconut Crab > Kill Method and a
+row in the Farming tree (`combat.crabmethod`, Walk (default, the old fight) or Tween). Tween: `BossKiller.fightOnPlatform` builds a Part (40x1x40,
+PLATFORM_HEIGHT 45 studs above the Coconut Field's surface, TaskManager entry "bossplatform", destroyed after the fight and on unload), flies there
+(Movement mode Tween) and stays, flying back when it drifts; a fight that cannot start or ends with the crab up makes the next one on foot.
+OFFLINE ONLY (client disconnected): compiled and linted; not run. To tune live: the height (are the bees still hitting the crab from there?), the size,
+whether the crab's coconuts reach the platform.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

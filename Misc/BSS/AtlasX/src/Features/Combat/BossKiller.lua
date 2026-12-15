@@ -22,7 +22,9 @@ local Bosses = require("Game/Bosses")
 local Fields = require("Game/Fields")
 local Input = require("Game/Input")
 local Movement = require("Game/Movement")
+local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
+local TaskManager = require("Core/TaskManager")
 
 local BossKiller = {}
 
@@ -30,7 +32,59 @@ BossKiller.MAX_FIGHT = 360
 BossKiller.RETRY_AFTER = 600
 local CIRCLE_RADIUS = 12
 
+-- Kill method "Tween" (Atlas's Coconut Crab kill method): an invisible platform is put
+-- high above the field, the character is flown onto it and stands there while the bees
+-- fight; the crab cannot get to it. UNVERIFIED: how Atlas does this is in its protected
+-- part, the height and size below are guesses to be tuned in the game.
+local PLATFORM_HEIGHT = 45 -- studs above the field's surface
+local PLATFORM_SIZE = Vector3.new(40, 1, 40)
+local PLATFORM_TASK = "bossplatform"
+local HOLD_DRIFT = 6 -- studs of drift from the spot before the character is flown back
+
+local platformFailed = {} -- boss name -> true once the platform fight did not defeat it (the next one is on foot)
+
 local retryAt = {}
+
+-- Stands on an invisible platform above `center` until the boss is gone (`continue`
+-- returns false), the fight time is over, or the character cannot get there.
+local function fightOnPlatform(boss, center, continue)
+    local top = center + Vector3.new(0, PLATFORM_HEIGHT, 0)
+    local platform = Instance.new("Part")
+    platform.Name = "AtlasXPlatform"
+    platform.Anchored = true
+    platform.CanCollide = true
+    platform.Transparency = 1
+    platform.Size = PLATFORM_SIZE
+    platform.Position = top
+    platform.Parent = workspace
+    TaskManager:Add(PLATFORM_TASK, platform) -- destroyed on cancel and on unload
+    local stand = top + Vector3.new(0, PLATFORM_SIZE.Y / 2 + 3, 0)
+    local arrived, why = Movement.to(stand, {
+        mode = "Tween",
+        tolerance = 3,
+        label = boss.Name .. " platform",
+        shouldContinue = continue,
+    })
+    if not arrived then
+        if why ~= "cancelled" then
+            Logger.warn(boss.Name .. ": could not get onto the platform (" .. tostring(why) .. ")")
+        end
+        return false
+    end
+    Logger.info(boss.Name .. ": standing on the platform")
+    local started = os.clock()
+    while continue() and os.clock() - started < BossKiller.MAX_FIGHT do
+        local root = Player.root()
+        if root then
+            local drift = Vector3.new(root.Position.X - stand.X, 0, root.Position.Z - stand.Z).Magnitude
+            if drift > HOLD_DRIFT or root.Position.Y < top.Y - 8 then
+                Movement.to(stand, { mode = "Tween", tolerance = 3, shouldContinue = continue })
+            end
+        end
+        task.wait(0.5)
+    end
+    return true
+end
 
 local function wanted(boss)
     return Config.get(boss.Flag) == true and Bosses.isUp(boss) and os.clock() >= (retryAt[boss.Name] or 0)
@@ -84,7 +138,21 @@ function BossKiller.run(job)
         return Runner.shouldContinue(job) and Bosses.isUp(boss)
     end
     local angle = 0
-    while continue() and os.clock() - started < BossKiller.MAX_FIGHT do
+    -- Tween method: on a platform above the field. A fight that cannot start, or ends
+    -- with the boss still up, makes the next one on foot (the platform is a guess).
+    local onPlatform = boss.Method ~= nil and Config.get(boss.Method) == "Tween" and not platformFailed[boss.Name]
+    if onPlatform then
+        local okPlatform, stood = pcall(fightOnPlatform, boss, center, continue)
+        TaskManager:Cancel(PLATFORM_TASK)
+        if not okPlatform then
+            Logger.warn(boss.Name .. ": platform fight failed (" .. tostring(stood) .. ")")
+        end
+        if (not okPlatform or not stood or Bosses.isUp(boss)) and Runner.shouldContinue(job) then
+            platformFailed[boss.Name] = true
+            Logger.warn(boss.Name .. " was not defeated from the platform; the next fight is on foot")
+        end
+    end
+    while not onPlatform and continue() and os.clock() - started < BossKiller.MAX_FIGHT do
         local target
         if field then
             target = Fields.randomPoint(field, 6) or center

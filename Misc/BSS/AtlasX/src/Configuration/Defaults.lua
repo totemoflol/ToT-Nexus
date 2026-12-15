@@ -99,6 +99,7 @@ return {
         snail = false, -- Stump Snail (Atlas combat.snail)
         killcommando = false, -- Commando Chick (Atlas combat.killcommando)
         killcrab = false, -- Coconut Crab
+        crabmethod = "Walk", -- Atlas X: how the crab is fought: Walk (on the field) or Tween (on an invisible platform above it)
         killtunnelbear = false, -- Tunnel Bear
         killkingbeetle = false, -- King Beetle
         bugrun = false,

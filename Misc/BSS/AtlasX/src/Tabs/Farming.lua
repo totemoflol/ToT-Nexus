@@ -38,7 +38,7 @@ return function(window)
         -- chosen; until then one grey line says it will appear.
         local COCONUT = "Coconut Field"
         local coconutHint = farm:AddLabel({
-            Text = "Coconut Field adds: Kill Coconut Crab, Fallback Field",
+            Text = "Coconut Field adds: Kill Coconut Crab, Kill Method, Fallback Field",
             Sub = true,
         })
         local coconut = Branch.group(farm)
@@ -46,6 +46,12 @@ return function(window)
             Text = "Kill Coconut Crab",
             Flag = "combat.killcrab",
             Tooltip = "On: fight the Coconut Crab when it spawns (same switch as Combat > Coconut Crab). Off: farm the Fallback Field while it is up",
+        })
+        coconut:AddDropdown({
+            Text = "Kill Method",
+            Flag = "combat.crabmethod",
+            Options = { "Walk", "Tween" },
+            Tooltip = "Walk: fight on the field. Tween: fly above the field and stand on an invisible platform the crab cannot reach while the bees fight it (the platform height is a best guess, not confirmed; if it does not work the next fight is on foot)",
         })
         coconut:AddDropdown({
             Text = "Fallback Field",
