@@ -206,6 +206,27 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
     end
 
     -- Node for the cell containing (x, z) standing at floor y; false = blocked.
+    -- A cell that is solid at its own floor may still be a ramp up from where
+    -- we stand: returns the node on the ramp, the ramp height and its key.
+    local function rampNode(cx, cz, x, z, fromY, fromX, fromZ)
+        local ramp = search.ramp(x, z, fromX, fromZ, fromY)
+        if not ramp then
+            return nil
+        end
+        local rk = key(cx, cz, ramp)
+        local rinfo = search.cells[rk]
+        if rinfo == nil then
+            search.evaluated += 1
+            if #search.blockers(x, ramp, z) == 0 then
+                rinfo = { cx = cx, cz = cz, y = ramp }
+            else
+                rinfo = false
+            end
+            search.cells[rk] = rinfo
+        end
+        return rinfo, ramp, rk
+    end
+
     function search.node(cx, cz, fromY, fromX, fromZ)
         local x, z = cx * CELL, cz * CELL
         if blocked then
@@ -221,42 +242,28 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
         end
         local k = key(cx, cz, floorY)
         local cached = search.cells[k]
-        if cached ~= nil then
-            return cached, floorY, k
-        end
-        search.evaluated += 1
-        local parts = search.blockers(x, floorY, z)
-        local info
-        if #parts == 0 then
-            info = { cx = cx, cz = cz, y = floorY }
-        else
-            info = false
-            local tallest = -math.huge
-            for _, part in ipairs(parts) do
-                tallest = math.max(tallest, part:IsA("Terrain") and math.huge or partTop(part))
-            end
-            search.cells[k .. "t"] = tallest -- remembered for jump-over tests
-            -- The solid may be a ramp: a continuous upward slope from where we stand.
-            if fromX then
-                local ramp = search.ramp(x, z, fromX, fromZ, fromY)
-                if ramp then
-                    local rk = key(cx, cz, ramp)
-                    local rinfo = search.cells[rk]
-                    if rinfo == nil then
-                        search.evaluated += 1
-                        if #search.blockers(x, ramp, z) == 0 then
-                            rinfo = { cx = cx, cz = cz, y = ramp }
-                        else
-                            rinfo = false
-                        end
-                        search.cells[rk] = rinfo
-                    end
-                    return rinfo, ramp, rk
+        if cached == nil then
+            search.evaluated += 1
+            local parts = search.blockers(x, floorY, z)
+            if #parts == 0 then
+                cached = { cx = cx, cz = cz, y = floorY }
+            else
+                cached = false
+                local tallest = -math.huge
+                for _, part in ipairs(parts) do
+                    tallest = math.max(tallest, part:IsA("Terrain") and math.huge or partTop(part))
                 end
+                search.cells[k .. "t"] = tallest -- remembered for jump-over tests
+            end
+            search.cells[k] = cached
+        end
+        if cached == false and fromX then
+            local rinfo, ramp, rk = rampNode(cx, cz, x, z, fromY, fromX, fromZ)
+            if rinfo then
+                return rinfo, ramp, rk
             end
         end
-        search.cells[k] = info
-        return info, floorY, k
+        return cached, floorY, k
     end
     return search
 end
