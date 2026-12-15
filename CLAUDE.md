@@ -738,6 +738,14 @@ Atlas's crab code itself is `__untranslated("junk")` in pass5-named.lua (handler
 Changed 2026-12-16 (boss timer days): the game writes a timer over a day as d:hh:mm:ss ("Coconut Crab: 1:06:35:54"); `Bosses.secondsLeft` read only the last three groups, so the
 crab showed 6 h. It now reads days too and `Bosses.formatSeconds` prints "1d 06h 35m 54s". Tested offline (8 cases, plain Luau); not yet seen on screen.
 
+Changed 2026-12-16 (research, Atlas platforms): read in `pass5-named.lua` (handlers around lines 17427-17640, 18933-19070, 21740-21770): every Atlas
+platform is a plain `Instance.new("Part")` (name "Part"), Anchored, CanCollide, Transparency 1, parented to workspace; none is a clone of a map part and none sits in
+FlowerZones. Sizes/positions seen: boss platform (10,1,30) at (284.25,75,-61) rotated (135,0,0); Commando Chick (75,0,75)+(125,1,10) = (200,1,85) at (530,68,160)
+(the CommandoChickTerrain box is centred (534.9,75.6,165.8), size 120x64x136; the ground ray there hits `BrownBearCorner.Commando Chick Walls.Part` at y 117); Stick Bug
+(200,1,200); live Coconut Crab platform (120.3,1,84.3) at (-258,106,483). So Atlas does not fake a field or copy ground; the extra crab damage is not explained by the
+platform part itself (ours matches). Boss timer days: live check through the harness (commit d20d10d): label "Coconut Crab: 1:06:21:57" reads "1d 06h 21m 41s".
+Still open: why Atlas kills the crab 3-9x faster; needs an Atlas run on a boss that is up with remote hooks (not the crab, it is down ~30 h).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
