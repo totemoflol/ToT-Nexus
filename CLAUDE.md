@@ -714,11 +714,14 @@ hops (pattern points and token hops, `avoid = false`) no longer fall back to a T
 skipped for 10 minutes (`unreachable` in Features/Farming/Autofarm.lua, log line "Autofarm: (x, z) could not be reached, skipped"). Compiled and linted; not run
 in the game yet.
 
-Changed 2026-12-16 (crab platform like Atlas's, UNTESTED): `BossKiller.fightOnPlatform` now builds the platform at the field's own size (120 x 84 for the Coconut
-Field, like Atlas's) and walks about on it to stay above the crab (`Monsters.find(boss.Name)`, clamped 4 studs inside the edge, every 0.4 s), instead of standing in
-the field's centre. Reason: Atlas killed the crab at 2.4-3.8k hp/s from 12 studs of its lane against 750 hp/s from 26 studs; whether the distance is the cause is a
-guess. Compiled and linted only; to check in the game: crab hp per second on the platform and that the character stays on it. Ability tokens still land on the ground
-(Atlas's too), so no token pickup was added.
+Changed 2026-12-16 (crab platform, retested live): the platform is the field's own size like Atlas's (120 x 84). Tested through the full Atlas X (hive slot x -3,
+Red Cannon detour, platform, crab 250000 hp, hp 100 all the way; the fight was stopped by hand at 129k, the crab was not killed): the character walked along the platform to
+stay right above the crab (horizontal distance 1) and the crab still lost only ~705-810 hp/s, same as standing in the field's middle (Atlas: 2.4-3.8k hp/s from 12 studs
+off the crab's lane), so proximity is NOT the reason; the follow code was removed again (the character just holds the middle of the platform). Tokens: 23 ability
+tokens pooled on the ground at one time, 33-36 studs below; moving one onto the character on the client snaps back and `firetouchinterest` does nothing (so a
+"vacuum" is not possible, and Atlas made neither call); a quick trip down to the tokens cost 68 hp in ~1.5 s (the crab stands right under the platform) and picked nothing.
+Still unknown why Atlas's fight is 3-4x faster (ideas not checked: boosters / items Atlas uses itself, its Preset's combat options (stingers, starsaw, babylove, craboil
+were all false in the files), the account's buffs at that moment). Kick report 3 follow-up: the hop fix above is in; cause of the kick unknown.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from

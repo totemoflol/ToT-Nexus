@@ -2500,7 +2500,6 @@ local Runner = require("Features/Runner")
 local Bosses = require("Game/Bosses")
 local Fields = require("Game/Fields")
 local Input = require("Game/Input")
-local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
@@ -2523,13 +2522,11 @@ local CIRCLE_RADIUS = 12
 local PLATFORM_HEIGHT = 38 -- studs above the field's surface
 local TERRITORY_MARGIN = 4 -- studs kept between the character's head height and the territory's top
 local PLATFORM_SIZE = Vector3.new(40, 1, 40)
--- Atlas's platform (watched in the game): the field's own size (120 x 84 for the Coconut Field), so
--- the character can walk about on it; it stands above the boss and follows it (the crab walks a lane
--- along the field's south side). Bees and tokens stay on the ground whatever the platform does,
--- but the crab lost about 3000 hp/s with the character 12 studs from its lane against 750 hp/s
--- 26 studs away (BEST GUESS: that distance is the reason).
+-- Atlas's platform (watched in the game) is the field's own size (120 x 84 for the Coconut Field),
+-- so the platform here is too. Standing right above the crab, or following it along its lane, was
+-- tried (2026-12-16) and did not speed the fight up: ~750 hp/s either way (Atlas: 2.4-3.8k hp/s,
+-- cause not found). Bees and ability tokens stay on the ground whatever the platform does.
 local FOLLOW_EDGE = 4 -- studs kept between the character and the platform's edge
-local FOLLOW_STEP = 0.4 -- seconds between looks at where the boss is
 local PLATFORM_TASK = "bossplatform"
 
 local platformFailed = {} -- boss name -> true once the platform fight did not defeat it (the next one is on foot)
@@ -2573,16 +2570,6 @@ local function fightOnPlatform(boss, center, continue)
     TaskManager:Add(PLATFORM_TASK, platform) -- destroyed on cancel and on unload
     local standY = top.Y + size.Y / 2 + 3
 
-    -- Where the boss is (its x / z), or nil while it is not spawned.
-    local function bossAt()
-        for _, monster in ipairs(Monsters.find(boss.Name)) do
-            local position = Monsters.position(monster)
-            if position then
-                return position
-            end
-        end
-        return nil
-    end
     -- A point on the platform above (x, z), kept FOLLOW_EDGE inside its edge.
     local function onPlatform(x, z)
         local halfX, halfZ = size.X / 2 - FOLLOW_EDGE, size.Z / 2 - FOLLOW_EDGE
@@ -2593,7 +2580,7 @@ local function fightOnPlatform(boss, center, continue)
         )
     end
 
-    local stand = onPlatform(top.X, top.Z)
+    local stand = onPlatform(top.X, top.Z) -- the middle of the platform
     local options = { mode = "Tween", tolerance = 3, label = boss.Name .. " platform", shouldContinue = continue }
     local legs = {
         Vector3.new(stand.X, center.Y + 3, stand.Z), -- on the field under the platform
@@ -2616,19 +2603,9 @@ local function fightOnPlatform(boss, center, continue)
             if root.Position.Y < top.Y - 8 or math.abs(root.Position.X - top.X) > size.X / 2 + 6 or math.abs(root.Position.Z - top.Z) > size.Z / 2 + 6 then
                 -- fell off or was thrown off: back up
                 Movement.to(stand, { mode = "Tween", tolerance = 3, shouldContinue = continue })
-            else
-                -- walk about on the platform to stay above the boss
-                local at = bossAt()
-                if at then
-                    stand = onPlatform(at.X, at.Z)
-                end
-                local here = Vector3.new(root.Position.X, 0, root.Position.Z)
-                if (here - Vector3.new(stand.X, 0, stand.Z)).Magnitude > 3 then
-                    humanoid:MoveTo(stand)
-                end
             end
         end
-        task.wait(FOLLOW_STEP)
+        task.wait(0.5)
     end
     return true
 end
