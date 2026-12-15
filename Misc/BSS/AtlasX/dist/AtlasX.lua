@@ -12226,7 +12226,7 @@ local function walkTo(token, target, options)
         and startDistance >= PLAN_MIN_DISTANCE
         and Config.get("vars.walkavoid") ~= false
     local blockedPoints = {}
-    local function plan(fresh)
+    local function plan(fresh, preferTransports)
         local current = Player.root()
         if not current then
             return nil
@@ -12234,8 +12234,9 @@ local function walkTo(token, target, options)
         local ok, result, info = pcall(WalkPath.plan, current.Position, target, {
             yield = planYield(token, options),
             fresh = fresh,
-            blocked = blockedPoints,
+            blocked = preferTransports and {} or blockedPoints,
             transports = transports(),
+            preferTransports = preferTransports,
         })
         if not ok then
             Logger.warn("Walk route failed: " .. tostring(result))
@@ -12278,26 +12279,12 @@ local function walkTo(token, target, options)
     end
 
     local replans = 0
+    local triedRecorded = false
     local routeRetries = {}
     local index = 1
     while index <= #steps do
         local step = steps[index]
         local last = index == #steps
-        -- A jump is made at speed and facing the landing: first run to a point a few studs before the
-        -- take-off, on the line from the landing through it.
-        if step.jump and step.landing and not step.approached then
-            step.approached = true
-            local root = Player.root()
-            local along = Vector3.new(step.landing.X - step.position.X, 0, step.landing.Z - step.position.Z)
-            if root and along.Magnitude > 1 then
-                local approach = step.position - along.Unit * 7
-                local previousStep = steps[index - 1]
-                -- only when it lies roughly where the character comes from (not behind a wall or off a ledge)
-                if previousStep and distance(approach, previousStep.position) < distance(step.position, previousStep.position) then
-                    walkLeg(token, Vector3.new(approach.X, step.position.Y, approach.Z), options, 3, os.clock() + 3)
-                end
-            end
-        end
         local ok, reason, where = walkLeg(token, step.position, options, last and tolerance or ((step.jump or step.transport) and 2.5 or 4), deadline, planned and last and ARRIVE_HEIGHT or nil)
         if ok then
             if step.transport then
@@ -12337,6 +12324,15 @@ local function walkTo(token, target, options)
             end
             steps, index = result, 1
             deadline = math.max(deadline, os.clock() + 12)
+        elseif reason == "stuck" and planned and not triedRecorded then
+            -- Replans are used up: walk the recorded routes (Pepper climb ...) before flying
+            triedRecorded = true
+            local result = plan(true, true)
+            if not result then
+                return false, "stuck"
+            end
+            steps, index = result, 1
+            deadline = math.max(deadline, os.clock() + 30)
         else
             -- only a teleport back is a zone lock; "stuck" and "timed out" are not
             return false, reason, reason == "sent back by the game" and where or nil
@@ -14211,21 +14207,15 @@ local function jumpPhysics()
     local apex = v0 * v0 / (2 * gravity)
     return {
         v0 = v0, g = gravity, speed = speed, apex = apex,
-        max = math.min(apex * 0.92 + 0.8, MAX_JUMP_HEIGHT), -- highest ledge planned for: a margin below what a human cleared (17.4)
+        max = math.min(apex + 0.8, MAX_JUMP_HEIGHT), -- highest ledge landed on (the humanoid steps up the last stud)
     }
 end
 
--- Flight time, the farthest sideways distance (with a margin) and the NEAREST take-off for a
--- landing dy above the take-off. The nearest matters for a ledge: the jump must already be
--- dy high when it reaches the ledge's face, which takes time tUp = (v0 - sqrt(v0^2 - 2 g dy)) / g
--- at the walk speed, so a take-off closer than speed * tUp hits the wall.
+-- Flight time and the sideways distance (with a margin) for a landing dy above the take-off.
 local function jumpFlight(physics, dy)
     local d = math.min(dy, physics.apex - 0.05)
-    local root = math.sqrt(math.max(physics.v0 * physics.v0 - 2 * physics.g * d, 0))
-    local t = (physics.v0 + root) / physics.g
-    local tUp = (physics.v0 - root) / physics.g
-    local nearest = dy > STEP_UP and physics.speed * tUp * 0.9 or 0
-    return t, physics.speed * t * 0.88, nearest
+    local t = (physics.v0 + math.sqrt(math.max(physics.v0 * physics.v0 - 2 * physics.g * d, 0))) / physics.g
+    return t, physics.speed * t * 0.88
 end
 
 -- Top of a part in world space (from its eight corners).
@@ -14588,37 +14578,22 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                             end
                         end
                     end
-                    if wantsJump then
-                        -- Candidates one cell farther each; the take-off must be neither too close (the jump is
-                        -- not as high as the ledge yet when it reaches its face) nor too far (out of reach), with a
-                        -- margin on both sides because the walker is not exact. The best of the first few wins.
+                    if wantsJump and (info == false or info) then
                         local stepLength = (diagonal and 1.4142 or 1) * CELL
-                        local bestLanding, bestScore, bestDy, bestDistance, firstAt
                         for reach = 1, MAX_JUMP_CELLS do
-                            if firstAt and reach > firstAt + 3 then
-                                break
-                            end
                             local distance = reach * stepLength
                             local landing = search.landing(node.cx + d[1] * reach, node.cz + d[2] * reach, node)
                             if landing then
                                 local dy = landing.y - node.y
                                 if dy <= jumpMax and dy >= -6 and (dy > STEP_UP or reach > 1 or info == false) then
-                                    local _, reachable, nearest = jumpFlight(physics, dy)
-                                    local low, high = nearest * 1.25, reachable * 0.85
-                                    if distance >= low and distance <= high and search.arcClear(node, landing, dy, physics) then
-                                        local score = math.abs(distance - (low + high) / 2) + math.max(dy, 0) * 0.3
-                                        if not bestScore or score < bestScore then
-                                            bestLanding, bestScore, bestDy, bestDistance = landing, score, dy, distance
-                                        end
-                                        firstAt = firstAt or reach
+                                    local _, reachable = jumpFlight(physics, dy)
+                                    if distance <= reachable and search.arcClear(node, landing, dy, physics) then
+                                        jumpInfo = landing
+                                        jumpCost = distance + 6 + math.max(dy, 0) * 0.6
+                                        break
                                     end
                                 end
                             end
-                        end
-                        if bestLanding then
-                            jumpInfo = bestLanding
-                            jumpCost = bestDistance + 6 + math.max(bestDy, 0) * 0.6
-                                + math.max(bestDy - physics.apex * 0.7, 0) * 2 -- high ledges are riskier
                         end
                     end
                     if info then
@@ -14846,6 +14821,9 @@ function WalkPath.plan(from, to, options)
     local attempts = { false }
     if options.transports and #options.transports > 0 then
         attempts[2] = true
+        if options.preferTransports then
+            attempts = { true } -- walking alone just failed in practice: use the recorded routes first
+        end
     end
     for _, withTransports in ipairs(attempts) do
         local used = 0

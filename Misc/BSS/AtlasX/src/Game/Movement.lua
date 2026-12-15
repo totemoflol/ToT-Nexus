@@ -582,7 +582,7 @@ local function walkTo(token, target, options)
         and startDistance >= PLAN_MIN_DISTANCE
         and Config.get("vars.walkavoid") ~= false
     local blockedPoints = {}
-    local function plan(fresh)
+    local function plan(fresh, preferTransports)
         local current = Player.root()
         if not current then
             return nil
@@ -590,8 +590,9 @@ local function walkTo(token, target, options)
         local ok, result, info = pcall(WalkPath.plan, current.Position, target, {
             yield = planYield(token, options),
             fresh = fresh,
-            blocked = blockedPoints,
+            blocked = preferTransports and {} or blockedPoints,
             transports = transports(),
+            preferTransports = preferTransports,
         })
         if not ok then
             Logger.warn("Walk route failed: " .. tostring(result))
@@ -634,26 +635,12 @@ local function walkTo(token, target, options)
     end
 
     local replans = 0
+    local triedRecorded = false
     local routeRetries = {}
     local index = 1
     while index <= #steps do
         local step = steps[index]
         local last = index == #steps
-        -- A jump is made at speed and facing the landing: first run to a point a few studs before the
-        -- take-off, on the line from the landing through it.
-        if step.jump and step.landing and not step.approached then
-            step.approached = true
-            local root = Player.root()
-            local along = Vector3.new(step.landing.X - step.position.X, 0, step.landing.Z - step.position.Z)
-            if root and along.Magnitude > 1 then
-                local approach = step.position - along.Unit * 7
-                local previousStep = steps[index - 1]
-                -- only when it lies roughly where the character comes from (not behind a wall or off a ledge)
-                if previousStep and distance(approach, previousStep.position) < distance(step.position, previousStep.position) then
-                    walkLeg(token, Vector3.new(approach.X, step.position.Y, approach.Z), options, 3, os.clock() + 3)
-                end
-            end
-        end
         local ok, reason, where = walkLeg(token, step.position, options, last and tolerance or ((step.jump or step.transport) and 2.5 or 4), deadline, planned and last and ARRIVE_HEIGHT or nil)
         if ok then
             if step.transport then
@@ -693,6 +680,15 @@ local function walkTo(token, target, options)
             end
             steps, index = result, 1
             deadline = math.max(deadline, os.clock() + 12)
+        elseif reason == "stuck" and planned and not triedRecorded then
+            -- Replans are used up: walk the recorded routes (Pepper climb ...) before flying
+            triedRecorded = true
+            local result = plan(true, true)
+            if not result then
+                return false, "stuck"
+            end
+            steps, index = result, 1
+            deadline = math.max(deadline, os.clock() + 30)
         else
             -- only a teleport back is a zone lock; "stuck" and "timed out" are not
             return false, reason, reason == "sent back by the game" and where or nil
