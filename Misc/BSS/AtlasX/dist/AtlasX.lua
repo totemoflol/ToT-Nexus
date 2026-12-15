@@ -1392,6 +1392,7 @@ return {
         tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
         walkspeedenabled = false,
         walkspeed = 70,
+        tweenavoid = true, -- Atlas X: Tween flies over or around obstacles instead of through them
         jumpenabled = false,
         jumppower = 70,
     },
@@ -3878,6 +3879,7 @@ function Autofarm.run(job)
             local nextLook = 0
             Movement.to(target, {
                 mode = moveMode,
+                avoid = false, -- inside the field: open ground, no route planning per hop
                 tolerance = 3,
                 timeout = 5,
                 shouldContinue = function()
@@ -11576,6 +11578,7 @@ local Services = require("Core/Services")
 local Config = require("Configuration/ConfigManager")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
+local Route = require("Game/Route")
 local Logger = require("Core/Logger")
 
 local Movement = {}
@@ -11845,6 +11848,37 @@ local function glide(token, target, options, speed)
     return false, "timed out"
 end
 
+-- Obstacle-aware flight (Game/Route.lua): open space is flown straight, an
+-- obstacle in the way is flown over or around. Returns the waypoints to fly
+-- through (target last), or nil to fly straight (switched off, no route, an
+-- error). Setting vars.tweenavoid; options.avoid == false skips it.
+local function avoidRoute(token, from, target, options)
+    if options.avoid == false or Config.get("vars.tweenavoid") == false then
+        return nil
+    end
+    local ok, waypoints, info = pcall(Route.plan, from, target, {
+        yield = function()
+            task.wait()
+            return Movement.isCurrent(token) and (not options.shouldContinue or options.shouldContinue())
+        end,
+    })
+    if not ok then
+        Logger.warn("Tween route failed: " .. tostring(waypoints))
+        return nil
+    end
+    if not waypoints then
+        if info ~= "cancelled" then
+            Logger.debug("Tween route: " .. tostring(info) .. ", flying straight")
+        end
+        return nil
+    end
+    if info.kind ~= "direct" then
+        Logger.info(("Tween route: %s, %d waypoints, %d studs (straight %d), around %s"):format(
+            info.kind, #waypoints, info.length, info.direct, tostring(info.hit)))
+    end
+    return waypoints
+end
+
 local function tweenTo(token, target, options)
     local root = Player.root()
     if not root then
@@ -11857,6 +11891,22 @@ local function tweenTo(token, target, options)
             local ok, reason, extra = glide(token, waypoint, { shouldContinue = options.shouldContinue, tolerance = 12, keepMoving = true }, speed)
             if not ok and (reason ~= "timed out") then
                 return false, reason .. " (cave waypoint)", extra
+            end
+        end
+    end
+    root = Player.root()
+    if not root then
+        return false, "no character"
+    end
+    local points = avoidRoute(token, root.Position, target, options)
+    if not Movement.isCurrent(token) then
+        return false, "cancelled"
+    end
+    if points then
+        for index = 1, #points - 1 do
+            local ok, reason, extra = glide(token, points[index], { shouldContinue = options.shouldContinue, tolerance = 10, keepMoving = true }, speed)
+            if not ok and reason ~= "timed out" then
+                return false, reason .. " (route waypoint)", extra
             end
         end
     end
@@ -12609,13 +12659,13 @@ local FREE_ZONE = 12 -- studs next to the start and goal that are not sampled
 local MAX_SHAPECAST = 900 -- the engine refuses shapecasts longer than 1024
 local MIN_OBSTACLE_SIZE = 3 -- largest side (studs) below which a part is ignored
 local MAX_CLIMB = 160 -- studs above the higher end a route may go
-local MIN_PLAN_DISTANCE = 20 -- shorter trips are flown straight
+local MIN_PLAN_DISTANCE = 30 -- shorter trips are flown straight
 local AROUND_OFFSETS = { 25, -25, 50, -50, 90, -90, 150, -150 }
 local AROUND_WHEN_CLIMB_OVER = 25 -- try detours when over needs this much extra height
 local REFINE_ROUNDS = 4
 local CACHE_SECONDS = 600
 local CACHE_LIMIT = 48
-local RAYS_PER_YIELD = 24
+local SLICE_SECONDS = 0.004 -- planning work per frame before it yields
 
 -- Folders whose contents move or are only effects.
 local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
@@ -12634,7 +12684,7 @@ local function isObstacle(instance)
     return math.max(size.X, size.Y, size.Z) >= MIN_OBSTACLE_SIZE
 end
 
-local function makeParams()
+local function buildParams()
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.RespectCanCollide = true
@@ -12654,12 +12704,21 @@ local function makeParams()
     return params
 end
 
+local cachedParams, cachedParamsAt = nil, 0
+local function makeParams()
+    local now = os.clock()
+    if not cachedParams or now - cachedParamsAt > 2 then
+        cachedParams, cachedParamsAt = buildParams(), now
+    end
+    return cachedParams
+end
+
 -- Work budget: yields now and then so planning never holds a frame.
 local function makeBudget(yieldFn)
-    local budget = { rays = 0, cancelled = false }
+    local budget = { rays = 0, cancelled = false, sliceStart = os.clock() }
     function budget.tick()
         budget.rays += 1
-        if budget.rays % RAYS_PER_YIELD == 0 then
+        if os.clock() - budget.sliceStart >= SLICE_SECONDS then
             if yieldFn then
                 if yieldFn() == false then
                     budget.cancelled = true
@@ -12667,6 +12726,7 @@ local function makeBudget(yieldFn)
             else
                 task.wait()
             end
+            budget.sliceStart = os.clock()
         end
         return not budget.cancelled
     end
@@ -14000,6 +14060,7 @@ return function(window, app)
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
     movement:AddMissing("Button", "Copy Discord", { Note = "Not available." })
     -- Atlas X
+    movement:AddSwitch({ Text = "Avoid Obstacles", Flag = "vars.tweenavoid", Tooltip = "Tween flies over or around walls, fences and buildings instead of through them; open space is still crossed in a straight line" })
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
 

@@ -45,6 +45,7 @@ local Services = require("Core/Services")
 local Config = require("Configuration/ConfigManager")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
+local Route = require("Game/Route")
 local Logger = require("Core/Logger")
 
 local Movement = {}
@@ -314,6 +315,37 @@ local function glide(token, target, options, speed)
     return false, "timed out"
 end
 
+-- Obstacle-aware flight (Game/Route.lua): open space is flown straight, an
+-- obstacle in the way is flown over or around. Returns the waypoints to fly
+-- through (target last), or nil to fly straight (switched off, no route, an
+-- error). Setting vars.tweenavoid; options.avoid == false skips it.
+local function avoidRoute(token, from, target, options)
+    if options.avoid == false or Config.get("vars.tweenavoid") == false then
+        return nil
+    end
+    local ok, waypoints, info = pcall(Route.plan, from, target, {
+        yield = function()
+            task.wait()
+            return Movement.isCurrent(token) and (not options.shouldContinue or options.shouldContinue())
+        end,
+    })
+    if not ok then
+        Logger.warn("Tween route failed: " .. tostring(waypoints))
+        return nil
+    end
+    if not waypoints then
+        if info ~= "cancelled" then
+            Logger.debug("Tween route: " .. tostring(info) .. ", flying straight")
+        end
+        return nil
+    end
+    if info.kind ~= "direct" then
+        Logger.info(("Tween route: %s, %d waypoints, %d studs (straight %d), around %s"):format(
+            info.kind, #waypoints, info.length, info.direct, tostring(info.hit)))
+    end
+    return waypoints
+end
+
 local function tweenTo(token, target, options)
     local root = Player.root()
     if not root then
@@ -326,6 +358,22 @@ local function tweenTo(token, target, options)
             local ok, reason, extra = glide(token, waypoint, { shouldContinue = options.shouldContinue, tolerance = 12, keepMoving = true }, speed)
             if not ok and (reason ~= "timed out") then
                 return false, reason .. " (cave waypoint)", extra
+            end
+        end
+    end
+    root = Player.root()
+    if not root then
+        return false, "no character"
+    end
+    local points = avoidRoute(token, root.Position, target, options)
+    if not Movement.isCurrent(token) then
+        return false, "cancelled"
+    end
+    if points then
+        for index = 1, #points - 1 do
+            local ok, reason, extra = glide(token, points[index], { shouldContinue = options.shouldContinue, tolerance = 10, keepMoving = true }, speed)
+            if not ok and reason ~= "timed out" then
+                return false, reason .. " (route waypoint)", extra
             end
         end
     end

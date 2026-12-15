@@ -350,6 +350,7 @@ function Autofarm.run(job)
             local nextLook = 0
             Movement.to(target, {
                 mode = moveMode,
+                avoid = false, -- inside the field: open ground, no route planning per hop
                 tolerance = 3,
                 timeout = 5,
                 shouldContinue = function()

@@ -44,13 +44,13 @@ local FREE_ZONE = 12 -- studs next to the start and goal that are not sampled
 local MAX_SHAPECAST = 900 -- the engine refuses shapecasts longer than 1024
 local MIN_OBSTACLE_SIZE = 3 -- largest side (studs) below which a part is ignored
 local MAX_CLIMB = 160 -- studs above the higher end a route may go
-local MIN_PLAN_DISTANCE = 20 -- shorter trips are flown straight
+local MIN_PLAN_DISTANCE = 30 -- shorter trips are flown straight
 local AROUND_OFFSETS = { 25, -25, 50, -50, 90, -90, 150, -150 }
 local AROUND_WHEN_CLIMB_OVER = 25 -- try detours when over needs this much extra height
 local REFINE_ROUNDS = 4
 local CACHE_SECONDS = 600
 local CACHE_LIMIT = 48
-local RAYS_PER_YIELD = 24
+local SLICE_SECONDS = 0.004 -- planning work per frame before it yields
 
 -- Folders whose contents move or are only effects.
 local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
@@ -69,7 +69,7 @@ local function isObstacle(instance)
     return math.max(size.X, size.Y, size.Z) >= MIN_OBSTACLE_SIZE
 end
 
-local function makeParams()
+local function buildParams()
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.RespectCanCollide = true
@@ -89,12 +89,21 @@ local function makeParams()
     return params
 end
 
+local cachedParams, cachedParamsAt = nil, 0
+local function makeParams()
+    local now = os.clock()
+    if not cachedParams or now - cachedParamsAt > 2 then
+        cachedParams, cachedParamsAt = buildParams(), now
+    end
+    return cachedParams
+end
+
 -- Work budget: yields now and then so planning never holds a frame.
 local function makeBudget(yieldFn)
-    local budget = { rays = 0, cancelled = false }
+    local budget = { rays = 0, cancelled = false, sliceStart = os.clock() }
     function budget.tick()
         budget.rays += 1
-        if budget.rays % RAYS_PER_YIELD == 0 then
+        if os.clock() - budget.sliceStart >= SLICE_SECONDS then
             if yieldFn then
                 if yieldFn() == false then
                     budget.cancelled = true
@@ -102,6 +111,7 @@ local function makeBudget(yieldFn)
             else
                 task.wait()
             end
+            budget.sliceStart = os.clock()
         end
         return not budget.cancelled
     end
