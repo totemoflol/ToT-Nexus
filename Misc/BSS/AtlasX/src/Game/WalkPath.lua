@@ -587,19 +587,23 @@ local function toSteps(chain, from, to)
     while i < #points do
         local reach = i + 1
         local limit = math.min(#points, i + LOOKAHEAD)
-        for j = limit, i + 2, -1 do
-            local hasJump = false
-            for k = i + 1, j do
-                if points[k].jump then
-                    hasJump = true
-                    break
-                end
-            end
-            if not hasJump and legWalkable(points[i].pos, points[j].pos) then
-                reach = j
+        for k = i + 1, limit do
+            if points[k].jump then
+                limit = k - 1 -- never skip over a jump
                 break
             end
         end
+        -- Farthest walkable point by bisection (walkability is close to monotone).
+        local lo, hi = i + 1, limit
+        while lo < hi do
+            local mid = (lo + hi + 1) // 2
+            if legWalkable(points[i].pos, points[mid].pos) then
+                lo = mid
+            else
+                hi = mid - 1
+            end
+        end
+        reach = math.max(lo, i + 1)
         result[#result + 1] = points[reach]
         i = reach
     end
