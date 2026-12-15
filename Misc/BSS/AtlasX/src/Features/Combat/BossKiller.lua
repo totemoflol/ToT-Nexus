@@ -43,6 +43,12 @@ local CIRCLE_RADIUS = 12
 local PLATFORM_HEIGHT = 38 -- studs above the field's surface
 local TERRITORY_MARGIN = 4 -- studs kept between the character's head height and the territory's top
 local PLATFORM_SIZE = Vector3.new(40, 1, 40)
+-- The flight there must not cross the territory low: the crab spawns for anyone inside the box
+-- and killed the character on its way in (a flight at ground height from the hive, first try).
+-- So the way in is high: first to a spot APPROACH_DISTANCE studs out from the field's centre, at
+-- APPROACH_ABOVE studs over the territory's top, then straight over the platform, then down.
+local APPROACH_DISTANCE = 150
+local APPROACH_ABOVE = 10
 local PLATFORM_TASK = "bossplatform"
 local HOLD_DRIFT = 6 -- studs of drift from the spot before the character is flown back
 
@@ -81,17 +87,26 @@ local function fightOnPlatform(boss, center, continue)
     platform.Parent = workspace
     TaskManager:Add(PLATFORM_TASK, platform) -- destroyed on cancel and on unload
     local stand = top + Vector3.new(0, PLATFORM_SIZE.Y / 2 + 3, 0)
-    local arrived, why = Movement.to(stand, {
-        mode = "Tween",
-        tolerance = 3,
-        label = boss.Name .. " platform",
-        shouldContinue = continue,
-    })
-    if not arrived then
-        if why ~= "cancelled" then
-            Logger.warn(boss.Name .. ": could not get onto the platform (" .. tostring(why) .. ")")
+    local altitude = (ceiling or (stand.Y + 8)) + APPROACH_ABOVE
+    local options = { mode = "Tween", tolerance = 3, label = boss.Name .. " platform", shouldContinue = continue }
+    local legs = {}
+    local root = Player.root()
+    if root then
+        local away = Vector3.new(root.Position.X - center.X, 0, root.Position.Z - center.Z)
+        if away.Magnitude > APPROACH_DISTANCE + 10 then
+            legs[#legs + 1] = Vector3.new(center.X, altitude, center.Z) + away.Unit * APPROACH_DISTANCE
         end
-        return false
+    end
+    legs[#legs + 1] = Vector3.new(stand.X, altitude, stand.Z)
+    legs[#legs + 1] = stand
+    for _, leg in ipairs(legs) do
+        local arrived, why = Movement.to(leg, options)
+        if not arrived then
+            if why ~= "cancelled" then
+                Logger.warn(boss.Name .. ": could not get onto the platform (" .. tostring(why) .. ")")
+            end
+            return false
+        end
     end
     Logger.info(boss.Name .. ": standing on the platform")
     local started = os.clock()
