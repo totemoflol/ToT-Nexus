@@ -44,7 +44,7 @@ local FREE_ZONE = 12 -- studs next to the start and goal that are not sampled
 local MAX_SHAPECAST = 900 -- the engine refuses shapecasts longer than 1024
 local MIN_OBSTACLE_SIZE = 3 -- largest side (studs) below which a part is ignored
 local END_GRACE = 4.5 -- a hit this close to either end of a leg is the ground the end rests on
-local MAX_CLIMB = 160 -- studs above the higher end a route may go
+local MAX_CLIMB = 300 -- studs above the higher end a route may go
 local MIN_PLAN_DISTANCE = 30 -- shorter trips are flown straight
 local AROUND_OFFSETS = { 25, -25, 50, -50, 90, -90, 150, -150 }
 local AROUND_WHEN_CLIMB_OVER = 25 -- try detours when over needs this much extra height
@@ -256,14 +256,14 @@ local function overRoute(a, b, params, budget, trace)
         end
         waypoints[#waypoints] = b -- the goal itself
         -- Check every leg; a hit adds the heights around it to the samples.
-        local previous, blockedAt = a, nil
+        local previous, blockedAt, blockedBy = a, nil, nil
         for _, waypoint in ipairs(waypoints) do
             local hit = firstHit(previous, waypoint, params, budget)
             if budget.cancelled then
                 return nil
             end
             if hit then
-                blockedAt = hit.Position
+                blockedAt, blockedBy = hit.Position, hit.Instance
                 break
             end
             previous = waypoint
@@ -271,7 +271,7 @@ local function overRoute(a, b, params, budget, trace)
         if not blockedAt then
             return waypoints, pathLength(a, waypoints)
         end
-        if trace then trace(("leg blocked at (%d,%d,%d)"):format(blockedAt.X, blockedAt.Y, blockedAt.Z)) end
+        if trace then trace(("leg blocked at (%d,%d,%d) by %s"):format(blockedAt.X, blockedAt.Y, blockedAt.Z, blockedBy:GetFullName())) end
         local hitDistance = (blockedAt - a):Dot(direction)
         local before = #points
         for _, offset in ipairs({ -SAMPLE_STEP / 2, 0, SAMPLE_STEP / 2 }) do
