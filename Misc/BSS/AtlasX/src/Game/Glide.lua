@@ -31,6 +31,8 @@
     Glide.open()                  -> opens the glider (jump twice) in the air
     Glide.fly(goal, options)      -> ok, info | reason; steers until landing
     Glide.stats()                 -> { name, speed, float } of the equipped glider, or nil
+    Glide.shortcuts(start, steps, walkSpeed, yield) -> steps with glides in them, info (a walk that goes downhill)
+    Glide.descend(goal, options)  -> jumps if on the ground, opens the glider, flies to goal
 
     A plan is { reach = bool, landing = Vector3, path = { Vector3, ... },
     length = studs flown, clear = bool, drop = studs to lose }.
@@ -404,6 +406,208 @@ function Glide.fly(goal, options)
     Logger.info(("Glide: landed %.0f studs from the goal after %.1f s (%s, %d studs planned)"):format(
         miss, seconds, plan.straight and "straight" or "bent", plan.length))
     return true, { landing = root.Position, seconds = seconds, miss = miss, plan = plan }
+end
+
+-- Gliding down a walk ----------------------------------------------------------
+-- A walk that goes downhill (a ledge, a cliff, a field on a lower level) can be
+-- flown instead: the descent takes drop / |Float| seconds (24 studs/s down) however
+-- far it goes sideways, so a long way down is much quicker than the walk. The
+-- planned walk is cut into nodes (the start, its steps and a point every
+-- INTERIOR_STEP studs between them); a glide edge joins two nodes when the lower
+-- is within the reach of the higher (a bend burns the excess, see plan), the flight
+-- between them is clear and it is faster than walking. The fastest chain wins.
+local LAUNCH_RISE = 5 -- studs above the root the glider opens (after a jump)
+local MIN_DROP = 30
+local MIN_SAVING = 1.5 -- seconds a glide has to save to be used
+local MIN_SIDEWAYS = 10
+local PREP_GROUND = 1.0 -- seconds to jump and open the glider from the ground
+local INTERIOR_STEP = 30
+local MAX_PLANS = 40 -- flights checked per walk
+local JUMP_COST = 0.3 -- seconds a jump step costs a walker
+local FLIGHT_START = 0.7 -- seconds a recorded flight (jump) takes
+
+local function flatDistance(a, b)
+    return math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2)
+end
+
+local function planYield(yieldFn)
+    if yieldFn and yieldFn() == false then
+        return false
+    end
+    return true
+end
+
+--[[
+    steps: the planned walk ({ position, jump?, landing?, transport?, route? }).
+    Returns a new list with glide steps ({ position = launch, glide = { goal } },
+    each followed by a plain step at the landing) and { glides, saved } -- or nil
+    when no glide saves enough. A glider has to be equipped.
+]]
+function Glide.shortcuts(start, steps, walkSpeed, yieldFn)
+    local stats = Glide.stats()
+    if not stats or #steps == 0 or not walkSpeed or walkSpeed <= 0 then
+        return nil
+    end
+    local slope = math.abs(stats.float) / stats.speed
+
+    -- Nodes along the walk -------------------------------------------------------
+    local nodes = { { pos = start, nextStep = 1, time = 0, launch = true, land = false } }
+    local previousPos, previousStep, clock = start, nil, 0
+    for index, step in ipairs(steps) do
+        local flightBefore = previousStep ~= nil and (previousStep.jump or previousStep.transport ~= nil)
+        local length = (step.position - previousPos).Magnitude
+        if step.transport then
+            clock += 1e6 -- no glide goes across a trip by cannon
+        elseif flightBefore then
+            clock += FLIGHT_START + length / walkSpeed
+        else
+            -- interior nodes on a plain walking segment
+            local pieces = math.floor(length / INTERIOR_STEP)
+            for piece = 1, pieces do
+                local t = piece * INTERIOR_STEP / length
+                if t < 0.97 then
+                    local x = previousPos.X + (step.position.X - previousPos.X) * t
+                    local z = previousPos.Z + (step.position.Z - previousPos.Z) * t
+                    local y = previousPos.Y + (step.position.Y - previousPos.Y) * t
+                    local floor = surfaceY(x, z, y + 25)
+                    if floor and math.abs(floor + ROOT_HEIGHT - y) <= 12 then
+                        y = floor + ROOT_HEIGHT
+                    end
+                    nodes[#nodes + 1] = {
+                        pos = Vector3.new(x, y, z), nextStep = index, launch = true, land = true,
+                        time = clock + length * t / walkSpeed,
+                    }
+                end
+            end
+            clock += length / walkSpeed
+        end
+        if step.jump then
+            clock += JUMP_COST
+        end
+        nodes[#nodes + 1] = {
+            pos = step.position, nextStep = index + 1, time = clock,
+            launch = not step.jump and not step.transport and not flightBefore,
+            land = not step.jump and not step.transport,
+            cannon = step.transport ~= nil,
+        }
+        previousPos, previousStep = step.position, step
+    end
+
+    -- Candidate glide edges, best saving first -----------------------------------
+    local candidates = {}
+    for a = 1, #nodes - 1 do
+        local launch = nodes[a]
+        if launch.launch then
+            for b = a + 1, #nodes do
+                local landing = nodes[b]
+                if landing.cannon then
+                    break
+                end
+                if landing.land then
+                    local from = launch.pos + Vector3.new(0, LAUNCH_RISE, 0)
+                    local drop = from.Y - landing.pos.Y
+                    local across = flatDistance(launch.pos, landing.pos)
+                    if drop >= MIN_DROP and across >= MIN_SIDEWAYS and across <= drop / slope * 0.97 then
+                        local time = drop / math.abs(stats.float) + PREP_GROUND
+                        local saving = (landing.time - launch.time) - time
+                        if saving >= MIN_SAVING then
+                            candidates[#candidates + 1] = { a = a, b = b, saving = saving, time = time, from = from }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if #candidates == 0 then
+        return nil
+    end
+    table.sort(candidates, function(x, y)
+        return x.saving > y.saving
+    end)
+
+    -- Check the flights (the Blockcast plans), at most MAX_PLANS of them ----------
+    local valid = {}
+    for index = 1, math.min(#candidates, MAX_PLANS) do
+        local edge = candidates[index]
+        local plan = Glide.plan(edge.from, nodes[edge.b].pos, stats.speed, stats.float)
+        if plan and plan.reach and plan.clear then
+            valid[#valid + 1] = edge
+        end
+        if not planYield(yieldFn) then
+            return nil
+        end
+    end
+    if #valid == 0 then
+        return nil
+    end
+
+    -- Fastest chain: walk node to node, or glide along a valid edge ---------------
+    local best, via = { [1] = 0 }, {}
+    local into = {}
+    for _, edge in ipairs(valid) do
+        into[edge.b] = into[edge.b] or {}
+        table.insert(into[edge.b], edge)
+    end
+    for b = 2, #nodes do
+        best[b] = best[b - 1] + (nodes[b].time - nodes[b - 1].time)
+        for _, edge in ipairs(into[b] or {}) do
+            local cost = best[edge.a] + edge.time
+            if cost < best[b] - 0.05 then
+                best[b], via[b] = cost, edge
+            end
+        end
+    end
+    local chosen, node = {}, #nodes
+    while node > 1 do
+        local edge = via[node]
+        if edge then
+            table.insert(chosen, 1, edge)
+            node = edge.a
+        else
+            node -= 1
+        end
+    end
+    if #chosen == 0 then
+        return nil
+    end
+
+    -- Rebuild the steps ---------------------------------------------------------
+    local out, copied, saved = {}, 1, 0
+    for _, edge in ipairs(chosen) do
+        local launch, landing = nodes[edge.a], nodes[edge.b]
+        for index = copied, launch.nextStep - 1 do
+            out[#out + 1] = steps[index]
+        end
+        out[#out + 1] = { position = launch.pos, jump = false, glide = { goal = landing.pos } }
+        out[#out + 1] = { position = landing.pos, jump = false }
+        copied = landing.nextStep
+        saved += (landing.time - launch.time) - edge.time
+    end
+    for index = copied, #steps do
+        out[#out + 1] = steps[index]
+    end
+    return out, { glides = #chosen, saved = saved }
+end
+
+-- Takes off if needed (a jump) and flies to `goal`: for a glide step of a walk.
+function Glide.descend(goal, options)
+    local humanoid = Player.humanoid()
+    if not humanoid then
+        return false, "no character"
+    end
+    if humanoid.FloorMaterial ~= Enum.Material.Air then
+        -- the first jump press (the game counts it) and a little time in the air
+        Input.pressKey(Enum.KeyCode.Space)
+        local until_ = os.clock() + 1.2
+        while os.clock() < until_ do
+            task.wait(0.03)
+            humanoid = Player.humanoid()
+            if not humanoid or humanoid:GetState() == Enum.HumanoidStateType.Freefall then
+                break
+            end
+        end
+    end
+    return Glide.fly(goal, options)
 end
 
 return Glide

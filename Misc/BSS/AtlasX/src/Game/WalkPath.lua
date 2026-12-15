@@ -712,6 +712,15 @@ function WalkPath.plan(from, to, options)
     local attempts = { false }
     if options.transports and #options.transports > 0 then
         attempts[2] = true
+        -- A recorded route that starts near here and ends near the goal is the way
+        -- (Pepper Patch sits on a plateau no walk reaches): skip the walking-only
+        -- search that would use its whole budget (3.7 s) to find nothing.
+        for _, transport in ipairs(options.transports) do
+            if transport.steps and (from - transport.from).Magnitude <= 150 and (to - transport.to).Magnitude <= 100 then
+                attempts = { true }
+                break
+            end
+        end
     end
     for _, withTransports in ipairs(attempts) do
         local used = 0

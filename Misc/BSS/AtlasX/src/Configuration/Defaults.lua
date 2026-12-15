@@ -243,6 +243,7 @@ return {
         walkspeed = 70,
         walkfallback = true, -- Atlas X: when Walk finds no way (or is stuck for good) fly there instead
         walkavoid = true, -- Atlas X: Walk plans a path around obstacles instead of walking into them
+        walkglide = true, -- Atlas X: Walk opens the glider on the way down when that is faster
         tweenavoid = true, -- Atlas X: Tween flies over or around obstacles instead of through them
         jumpenabled = false,
         jumppower = 70,

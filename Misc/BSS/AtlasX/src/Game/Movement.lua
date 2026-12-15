@@ -400,6 +400,7 @@ local MAX_REPLANS = 3
 local PLAN_MIN_DISTANCE = 30 -- shorter walks are not planned
 local ARRIVE_HEIGHT = 25 -- a planned walk has arrived only when within this height of the goal too
 local SENT_BACK_WALK = 40 -- one-frame jump (studs) that means the game sent us back
+local GLIDE_MIN_DISTANCE = 60 -- shorter walks are not checked for a glide down
 
 -- Walks to one point. Returns true, or false and a reason ("stuck",
 -- "timed out", "cancelled", "no character", "sent back by the game" + where).
@@ -480,21 +481,48 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
     return false, "timed out"
 end
 
+-- Waits (up to `limit` s) until the character stands on something: a jump asked
+-- for in mid-air (just after the landing of the one before) is lost, which used
+-- to leave the character standing on a ledge for two seconds.
+local function waitGrounded(token, limit)
+    local until_ = os.clock() + limit
+    while os.clock() < until_ and Movement.isCurrent(token) do
+        local humanoid = Player.humanoid()
+        if not humanoid or humanoid.FloorMaterial ~= Enum.Material.Air then
+            return
+        end
+        task.wait(0.03)
+    end
+end
+
+local JUMP_ASK = 0.6 -- seconds the jump is asked for again while the character is still on the ground
+
 -- Take-off for a jump step: jump, then head for the landing spot.
 local function jumpTo(token, landing, options)
+    waitGrounded(token, 0.8)
     local humanoid = Player.humanoid()
     if not humanoid then
         return
     end
-    humanoid.Jump = true
     humanoid:MoveTo(Vector3.new(landing.X, landing.Y, landing.Z))
-    local until_ = os.clock() + 1.6
+    local started = os.clock()
+    local until_ = started + 1.6
+    local left = false -- off the ground
     while os.clock() < until_ and Movement.isCurrent(token) do
+        humanoid = Player.humanoid()
+        if humanoid and not left then
+            local state = humanoid:GetState()
+            if state == Enum.HumanoidStateType.Jumping or state == Enum.HumanoidStateType.Freefall then
+                left = true
+            elseif os.clock() - started < JUMP_ASK then
+                humanoid.Jump = true
+            end
+        end
         local root = Player.root()
         if root and (Vector3.new(root.Position.X, 0, root.Position.Z) - Vector3.new(landing.X, 0, landing.Z)).Magnitude < 3.5 then
             return
         end
-        task.wait(0.05)
+        task.wait(0.03)
     end
 end
 
@@ -683,6 +711,27 @@ local function walkTo(token, target, options)
         end
     end
 
+    -- A walk that goes downhill may be flown instead (Game/Glide.lua).
+    local glideOn = options.avoid ~= false
+        and options.glide ~= false
+        and startDistance >= GLIDE_MIN_DISTANCE
+        and Config.get("vars.walkglide") ~= false
+    if glideOn then
+        local current = Player.root()
+        if current then
+            local okGlide, better, info = pcall(Glide.shortcuts, current.Position, steps, walkSpeed, planYield(token, options))
+            if okGlide and better then
+                steps = better
+                Logger.info(("Walk: gliding down %d time(s), about %.0f s faster"):format(info.glides, info.saved))
+            elseif not okGlide then
+                Logger.warn("Glide shortcut failed: " .. tostring(better))
+            end
+            if not Movement.isCurrent(token) then
+                return false, "cancelled"
+            end
+        end
+    end
+
     local replans = 0
     local routeRetries = {}
     local index = 1
@@ -698,6 +747,26 @@ local function walkTo(token, target, options)
                     return false, "stuck"
                 end
                 Logger.info(("Walk: used the %s"):format(step.transport))
+            elseif step.glide then
+                local flew, why = Glide.descend(step.glide.goal, {
+                    shouldContinue = function()
+                        return Movement.isCurrent(token)
+                    end,
+                })
+                if not flew then
+                    Logger.warn(("Walk: the glide did not work (%s)"):format(tostring(why)))
+                    if not Movement.isCurrent(token) then
+                        return false, "cancelled"
+                    end
+                    -- walk the rest: plan again from wherever the character is
+                    local result = plan(true)
+                    if not result then
+                        return false, "stuck"
+                    end
+                    steps, index = result, 1
+                    deadline = math.max(deadline, os.clock() + 12)
+                    continue
+                end
             elseif step.jump and step.landing then
                 jumpTo(token, step.landing, options)
             end
