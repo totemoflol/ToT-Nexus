@@ -167,6 +167,25 @@ local function surfaceY(x, z, yTop, yBottom, params, budget)
     return nil
 end
 
+-- World-space top of a part and the span it covers along the route
+-- (distances from `origin` along the unit vector `direction`): from the part's
+-- eight corners, so a rotated or thin part is covered completely.
+local function partBounds(part, origin, direction)
+    local cf, size = part.CFrame, part.Size
+    local top, low, high = -math.huge, math.huge, -math.huge
+    for _, sx in ipairs({ -0.5, 0.5 }) do
+        for _, sy in ipairs({ -0.5, 0.5 }) do
+            for _, sz in ipairs({ -0.5, 0.5 }) do
+                local corner = cf:PointToWorldSpace(Vector3.new(sx * size.X, sy * size.Y, sz * size.Z))
+                top = math.max(top, corner.Y)
+                local d = (corner - origin):Dot(direction)
+                low, high = math.min(low, d), math.max(high, d)
+            end
+        end
+    end
+    return top, low, high
+end
+
 -- Upper convex hull of points {d, y} sorted by d: the taut string over them.
 local function upperHull(points)
     table.sort(points, function(p, q)
@@ -274,12 +293,21 @@ local function overRoute(a, b, params, budget, trace)
         if trace then trace(("leg blocked at (%d,%d,%d) by %s"):format(blockedAt.X, blockedAt.Y, blockedAt.Z, blockedBy:GetFullName())) end
         local hitDistance = (blockedAt - a):Dot(direction)
         local before = #points
-        for _, offset in ipairs({ -SAMPLE_STEP / 2, 0, SAMPLE_STEP / 2 }) do
-            local d = hitDistance + offset
-            local x, z = a.X + direction.X * d, a.Z + direction.Z * d
-            local top = surfaceY(x, z, yTop, yBottom, params, budget)
-            if top and d > 0 and d < total then
-                points[#points + 1] = { d, top + CLEARANCE }
+        if blockedBy:IsA("Terrain") then
+            for _, offset in ipairs({ -SAMPLE_STEP / 2, 0, SAMPLE_STEP / 2 }) do
+                local d = hitDistance + offset
+                local x, z = a.X + direction.X * d, a.Z + direction.Z * d
+                local top = surfaceY(x, z, yTop, yBottom, params, budget)
+                if top and d > 0 and d < total then
+                    points[#points + 1] = { d, top + CLEARANCE }
+                end
+            end
+        else
+            -- Go over the whole part: its corners give the top and the span.
+            local top, low, high = partBounds(blockedBy, a, direction)
+            local height = top + CLEARANCE
+            for _, d in ipairs({ low - 1.5, hitDistance, high + 1.5 }) do
+                points[#points + 1] = { math.clamp(d, 0.5, total - 0.5), height }
             end
         end
         if #points == before then
