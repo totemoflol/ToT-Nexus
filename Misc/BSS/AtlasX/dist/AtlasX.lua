@@ -12658,6 +12658,7 @@ local SIDE_PROBE = 3 -- studs either side of the line that are sampled too
 local FREE_ZONE = 12 -- studs next to the start and goal that are not sampled
 local MAX_SHAPECAST = 900 -- the engine refuses shapecasts longer than 1024
 local MIN_OBSTACLE_SIZE = 3 -- largest side (studs) below which a part is ignored
+local END_GRACE = 4.5 -- a hit this close to either end of a leg is the ground the end rests on
 local MAX_CLIMB = 160 -- studs above the higher end a route may go
 local MIN_PLAN_DISTANCE = 30 -- shorter trips are flown straight
 local AROUND_OFFSETS = { 25, -25, 50, -50, 90, -90, 150, -150 }
@@ -12751,7 +12752,9 @@ local function firstHit(a, b, params, budget)
                 return nil
             end
             cur += direction * length
-        elseif isObstacle(hit.Instance) then
+        elseif isObstacle(hit.Instance)
+            and (hit.Position - a).Magnitude > END_GRACE
+            and (hit.Position - b).Magnitude > END_GRACE then
             return hit
         else
             cur = hit.Position + direction * 2 -- a small thing: step past it
