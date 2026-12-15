@@ -199,7 +199,7 @@ end
 
 -- Flight over everything between a and b (see the header). Returns the
 -- waypoints (a excluded, b included) and the length, or nil.
-local function overRoute(a, b, params, budget)
+local function overRoute(a, b, params, budget, trace)
     local flat = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
     local total = flat.Magnitude
     if total < 1 then
@@ -246,6 +246,7 @@ local function overRoute(a, b, params, budget)
         for index = 2, #hull do
             local d, y = hull[index][1], hull[index][2]
             if y > ceiling then
+                if trace then trace(("ceiling: hull needs y=%d, limit %d"):format(y, ceiling)) end
                 return nil -- too high to be worth it
             end
             waypoints[#waypoints + 1] = Vector3.new(a.X + direction.X * d, y, a.Z + direction.Z * d)
@@ -267,6 +268,7 @@ local function overRoute(a, b, params, budget)
         if not blockedAt then
             return waypoints, pathLength(a, waypoints)
         end
+        if trace then trace(("leg blocked at (%d,%d,%d)"):format(blockedAt.X, blockedAt.Y, blockedAt.Z)) end
         local hitDistance = (blockedAt - a):Dot(direction)
         local before = #points
         for _, offset in ipairs({ -SAMPLE_STEP / 2, 0, SAMPLE_STEP / 2 }) do
@@ -278,6 +280,7 @@ local function overRoute(a, b, params, budget)
             end
         end
         if #points == before then
+            if trace then trace("no new height samples") end
             return nil -- nothing new to try
         end
     end
@@ -329,7 +332,7 @@ function Route.plan(from, to, options)
         return table.clone(cached.waypoints), cached.info
     end
 
-    local best, bestLength = overRoute(from, to, params, budget)
+    local best, bestLength = overRoute(from, to, params, budget, options.trace)
     local kind = "over"
     if budget.cancelled then
         return nil, "cancelled"
