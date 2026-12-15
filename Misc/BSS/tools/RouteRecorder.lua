@@ -38,6 +38,7 @@ local SAMPLE_INTERVAL = 0.1 -- seconds between samples
 local MIN_MOVE = 0.6 -- studs: samples closer than this are skipped (a sample is still kept every second)
 local SIMPLIFY = 1.2 -- studs: Douglas-Peucker tolerance when the route is closed
 local GAP_WARNING = 8 -- studs between two pieces that is reported
+local DUPLICATE_STEP = 0.6 -- studs: a step this close to the one before is dropped
 
 local R = {
     pieces = {}, -- { samples = {...}, events = {...}, t0 = number }
@@ -374,7 +375,12 @@ function R.closeRoute()
             end
         end
         for _, step in ipairs(pieceStepList) do
-            steps[#steps + 1] = step
+            -- a step on top of the one before (standing still, a pause between pieces) adds nothing
+            local previous = steps[#steps]
+            local previousAt = previous and (previous.landing or previous)
+            if step.jump or not previousAt or dist2(previousAt, step) > DUPLICATE_STEP then
+                steps[#steps + 1] = step
+            end
         end
     end
     for index = 2, #steps do
