@@ -735,6 +735,9 @@ Not yet checked (for the next crab): falling coconuts landing on the crab (Atlas
 attack modifiers (ClientStatCache.Modifiers.BeeAttack / BeeAttackMultiplier / BeeAbilityRate) during the fight, the Demon Mask on/off with the same platform.
 Atlas's crab code itself is `__untranslated("junk")` in pass5-named.lua (handler 106, state 6 after `killcrab`), so it cannot be read.
 
+Changed 2026-12-16 (boss timer days): the game writes a timer over a day as d:hh:mm:ss ("Coconut Crab: 1:06:35:54"); `Bosses.secondsLeft` read only the last three groups, so the
+crab showed 6 h. It now reads days too and `Bosses.formatSeconds` prints "1d 06h 35m 54s". Tested offline (8 cases, plain Luau); not yet seen on screen.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

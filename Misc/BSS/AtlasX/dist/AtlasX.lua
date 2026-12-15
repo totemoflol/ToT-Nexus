@@ -10522,7 +10522,7 @@ BUNDLED_MODULES["Game/Bosses"] = function(...)
     property view: the text with rich-text tags removed); Text and a
     "ContentText" / "Text" attribute are fallbacks. A label with no time in
     it means the boss is up. The game puts the boss name in front of some
-    times ("Coconut Crab: 19:55:30"); only the time is shown.
+    times ("Coconut Crab: 19:55:30", and with days "Coconut Crab: 1:06:35:54"); only the time is shown.
 ]]
 
 local Bosses = {}
@@ -10602,14 +10602,23 @@ end
 -- boss name in front ("Coconut Crab: 19:55:30", "4:05"), so only the last
 -- h:mm:ss / m:ss group is kept. Returns seconds, or nil when none is found.
 local function secondsLeft(text)
-    local clock = string.match(text, "(%d+:%d%d:%d%d)%s*$") or string.match(text, "(%d+:%d%d)%s*$")
+    -- d:hh:mm:ss ("Coconut Crab: 1:06:35:54" = 1 day 6 h 35 m 54 s), h:mm:ss or m:ss: the longest
+    -- clock at the end of the text, else the first one in it.
+    local clock = string.match(text, "(%d+:%d%d:%d%d:%d%d)%s*$") or string.match(text, "(%d+:%d%d:%d%d)%s*$")
+        or string.match(text, "(%d+:%d%d)%s*$") or string.match(text, "(%d+:%d%d:%d%d:%d%d)")
         or string.match(text, "(%d+:%d%d:%d%d)") or string.match(text, "(%d+:%d%d)")
     if not clock then
         return nil
     end
-    local seconds = 0
+    local parts = {}
     for part in string.gmatch(clock, "%d+") do
-        seconds = seconds * 60 + tonumber(part)
+        parts[#parts + 1] = tonumber(part)
+    end
+    -- the units from the right: seconds, minutes, hours, days
+    local units = { 1, 60, 3600, 86400 }
+    local seconds = 0
+    for index = 1, #parts do
+        seconds += parts[#parts - index + 1] * units[index]
     end
     return seconds
 end
@@ -10617,10 +10626,13 @@ Bosses.secondsLeft = secondsLeft
 
 -- "1h 05m 30s", "4m 05s", "12s".
 function Bosses.formatSeconds(seconds)
-    local hours = math.floor(seconds / 3600)
+    local days = math.floor(seconds / 86400)
+    local hours = math.floor(seconds % 86400 / 3600)
     local minutes = math.floor(seconds % 3600 / 60)
     local secs = seconds % 60
-    if hours > 0 then
+    if days > 0 then
+        return string.format("%dd %02dh %02dm %02ds", days, hours, minutes, secs)
+    elseif hours > 0 then
         return string.format("%dh %02dm %02ds", hours, minutes, secs)
     elseif minutes > 0 then
         return string.format("%dm %02ds", minutes, secs)
