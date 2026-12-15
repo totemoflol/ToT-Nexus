@@ -14077,7 +14077,8 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked)
     local reached = nearestH <= CELL * 2.5
     if not reached then
         if trace then
-            trace(("search stopped %d cells, nearest %.0f studs from the goal"):format(search.evaluated, nearestH))
+            trace(("search stopped %d cells (pad %d), nearest %.0f studs from the goal at (%d, %d, %d)"):format(
+                search.evaluated, pad, nearestH, nearest.cx * CELL, nearest.y, nearest.cz * CELL))
         end
         return nil, "no path", nearest
     end
