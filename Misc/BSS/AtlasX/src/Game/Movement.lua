@@ -47,6 +47,7 @@ local Player = require("Game/Player")
 local Hive = require("Game/Hive")
 local Route = require("Game/Route")
 local WalkPath = require("Game/WalkPath")
+local Input = require("Game/Input")
 local Logger = require("Core/Logger")
 
 local Movement = {}
@@ -495,6 +496,58 @@ local function jumpTo(token, landing, options)
     end
 end
 
+-- Transports the walk planner may use when walking alone finds no way.
+-- The Red Cannon (workspace.Toys["Red Cannon"], needs 25 discovered bees) shoots
+-- the character from its barrel at Mountain Top Field; from there the whole map
+-- lies below and the game has no fall damage. The landing spot was measured live
+-- (shot at 515 studs/s, landed after about 2.5 s at (75, 175, -191)); the walker
+-- plans again from wherever it lands, so a small difference does not matter.
+local RED_CANNON_LANDING = Vector3.new(75, 175, -191)
+local CANNON_COST = 140 -- studs of walking one cannon trip is worth
+
+local function transports()
+    local toys = workspace:FindFirstChild("Toys")
+    local cannon = toys and toys:FindFirstChild("Red Cannon")
+    local platform = cannon and cannon:FindFirstChild("Platform")
+    if not platform or not platform:IsA("BasePart") then
+        return nil
+    end
+    local bees = Hive.beeCount()
+    if bees > 0 and bees < 25 then
+        return nil -- the cannon needs 25 discovered bees
+    end
+    return { { name = "Red Cannon", from = platform.Position + Vector3.new(0, 3, 0), to = RED_CANNON_LANDING, cost = CANNON_COST } }
+end
+
+-- Fires the cannon the character stands on and waits for the landing.
+-- Atlas presses Space about 0.9 s after the shot (the glider); so does this.
+local function useTransport(token, step)
+    task.wait(0.3)
+    if not Input.pressActivateButton(2) then
+        return false, "not ready"
+    end
+    local started = os.clock()
+    local glided = false
+    while os.clock() - started < 9 and Movement.isCurrent(token) do
+        task.wait(0.1)
+        local root, humanoid = Player.root(), Player.humanoid()
+        if root and humanoid then
+            local elapsed = os.clock() - started
+            if not glided and elapsed > 0.9 then
+                glided = true
+                Input.pressKey(Enum.KeyCode.Space)
+            end
+            if elapsed > 1.5 and (root.Position - step.landing).Magnitude < 45 then
+                local state = humanoid:GetState()
+                if state == Enum.HumanoidStateType.Running or state == Enum.HumanoidStateType.Landed then
+                    return true
+                end
+            end
+        end
+    end
+    return false, "no landing"
+end
+
 local function planYield(token, options)
     return function()
         task.wait()
@@ -528,6 +581,7 @@ local function walkTo(token, target, options)
             yield = planYield(token, options),
             fresh = fresh,
             blocked = blockedPoints,
+            transports = transports(),
         })
         if not ok then
             Logger.warn("Walk route failed: " .. tostring(result))
@@ -574,9 +628,16 @@ local function walkTo(token, target, options)
     while index <= #steps do
         local step = steps[index]
         local last = index == #steps
-        local ok, reason, where = walkLeg(token, step.position, options, last and tolerance or (step.jump and 2.5 or 4), deadline, planned and last and ARRIVE_HEIGHT or nil)
+        local ok, reason, where = walkLeg(token, step.position, options, last and tolerance or ((step.jump or step.transport) and 2.5 or 4), deadline, planned and last and ARRIVE_HEIGHT or nil)
         if ok then
-            if step.jump and step.landing then
+            if step.transport then
+                local used, why = useTransport(token, step)
+                if not used then
+                    Logger.warn(("Walk: the %s did not work (%s)"):format(step.transport, tostring(why)))
+                    return false, "stuck"
+                end
+                Logger.info(("Walk: used the %s"):format(step.transport))
+            elseif step.jump and step.landing then
                 jumpTo(token, step.landing, options)
             end
             index += 1

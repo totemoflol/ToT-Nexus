@@ -44,7 +44,7 @@ local CELL = 4 -- grid size in studs
 local STEP_UP = 2.3 -- highest rise between neighbouring floors that is simply walked
 local RAMP_RISE = 5.6 -- highest rise per cell on a continuous slope (a ramp, up to about 54 degrees)
 local RAMP_TOLERANCE = 1.1 -- how far the floor halfway may be from the straight rise
-local DROP_MAX = 26 -- longest drop that is accepted
+local DROP_MAX = 220 -- longest drop that is accepted (the game has no fall damage: a cliff is a way down)
 local SUPPORT = 1.7 -- the body needs floor this far to each side of its centre
 local SUPPORT_TOLERANCE = 2.4 -- how far a side floor may differ from the centre floor
 local MIN_NORMAL_Y = 0.6 -- flattest-to-steepest floor that is walkable (cos 53 deg)
@@ -173,11 +173,20 @@ local function partTop(part)
 end
 
 -- Search state ---------------------------------------------------------------
-local function makeSearch(from, to, pad, jumpMax, budget, blocked)
-    local flat = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+local function makeSegment(a, b)
+    local flat = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
     local direction = flat.Magnitude > 0 and flat.Unit or Vector3.new(1, 0, 0)
-    local side = Vector3.new(-direction.Z, 0, direction.X)
-    local length = flat.Magnitude
+    return { x = a.X, z = a.Z, direction = direction, side = Vector3.new(-direction.Z, 0, direction.X), length = flat.Magnitude }
+end
+
+local function makeSearch(from, to, pad, jumpMax, budget, blocked, transports)
+    -- The corridor is the straight line start -> goal, plus (when a transport may
+    -- be used) start -> where it starts and where it lands -> goal.
+    local segments = { makeSegment(from, to) }
+    for _, transport in ipairs(transports or {}) do
+        segments[#segments + 1] = makeSegment(from, transport.from)
+        segments[#segments + 1] = makeSegment(transport.to, to)
+    end
     local search = {
         cells = memoCells, -- key -> info or false (shared between plans)
         tops = memoTops, -- key -> height of what blocks the cell
@@ -186,10 +195,15 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
 
     -- Corridor test: distance from the straight line and from the ends.
     function search.inCorridor(x, z)
-        local dx, dz = x - from.X, z - from.Z
-        local along = dx * direction.X + dz * direction.Z
-        local across = dx * side.X + dz * side.Z
-        return along > -pad and along < length + pad and math.abs(across) < pad
+        for _, segment in ipairs(segments) do
+            local dx, dz = x - segment.x, z - segment.z
+            local along = dx * segment.direction.X + dz * segment.direction.Z
+            local across = dx * segment.side.X + dz * segment.side.Z
+            if along > -pad and along < segment.length + pad and math.abs(across) < pad then
+                return true
+            end
+        end
+        return false
     end
 
     local function key(cx, cz, y)
@@ -388,8 +402,8 @@ local function makeBudget(yieldFn)
 end
 
 -- One A* run inside a corridor. Returns the node chain or nil, reason.
-local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLimit)
-    local search = makeSearch(from, to, pad, jumpMax, budget, blocked)
+local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLimit, transports)
+    local search = makeSearch(from, to, pad, jumpMax, budget, blocked, transports)
     params()
     local startCx, startCz = math.floor(from.X / CELL + 0.5), math.floor(from.Z / CELL + 0.5)
     local goalCx, goalCz = math.floor(to.X / CELL + 0.5), math.floor(to.Z / CELL + 0.5)
@@ -466,7 +480,7 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                     end
                     if info then
                         local k = info.cx and search.key(info.cx, info.cz, info.y)
-                        local g = node.g + cost + (info.y < node.y - 6 and 3 or 0)
+                        local g = node.g + cost + (info.y < node.y - 6 and (3 + (node.y - info.y) * 0.05) or 0)
                         local known = best[k]
                         if not known or g < known.g then
                             local nh = toGoal(info.cx, info.cz, info.y)
@@ -477,6 +491,25 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                             best[k] = neighbour
                             heapPush(open, neighbour)
                         end
+                    end
+                end
+            end
+            -- Transports (a cannon): from a node standing on the launch spot, one edge to where it lands.
+            for _, transport in ipairs(transports or {}) do
+                local fx, fz = transport.from.X - node.cx * CELL, transport.from.Z - node.cz * CELL
+                if fx * fx + fz * fz <= (CELL * 1.7) ^ 2 and math.abs(node.y - (transport.from.Y - 3)) <= 6 then
+                    local lcx, lcz = math.floor(transport.to.X / CELL + 0.5), math.floor(transport.to.Z / CELL + 0.5)
+                    local ly = transport.to.Y - 3
+                    local k = search.key(lcx, lcz, ly)
+                    local g = node.g + (transport.cost or 150)
+                    local known = best[k]
+                    if not known or g < known.g then
+                        local neighbour = {
+                            cx = lcx, cz = lcz, y = ly, g = g, key = k,
+                            f = g + toGoal(lcx, lcz, ly) * HEURISTIC_WEIGHT, parent = node, transport = transport,
+                        }
+                        best[k] = neighbour
+                        heapPush(open, neighbour)
                     end
                 end
             end
@@ -554,7 +587,7 @@ end
 local function toSteps(chain, from, to)
     local points = {}
     for index, node in ipairs(chain) do
-        points[#points + 1] = { pos = Vector3.new(node.cx * CELL, node.y, node.cz * CELL), jump = node.jump == true }
+        points[#points + 1] = { pos = Vector3.new(node.cx * CELL, node.y, node.cz * CELL), jump = node.jump == true, transport = node.transport }
         if index == 1 then
             points[1].pos = Vector3.new(from.X, node.y, from.Z)
             points[1].jump = false
@@ -588,8 +621,8 @@ local function toSteps(chain, from, to)
         local reach = i + 1
         local limit = math.min(#points, i + LOOKAHEAD)
         for k = i + 1, limit do
-            if points[k].jump then
-                limit = k - 1 -- never skip over a jump
+            if points[k].jump or points[k].transport then
+                limit = k - 1 -- never skip over a jump or a transport
                 break
             end
         end
@@ -614,7 +647,14 @@ local function toSteps(chain, from, to)
         local previous = result[index - 1]
         local current = result[index]
         local standing = current.pos + Vector3.new(0, 3, 0)
-        if current.jump then
+        if current.transport then
+            -- walk to the launch spot, use it, then carry on from where it lands
+            steps[#steps + 1] = {
+                position = current.transport.from, jump = false,
+                transport = current.transport.name, landing = current.transport.to,
+            }
+            standing = current.transport.to
+        elseif current.jump then
             -- take-off just before the obstacle: halfway between previous and landing
             steps[#steps + 1] = { position = previous.pos + Vector3.new(0, 3, 0), jump = true, landing = standing }
         end
@@ -657,14 +697,25 @@ function WalkPath.plan(from, to, options)
     refreshMemo()
     local jumpMax = jumpHeight()
     local chain, evaluated
-    local used = 0
-    for _, pad in ipairs(PADDING) do
-        chain, evaluated = runSearch(from, to, pad, jumpMax, budget, options.trace, options.blocked, MAX_NODES - used)
-        if chain or evaluated == "cancelled" or budget.cancelled then
-            break
+    -- Walking only first; when that finds nothing, transports (a cannon) are allowed.
+    local attempts = { false }
+    if options.transports and #options.transports > 0 then
+        attempts[2] = true
+    end
+    for _, withTransports in ipairs(attempts) do
+        local used = 0
+        for _, pad in ipairs(PADDING) do
+            chain, evaluated = runSearch(from, to, pad, jumpMax, budget, options.trace, options.blocked, MAX_NODES - used,
+                withTransports and options.transports or nil)
+            if chain or evaluated == "cancelled" or budget.cancelled then
+                break
+            end
+            used += MAX_NODES // #PADDING
+            if used >= MAX_NODES then
+                break
+            end
         end
-        used += MAX_NODES // #PADDING
-        if used >= MAX_NODES then
+        if chain or budget.cancelled then
             break
         end
     end
