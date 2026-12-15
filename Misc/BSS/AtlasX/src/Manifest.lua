@@ -42,6 +42,7 @@ return {
     "Features/Misc/Codes",
     "Features/Misc/FollowPlayer",
     "Features/Misc/Lite",
+    "Features/Misc/NavWarmup",
     "Features/Misc/Performance",
     "Features/Misc/PlayerMods",
     "Features/Misc/SafeTriggers",

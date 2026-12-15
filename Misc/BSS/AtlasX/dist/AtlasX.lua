@@ -5990,8 +5990,18 @@ function AntiAfk.init()
             Logger.debug("Anti-AFK: idle prevented")
         end)
         TaskManager:Add("misc.antiafk", connection)
+        -- Backup: Idled is not reliable on every executor, and Roblox's own
+        -- limit is 20 minutes, so also nudge every 4 minutes.
+        TaskManager:Loop("misc.antiafk.timer", 240, function()
+            pcall(function()
+                local virtualUser = Services.VirtualUser
+                virtualUser:CaptureController()
+                virtualUser:ClickButton2(Vector2.new())
+            end)
+        end)
     end, function()
         TaskManager:Cancel("misc.antiafk")
+        TaskManager:Cancel("misc.antiafk.timer")
     end, { automation = false })
 end
 
@@ -6428,6 +6438,102 @@ function Lite.init()
 end
 
 return Lite
+end
+BUNDLED_MODULES["Features/Misc/NavWarmup"] = function(...)
+--[[
+    Features/Misc/NavWarmup.lua
+    Plans the trips Walk makes most often a little after start-up, so the
+    first real trip finds the map already evaluated.
+
+    Game/WalkPath.lua keeps every cell it has evaluated (the map is static),
+    so planning hive -> field and field -> hive once fills the memo for the
+    whole corridor and the replans that start from other spots nearby are
+    nearly free. This runs only while Walk Pathfinding is on and Movement is
+    Walk, does nothing but read the map (no character movement), is sliced
+    like any plan (a few ms per frame), and can be cancelled: unloading Atlas X
+    or changing the fields restarts it.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Fields = require("Game/Fields")
+local Player = require("Game/Player")
+local WalkPath = require("Game/WalkPath")
+
+local NavWarmup = {}
+
+local START_DELAY = 25 -- seconds after load before the first warm-up
+local RESTART_DELAY = 6 -- seconds after a relevant setting changes
+local TASK = "navwarmup"
+
+local function fieldList()
+    local list = {}
+    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3" }) do
+        local name = Config.get(flag)
+        if type(name) == "string" and name ~= "None" and Fields.zone(name) then
+            table.insert(list, name)
+        end
+    end
+    return list
+end
+
+local function warm()
+    if Config.get("vars.walkavoid") == false or Config.get("vars.movement") ~= "Walk" then
+        return
+    end
+    local hive = Player.hivePosition()
+    if not hive then
+        return
+    end
+    local started = os.clock()
+    local planned, failed = 0, 0
+    local function yield()
+        task.wait()
+        return true
+    end
+    for _, name in ipairs(fieldList()) do
+        local center = Fields.center(name)
+        if center then
+            local goal = center + Vector3.new(0, 3, 0)
+            local from = hive + Vector3.new(0, 3, 0)
+            for _, pair in ipairs({ { from, goal }, { goal, from } }) do
+                local ok, steps = pcall(WalkPath.plan, pair[1], pair[2], { yield = yield })
+                if ok and steps then
+                    planned += 1
+                else
+                    failed += 1
+                end
+            end
+        end
+    end
+    if planned + failed > 0 then
+        Logger.debug(("Walk warm-up: %d trips planned, %d without a path, %.1f s"):format(planned, failed, os.clock() - started))
+    end
+end
+
+local function schedule(delay)
+    TaskManager:Cancel(TASK)
+    TaskManager:Add(TASK, task.delay(delay, function()
+        local ok, err = pcall(warm)
+        if not ok then
+            Logger.warn("Walk warm-up failed: " .. tostring(err))
+        end
+    end))
+end
+
+function NavWarmup.init()
+    schedule(START_DELAY)
+    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "vars.movement", "vars.walkavoid" }) do
+        Config.onChanged(flag, function()
+            schedule(RESTART_DELAY)
+        end)
+    end
+end
+
+return NavWarmup
 end
 BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
 --[[
@@ -8967,6 +9073,7 @@ return {
     "Features/Hive/EggHatcher",
     "Features/Hive/BeeRoller",
     "Features/Misc/AntiAfk",
+    "Features/Misc/NavWarmup",
     "Features/Misc/PlayerMods",
     "Features/Misc/Performance",
     "Features/Misc/Lite",
@@ -13804,6 +13911,34 @@ local DIRECTIONS = {
 local cache = {}
 local cacheCount = 0
 
+-- Cell memo shared by every plan: the map is static, so a cell evaluated once
+-- (standable or not, and the height of what blocks it) stays valid. It is
+-- dropped when it grows too big or when the bee gates change (a gate that
+-- opens stops being a wall).
+local MEMO_LIMIT = 160000
+local memoCells, memoTops, memoCount, memoGates = {}, {}, 0, nil
+
+local function gateSignature()
+    local gates = workspace:FindFirstChild("Gates")
+    if not gates then
+        return ""
+    end
+    local bits = {}
+    for _, part in ipairs(gates:GetDescendants()) do
+        if part:IsA("BasePart") then
+            bits[#bits + 1] = part.CanCollide and "1" or "0"
+        end
+    end
+    return table.concat(bits)
+end
+
+local function refreshMemo()
+    local signature = gateSignature()
+    if memoGates ~= signature or memoCount > MEMO_LIMIT then
+        memoCells, memoTops, memoCount, memoGates = {}, {}, 0, signature
+    end
+end
+
 -- Shared query parameters (rebuilt every few seconds: players come and go) ----
 local rayParams, overlapParams, paramsAt = nil, nil, 0
 
@@ -13879,7 +14014,8 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
     local side = Vector3.new(-direction.Z, 0, direction.X)
     local length = flat.Magnitude
     local search = {
-        cells = {}, -- key -> info or false
+        cells = memoCells, -- key -> info or false (shared between plans)
+        tops = memoTops, -- key -> height of what blocks the cell
         evaluated = 0,
     }
 
@@ -13958,6 +14094,7 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
                 info = false
             end
             search.cells[k] = info
+            memoCount += 1
         end
         return info or nil
     end
@@ -13979,6 +14116,7 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
                 rinfo = false
             end
             search.cells[rk] = rinfo
+            memoCount += 1
         end
         return rinfo, ramp, rk
     end
@@ -14009,9 +14147,10 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
                 for _, part in ipairs(parts) do
                     tallest = math.max(tallest, part:IsA("Terrain") and math.huge or partTop(part))
                 end
-                search.cells[k .. "t"] = tallest -- remembered for jump-over tests
+                search.tops[k] = tallest -- remembered for jump-over tests
             end
             search.cells[k] = cached
+            memoCount += 1
         end
         if cached == false and fromX then
             local rinfo, ramp, rk = rampNode(cx, cz, x, z, fromY, fromX, fromZ)
@@ -14134,7 +14273,7 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                         -- land one or two cells on (the surface may be higher
                         -- than the take-off floor, up to the jump height).
                         local _, floorY, k = search.node(ncx, ncz, node.y, fromX, fromZ)
-                        local top = search.cells[(k or "") .. "t"]
+                        local top = k and search.tops[k]
                         if top and top - node.y <= jumpMax then
                             for reach = 1, 2 do
                                 local landing = search.landing(node.cx + d[1] * reach, node.cz + d[2] * reach, node)
@@ -14332,6 +14471,7 @@ function WalkPath.plan(from, to, options)
     end
     local budget = makeBudget(options.yield)
     params()
+    refreshMemo()
     local jumpMax = jumpHeight()
     local chain, evaluated
     local used = 0
@@ -14382,6 +14522,7 @@ end
 function WalkPath.clearCache()
     table.clear(cache)
     cacheCount = 0
+    memoCells, memoTops, memoCount, memoGates = {}, {}, 0, nil
 end
 
 return WalkPath

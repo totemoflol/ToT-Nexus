@@ -76,6 +76,34 @@ local DIRECTIONS = {
 local cache = {}
 local cacheCount = 0
 
+-- Cell memo shared by every plan: the map is static, so a cell evaluated once
+-- (standable or not, and the height of what blocks it) stays valid. It is
+-- dropped when it grows too big or when the bee gates change (a gate that
+-- opens stops being a wall).
+local MEMO_LIMIT = 160000
+local memoCells, memoTops, memoCount, memoGates = {}, {}, 0, nil
+
+local function gateSignature()
+    local gates = workspace:FindFirstChild("Gates")
+    if not gates then
+        return ""
+    end
+    local bits = {}
+    for _, part in ipairs(gates:GetDescendants()) do
+        if part:IsA("BasePart") then
+            bits[#bits + 1] = part.CanCollide and "1" or "0"
+        end
+    end
+    return table.concat(bits)
+end
+
+local function refreshMemo()
+    local signature = gateSignature()
+    if memoGates ~= signature or memoCount > MEMO_LIMIT then
+        memoCells, memoTops, memoCount, memoGates = {}, {}, 0, signature
+    end
+end
+
 -- Shared query parameters (rebuilt every few seconds: players come and go) ----
 local rayParams, overlapParams, paramsAt = nil, nil, 0
 
@@ -151,7 +179,8 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
     local side = Vector3.new(-direction.Z, 0, direction.X)
     local length = flat.Magnitude
     local search = {
-        cells = {}, -- key -> info or false
+        cells = memoCells, -- key -> info or false (shared between plans)
+        tops = memoTops, -- key -> height of what blocks the cell
         evaluated = 0,
     }
 
@@ -230,6 +259,7 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
                 info = false
             end
             search.cells[k] = info
+            memoCount += 1
         end
         return info or nil
     end
@@ -251,6 +281,7 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
                 rinfo = false
             end
             search.cells[rk] = rinfo
+            memoCount += 1
         end
         return rinfo, ramp, rk
     end
@@ -281,9 +312,10 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
                 for _, part in ipairs(parts) do
                     tallest = math.max(tallest, part:IsA("Terrain") and math.huge or partTop(part))
                 end
-                search.cells[k .. "t"] = tallest -- remembered for jump-over tests
+                search.tops[k] = tallest -- remembered for jump-over tests
             end
             search.cells[k] = cached
+            memoCount += 1
         end
         if cached == false and fromX then
             local rinfo, ramp, rk = rampNode(cx, cz, x, z, fromY, fromX, fromZ)
@@ -406,7 +438,7 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                         -- land one or two cells on (the surface may be higher
                         -- than the take-off floor, up to the jump height).
                         local _, floorY, k = search.node(ncx, ncz, node.y, fromX, fromZ)
-                        local top = search.cells[(k or "") .. "t"]
+                        local top = k and search.tops[k]
                         if top and top - node.y <= jumpMax then
                             for reach = 1, 2 do
                                 local landing = search.landing(node.cx + d[1] * reach, node.cz + d[2] * reach, node)
@@ -604,6 +636,7 @@ function WalkPath.plan(from, to, options)
     end
     local budget = makeBudget(options.yield)
     params()
+    refreshMemo()
     local jumpMax = jumpHeight()
     local chain, evaluated
     local used = 0
@@ -654,6 +687,7 @@ end
 function WalkPath.clearCache()
     table.clear(cache)
     cacheCount = 0
+    memoCells, memoTops, memoCount, memoGates = {}, {}, 0, nil
 end
 
 return WalkPath

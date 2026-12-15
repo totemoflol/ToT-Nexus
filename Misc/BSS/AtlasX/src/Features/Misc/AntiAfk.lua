@@ -24,8 +24,18 @@ function AntiAfk.init()
             Logger.debug("Anti-AFK: idle prevented")
         end)
         TaskManager:Add("misc.antiafk", connection)
+        -- Backup: Idled is not reliable on every executor, and Roblox's own
+        -- limit is 20 minutes, so also nudge every 4 minutes.
+        TaskManager:Loop("misc.antiafk.timer", 240, function()
+            pcall(function()
+                local virtualUser = Services.VirtualUser
+                virtualUser:CaptureController()
+                virtualUser:ClickButton2(Vector2.new())
+            end)
+        end)
     end, function()
         TaskManager:Cancel("misc.antiafk")
+        TaskManager:Cancel("misc.antiafk.timer")
     end, { automation = false })
 end
 

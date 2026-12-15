@@ -37,6 +37,7 @@ return {
     "Features/Hive/EggHatcher",
     "Features/Hive/BeeRoller",
     "Features/Misc/AntiAfk",
+    "Features/Misc/NavWarmup",
     "Features/Misc/PlayerMods",
     "Features/Misc/Performance",
     "Features/Misc/Lite",
