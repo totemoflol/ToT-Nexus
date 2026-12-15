@@ -14200,11 +14200,17 @@ local function jumpPhysics()
     }
 end
 
--- Flight time and the sideways distance (with a margin) for a landing dy above the take-off.
+-- Flight time, the farthest sideways distance (with a margin) and the NEAREST take-off for a
+-- landing dy above the take-off. The nearest matters for a ledge: the jump must already be
+-- dy high when it reaches the ledge's face, which takes time tUp = (v0 - sqrt(v0^2 - 2 g dy)) / g
+-- at the walk speed, so a take-off closer than speed * tUp hits the wall.
 local function jumpFlight(physics, dy)
     local d = math.min(dy, physics.apex - 0.05)
-    local t = (physics.v0 + math.sqrt(math.max(physics.v0 * physics.v0 - 2 * physics.g * d, 0))) / physics.g
-    return t, physics.speed * t * 0.88
+    local root = math.sqrt(math.max(physics.v0 * physics.v0 - 2 * physics.g * d, 0))
+    local t = (physics.v0 + root) / physics.g
+    local tUp = (physics.v0 - root) / physics.g
+    local nearest = dy > STEP_UP and physics.speed * tUp * 0.9 or 0
+    return t, physics.speed * t * 0.88, nearest
 end
 
 -- Top of a part in world space (from its eight corners).
@@ -14575,8 +14581,8 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                             if landing then
                                 local dy = landing.y - node.y
                                 if dy <= jumpMax and dy >= -6 and (dy > STEP_UP or reach > 1 or info == false) then
-                                    local _, reachable = jumpFlight(physics, dy)
-                                    if distance <= reachable and search.arcClear(node, landing, dy, physics) then
+                                    local _, reachable, nearest = jumpFlight(physics, dy)
+                                    if distance <= reachable and distance >= nearest and search.arcClear(node, landing, dy, physics) then
                                         jumpInfo = landing
                                         jumpCost = distance + 6 + math.max(dy, 0) * 0.6
                                         break
