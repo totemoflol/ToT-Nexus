@@ -637,6 +637,13 @@ short flights are clear and they save < 1.5 s). Live: Mountain Top -> hive 12.7 
 829 studs), Pine Tree -> hive 15.6 s with 3.2 s of glide ("about 4 s faster, planned in 22 ms"), Clover -> hive 11.0 s ("2 s faster"). Not tested:
 through the full Atlas X, without a glider, the failure path (glider not opening).
 
+Changed 2026-12-15 (ChatGPT brief): `Misc/BSS/chatgpt.md` was rewritten (the old Walk-pathfinding brief is in git history). Part A is a step-by-step
+setup of a live link between ChatGPT and the owner's game on the owner's Ubuntu VPS (an MCP server bound to 127.0.0.1 behind a Caddy
+reverse proxy with TLS and a secret path, ufw, a systemd unit, the Lua side connecting out over wss); Part B is the working brief for Atlas X
+(rules, movement stack, measured facts, build, how to test live, open work). Offline only: nothing in Part A was run; the MCP server project
+named there could not be read (its GitHub address returned 404 and lobehub.com is outside this session's network), so its transports,
+connect URL and install steps are left for ChatGPT to read first (A.3). Checked live: Delta 1.0.750.2046 has WebSocket.connect and request.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
