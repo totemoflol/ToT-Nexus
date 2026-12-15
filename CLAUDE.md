@@ -478,6 +478,25 @@ builder/recorder and stored in `AtlasX/nav/graph.json`; `PathfindingService`; a 
 ladder) with gate/bee-count edges, load-time and per-frame rules, settings (`walk.pathfinding`, `walk.showpath`) and five probes
 (A-E). Executor functions must be detected at runtime, not assumed.
 
+Changed 2026-12-15: Tween Avoid Obstacles (owner: "open space means the tween can cut through, but if it faces an obstacle it
+should path find above or around"). New `Game/Route.lua`: `Route.plan(from, to, {yield})` returns the waypoints to fly through.
+The straight line is checked with a character-sized Blockcast (5x4x5, segments <= 900 studs, the engine limit is 1024); parts
+under 3 studs, the character, other players and the effect folders (Particles, Collectibles, Gadgets, Stations, Monsters ...) are
+not obstacles; a hit within 4.5 studs of a leg's end is the ground the end rests on. Blocked: an "over" route follows the surface
+heights (3 downward rays per 10 studs) at 7 studs clearance, pulled tight as an upper convex hull, verified leg by leg, and a
+leg that still hits adds the blocking part's top and span from its eight corners; if over needs 25+ extra studs of height,
+detours either side of the first hit (25-150 studs) are tried with the same over-route and the shortest wins. Climb limit 300,
+work sliced to 4 ms per frame, results cached 10 min by start/goal rounded to 8 studs. `Movement.tweenTo` flies the waypoints
+(after Atlas's cave waypoint) with the existing `glide`; setting `vars.tweenavoid` (default true, Config > Movement > Avoid
+Obstacles, atlasx block); `options.avoid = false` skips it (Autofarm's in-field hops do). Any error or "no route" flies
+straight as before. Checked live, READ-ONLY (the owner was playing the other script, nothing was moved and Atlas X was not
+loaded): 22 trips (hive to 17 fields and the Wealth Clock, and several field-to-field and field-to-hive trips) all got a route;
+an independent Blockcast verifier found 0 obstacles on any leg; detours +0..30% in length (17 over, 5 around), first plan
+50-210 ms, cached 0 ms. NOT tested: actually flying the routes (`tweenTo` with waypoints), the new switch, kicks.
+Other planning facts: hive of the owner's account is at (-186, 4, 331); the straight lines from the hive to Mushroom,
+Strawberry, Blue Flower, Spider, Rose and others cross leaderboards, the gumball/egg machines, brick fences and the Instant
+Converter. Delta is the executor that answered (identifyexecutor).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

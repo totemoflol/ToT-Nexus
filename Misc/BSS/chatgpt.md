@@ -63,6 +63,12 @@ Where Walk is used (all go through `Movement.to`):
   (circling a boss, sprinkler spots, puffshroom hunting). Those are short and
   mostly in the open; they must keep working and stay cheap.
 
+Note: `src/Game/Route.lua` (the Tween flight planner: character-sized `Blockcast`
+sweeps in segments of at most 900 studs, surface probing, over/around routes,
+4 ms time slices, a route cache) already exists and was checked read-only in the
+game. Reuse its ideas and helpers for the Walk planner, but Walk needs ground
+paths (jumps, ramps, steps), not flight.
+
 ## 2. What Atlas does (research; use it for ideas, do not copy)
 
 Atlas does not use Roblox's `PathfindingService` in its readable part. It has its
