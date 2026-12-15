@@ -12932,6 +12932,40 @@ RecordedRoutes.list = {
             step(-443.2, 123.0, 518.3),
         },
     },
+    {
+        -- Recorded 2026-12-15 with the Route Recorder (4 pieces, 24 steps, 8 jumps, 472 studs, 17 s): from the owner's hive
+        -- slot over the BlackBearCave wedge and roof, up Strong Hill (it passes by the 35 Bee Gate instead of over its
+        -- platform), through the 35 Zone and past the Spirit Bear into Pepper Patch. minBees is the bee count of the
+        -- recording's 35 Zone, kept as a safe limit (the recording was made with 50 bees, so a lower limit is not known).
+        name = "Pepper climb direct",
+        minBees = 35,
+        steps = {
+            step(-186.6, 5.9, 332.0),
+            step(-191.8, 5.9, 335.0),
+            step(-192.7, 5.9, 335.6, { -212.7, 16.2, 347.7 }),
+            step(-231.9, 17.1, 359.3),
+            step(-251.2, 17.1, 354.7),
+            step(-294.3, 17.1, 350.2),
+            step(-297.6, 17.1, 349.9, { -312.2, 34.5, 348.4 }),
+            step(-315.2, 32.7, 348.1),
+            step(-315.3, 32.9, 348.3, { -322.3, 50.7, 358.0 }),
+            step(-339.3, 50.0, 380.1),
+            step(-330.8, 50.0, 398.8),
+            step(-330.3, 50.0, 399.8, { -325.4, 67.9, 413.3 }),
+            step(-325.3, 67.9, 414.0),
+            step(-325.3, 68.0, 414.1, { -321.3, 83.6, 426.2 }),
+            step(-325.9, 81.3, 431.3),
+            step(-330.6, 81.4, 436.7),
+            step(-340.8, 81.4, 457.1),
+            step(-341.6, 81.4, 458.5, { -348.5, 98.9, 471.2 }),
+            step(-355.4, 97.7, 481.2),
+            step(-392.7, 97.5, 497.1),
+            step(-395.3, 97.5, 498.4, { -413.5, 111.7, 507.7 }),
+            step(-421.9, 111.0, 512.1),
+            step(-424.9, 111.0, 513.6, { -444.8, 124.3, 520.1 }),
+            step(-496.9, 123.2, 527.5),
+        },
+    },
 }
 
 return RecordedRoutes
