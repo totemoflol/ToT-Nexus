@@ -12278,6 +12278,7 @@ local function walkTo(token, target, options)
     end
 
     local replans = 0
+    local routeRetries = {}
     local index = 1
     while index <= #steps do
         local step = steps[index]
@@ -12295,6 +12296,16 @@ local function walkTo(token, target, options)
                 jumpTo(token, step.landing, options)
             end
             index += 1
+        elseif reason == "stuck" and step.route and (routeRetries[step.route] or 0) < 2 then
+            -- A recorded route went wrong (a jump landed badly): start it over from its first step
+            routeRetries[step.route] = (routeRetries[step.route] or 0) + 1
+            local restart = index
+            while restart > 1 and steps[restart - 1].route == step.route do
+                restart -= 1
+            end
+            Logger.info(("Walk: the %s went wrong at step %d, starting it again (%d/2)"):format(step.route, step.routeIndex or 0, routeRetries[step.route]))
+            index = restart
+            deadline = math.max(deadline, os.clock() + 20)
         elseif reason == "stuck" and planned and replans < MAX_REPLANS then
             replans += 1
             local current = Player.root()
@@ -14648,8 +14659,11 @@ local function toSteps(chain, from, to)
         local standing = current.pos + Vector3.new(0, 3, 0)
         if current.transport and current.transport.steps then
             -- a recorded route: its own steps (walks and jumps), ending where it ends
-            for _, recorded in ipairs(current.transport.steps) do
-                steps[#steps + 1] = { position = recorded.position, jump = recorded.jump, landing = recorded.landing }
+            for recordedIndex, recorded in ipairs(current.transport.steps) do
+                steps[#steps + 1] = {
+                    position = recorded.position, jump = recorded.jump, landing = recorded.landing,
+                    route = current.transport.name, routeIndex = recordedIndex,
+                }
             end
             standing = current.transport.to
         elseif current.transport then

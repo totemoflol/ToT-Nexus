@@ -651,8 +651,11 @@ local function toSteps(chain, from, to)
         local standing = current.pos + Vector3.new(0, 3, 0)
         if current.transport and current.transport.steps then
             -- a recorded route: its own steps (walks and jumps), ending where it ends
-            for _, recorded in ipairs(current.transport.steps) do
-                steps[#steps + 1] = { position = recorded.position, jump = recorded.jump, landing = recorded.landing }
+            for recordedIndex, recorded in ipairs(current.transport.steps) do
+                steps[#steps + 1] = {
+                    position = recorded.position, jump = recorded.jump, landing = recorded.landing,
+                    route = current.transport.name, routeIndex = recordedIndex,
+                }
             end
             standing = current.transport.to
         elseif current.transport then
