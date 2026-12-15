@@ -11174,9 +11174,7 @@ local Glide = {}
 local DEFAULT_SPEED = 70 -- studs/s across (Glider)
 local DEFAULT_FLOAT = -24 -- studs/s down (Glider)
 local ROOT_HEIGHT = 3 -- root part height above the floor it stands on
-local CLEARANCE = 12 -- studs of root height above the floor the flight prefers to keep
-local HARD_CLEARANCE = 3 -- below this the body would touch the surface
-local SAMPLE_STEP = 20 -- studs between terrain samples along a leg
+local BODY = Vector3.new(6, 8, 6) -- the swept box: character, glider and a margin
 local LANDING_STRETCH = 45 -- studs before the goal that are not checked for clearance
 local MARCH_STEP = 12 -- studs per step when finding where a flight would land
 local OPEN_TRIES = 5
@@ -11266,36 +11264,20 @@ local function altitudeAt(from, s, slope)
     return from.Y - s * slope
 end
 
--- Samples one leg of a flight. `startS` is how far along the whole flight the
--- leg begins, `total` its whole length. Returns hard (samples where the body
--- would touch a surface) and soft (studs short of the preferred clearance,
--- summed). The last LANDING_STRETCH studs are not checked: the flight ends on
--- the ground there.
-local function sampleLeg(a, b, startS, total, from, slope)
-    local legLength = (flat(b) - flat(a)).Magnitude
-    local hard, soft = 0, 0
-    if legLength < 1 then
-        return hard, soft
+-- Sweeps the body box along one leg (`a` to `b`), leaving out the last `trim`
+-- studs of the flight (it ends on the ground there). Returns the distance along
+-- the leg to the first thing hit and what it is, or nil when the leg is free.
+local function castLeg(a, b, trim)
+    local vector = b - a
+    local length = vector.Magnitude - (trim or 0)
+    if length < 1 then
+        return nil
     end
-    local steps = math.max(1, math.ceil(legLength / SAMPLE_STEP))
-    for index = 1, steps do
-        local t = index / steps
-        local s = startS + legLength * t
-        if total - s > LANDING_STRETCH then
-            local altitude = altitudeAt(from, s, slope)
-            local floor = surfaceY(a.X + (b.X - a.X) * t, a.Z + (b.Z - a.Z) * t, altitude + 60)
-            if floor then
-                local margin = altitude - (floor + ROOT_HEIGHT)
-                if margin < HARD_CLEARANCE then
-                    hard += 1
-                end
-                if margin < CLEARANCE then
-                    soft += CLEARANCE - margin
-                end
-            end
-        end
+    local hit = workspace:Blockcast(CFrame.new(a), BODY, vector.Unit * length, params())
+    if hit then
+        return (hit.Position - a).Magnitude, hit.Instance
     end
-    return hard, soft
+    return nil
 end
 
 -- Where a straight flight from `from` along `direction` ends (first surface it
@@ -11354,6 +11336,12 @@ function Glide.plan(from, goal, speed, float)
         }
         if not reach then
             plan.path = { landing }
+        else
+            local hit, what = castLeg(from, plan.path[1], LANDING_STRETCH)
+            if hit then
+                plan.clear = false
+                plan.blocker = what and what:GetFullName() or "?"
+            end
         end
     else
         -- too high for a straight glide: two legs through a waypoint W with
@@ -11371,14 +11359,21 @@ function Glide.plan(from, goal, speed, float)
             local point = middle + direction * (half * math.cos(angle)) + perpendicular * (semiMinor * math.sin(angle))
             local firstLeg = (flat(point) - flat(from)).Magnitude
             local waypoint = Vector3.new(point.X, altitudeAt(from, firstLeg, slope), point.Z)
-            local hard1, soft1 = sampleLeg(from, waypoint, 0, needed, from, slope)
-            local hard2, soft2 = sampleLeg(waypoint, goalPoint, firstLeg, needed, from, slope)
-            local hard, soft = hard1 + hard2, soft1 + soft2
-            local score = hard * 1000 + soft
-            if not best or score < best.score then
-                best = { score = score, hard = hard, soft = soft, waypoint = waypoint, degrees = degrees }
+            -- how far the flight gets before it meets something (the whole length when free)
+            local flown, blocker = needed, nil
+            local hit1, what1 = castLeg(from, waypoint, 0)
+            if hit1 then
+                flown, blocker = hit1, what1
+            else
+                local hit2, what2 = castLeg(waypoint, goalPoint, LANDING_STRETCH)
+                if hit2 then
+                    flown, blocker = (waypoint - from).Magnitude + hit2, what2
+                end
             end
-            if score == 0 then
+            if not best or flown > best.flown then
+                best = { flown = flown, blocker = blocker, waypoint = waypoint, degrees = degrees }
+            end
+            if not blocker then
                 break
             end
         end
@@ -11388,9 +11383,8 @@ function Glide.plan(from, goal, speed, float)
             path = { best.waypoint, goalPoint },
             length = needed,
             drop = drop,
-            clear = best.hard == 0,
-            hard = best.hard,
-            soft = best.soft,
+            clear = best.blocker == nil,
+            blocker = best.blocker and best.blocker:GetFullName() or nil,
             angle = best.degrees,
         }
     end
