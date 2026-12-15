@@ -167,6 +167,17 @@ end
 
 -- Collects targets anywhere in the field (no radius). Returns false if the
 -- job must stop. Puffshrooms and Robo Bear Challenge pass a radius.
+-- Pattern points the character could not walk to (a rock or a wall in the way) are skipped for a
+-- while. Third kick report: the farmer repeated "Walk stuck: flying to (-458, 125, 541) instead"
+-- every 5 s for minutes inside Pepper Patch: the hop was stuck, flew there (noclip) and met the
+-- same point again on the next lap. In-field hops no longer fly (fallbackTween = false).
+local UNREACHABLE_SECONDS = 600
+local unreachable = {} -- "x,z" -> os.clock() until which the point is skipped
+
+local function pointKey(point)
+    return ("%d,%d"):format(point.X // 3, point.Z // 3)
+end
+
 local function collectTargets(job, field, radiusOverride)
     local kinds = targetKinds()
     if #kinds == 0 then
@@ -216,6 +227,7 @@ local function collectTargets(job, field, radiusOverride)
         local arrived = Movement.to(target.Position, {
             mode = "Walk",
             avoid = false, -- token hops inside the field: no route planning
+            fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
             tolerance = 2,
             timeout = 3,
             shouldContinue = continue,
@@ -353,28 +365,37 @@ function Autofarm.run(job)
             if not collectTargets(job, field) then
                 return
             end
-            -- Walk toward the pattern point, but break off as soon as a
-            -- target shows up so it is picked up before it despawns.
-            local nextLook = 0
-            Movement.to(target, {
-                mode = moveMode,
-                avoid = false, -- inside the field: open ground, no route planning per hop
-                tolerance = 3,
-                timeout = 5,
-                shouldContinue = function()
-                    if not continue() then
-                        return false
-                    end
-                    if #kinds > 0 and os.clock() >= nextLook then
-                        nextLook = os.clock() + RECHECK_INTERVAL
-                        local here = Player.position()
-                        if here and Tokens.nearest(kinds, field, here) then
+            local key = pointKey(target)
+            local skip = (unreachable[key] or 0) > os.clock() -- stuck lately: on to the next point
+            if not skip then
+                -- Walk toward the pattern point, but break off as soon as a
+                -- target shows up so it is picked up before it despawns.
+                local nextLook = 0
+                local reached, why = Movement.to(target, {
+                    mode = moveMode,
+                    avoid = false, -- inside the field: open ground, no route planning per hop
+                    fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
+                    tolerance = 3,
+                    timeout = 5,
+                    shouldContinue = function()
+                        if not continue() then
                             return false
                         end
-                    end
-                    return true
-                end,
-            })
+                        if #kinds > 0 and os.clock() >= nextLook then
+                            nextLook = os.clock() + RECHECK_INTERVAL
+                            local here = Player.position()
+                            if here and Tokens.nearest(kinds, field, here) then
+                                return false
+                            end
+                        end
+                        return true
+                    end,
+                })
+                if not reached and why == "stuck" then
+                    unreachable[key] = os.clock() + UNREACHABLE_SECONDS
+                    Logger.info(("Autofarm: (%d, %d) could not be reached, skipped for %d min"):format(target.X, target.Z, UNREACHABLE_SECONDS // 60))
+                end
+            end
         end
     end)
     if not ok then

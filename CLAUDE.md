@@ -709,6 +709,11 @@ Atlas X kick report 3 (2026-12-16 01:37, up 7156 s, 1 player, no shutdown notice
 5.4 s for 2+ minutes inside Pepper Patch (an unreachable target, retried for ever), plus the quest remotes (CompleteQuestFromPool / GiveQuestFromPool for
 4 givers every ~18 s); cause of the kick still unknown.
 
+Changed 2026-12-16 (stuck pattern points): kick report 3 showed the farmer flying (Tween, noclip) to the same unreachable pattern point every 5 s. In-field
+hops (pattern points and token hops, `avoid = false`) no longer fall back to a Tween flight (`fallbackTween = false`); a pattern point whose Walk ends "stuck" is
+skipped for 10 minutes (`unreachable` in Features/Farming/Autofarm.lua, log line "Autofarm: (x, z) could not be reached, skipped"). Compiled and linted; not run
+in the game yet.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
