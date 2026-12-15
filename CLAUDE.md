@@ -662,16 +662,31 @@ logic tested with stub modules in a Luau interpreter; NOTHING of this was seen i
   `Misc/BSS/tools/BakeRoutes.lua` (executor script, uses the test loader getgenv().AXG) writes the entries for every field both ways to AtlasX_Recordings/baked-routes.lua
   and the clipboard. TO DO in the game: run it, paste the text into BakedRoutes.list, walk every route once, keep the ones that arrive.
 
-Changed 2026-12-15 (Coconut Crab kill method): the owner pointed at Atlas's crab kill: an invisible platform above the field the crab cannot
-reach, the character stands on it. Read in Atlas: the setting `crabmethod` (original.lua.txt line 2573: "Tween kill method requires tween movement";
-INTEGRATION-MAP `atlasSetCoconutCrabMethod`) and platforms of its other boss fights (an Anchored, CanCollide, Transparency 1 Part kept in
-runtimeFlags.platform: handler 106 near (284, 75, -61), the Commando Chick at (530, 68, 160), the stick bug 200x1x200); the crab's own platform
-code (height, size, where it stands) is in the protected part, so the numbers here are GUESSES. Atlas X: Combat > Coconut Crab > Kill Method and a
-row in the Farming tree (`combat.crabmethod`, Walk (default, the old fight) or Tween). Tween: `BossKiller.fightOnPlatform` builds a Part (40x1x40,
-PLATFORM_HEIGHT 45 studs above the Coconut Field's surface, TaskManager entry "bossplatform", destroyed after the fight and on unload), flies there
-(Movement mode Tween) and stays, flying back when it drifts; a fight that cannot start or ends with the crab up makes the next one on foot.
-OFFLINE ONLY (client disconnected): compiled and linted; not run. To tune live: the height (are the bees still hitting the crab from there?), the size,
-whether the crab's coconuts reach the platform.
+Changed 2026-12-15 (Coconut Crab kill method, tested live through the full Atlas X): the owner pointed at Atlas's crab kill: an invisible platform
+above the field the crab cannot reach, the character stands on it. Read in Atlas: the setting `crabmethod` (original.lua.txt line 2573: "Tween kill method
+requires tween movement"; INTEGRATION-MAP `atlasSetCoconutCrabMethod`) and the invisible platforms of its other boss fights (an Anchored, CanCollide,
+Transparency 1 Part in runtimeFlags.platform); the crab's own platform code is protected, so the numbers are Atlas X's own, measured:
+- The crab (Lvl 12, 250000 hp) is a monster spawned by `workspace.MonsterSpawners.CoconutCrab` (Territory = CoconutTerritory, TerritoryDespawn =
+  CoconutTerritoryDespawn, Zone = Coconut Field). It only spawns for a player INSIDE `workspace.Territories.CoconutTerritory` (a box 120 x 53 x 89 at
+  (-257, 90, 468): top = field surface + 47.5). Standing 48 studs above the field (above the box) spawned nothing. The timer label is hidden while the
+  crab is "up" (= may spawn); it is only a model while someone is inside, and it goes back to full hp when everyone has left (or died).
+- On the ground the crab took 80 hp in 10 s and killed the character twice. On a platform 38 studs above the surface (character 3.5 above its top,
+  inside the box) the crab spawned, the character stayed at 100 hp for 2.5+ minutes and the bees took ~750 hp/s off it (about 5.5 minutes for all of it).
+Atlas X: Combat > Coconut Crab > Kill Method and a row in the Farming tree (`combat.crabmethod`, Tween (default) or Walk (the old fight on the field)).
+`BossKiller.fightOnPlatform`: Part 40x1x40 (PLATFORM_HEIGHT 38, clamped under the territory's top - TERRITORY_MARGIN 4), TaskManager entry "bossplatform"
+(destroyed after the fight and on unload), Tween to the field's ground under it, Tween up onto it, stay (flies back when it drifts); a fight that cannot
+start or ends with the crab up makes the next one on foot. Live: `[Tween OK] reached Coconut Crab platform` twice, "standing on the platform", hp 100 all
+the way. The fight was stopped by hand with the crab at 141k of 250k (the owner needs the crab for more tests); the character was lifted off by
+a spare platform, flown out, and the crab despawned.
+OPEN, seen 5 of 5 times: a Tween flight from the hive slot at (-3, 6, 331) to the Coconut Field is "sent back by the game" after 3.3-4 s: the root
+jumps 217 studs to (-115, 6, 273) (hp 100, not a death; the planned routes were `around` 7 waypoints and, with a 16-stud barrier box tried in Route.lua and
+reverted, `over` at y 123). From (-120, 330) the same trip arrived 4 of 4, and a straight flight from there to a point above the field arrived too. A route
+that skirts the Map.Boundary wedge ((-105, 88, 416), 184x55x96) was suspected and did not explain it; the cause is not found. BossKiller therefore walks to
+(-120, 6, 330) first when the character is within 200 studs of it (STAGING). Autofarm to the Coconut Field with Tween from the hive slot at x -3 will
+hit the same send-back (and then the zone lock after 2 strikes); with the crab rule on, the fallback field is farmed instead.
+Also seen live: the Farming tree (hint line while another field is chosen, the branch with its 3 rows when the Coconut Field is, ticks and stem line up,
+the Fallback list opens inside it and leaves out the Coconut and Ant fields); the crab rule (Coconut Field chosen, Kill off, crab up: Autofarm went to Pumpkin
+Patch, "Auto" for 50 bees, placed the sprinkler there; field back to Pepper Patch: the override was cleared). NOT seen: how it looks on screen.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
