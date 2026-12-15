@@ -1,5 +1,14 @@
 # Atlas X: brief for ChatGPT, task "Walk mode walks into walls (pathfinding)"
 
+> **Status 2026-12-15: the core of this task is DONE by Claude** (`src/Game/WalkPath.lua`, `Movement.walkTo`; see the
+> "Changed 2026-12-15: Walk pathfinding" paragraph in the repository's `CLAUDE.md`). Roblox's PathfindingService returned NoPath
+> to every field in this game, so the planner is an own grid A* over the real collision geometry with ramps, jump edges and
+> replanning, tested live on 9 routes. What follows is the original brief; treat sections 1-3 as background. Open work, if
+> wanted: (a) a saved navigation graph built by a background builder/recorder (section 4.2) to avoid per-trip planning cost
+> on a slow device, (b) the optional "Show Path" preview, (c) test the untested long routes (Pumpkin, Pineapple, Stump, Pine
+> Tree, Bamboo, Mountain Top), (d) tuning constants at the top of `WalkPath.lua` from the owner's live logs.
+
+
 This replaces the earlier brief. The one task is: make Atlas X's **Walk**
 movement find its way around obstacles instead of pushing into them. Read all
 of this before you change anything.

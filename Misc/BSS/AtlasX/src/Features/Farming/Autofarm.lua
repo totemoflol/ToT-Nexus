@@ -136,6 +136,7 @@ local function standInPurple(job)
         if bestDistance > PURPLE_ARRIVE then
             Movement.to(best.Position, {
                 mode = "Walk",
+                avoid = false, -- a few studs inside the field: no route planning
                 tolerance = 1.5,
                 timeout = 1.2,
                 shouldContinue = function()
@@ -208,6 +209,7 @@ local function collectTargets(job, field, radiusOverride)
         end
         local arrived = Movement.to(target.Position, {
             mode = "Walk",
+            avoid = false, -- token hops inside the field: no route planning
             tolerance = 2,
             timeout = 3,
             shouldContinue = continue,

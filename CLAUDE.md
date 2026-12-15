@@ -497,6 +497,28 @@ Other planning facts: hive of the owner's account is at (-186, 4, 331); the stra
 Strawberry, Blue Flower, Spider, Rose and others cross leaderboards, the gumball/egg machines, brick fences and the Instant
 Converter. Delta is the executor that answered (identifyexecutor).
 
+Changed 2026-12-15: Walk pathfinding (owner: "the walk is just walking into the wall"). PathfindingService is useless here (checked
+live: NoPath to every field even from the hive area, "too long" past a few hundred studs), so `Game/WalkPath.lua` plans over the
+real collision geometry: a lazy grid A* (4-stud cells, weight 1.35, 40000 cell budget, corridor padding 90 then 300 studs) where a
+node is a cell plus a floor height (floor found by a downward ray from just above the current floor, so platforms and bridges
+work), a cell is standable when a body box (3.4x4.2x3.4, 2.6 studs above the floor) touches no collidable part, ramps are walked
+as continuous slopes (up to 5.6 studs of rise per cell, floor halfway checked), ledges and low obstacles become jump edges up to
+the character's jump height (`JumpPower^2/(2*Gravity)` + 0.8, owner's 77 gives 16 studs), drops up to 26 studs are allowed,
+nodes on a ramp's edge are nudged to the middle (`supported`, 1.7 studs of floor each side), the chain is shortcut by walkable
+look-ahead legs, results are cached 10 min (failed trips 4 min). `Movement.walkTo` now: straight line first (`straightOk`), plan
+only when blocked and the trip is 30+ studs; each leg stalls -> jump -> side step -> "stuck" -> replan (3 times, the stuck spot
+marked blocked, `options.blocked`); a fall of 7+ studs on a leg that was not meant to descend also replans; a 40-stud
+one-frame jump = "sent back by the game" (zone lock like Tween); log lines `Walk route: N steps (J jumps)`, `[Walk OK]`,
+`[Walk FAIL]`. Setting `vars.walkavoid` (default true, Config > Movement > Walk Pathfinding, atlasx block); `options.avoid = false`
+skips it (Autofarm's in-field hops). Checked live (owner's account, harness that loads only Movement + its modules by commit
+hash, character really walked, jump power 77, walk speed 33): straight Walk to Dandelion gets stuck at (-93,7,259) after
+25 studs (73 left); planned Walk arrives in 2.9 s. Planned trips that arrived: hive <-> Mushroom, Sunflower, Blue Flower (405
+studs, 12.7 s), Rose (2 jumps up the 16-stud WestPlatform edge), Clover, Spider, Cactus (21 steps, 605 studs, 21.7 s), Wealth
+Clock (3 jumps, 19 s, both ways). The batch for Pumpkin, Pineapple, Stump, Pine Tree, Bamboo and Mountain Top was cut short
+because the client was DISCONNECTED FOR BEING IDLE 20 MINUTES (Roblox counts input, not scripted movement; the harness has no
+Anti AFK; the stuck logs after Rose are that disconnect, not the planner) - those trips are NOT tested. Failed searches cost a
+few seconds of sliced work once (then cached). Not tested: through the full Atlas X (UI switch, Runner jobs), at the owner's low FPS.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
