@@ -16,15 +16,18 @@
     steered by turning the character.
 
     Used by the Red Cannon trip (Game/Movement.lua): the cannon throws the
-    character up to an apex near (96, 250, -223); the glider opens there and
-    flies to the goal. The goal is usually closer than the slope needs (a field
-    lies ~200-500 studs away, the height is 250), so the flight takes a bend: two
-    equal legs through a waypoint beside the straight line, sized so that the
-    descent ends exactly at the goal. Both sides are checked against the terrain
-    and the clearer one is flown.
+    character up to a top near (14, 250, -85) (measured live: the throw slows
+    down on the way, so the top is not where a plain ballistic arc would put it);
+    the glider opens there and flies to the goal. The goal is usually closer than
+    the slope needs (a field lies ~200-500 studs away, the height is 250), so the
+    flight takes a bend: two legs through a waypoint with |start-waypoint| +
+    |waypoint-goal| = the length the descent needs, so it ends exactly at the
+    goal. Waypoints round that ellipse are checked against the terrain and the
+    clearest one is flown.
 
     Glide.plan(from, goal)        -> plan table (see below) or nil
-    Glide.cannonApex()            -> predicted top of the Red Cannon's flight
+    Glide.CANNON_APEX             -> top of the Red Cannon's flight (measured)
+    Glide.arm()                   -> the first of the two jump presses
     Glide.open()                  -> opens the glider (jump twice) in the air
     Glide.fly(goal, options)      -> ok, info | reason; steers until landing
     Glide.stats()                 -> { name, speed, float } of the equipped glider, or nil
@@ -275,29 +278,10 @@ function Glide.plan(from, goal, speed, float)
     return plan
 end
 
--- The top of the Red Cannon's flight: the character leaves the barrel mount at
--- unit(ShootAt - Mount) * Force (read from the cannon's ClientEffect) and
--- rises until gravity has used up the vertical speed. nil without the toy.
-function Glide.cannonApex()
-    local toys = workspace:FindFirstChild("Toys")
-    local cannon = toys and toys:FindFirstChild("Red Cannon")
-    local force = cannon and cannon:FindFirstChild("Force")
-    local barrel = cannon and cannon:FindFirstChild("Model") and cannon.Model:FindFirstChild("Barrel")
-    local backplate = barrel and barrel:FindFirstChild("Backplate")
-    local mount = backplate and backplate:FindFirstChild("Mount")
-    local aim = backplate and backplate:FindFirstChild("ShootAt")
-    if not (force and mount and aim) then
-        return nil
-    end
-    local velocity = (aim.WorldPosition - mount.WorldPosition).Unit * force.Value
-    local gravity = workspace.Gravity
-    if velocity.Y <= 0 then
-        return nil
-    end
-    local time = velocity.Y / gravity
-    local apex = mount.WorldPosition + velocity * time - Vector3.new(0, 0.5 * gravity * time * time, 0)
-    return apex, time, velocity
-end
+-- The top of the Red Cannon's flight, measured live (the character leaves the
+-- barrel at about (216, 293, -364) studs/s and is slowed on the way up; vertical
+-- speed is zero 1.65 s after the throw).
+Glide.CANNON_APEX = Vector3.new(14, 250, -85)
 
 -- Opening and flying ----------------------------------------------------------
 local function steering()
@@ -307,6 +291,12 @@ end
 
 function Glide.isOpen()
     return steering() ~= nil
+end
+
+-- The first jump press: the game counts presses and opens on the second one, so
+-- sending this a little before the top of a throw lets open() act at once.
+function Glide.arm()
+    return Input.pressKey(Enum.KeyCode.Space)
 end
 
 -- Presses jump until the glider is out. The first press only counts, the

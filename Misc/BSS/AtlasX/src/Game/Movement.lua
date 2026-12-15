@@ -49,6 +49,7 @@ local Route = require("Game/Route")
 local WalkPath = require("Game/WalkPath")
 local Input = require("Game/Input")
 local RecordedRoutes = require("Game/RecordedRoutes")
+local Glide = require("Game/Glide")
 local Logger = require("Core/Logger")
 
 local Movement = {}
@@ -498,22 +499,37 @@ local function jumpTo(token, landing, options)
 end
 
 -- Transports the walk planner may use when walking alone finds no way.
--- The Red Cannon (workspace.Toys["Red Cannon"], needs 25 discovered bees) shoots
--- the character from its barrel at Mountain Top Field; from there the whole map
--- lies below and the game has no fall damage. The landing spot was measured live
--- (shot at 515 studs/s, landed after about 2.5 s at (75, 175, -191)); the walker
--- plans again from wherever it lands, so a small difference does not matter.
+-- The Red Cannon (workspace.Toys["Red Cannon"], needs 25 discovered bees) throws
+-- the character from its barrel up to a top near (14, 250, -85) and on towards
+-- Mountain Top Field, (75, 175, -191) measured live; the walker plans again from
+-- wherever it lands. With a glider equipped (the owner's is the Glider) the trip
+-- ends differently: the glider opens at the top and flies to the goal itself
+-- (Game/Glide.lua), so the throw lands next to the goal instead of on Mountain
+-- Top and the rest of the way is a few steps.
 local RED_CANNON_LANDING = Vector3.new(75, 175, -191)
 local CANNON_COST = 140 -- studs of walking one cannon trip is worth
 
-local function transports()
+-- Where a trip by the cannon ends for a walk to `target`: the glide's landing
+-- when a glider is equipped and its flight is clear, else Mountain Top Field.
+local function cannonLanding(target)
+    if target and Glide.stats() then
+        local ok, plan = pcall(Glide.plan, Glide.CANNON_APEX, target)
+        if ok and plan and plan.clear then
+            return plan.landing
+        end
+    end
+    return RED_CANNON_LANDING
+end
+
+local function transports(target)
     local toys = workspace:FindFirstChild("Toys")
     local cannon = toys and toys:FindFirstChild("Red Cannon")
     local platform = cannon and cannon:FindFirstChild("Platform")
     local bees = Hive.beeCount()
     local list = {}
     if platform and platform:IsA("BasePart") and not (bees > 0 and bees < 25) then -- the cannon needs 25 discovered bees
-        list[#list + 1] = { name = "Red Cannon", from = platform.Position + Vector3.new(0, 3, 0), to = RED_CANNON_LANDING, cost = CANNON_COST }
+        local landing = cannonLanding(target)
+        list[#list + 1] = { name = "Red Cannon", from = platform.Position + Vector3.new(0, 3, 0), to = landing, cost = CANNON_COST }
     end
     -- Routes walked by hand (Game/RecordedRoutes.lua): from the first step to the last.
     for _, route in ipairs(RecordedRoutes.list) do
@@ -529,28 +545,60 @@ local function transports()
     return #list > 0 and list or nil
 end
 
--- Fires the cannon the character stands on and waits for the landing.
--- Atlas presses Space about 0.9 s after the shot (the glider); so does this.
+-- Fires the cannon the character stands on and rides it to `step.landing`.
+-- With a glider the first jump press goes out while the throw is still rising
+-- (the game opens the glider on the second press), the glider opens at the top
+-- and flies to the landing (Game/Glide.lua). Without one Space is pressed about
+-- 0.9 s after the shot like Atlas does and the cannon's throw ends where it ends.
+local ARM_SPEED = 70 -- upward speed (studs/s) at which the first jump press goes out
+local APEX_SPEED = 8 -- upward speed at which the glider is opened
+local LAUNCH_SPEED = 150 -- speed (studs/s) that means the cannon has thrown us
+
 local function useTransport(token, step)
     task.wait(0.3)
     if not Input.pressActivateButton(2) then
         return false, "not ready"
     end
     local started = os.clock()
-    local glided = false
+    -- a landing other than Mountain Top is a glide's (cannonLanding)
+    local gliding = step.landing ~= RED_CANNON_LANDING and Glide.stats() ~= nil
+    local launched, armed, pressed = false, false, false
     while os.clock() - started < 9 and Movement.isCurrent(token) do
-        task.wait(0.1)
+        task.wait(0.05)
         local root, humanoid = Player.root(), Player.humanoid()
         if root and humanoid then
             local elapsed = os.clock() - started
-            if not glided and elapsed > 0.9 then
-                glided = true
-                Input.pressKey(Enum.KeyCode.Space)
-            end
-            if elapsed > 1.5 and (root.Position - step.landing).Magnitude < 45 then
-                local state = humanoid:GetState()
-                if state == Enum.HumanoidStateType.Running or state == Enum.HumanoidStateType.Landed then
-                    return true
+            local velocity = root.AssemblyLinearVelocity
+            if gliding then
+                if not launched and velocity.Magnitude > LAUNCH_SPEED then
+                    launched = true
+                end
+                if launched and not armed and velocity.Y <= ARM_SPEED then
+                    armed = true
+                    Glide.arm()
+                end
+                if launched and velocity.Y <= APEX_SPEED then
+                    local ok, info = Glide.fly(step.landing, {
+                        shouldContinue = function()
+                            return Movement.isCurrent(token)
+                        end,
+                    })
+                    if ok then
+                        return true
+                    end
+                    Logger.warn("Glide: " .. tostring(info))
+                    gliding = false -- no glider flight: wait for the throw to end like before
+                end
+            else
+                if not pressed and elapsed > 0.9 then
+                    pressed = true
+                    Input.pressKey(Enum.KeyCode.Space)
+                end
+                if elapsed > 1.5 and (root.Position - step.landing).Magnitude < 45 then
+                    local state = humanoid:GetState()
+                    if state == Enum.HumanoidStateType.Running or state == Enum.HumanoidStateType.Landed then
+                        return true
+                    end
                 end
             end
         end
@@ -591,7 +639,7 @@ local function walkTo(token, target, options)
             yield = planYield(token, options),
             fresh = fresh,
             blocked = blockedPoints,
-            transports = transports(),
+            transports = transports(target),
         })
         if not ok then
             Logger.warn("Walk route failed: " .. tostring(result))
