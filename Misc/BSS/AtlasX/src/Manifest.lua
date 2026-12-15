@@ -73,6 +73,7 @@ return {
     "Game/PreciseTargets",
     "Game/QuestData",
     "Game/Remotes",
+    "Game/Route",
     "Game/Tokens",
     "Game/Toys",
     "Loading/Bootstrap",
