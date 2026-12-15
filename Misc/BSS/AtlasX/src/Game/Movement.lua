@@ -409,6 +409,7 @@ local function walkLeg(token, target, options, tolerance, deadline)
     local lastCheck = os.clock()
     local lastDistance = distance(root.Position, target)
     local lastPosition = root.Position
+    local startY = root.Position.Y
     local attempts = 0
 
     while os.clock() < deadline do
@@ -428,6 +429,10 @@ local function walkLeg(token, target, options, tolerance, deadline)
             return false, "sent back by the game", position
         end
         lastPosition = position
+        -- Fell off a ramp or ledge on a leg that was not meant to go down.
+        if startY - position.Y > 7 and target.Y > startY - 4 then
+            return false, "stuck", position
+        end
         local remaining = distance(position, target)
         if remaining <= tolerance then
             return true

@@ -44,7 +44,9 @@ local CELL = 4 -- grid size in studs
 local STEP_UP = 2.3 -- highest rise between neighbouring floors that is simply walked
 local RAMP_RISE = 5.6 -- highest rise per cell on a continuous slope (a ramp, up to about 54 degrees)
 local RAMP_TOLERANCE = 1.1 -- how far the floor halfway may be from the straight rise
-local DROP_MAX = 14 -- longest drop that is accepted
+local DROP_MAX = 26 -- longest drop that is accepted
+local SUPPORT = 1.7 -- the body needs floor this far to each side of its centre
+local SUPPORT_TOLERANCE = 2.4 -- how far a side floor may differ from the centre floor
 local MIN_NORMAL_Y = 0.6 -- flattest-to-steepest floor that is walkable (cos 53 deg)
 local BODY = Vector3.new(3.4, 4.2, 3.4) -- clearance box
 local BODY_LIFT = 4.7 -- box centre above the floor (bottom 2.6: steps, kerbs and ramps behind are ignored)
@@ -451,6 +453,20 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
     return chain, search.evaluated
 end
 
+-- The floor extends SUPPORT studs to every side of (x, z) at about height y
+-- (so the character does not stand on the edge of a ramp or platform).
+local function supported(x, z, y)
+    for _, dx in ipairs({ -SUPPORT, SUPPORT }) do
+        for _, dz in ipairs({ -SUPPORT, SUPPORT }) do
+            local hit = workspace:Raycast(Vector3.new(x + dx, y + STEP_UP + 0.6, z + dz), Vector3.new(0, -(STEP_UP * 2 + 2), 0), rayParams)
+            if not hit or hit.Normal.Y < MIN_NORMAL_Y or math.abs(hit.Position.Y - y) > SUPPORT_TOLERANCE then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 -- Straight leg a -> b is walkable: a swept body box is clear and the floor
 -- under samples every 3 studs stays within STEP_UP of the straight line.
 local function legWalkable(a, b)
@@ -479,6 +495,9 @@ local function legWalkable(a, b)
         if #parts > 0 then
             return false
         end
+        if not supported(x, z, ray.Position.Y) then
+            return false
+        end
         lastY = ray.Position.Y
     end
     return true
@@ -493,6 +512,26 @@ local function toSteps(chain, from, to)
         if index == 1 then
             points[1].pos = Vector3.new(from.X, node.y, from.Z)
             points[1].jump = false
+        end
+    end
+    -- Nodes on the edge of a ramp or platform move toward the middle.
+    params()
+    for index = 2, #points - 1 do
+        local point = points[index]
+        local pos = point.pos
+        if not supported(pos.X, pos.Z, pos.Y) then
+            local before, after = points[index - 1].pos, points[index + 1].pos
+            local along = Vector3.new(after.X - before.X, 0, after.Z - before.Z)
+            if along.Magnitude > 0.1 then
+                local side = Vector3.new(-along.Unit.Z, 0, along.Unit.X)
+                for _, offset in ipairs({ 2, -2, 3.5, -3.5, 5, -5 }) do
+                    local x, z = pos.X + side.X * offset, pos.Z + side.Z * offset
+                    if supported(x, z, pos.Y) and #workspace:GetPartBoundsInBox(CFrame.new(x, pos.Y + BODY_LIFT, z), BODY, overlapParams) == 0 then
+                        point.pos = Vector3.new(x, pos.Y, z)
+                        break
+                    end
+                end
+            end
         end
     end
     -- Shortcuts: from point i, jump ahead to the farthest j (within LOOKAHEAD)
