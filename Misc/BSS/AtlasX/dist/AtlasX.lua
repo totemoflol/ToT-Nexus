@@ -1392,6 +1392,7 @@ return {
         tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
         walkspeedenabled = false,
         walkspeed = 70,
+        walkfallback = true, -- Atlas X: when Walk finds no way (or is stuck for good) fly there instead
         walkavoid = true, -- Atlas X: Walk plans a path around obstacles instead of walking into them
         tweenavoid = true, -- Atlas X: Tween flies over or around obstacles instead of through them
         jumpenabled = false,
@@ -12203,6 +12204,11 @@ local function walkTo(token, target, options)
             if not Movement.isCurrent(token) then
                 return false, "cancelled"
             end
+            -- No walkable way (a cannon trip, a gate, a wall too high): say so at once
+            -- instead of pushing against it for half a minute.
+            if not result and Config.get("vars.walkfallback") ~= false then
+                return false, "no path"
+            end
         end
     end
 
@@ -12356,6 +12362,14 @@ function Movement.to(target, options)
         ok, reason, sentTo = walkTo(token, target, options)
         if reason == "sent back by the game" then
             options.fallbackTween = nil -- the game said no; flying there would be sent back too
+        end
+        -- No walkable way, or stuck even after replanning: fly there instead
+        -- (over or around obstacles, Game/Route.lua) unless switched off.
+        if not ok and not options.fallbackTween and options.fallbackTween ~= false
+            and (reason == "no path" or reason == "stuck")
+            and Config.get("vars.walkfallback") ~= false then
+            Logger.info(("Walk %s: flying to %s instead"):format(reason, options.label or formatPosition(target)))
+            options.fallbackTween = true
         end
         if not ok and options.fallbackTween and Movement.isCurrent(token) then
             ok, reason, sentTo = tweenTo(token, target, options)
@@ -15060,6 +15074,7 @@ return function(window, app)
     movement:AddMissing("Button", "Copy Discord", { Note = "Not available." })
     -- Atlas X
     movement:AddSwitch({ Text = "Walk Pathfinding", Flag = "vars.walkavoid", Tooltip = "Walk plans a way around walls, fences and buildings (and jumps low fences) instead of walking into them" })
+    movement:AddSwitch({ Text = "Walk Falls Back To Tween", Flag = "vars.walkfallback", Tooltip = "When Walk finds no way (a cannon trip, a high ledge) or stays stuck, fly there instead of pushing against it" })
     movement:AddSwitch({ Text = "Avoid Obstacles", Flag = "vars.tweenavoid", Tooltip = "Tween flies over or around walls, fences and buildings instead of through them; open space is still crossed in a straight line" })
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })

@@ -560,6 +560,11 @@ local function walkTo(token, target, options)
             if not Movement.isCurrent(token) then
                 return false, "cancelled"
             end
+            -- No walkable way (a cannon trip, a gate, a wall too high): say so at once
+            -- instead of pushing against it for half a minute.
+            if not result and Config.get("vars.walkfallback") ~= false then
+                return false, "no path"
+            end
         end
     end
 
@@ -713,6 +718,14 @@ function Movement.to(target, options)
         ok, reason, sentTo = walkTo(token, target, options)
         if reason == "sent back by the game" then
             options.fallbackTween = nil -- the game said no; flying there would be sent back too
+        end
+        -- No walkable way, or stuck even after replanning: fly there instead
+        -- (over or around obstacles, Game/Route.lua) unless switched off.
+        if not ok and not options.fallbackTween and options.fallbackTween ~= false
+            and (reason == "no path" or reason == "stuck")
+            and Config.get("vars.walkfallback") ~= false then
+            Logger.info(("Walk %s: flying to %s instead"):format(reason, options.label or formatPosition(target)))
+            options.fallbackTween = true
         end
         if not ok and options.fallbackTween and Movement.isCurrent(token) then
             ok, reason, sentTo = tweenTo(token, target, options)

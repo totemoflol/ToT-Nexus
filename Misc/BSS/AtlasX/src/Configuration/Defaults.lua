@@ -241,6 +241,7 @@ return {
         tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
         walkspeedenabled = false,
         walkspeed = 70,
+        walkfallback = true, -- Atlas X: when Walk finds no way (or is stuck for good) fly there instead
         walkavoid = true, -- Atlas X: Walk plans a path around obstacles instead of walking into them
         tweenavoid = true, -- Atlas X: Tween flies over or around obstacles instead of through them
         jumpenabled = false,

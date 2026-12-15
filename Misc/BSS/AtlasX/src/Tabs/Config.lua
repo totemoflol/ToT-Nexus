@@ -41,6 +41,7 @@ return function(window, app)
     movement:AddMissing("Button", "Copy Discord", { Note = "Not available." })
     -- Atlas X
     movement:AddSwitch({ Text = "Walk Pathfinding", Flag = "vars.walkavoid", Tooltip = "Walk plans a way around walls, fences and buildings (and jumps low fences) instead of walking into them" })
+    movement:AddSwitch({ Text = "Walk Falls Back To Tween", Flag = "vars.walkfallback", Tooltip = "When Walk finds no way (a cannon trip, a high ledge) or stays stuck, fly there instead of pushing against it" })
     movement:AddSwitch({ Text = "Avoid Obstacles", Flag = "vars.tweenavoid", Tooltip = "Tween flies over or around walls, fences and buildings instead of through them; open space is still crossed in a straight line" })
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
