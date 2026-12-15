@@ -13762,15 +13762,18 @@ local Players = game:GetService("Players")
 
 -- Tunables ------------------------------------------------------------------
 local CELL = 4 -- grid size in studs
-local STEP_UP = 2.3 -- highest rise between neighbouring floors that is walked
+local STEP_UP = 2.3 -- highest rise between neighbouring floors that is simply walked
+local RAMP_RISE = 5.6 -- highest rise per cell on a continuous slope (a ramp, up to about 54 degrees)
+local RAMP_TOLERANCE = 1.1 -- how far the floor halfway may be from the straight rise
 local DROP_MAX = 14 -- longest drop that is accepted
 local MIN_NORMAL_Y = 0.6 -- flattest-to-steepest floor that is walkable (cos 53 deg)
 local BODY = Vector3.new(3.4, 4.2, 3.4) -- clearance box
-local BODY_LIFT = 4.2 -- box centre above the floor (bottom 2.1: steps and kerbs are ignored)
+local BODY_LIFT = 4.7 -- box centre above the floor (bottom 2.6: steps, kerbs and ramps behind are ignored)
 local JUMP_CLEARANCE = 5 -- studs above the jump-over obstacle the body box must clear
 local MAX_JUMP_HEIGHT = 8.5 -- never plan a jump over something higher than this
-local MAX_NODES = 14000 -- cells evaluated per search
-local PADDING = { 60, 140, 300 } -- corridor padding around the straight line, tried in turn
+local MAX_NODES = 9000 -- cells evaluated per plan (all corridor sizes together)
+local PADDING = { 80, 220 } -- corridor padding around the straight line, tried in turn
+local FAIL_CACHE_SECONDS = 240 -- a trip with no path is not searched again for this long
 local HEURISTIC_WEIGHT = 1.15 -- slightly greedy: faster, a little longer paths
 local SLICE_SECONDS = 0.004 -- planning work per frame before it yields
 local CACHE_SECONDS = 600
@@ -13900,8 +13903,31 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
         return workspace:GetPartBoundsInBox(CFrame.new(x, floorY + BODY_LIFT, z), BODY, overlapParams)
     end
 
+    -- Height of a continuous slope up to (x, z) from (fromX, fromZ) at floor
+    -- fromY, or nil: the floor at the cell and halfway must both be walkable
+    -- and the halfway floor must lie on the straight rise.
+    function search.ramp(x, z, fromX, fromZ, fromY)
+        budget.tick()
+        local top = fromY + RAMP_RISE + 0.4
+        local down = Vector3.new(0, -(RAMP_RISE + 0.4 + 1), 0)
+        local hit = workspace:Raycast(Vector3.new(x, top, z), down, rayParams)
+        if not hit or hit.Normal.Y < MIN_NORMAL_Y then
+            return nil
+        end
+        local rise = hit.Position.Y - fromY
+        if rise <= STEP_UP or rise > RAMP_RISE then
+            return nil
+        end
+        local mx, mz = (x + fromX) / 2, (z + fromZ) / 2
+        local mid = workspace:Raycast(Vector3.new(mx, top, mz), down, rayParams)
+        if not mid or mid.Normal.Y < MIN_NORMAL_Y or math.abs(mid.Position.Y - (fromY + rise / 2)) > RAMP_TOLERANCE then
+            return nil
+        end
+        return hit.Position.Y
+    end
+
     -- Node for the cell containing (x, z) standing at floor y; false = blocked.
-    function search.node(cx, cz, fromY)
+    function search.node(cx, cz, fromY, fromX, fromZ)
         local x, z = cx * CELL, cz * CELL
         if blocked then
             for _, point in ipairs(blocked) do
@@ -13931,6 +13957,24 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
                 tallest = math.max(tallest, part:IsA("Terrain") and math.huge or partTop(part))
             end
             search.cells[k .. "t"] = tallest -- remembered for jump-over tests
+            -- The solid may be a ramp: a continuous upward slope from where we stand.
+            if fromX then
+                local ramp = search.ramp(x, z, fromX, fromZ, fromY)
+                if ramp then
+                    local rk = key(cx, cz, ramp)
+                    local rinfo = search.cells[rk]
+                    if rinfo == nil then
+                        search.evaluated += 1
+                        if #search.blockers(x, ramp, z) == 0 then
+                            rinfo = { cx = cx, cz = cz, y = ramp }
+                        else
+                            rinfo = false
+                        end
+                        search.cells[rk] = rinfo
+                    end
+                    return rinfo, ramp, rk
+                end
+            end
         end
         search.cells[k] = info
         return info, floorY, k
@@ -13989,7 +14033,7 @@ local function makeBudget(yieldFn)
 end
 
 -- One A* run inside a corridor. Returns the node chain or nil, reason.
-local function runSearch(from, to, pad, jumpMax, budget, trace, blocked)
+local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLimit)
     local search = makeSearch(from, to, pad, jumpMax, budget, blocked)
     params()
     local startCx, startCz = math.floor(from.X / CELL + 0.5), math.floor(from.Z / CELL + 0.5)
@@ -14008,7 +14052,7 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked)
         if budget.cancelled then
             return nil, "cancelled"
         end
-        if search.evaluated > MAX_NODES then
+        if search.evaluated > cellLimit then
             break
         end
         local node = heapPop(open)
@@ -14028,23 +14072,24 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked)
                 if search.inCorridor(nx, nz) then
                     local diagonal = d[1] ~= 0 and d[2] ~= 0
                     local cost = (diagonal and 1.4142 or 1) * CELL
-                    local info = search.node(ncx, ncz, node.y)
+                    local fromX, fromZ = node.cx * CELL, node.cz * CELL
+                    local info = search.node(ncx, ncz, node.y, fromX, fromZ)
                     local jump = false
                     -- Corner cutting: both side cells must be walkable too.
                     if info and diagonal then
-                        local a = search.node(node.cx + d[1], node.cz, node.y)
-                        local b = search.node(node.cx, node.cz + d[2], node.y)
+                        local a = search.node(node.cx + d[1], node.cz, node.y, fromX, fromZ)
+                        local b = search.node(node.cx, node.cz + d[2], node.y, fromX, fromZ)
                         if not a or not b then
                             info = false
                         end
                     end
                     -- A step up or down that is too big is not a walk: info is nil from floor().
-                    if info and math.abs(info.y - node.y) > STEP_UP and info.y > node.y then
+                    if info and info.y - node.y > RAMP_RISE then
                         info = false
                     end
                     if info == false and not diagonal then
                         -- Jump over something low and thin: land two cells on.
-                        local _, floorY, k = search.node(ncx, ncz, node.y)
+                        local _, floorY, k = search.node(ncx, ncz, node.y, fromX, fromZ)
                         local top = search.cells[(k or "") .. "t"]
                         if top and top - node.y <= jumpMax then
                             -- The body must clear it, and the cell beyond must be a floor.
@@ -14197,16 +14242,24 @@ function WalkPath.plan(from, to, options)
     end
     local key = roundedKey(from, to)
     local cached = cache[key]
-    if cached and not options.fresh and os.clock() - cached.time < CACHE_SECONDS then
+    if cached and not options.fresh and cached.failed and os.clock() - cached.time < FAIL_CACHE_SECONDS then
+        return nil, "no path"
+    end
+    if cached and not options.fresh and not cached.failed and os.clock() - cached.time < CACHE_SECONDS then
         return table.clone(cached.steps), cached.info
     end
     local budget = makeBudget(options.yield)
     params()
     local jumpMax = jumpHeight()
-    local chain, evaluated, reason
+    local chain, evaluated
+    local used = 0
     for _, pad in ipairs(PADDING) do
-        chain, evaluated = runSearch(from, to, pad, jumpMax, budget, options.trace, options.blocked)
+        chain, evaluated = runSearch(from, to, pad, jumpMax, budget, options.trace, options.blocked, MAX_NODES - used)
         if chain or evaluated == "cancelled" or budget.cancelled then
+            break
+        end
+        used += MAX_NODES // #PADDING
+        if used >= MAX_NODES then
             break
         end
     end
@@ -14214,6 +14267,9 @@ function WalkPath.plan(from, to, options)
         return nil, "cancelled"
     end
     if not chain then
+        if not (options.blocked and #options.blocked > 0) then
+            cache[key] = { time = os.clock(), failed = true }
+        end
         return nil, "no path"
     end
     local steps = toSteps(chain, from, to)
