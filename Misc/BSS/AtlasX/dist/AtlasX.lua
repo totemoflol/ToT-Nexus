@@ -11171,7 +11171,8 @@ local Glide = {}
 local DEFAULT_SPEED = 70 -- studs/s across (Glider)
 local DEFAULT_FLOAT = -24 -- studs/s down (Glider)
 local ROOT_HEIGHT = 3 -- root part height above the floor it stands on
-local CLEARANCE = 10 -- studs the flight keeps above the ground before the last stretch
+local CLEARANCE = 12 -- studs of root height above the floor the flight prefers to keep
+local HARD_CLEARANCE = 3 -- below this the body would touch the surface
 local SAMPLE_STEP = 20 -- studs between terrain samples along a leg
 local LANDING_STRETCH = 45 -- studs before the goal that are not checked for clearance
 local MARCH_STEP = 12 -- studs per step when finding where a flight would land
@@ -11183,6 +11184,8 @@ local FLY_TIMEOUT = 45
 local CACHE_SECONDS = 600
 local CACHE_LIMIT = 40
 local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
+
+local ELLIPSE_ANGLES = { 90, -90, 60, -60, 120, -120, 30, -30, 150, -150, 0, 180 }
 
 local cache = {} -- key -> { time, plan }
 local cacheCount = 0
@@ -11260,31 +11263,36 @@ local function altitudeAt(from, s, slope)
     return from.Y - s * slope
 end
 
--- Studs below the safe altitude along a leg (0 = clear). `start` is how far
--- along the whole flight the leg begins, `total` its whole length.
-local function violation(a, b, startS, total, from, slope)
+-- Samples one leg of a flight. `startS` is how far along the whole flight the
+-- leg begins, `total` its whole length. Returns hard (samples where the body
+-- would touch a surface) and soft (studs short of the preferred clearance,
+-- summed). The last LANDING_STRETCH studs are not checked: the flight ends on
+-- the ground there.
+local function sampleLeg(a, b, startS, total, from, slope)
     local legLength = (flat(b) - flat(a)).Magnitude
+    local hard, soft = 0, 0
     if legLength < 1 then
-        return 0
+        return hard, soft
     end
     local steps = math.max(1, math.ceil(legLength / SAMPLE_STEP))
-    local worst = 0
     for index = 1, steps do
         local t = index / steps
         local s = startS + legLength * t
         if total - s > LANDING_STRETCH then
-            local x = a.X + (b.X - a.X) * t
-            local z = a.Z + (b.Z - a.Z) * t
-            local floor = surfaceY(x, z, altitudeAt(from, s, slope) + 60)
+            local altitude = altitudeAt(from, s, slope)
+            local floor = surfaceY(a.X + (b.X - a.X) * t, a.Z + (b.Z - a.Z) * t, altitude + 60)
             if floor then
-                local margin = altitudeAt(from, s, slope) - (floor + ROOT_HEIGHT + CLEARANCE)
-                if margin < worst then
-                    worst = margin
+                local margin = altitude - (floor + ROOT_HEIGHT)
+                if margin < HARD_CLEARANCE then
+                    hard += 1
+                end
+                if margin < CLEARANCE then
+                    soft += CLEARANCE - margin
                 end
             end
         end
     end
-    return -worst
+    return hard, soft
 end
 
 -- Where a straight flight from `from` along `direction` ends (first surface it
@@ -11345,36 +11353,42 @@ function Glide.plan(from, goal, speed, float)
             plan.path = { landing }
         end
     else
-        -- too high for a straight glide: two equal legs through a waypoint beside the line
+        -- too high for a straight glide: two legs through a waypoint W with
+        -- |AW| + |WT| = needed (an ellipse around the start and the goal), so
+        -- the descent ends exactly at the goal. Waypoints round the ellipse are
+        -- tried, beside the line first, and the one with the clearest flight wins.
         local half = needed / 2
-        local sideways = math.sqrt(math.max(half * half - (distance / 2) ^ 2, 0))
+        local semiMinor = math.sqrt(math.max(half * half - (distance / 2) ^ 2, 0))
         local middle = from + offset * 0.5
         local perpendicular = Vector3.new(-direction.Z, 0, direction.X)
+        local goalPoint = Vector3.new(goal.X, goalY, goal.Z)
         local best
-        for _, side in ipairs({ 1, -1 }) do
-            local waypoint = middle + perpendicular * sideways * side
-            waypoint = Vector3.new(waypoint.X, altitudeAt(from, half, slope), waypoint.Z)
-            local goalPoint = Vector3.new(goal.X, goalY, goal.Z)
-            local worst = math.max(
-                violation(from, waypoint, 0, needed, from, slope),
-                violation(waypoint, goalPoint, half, needed, from, slope)
-            )
-            if not best or worst < best.worst then
-                best = { worst = worst, waypoint = waypoint, goalPoint = goalPoint }
+        for _, degrees in ipairs(ELLIPSE_ANGLES) do
+            local angle = math.rad(degrees)
+            local point = middle + direction * (half * math.cos(angle)) + perpendicular * (semiMinor * math.sin(angle))
+            local firstLeg = (flat(point) - flat(from)).Magnitude
+            local waypoint = Vector3.new(point.X, altitudeAt(from, firstLeg, slope), point.Z)
+            local hard1, soft1 = sampleLeg(from, waypoint, 0, needed, from, slope)
+            local hard2, soft2 = sampleLeg(waypoint, goalPoint, firstLeg, needed, from, slope)
+            local hard, soft = hard1 + hard2, soft1 + soft2
+            local score = hard * 1000 + soft
+            if not best or score < best.score then
+                best = { score = score, hard = hard, soft = soft, waypoint = waypoint, degrees = degrees }
             end
-            if worst == 0 then
+            if score == 0 then
                 break
             end
         end
         plan = {
             reach = true,
-            landing = best.goalPoint,
-            path = { best.waypoint, best.goalPoint },
+            landing = goalPoint,
+            path = { best.waypoint, goalPoint },
             length = needed,
             drop = drop,
-            clear = best.worst == 0,
-            worst = best.worst,
-            sideways = sideways,
+            clear = best.hard == 0,
+            hard = best.hard,
+            soft = best.soft,
+            angle = best.degrees,
         }
     end
     if cacheCount >= CACHE_LIMIT then
