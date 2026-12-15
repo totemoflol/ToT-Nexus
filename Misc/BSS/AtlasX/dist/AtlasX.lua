@@ -1396,11 +1396,7 @@ return {
         tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
         walkspeedenabled = false,
         walkspeed = 70,
-        walkfallback = true, -- Atlas X: when Walk finds no way (or is stuck for good) fly there instead
-        walkavoid = true, -- Atlas X: Walk plans a path around obstacles instead of walking into them
-        walkbaked = true, -- Atlas X: Walk uses routes stored beforehand (Game/BakedRoutes.lua) instead of planning
         walkglide = true, -- Atlas X: Walk opens the glider on the way down when that is faster
-        tweenavoid = true, -- Atlas X: Tween flies over or around obstacles instead of through them
         jumpenabled = false,
         jumppower = 70,
     },
@@ -6679,7 +6675,7 @@ local function fieldList()
 end
 
 local function warm()
-    if Config.get("vars.walkavoid") == false or Config.get("vars.movement") ~= "Walk" then
+    if Config.get("vars.movement") ~= "Walk" then
         return
     end
     local hive = Player.hivePosition()
@@ -6724,7 +6720,7 @@ end
 
 function NavWarmup.init()
     schedule(START_DELAY)
-    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "vars.movement", "vars.walkavoid" }) do
+    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "vars.movement" }) do
         Config.onChanged(flag, function()
             schedule(RESTART_DELAY)
         end)
@@ -10393,8 +10389,7 @@ BUNDLED_MODULES["Game/BakedRoutes"] = function(...)
     A route starts near `from` and ends near `to`. Movement.walkTo asks
     BakedRoutes.find(start, goal, bees) first; when nothing fits (another start
     or goal, too few bees) the planner runs as before. A route that goes wrong in
-    the game falls back to the planner like any other (replan), and the switch
-    Config > Movement > Use Baked Routes (vars.walkbaked) turns the table off.
+    the game falls back to the planner like any other (replan).
 
     Step helpers (what the generator writes):
         w(x, y, z)                         walk to
@@ -12991,9 +12986,9 @@ end
 -- Obstacle-aware flight (Game/Route.lua): open space is flown straight, an
 -- obstacle in the way is flown over or around. Returns the waypoints to fly
 -- through (target last), or nil to fly straight (switched off, no route, an
--- error). Setting vars.tweenavoid; options.avoid == false skips it.
+-- error). Always on; options.avoid == false skips it.
 local function avoidRoute(token, from, target, options)
-    if options.avoid == false or Config.get("vars.tweenavoid") == false then
+    if options.avoid == false then
         return nil
     end
     local ok, waypoints, info = pcall(Route.plan, from, target, {
@@ -13376,9 +13371,7 @@ local function walkTo(token, target, options)
 
     -- Planning: only for real trips whose straight line is not walkable.
     local steps = { { position = target } }
-    local planned = options.avoid ~= false
-        and startDistance >= PLAN_MIN_DISTANCE
-        and Config.get("vars.walkavoid") ~= false
+    local planned = options.avoid ~= false and startDistance >= PLAN_MIN_DISTANCE
     local blockedPoints = {}
     local function plan(fresh)
         local current = Player.root()
@@ -13405,7 +13398,7 @@ local function walkTo(token, target, options)
     end
     -- A route worked out beforehand (Game/BakedRoutes.lua) needs no planning.
     local baked, bakedName, bakedLength
-    if planned and Config.get("vars.walkbaked") ~= false then
+    if planned then
         baked, bakedName, bakedLength = BakedRoutes.find(root.Position, target, Hive.beeCount())
     end
     if baked then
@@ -13434,7 +13427,7 @@ local function walkTo(token, target, options)
             end
             -- No walkable way (a cannon trip, a gate, a wall too high): say so at once
             -- instead of pushing against it for half a minute.
-            if not result and Config.get("vars.walkfallback") ~= false then
+            if not result then
                 return false, "no path"
             end
         end
@@ -13653,10 +13646,9 @@ function Movement.to(target, options)
             options.fallbackTween = nil -- the game said no; flying there would be sent back too
         end
         -- No walkable way, or stuck even after replanning: fly there instead
-        -- (over or around obstacles, Game/Route.lua) unless switched off.
+        -- (over or around obstacles, Game/Route.lua).
         if not ok and not options.fallbackTween and options.fallbackTween ~= false
-            and (reason == "no path" or reason == "stuck")
-            and Config.get("vars.walkfallback") ~= false then
+            and (reason == "no path" or reason == "stuck") then
             Logger.info(("Walk %s: flying to %s instead"):format(reason, options.label or formatPosition(target)))
             options.fallbackTween = true
         end
@@ -16525,11 +16517,7 @@ return function(window, app)
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
     movement:AddMissing("Button", "Copy Discord", { Note = "Not available." })
     -- Atlas X
-    movement:AddSwitch({ Text = "Walk Pathfinding", Flag = "vars.walkavoid", Tooltip = "Walk plans a way around walls, fences and buildings (and jumps low fences) instead of walking into them" })
-    movement:AddSwitch({ Text = "Use Baked Routes", Flag = "vars.walkbaked", Tooltip = "Walk uses routes that were worked out beforehand (hive to fields and back) instead of planning each trip; anything not stored is planned as before" })
     movement:AddSwitch({ Text = "Glide Downhill", Flag = "vars.walkglide", Tooltip = "When the way goes downhill, Walk opens the equipped glider and glides down instead of walking round (needs a glider; only used when it saves a few seconds)" })
-    movement:AddSwitch({ Text = "Walk Falls Back To Tween", Flag = "vars.walkfallback", Tooltip = "When Walk finds no way (a cannon trip, a high ledge) or stays stuck, fly there instead of pushing against it" })
-    movement:AddSwitch({ Text = "Avoid Obstacles", Flag = "vars.tweenavoid", Tooltip = "Tween flies over or around walls, fences and buildings instead of through them; open space is still crossed in a straight line" })
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
 

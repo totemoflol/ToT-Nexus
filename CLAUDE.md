@@ -688,6 +688,27 @@ Also seen live: the Farming tree (hint line while another field is chosen, the b
 the Fallback list opens inside it and leaves out the Coconut and Ant fields); the crab rule (Coconut Field chosen, Kill off, crab up: Autofarm went to Pumpkin
 Patch, "Auto" for 50 bees, placed the sprinkler there; field back to Pepper Patch: the override was cleared). NOT seen: how it looks on screen.
 
+Changed 2026-12-16 (Config tab, Atlas observed): the Config tab lost the toggles nobody should turn off: Avoid Obstacles (vars.tweenavoid), Walk
+Pathfinding (vars.walkavoid), Walk Falls Back To Tween (vars.walkfallback) and Use Baked Routes (vars.walkbaked) are always on now (settings removed,
+Movement / NavWarmup no longer read them); Glide Downhill stays. Not run in the game yet (compiled, linted).
+Tween flights from the hive area into the Coconut Field go by the Red Cannon first (`Movement.hiveWaypoint`; the owner: the area over and inside the hives
+cannot be crossed): hive slot -> cannon -> Coconut ground arrived 3 of 3 (3.0 s + 1.9 s); through the full Atlas X the crab fight logged "Tween: by the Red
+Cannon first" and reached the platform.
+ATLAS RUN, OBSERVED (the owner's recovered Atlas v3 loader run in the same client with killcrab + crabmethod Tween set in atlas/default.json and
+Preset 1.json - backed up in AtlasX_Dev/backup2 and put back; Atlas X paused meanwhile): Atlas builds ONE invisible platform, Anchored, CanCollide,
+Transparency 1, Size (120.3, 1, 84.3) = the Coconut FlowerZone's own size, at (-258, 106, 483) = zone (-254.5, 69, 469.5) + (-3.5, +37, +13.5), i.e. its
+centre is 13 studs from the field centre towards the crab's lane (the crab walks along z ~495 at x -204..-261); the character stands on it (root y 109) and
+moves around on it (x -258..-284, z 482..493). Its only remote traffic in 48 s: ToolCollect (91 calls, no arguments), no touch-interest calls. The crab
+lost ~2.4-3.8k hp/s (rising with time) against ~750 hp/s with Atlas X's platform (zone centre, z 469, 26 studs from the crab's lane); the bees were as low
+as ours (50-58 within 60 studs, 32-36 studs below) and the ability tokens ended on the ground there too (dy -30, 8-10 studs sideways) - so the tokens are
+not brought up by the platform; what differs is how close to the crab the character is. Atlas also left and came back (the crab reset to full hp each
+time) and gave the crab up after ~70 s of fighting, going on to farm. Hypothesis to test next: stand above the crab's lane (z ~490) and follow its x.
+Heights measured for Atlas X's platform (zone y + H): crab damage to the character at H 14 (hp to 61) and 24 (to 63), none at 30, 38, 44; bees and tokens
+stay at ground level at every height and for a 200 x 200 platform; the crab spawns while the root is inside the territory box (top 116.5).
+Atlas X kick report 3 (2026-12-16 01:37, up 7156 s, 1 player, no shutdown notice): the farmer repeated "Walk stuck: flying to (-458, 125, 541) instead" every
+5.4 s for 2+ minutes inside Pepper Patch (an unreachable target, retried for ever), plus the quest remotes (CompleteQuestFromPool / GiveQuestFromPool for
+4 givers every ~18 s); cause of the kick still unknown.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

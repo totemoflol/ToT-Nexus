@@ -9,8 +9,7 @@
     A route starts near `from` and ends near `to`. Movement.walkTo asks
     BakedRoutes.find(start, goal, bees) first; when nothing fits (another start
     or goal, too few bees) the planner runs as before. A route that goes wrong in
-    the game falls back to the planner like any other (replan), and the switch
-    Config > Movement > Use Baked Routes (vars.walkbaked) turns the table off.
+    the game falls back to the planner like any other (replan).
 
     Step helpers (what the generator writes):
         w(x, y, z)                         walk to

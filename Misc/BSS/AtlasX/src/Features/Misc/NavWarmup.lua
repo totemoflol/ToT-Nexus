@@ -39,7 +39,7 @@ local function fieldList()
 end
 
 local function warm()
-    if Config.get("vars.walkavoid") == false or Config.get("vars.movement") ~= "Walk" then
+    if Config.get("vars.movement") ~= "Walk" then
         return
     end
     local hive = Player.hivePosition()
@@ -84,7 +84,7 @@ end
 
 function NavWarmup.init()
     schedule(START_DELAY)
-    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "vars.movement", "vars.walkavoid" }) do
+    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "vars.movement" }) do
         Config.onChanged(flag, function()
             schedule(RESTART_DELAY)
         end)
