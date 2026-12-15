@@ -719,10 +719,11 @@ local function walkTo(token, target, options)
     if glideOn then
         local current = Player.root()
         if current then
+            local glideStart = os.clock()
             local okGlide, better, info = pcall(Glide.shortcuts, current.Position, steps, walkSpeed, planYield(token, options))
             if okGlide and better then
                 steps = better
-                Logger.info(("Walk: gliding down %d time(s), about %.0f s faster"):format(info.glides, info.saved))
+                Logger.info(("Walk: gliding down %d time(s), about %.0f s faster (planned in %.0f ms)"):format(info.glides, info.saved, (os.clock() - glideStart) * 1000))
             elseif not okGlide then
                 Logger.warn("Glide shortcut failed: " .. tostring(better))
             end

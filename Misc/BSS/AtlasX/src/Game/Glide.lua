@@ -183,7 +183,7 @@ function Glide.plan(from, goal, speed, float)
     local key = string.format("%d,%d,%d>%d,%d,%d", from.X // 8, from.Y // 8, from.Z // 8, goal.X // 8, goal.Y // 8, goal.Z // 8)
     local cached = cache[key]
     if cached and os.clock() - cached.time < CACHE_SECONDS then
-        return cached.plan
+        return cached.plan, true
     end
     local slope = math.abs(stats.float) / stats.speed -- studs down per stud across
     local goalY = goalHeight(goal)
@@ -271,7 +271,7 @@ function Glide.plan(from, goal, speed, float)
     end
     cache[key] = { time = os.clock(), plan = plan }
     cacheCount += 1
-    return plan
+    return plan, false
 end
 
 -- The top of the Red Cannon's flight, measured live (the character leaves the
@@ -422,7 +422,10 @@ local MIN_SAVING = 1.5 -- seconds a glide has to save to be used
 local MIN_SIDEWAYS = 10
 local PREP_GROUND = 1.0 -- seconds to jump and open the glider from the ground
 local INTERIOR_STEP = 30
-local MAX_PLANS = 40 -- flights checked per walk
+local MAX_PLANS = 24 -- flights checked per walk
+local SLICE = 0.004 -- seconds of planning before the frame is given back
+local SHORTCUT_CACHE_SECONDS = 600
+local shortcutCache, shortcutCount = {}, 0
 local JUMP_COST = 0.3 -- seconds a jump step costs a walker
 local FLIGHT_START = 0.7 -- seconds a recorded flight (jump) takes
 
@@ -443,11 +446,34 @@ end
     each followed by a plain step at the landing) and { glides, saved } -- or nil
     when no glide saves enough. A glider has to be equipped.
 ]]
+local function shortcutKey(start, steps, stats)
+    local last = steps[#steps].position
+    return string.format("%d,%d,%d>%d,%d,%d#%d:%s", start.X // 6, start.Y // 6, start.Z // 6, last.X // 6, last.Y // 6, last.Z // 6, #steps, stats.name)
+end
+
 function Glide.shortcuts(start, steps, walkSpeed, yieldFn)
     local stats = Glide.stats()
     if not stats or #steps == 0 or not walkSpeed or walkSpeed <= 0 then
         return nil
     end
+    local key = shortcutKey(start, steps, stats)
+    local memo = shortcutCache[key]
+    if memo and os.clock() - memo.time < SHORTCUT_CACHE_SECONDS then
+        if memo.steps then
+            return table.clone(memo.steps), memo.info
+        end
+        return nil
+    end
+    local result, info = Glide.shortcutsUncached(start, steps, walkSpeed, yieldFn, stats)
+    if shortcutCount >= 40 then
+        shortcutCache, shortcutCount = {}, 0
+    end
+    shortcutCache[key] = { time = os.clock(), steps = result and table.clone(result) or nil, info = info }
+    shortcutCount += 1
+    return result, info
+end
+
+function Glide.shortcutsUncached(start, steps, walkSpeed, yieldFn, stats)
     local slope = math.abs(stats.float) / stats.speed
 
     -- Nodes along the walk -------------------------------------------------------
@@ -527,14 +553,18 @@ function Glide.shortcuts(start, steps, walkSpeed, yieldFn)
 
     -- Check the flights (the Blockcast plans), at most MAX_PLANS of them ----------
     local valid = {}
+    local sliceStart = os.clock()
     for index = 1, math.min(#candidates, MAX_PLANS) do
         local edge = candidates[index]
-        local plan = Glide.plan(edge.from, nodes[edge.b].pos, stats.speed, stats.float)
+        local plan, wasCached = Glide.plan(edge.from, nodes[edge.b].pos, stats.speed, stats.float)
         if plan and plan.reach and plan.clear then
             valid[#valid + 1] = edge
         end
-        if not planYield(yieldFn) then
-            return nil
+        if not wasCached and os.clock() - sliceStart >= SLICE then
+            if not planYield(yieldFn) then
+                return nil
+            end
+            sliceStart = os.clock()
         end
     end
     if #valid == 0 then
