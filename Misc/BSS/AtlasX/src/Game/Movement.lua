@@ -510,11 +510,13 @@ local RED_CANNON_LANDING = Vector3.new(75, 175, -191)
 local CANNON_COST = 140 -- studs of walking one cannon trip is worth
 
 -- Where a trip by the cannon ends for a walk to `target`: the glide's landing
--- when a glider is equipped and its flight is clear, else Mountain Top Field.
+-- when a glider is equipped, the goal is within its reach and the flight is
+-- clear, else Mountain Top Field (a goal beyond the reach, like Pepper Patch,
+-- is left to the walk planner and the other routes).
 local function cannonLanding(target)
     if target and Glide.stats() then
         local ok, plan = pcall(Glide.plan, Glide.CANNON_APEX, target)
-        if ok and plan and plan.clear then
+        if ok and plan and plan.reach and plan.clear then
             return plan.landing
         end
     end
