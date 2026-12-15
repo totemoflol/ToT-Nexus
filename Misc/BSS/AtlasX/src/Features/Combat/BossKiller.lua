@@ -43,12 +43,11 @@ local CIRCLE_RADIUS = 12
 local PLATFORM_HEIGHT = 38 -- studs above the field's surface
 local TERRITORY_MARGIN = 4 -- studs kept between the character's head height and the territory's top
 local PLATFORM_SIZE = Vector3.new(40, 1, 40)
--- The flight there must not cross the territory low: the crab spawns for anyone inside the box
--- and killed the character on its way in (a flight at ground height from the hive, first try).
--- So the way in is high: first to a spot APPROACH_DISTANCE studs out from the field's centre, at
--- APPROACH_ABOVE studs over the territory's top, then straight over the platform, then down.
-local APPROACH_DISTANCE = 150
-local APPROACH_ABOVE = 10
+-- The way there: the flight over to the field's ground first (the planned route avoids the map's
+-- barriers; a straight flight to the platform up in the air cut the corner of Map.Boundary's
+-- wedge and the game sent the character back to (-114, 5, 272), twice), then a short hop up
+-- onto the platform. The crab spawns as the character enters its territory, so the hop is
+-- made at once.
 local PLATFORM_TASK = "bossplatform"
 local HOLD_DRIFT = 6 -- studs of drift from the spot before the character is flown back
 
@@ -87,18 +86,11 @@ local function fightOnPlatform(boss, center, continue)
     platform.Parent = workspace
     TaskManager:Add(PLATFORM_TASK, platform) -- destroyed on cancel and on unload
     local stand = top + Vector3.new(0, PLATFORM_SIZE.Y / 2 + 3, 0)
-    local altitude = (ceiling or (stand.Y + 8)) + APPROACH_ABOVE
     local options = { mode = "Tween", tolerance = 3, label = boss.Name .. " platform", shouldContinue = continue }
-    local legs = {}
-    local root = Player.root()
-    if root then
-        local away = Vector3.new(root.Position.X - center.X, 0, root.Position.Z - center.Z)
-        if away.Magnitude > APPROACH_DISTANCE + 10 then
-            legs[#legs + 1] = Vector3.new(center.X, altitude, center.Z) + away.Unit * APPROACH_DISTANCE
-        end
-    end
-    legs[#legs + 1] = Vector3.new(stand.X, altitude, stand.Z)
-    legs[#legs + 1] = stand
+    local legs = {
+        Vector3.new(stand.X, center.Y + 3, stand.Z), -- on the field under the platform
+        stand, -- up onto it
+    }
     for _, leg in ipairs(legs) do
         local arrived, why = Movement.to(leg, options)
         if not arrived then
