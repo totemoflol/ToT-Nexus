@@ -13770,7 +13770,7 @@ local MIN_NORMAL_Y = 0.6 -- flattest-to-steepest floor that is walkable (cos 53 
 local BODY = Vector3.new(3.4, 4.2, 3.4) -- clearance box
 local BODY_LIFT = 4.7 -- box centre above the floor (bottom 2.6: steps, kerbs and ramps behind are ignored)
 local JUMP_CLEARANCE = 5 -- studs above the jump-over obstacle the body box must clear
-local MAX_JUMP_HEIGHT = 8.5 -- never plan a jump over something higher than this
+local MAX_JUMP_HEIGHT = 22 -- never plan a jump higher than this, whatever the jump power says
 local MAX_NODES = 40000 -- cells evaluated per plan (all corridor sizes together)
 local PADDING = { 90, 300 } -- corridor padding around the straight line, tried in turn
 local FAIL_CACHE_SECONDS = 240 -- a trip with no path is not searched again for this long
@@ -13845,7 +13845,8 @@ local function jumpHeight()
             height = value
         end
     end
-    return math.min(height * 0.8, MAX_JUMP_HEIGHT)
+    -- The apex plus the ledge the humanoid steps onto at the end (about a stud).
+    return math.min(height + 0.8, MAX_JUMP_HEIGHT)
 end
 
 -- Top of a part in world space (from its eight corners).
@@ -13927,6 +13928,31 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
     end
 
     -- Node for the cell containing (x, z) standing at floor y; false = blocked.
+    -- Landing for a jump from `node`: the first surface within jumpMax above
+    -- (or DROP_MAX below) the take-off floor at cell (cx, cz), with room for
+    -- the body, or nil.
+    function search.landing(cx, cz, node)
+        local x, z = cx * CELL, cz * CELL
+        budget.tick()
+        local top = node.y + jumpMax + 0.4
+        local hit = workspace:Raycast(Vector3.new(x, top, z), Vector3.new(0, -(jumpMax + 0.4 + DROP_MAX), 0), rayParams)
+        if not hit or hit.Normal.Y < MIN_NORMAL_Y then
+            return nil
+        end
+        local k = key(cx, cz, hit.Position.Y)
+        local info = search.cells[k]
+        if info == nil then
+            search.evaluated += 1
+            if #search.blockers(x, hit.Position.Y, z) == 0 then
+                info = { cx = cx, cz = cz, y = hit.Position.Y }
+            else
+                info = false
+            end
+            search.cells[k] = info
+        end
+        return info or nil
+    end
+
     -- A cell that is solid at its own floor may still be a ramp up from where
     -- we stand: returns the node on the ramp, the ramp height and its key.
     local function rampNode(cx, cz, x, z, fromY, fromX, fromZ)
@@ -14095,16 +14121,19 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                         info = false
                     end
                     if info == false and not diagonal then
-                        -- Jump over something low and thin: land two cells on.
+                        -- Jump up onto a ledge, or over something low and thin:
+                        -- land one or two cells on (the surface may be higher
+                        -- than the take-off floor, up to the jump height).
                         local _, floorY, k = search.node(ncx, ncz, node.y, fromX, fromZ)
                         local top = search.cells[(k or "") .. "t"]
                         if top and top - node.y <= jumpMax then
-                            -- The body must clear it, and the cell beyond must be a floor.
-                            local jx, jz = node.cx + d[1] * 2, node.cz + d[2] * 2
-                            local landing = search.node(jx, jz, node.y)
-                            if landing and math.abs(landing.y - node.y) <= STEP_UP + 1 then
-                                info, ncx, ncz, jump = landing, jx, jz, true
-                                cost = CELL * 2 + 6
+                            for reach = 1, 2 do
+                                local landing = search.landing(node.cx + d[1] * reach, node.cz + d[2] * reach, node)
+                                if landing and landing.y - node.y <= jumpMax then
+                                    info, ncx, ncz, jump = landing, landing.cx, landing.cz, true
+                                    cost = CELL * (reach + 1) + 6 + math.max(landing.y - node.y, 0) * 0.5
+                                    break
+                                end
                             end
                         end
                     end
