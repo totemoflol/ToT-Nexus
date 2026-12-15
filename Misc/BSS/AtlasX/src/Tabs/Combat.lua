@@ -55,7 +55,7 @@ return function(window)
 
     local crab = tab:AddSection("Coconut Crab", false, true)
     crab:AddSwitch({ Text = "Kill Coconut Crab", Flag = "combat.killcrab" })
-    crab:AddDropdown({ Text = "Kill Method", Flag = "combat.crabmethod", Options = { "Walk", "Tween" }, Tooltip = "Walk: fight on the field. Tween: fly above the field and stand on an invisible platform the crab cannot reach while the bees fight it (the platform height is a best guess, not confirmed; if it does not work the next fight is on foot)" })
+    crab:AddDropdown({ Text = "Kill Method", Flag = "combat.crabmethod", Options = { "Walk", "Tween" }, Tooltip = "Tween: fly above the field and stand on an invisible platform where the crab cannot hurt you while the bees fight it (measured: the crab spawns for you there and does no damage). Walk: fight on the field (the crab hurts a lot)." })
 
     local mondo = tab:AddSection("Mondo Chick", false, true, { Missing = true })
     mondo:AddMissing("Switch", "Kill Mondo Chick")

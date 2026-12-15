@@ -25,7 +25,7 @@ Bosses.READY = utf8.char(9989) -- ✅, as Atlas shows
 -- spawner's own position is used).
 Bosses.List = {
     { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment", Flag = "combat.killcommando" },
-    { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment", Flag = "combat.killcrab", Field = "Coconut Field", Method = "combat.crabmethod" },
+    { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment", Flag = "combat.killcrab", Field = "Coconut Field", Method = "combat.crabmethod", Territory = "CoconutTerritory" },
     { Name = "Tunnel Bear", Spawner = "TunnelBear", Attachment = "TimerAttachment", Flag = "combat.killtunnelbear" },
     { Name = "King Beetle", Spawner = "King Beetle Cave", Attachment = "Attachment", Flag = "combat.killkingbeetle" },
     { Name = "Stump Snail", Spawner = "StumpSnail", Attachment = "TimerAttachment", Flag = "combat.snail", Field = "Stump Field" },

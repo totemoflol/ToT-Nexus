@@ -1251,7 +1251,7 @@ return {
         snail = false, -- Stump Snail (Atlas combat.snail)
         killcommando = false, -- Commando Chick (Atlas combat.killcommando)
         killcrab = false, -- Coconut Crab
-        crabmethod = "Walk", -- Atlas X: how the crab is fought: Walk (on the field) or Tween (on an invisible platform above it)
+        crabmethod = "Tween", -- Atlas X: how the crab is fought: Tween (on an invisible platform above the field, the crab cannot hurt) or Walk (on the field)
         killtunnelbear = false, -- Tunnel Bear
         killkingbeetle = false, -- King Beetle
         bugrun = false,
@@ -2516,10 +2516,15 @@ BossKiller.RETRY_AFTER = 600
 local CIRCLE_RADIUS = 12
 
 -- Kill method "Tween" (Atlas's Coconut Crab kill method): an invisible platform is put
--- high above the field, the character is flown onto it and stands there while the bees
--- fight; the crab cannot get to it. UNVERIFIED: how Atlas does this is in its protected
--- part, the height and size below are guesses to be tuned in the game.
-local PLATFORM_HEIGHT = 45 -- studs above the field's surface
+-- above the field, the character is flown onto it and stands there while the bees fight;
+-- the crab cannot get to it. How Atlas builds it is in its protected part; these numbers
+-- were measured in the game (2026-12-15, Coconut Field): the crab only spawns for a player
+-- INSIDE its territory (workspace.Territories.CoconutTerritory, a 120 x 53 x 89 box whose
+-- top is 47.5 studs above the field's surface), so the character has to stay below the
+-- box's top; at 38 studs above the surface the crab spawned, never hurt the character in
+-- 48 s (on the ground it took 80 hp in 10 s) and lost about 700 hp/s to the bees.
+local PLATFORM_HEIGHT = 38 -- studs above the field's surface
+local TERRITORY_MARGIN = 4 -- studs kept between the character's head height and the territory's top
 local PLATFORM_SIZE = Vector3.new(40, 1, 40)
 local PLATFORM_TASK = "bossplatform"
 local HOLD_DRIFT = 6 -- studs of drift from the spot before the character is flown back
@@ -2528,10 +2533,27 @@ local platformFailed = {} -- boss name -> true once the platform fight did not d
 
 local retryAt = {}
 
+-- Top of the boss's territory box (the part named boss.Territory under workspace.Territories), or nil.
+local function territoryTop(boss)
+    if not boss.Territory then
+        return nil
+    end
+    local folder = workspace:FindFirstChild("Territories")
+    local node = folder and folder:FindFirstChild(boss.Territory)
+    local part = node and (node:IsA("BasePart") and node or node:FindFirstChildWhichIsA("BasePart", true))
+    return part and (part.Position.Y + part.Size.Y / 2) or nil
+end
+
 -- Stands on an invisible platform above `center` until the boss is gone (`continue`
 -- returns false), the fight time is over, or the character cannot get there.
 local function fightOnPlatform(boss, center, continue)
-    local top = center + Vector3.new(0, PLATFORM_HEIGHT, 0)
+    local height = PLATFORM_HEIGHT
+    local ceiling = territoryTop(boss)
+    if ceiling then
+        -- the character (3 studs above the platform's top) must stay inside the territory
+        height = math.min(height, ceiling - TERRITORY_MARGIN - (PLATFORM_SIZE.Y / 2 + 3) - center.Y)
+    end
+    local top = center + Vector3.new(0, height, 0)
     local platform = Instance.new("Part")
     platform.Name = "AtlasXPlatform"
     platform.Anchored = true
@@ -10472,7 +10494,7 @@ Bosses.READY = utf8.char(9989) -- ✅, as Atlas shows
 -- spawner's own position is used).
 Bosses.List = {
     { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment", Flag = "combat.killcommando" },
-    { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment", Flag = "combat.killcrab", Field = "Coconut Field", Method = "combat.crabmethod" },
+    { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment", Flag = "combat.killcrab", Field = "Coconut Field", Method = "combat.crabmethod", Territory = "CoconutTerritory" },
     { Name = "Tunnel Bear", Spawner = "TunnelBear", Attachment = "TimerAttachment", Flag = "combat.killtunnelbear" },
     { Name = "King Beetle", Spawner = "King Beetle Cave", Attachment = "Attachment", Flag = "combat.killkingbeetle" },
     { Name = "Stump Snail", Spawner = "StumpSnail", Attachment = "TimerAttachment", Flag = "combat.snail", Field = "Stump Field" },
@@ -16368,7 +16390,7 @@ return function(window)
 
     local crab = tab:AddSection("Coconut Crab", false, true)
     crab:AddSwitch({ Text = "Kill Coconut Crab", Flag = "combat.killcrab" })
-    crab:AddDropdown({ Text = "Kill Method", Flag = "combat.crabmethod", Options = { "Walk", "Tween" }, Tooltip = "Walk: fight on the field. Tween: fly above the field and stand on an invisible platform the crab cannot reach while the bees fight it (the platform height is a best guess, not confirmed; if it does not work the next fight is on foot)" })
+    crab:AddDropdown({ Text = "Kill Method", Flag = "combat.crabmethod", Options = { "Walk", "Tween" }, Tooltip = "Tween: fly above the field and stand on an invisible platform where the crab cannot hurt you while the bees fight it (measured: the crab spawns for you there and does no damage). Walk: fight on the field (the crab hurts a lot)." })
 
     local mondo = tab:AddSection("Mondo Chick", false, true, { Missing = true })
     mondo:AddMissing("Switch", "Kill Mondo Chick")
@@ -16930,7 +16952,7 @@ return function(window)
             Text = "Kill Method",
             Flag = "combat.crabmethod",
             Options = { "Walk", "Tween" },
-            Tooltip = "Walk: fight on the field. Tween: fly above the field and stand on an invisible platform the crab cannot reach while the bees fight it (the platform height is a best guess, not confirmed; if it does not work the next fight is on foot)",
+            Tooltip = "Tween: fly above the field and stand on an invisible platform where the crab cannot hurt you while the bees fight it (measured: the crab spawns for you there and does no damage). Walk: fight on the field (the crab hurts a lot).",
         })
         coconut:AddDropdown({
             Text = "Fallback Field",

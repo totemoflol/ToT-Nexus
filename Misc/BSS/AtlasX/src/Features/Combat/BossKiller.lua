@@ -33,10 +33,15 @@ BossKiller.RETRY_AFTER = 600
 local CIRCLE_RADIUS = 12
 
 -- Kill method "Tween" (Atlas's Coconut Crab kill method): an invisible platform is put
--- high above the field, the character is flown onto it and stands there while the bees
--- fight; the crab cannot get to it. UNVERIFIED: how Atlas does this is in its protected
--- part, the height and size below are guesses to be tuned in the game.
-local PLATFORM_HEIGHT = 45 -- studs above the field's surface
+-- above the field, the character is flown onto it and stands there while the bees fight;
+-- the crab cannot get to it. How Atlas builds it is in its protected part; these numbers
+-- were measured in the game (2026-12-15, Coconut Field): the crab only spawns for a player
+-- INSIDE its territory (workspace.Territories.CoconutTerritory, a 120 x 53 x 89 box whose
+-- top is 47.5 studs above the field's surface), so the character has to stay below the
+-- box's top; at 38 studs above the surface the crab spawned, never hurt the character in
+-- 48 s (on the ground it took 80 hp in 10 s) and lost about 700 hp/s to the bees.
+local PLATFORM_HEIGHT = 38 -- studs above the field's surface
+local TERRITORY_MARGIN = 4 -- studs kept between the character's head height and the territory's top
 local PLATFORM_SIZE = Vector3.new(40, 1, 40)
 local PLATFORM_TASK = "bossplatform"
 local HOLD_DRIFT = 6 -- studs of drift from the spot before the character is flown back
@@ -45,10 +50,27 @@ local platformFailed = {} -- boss name -> true once the platform fight did not d
 
 local retryAt = {}
 
+-- Top of the boss's territory box (the part named boss.Territory under workspace.Territories), or nil.
+local function territoryTop(boss)
+    if not boss.Territory then
+        return nil
+    end
+    local folder = workspace:FindFirstChild("Territories")
+    local node = folder and folder:FindFirstChild(boss.Territory)
+    local part = node and (node:IsA("BasePart") and node or node:FindFirstChildWhichIsA("BasePart", true))
+    return part and (part.Position.Y + part.Size.Y / 2) or nil
+end
+
 -- Stands on an invisible platform above `center` until the boss is gone (`continue`
 -- returns false), the fight time is over, or the character cannot get there.
 local function fightOnPlatform(boss, center, continue)
-    local top = center + Vector3.new(0, PLATFORM_HEIGHT, 0)
+    local height = PLATFORM_HEIGHT
+    local ceiling = territoryTop(boss)
+    if ceiling then
+        -- the character (3 studs above the platform's top) must stay inside the territory
+        height = math.min(height, ceiling - TERRITORY_MARGIN - (PLATFORM_SIZE.Y / 2 + 3) - center.Y)
+    end
+    local top = center + Vector3.new(0, height, 0)
     local platform = Instance.new("Part")
     platform.Name = "AtlasXPlatform"
     platform.Anchored = true
