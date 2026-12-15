@@ -48,6 +48,7 @@ local Hive = require("Game/Hive")
 local Route = require("Game/Route")
 local WalkPath = require("Game/WalkPath")
 local Input = require("Game/Input")
+local RecordedRoutes = require("Game/RecordedRoutes")
 local Logger = require("Core/Logger")
 
 local Movement = {}
@@ -509,14 +510,23 @@ local function transports()
     local toys = workspace:FindFirstChild("Toys")
     local cannon = toys and toys:FindFirstChild("Red Cannon")
     local platform = cannon and cannon:FindFirstChild("Platform")
-    if not platform or not platform:IsA("BasePart") then
-        return nil
-    end
     local bees = Hive.beeCount()
-    if bees > 0 and bees < 25 then
-        return nil -- the cannon needs 25 discovered bees
+    local list = {}
+    if platform and platform:IsA("BasePart") and not (bees > 0 and bees < 25) then -- the cannon needs 25 discovered bees
+        list[#list + 1] = { name = "Red Cannon", from = platform.Position + Vector3.new(0, 3, 0), to = RED_CANNON_LANDING, cost = CANNON_COST }
     end
-    return { { name = "Red Cannon", from = platform.Position + Vector3.new(0, 3, 0), to = RED_CANNON_LANDING, cost = CANNON_COST } }
+    -- Routes walked by hand (Game/RecordedRoutes.lua): from the first step to the last.
+    for _, route in ipairs(RecordedRoutes.list) do
+        if not (bees > 0 and bees < (route.minBees or 0)) then
+            local first, last = route.steps[1].position, route.steps[#route.steps].position
+            local length = 0
+            for index = 2, #route.steps do
+                length += (route.steps[index].position - route.steps[index - 1].position).Magnitude
+            end
+            list[#list + 1] = { name = route.name, from = first, to = last, cost = length, steps = route.steps }
+        end
+    end
+    return #list > 0 and list or nil
 end
 
 -- Fires the cannon the character stands on and waits for the landing.

@@ -155,7 +155,9 @@ local function jumpHeight()
         end
     end
     -- The apex plus the ledge the humanoid steps onto at the end (about a stud).
-    return math.min(height + 0.8, MAX_JUMP_HEIGHT)
+    -- Measured: with a jump power giving 15.4 the owner cleared ledges up to 17.5 (a running
+    -- jump, and the humanoid steps onto an edge it reaches while still rising).
+    return math.min(height * 1.15 + 0.8, MAX_JUMP_HEIGHT)
 end
 
 -- Top of a part in world space (from its eight corners).
@@ -647,7 +649,13 @@ local function toSteps(chain, from, to)
         local previous = result[index - 1]
         local current = result[index]
         local standing = current.pos + Vector3.new(0, 3, 0)
-        if current.transport then
+        if current.transport and current.transport.steps then
+            -- a recorded route: its own steps (walks and jumps), ending where it ends
+            for _, recorded in ipairs(current.transport.steps) do
+                steps[#steps + 1] = { position = recorded.position, jump = recorded.jump, landing = recorded.landing }
+            end
+            standing = current.transport.to
+        elseif current.transport then
             -- walk to the launch spot, use it, then carry on from where it lands
             steps[#steps + 1] = {
                 position = current.transport.from, jump = false,
