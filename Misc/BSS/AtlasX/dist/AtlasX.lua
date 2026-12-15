@@ -12115,12 +12115,13 @@ local function walkTo(token, target, options)
             end
             local result = plan(true)
             if not result then
-                return false, "stuck", where
+                return false, "stuck"
             end
             steps, index = result, 1
             deadline = math.max(deadline, os.clock() + 12)
         else
-            return false, reason, where
+            -- only a teleport back is a zone lock; "stuck" and "timed out" are not
+            return false, reason, reason == "sent back by the game" and where or nil
         end
     end
     return true
