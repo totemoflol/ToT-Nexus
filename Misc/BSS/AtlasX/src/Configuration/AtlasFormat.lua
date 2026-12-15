@@ -231,6 +231,7 @@ AtlasFormat.SAME = {
     "autoquest.mobs",
     "autoquest.memorymatch",
     "autoquest.puffshrooms",
+    "autoquest.ants",
     "toys.enabled",
     "vars.walkspeedenabled",
     "sprouts.collect",

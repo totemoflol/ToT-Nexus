@@ -31,8 +31,9 @@ local QuestData = require("Game/QuestData")
 local QuestFarming = {}
 
 local OVERRIDE_PRIORITY = 20
+local ANT_MIN_BEES = 15 -- the Ant Challenge needs 15 bees
 local current = nil -- { quest, task, action, field, label }
-local wants = { memorymatch = false, puffshrooms = false }
+local wants = { memorymatch = false, puffshrooms = false, ants = false }
 local lastProblem = nil
 
 local function colorField(color, bees)
@@ -45,12 +46,21 @@ local function colorField(color, bees)
 end
 
 local function validField(name)
-    return type(name) == "string" and Fields.zone(name) ~= nil and name or nil
+    return Fields.farmable(name) and name or nil
 end
 
 -- What to do for one task, or nil when this feature does not handle it.
 function QuestFarming.actionFor(questTask, bees)
     local taskType = tostring(questTask.Type or "")
+    -- The Ant Field cannot be farmed (it is entered by playing the Ant Challenge): a
+    -- task for it only sends the character to the Ant Challenge platform, once in a while
+    -- (Features/Quests/AntChallenge.lua), and never to Autofarm.
+    if questTask.Zone == "Ant Field" then
+        if Config.get("autoquest.ants") and bees >= ANT_MIN_BEES then
+            return { action = "ants" }
+        end
+        return nil
+    end
     if (taskType == "Collect Pollen" and Config.get("autoquest.pollen"))
         or (taskType == "Collect Goo" and Config.get("autoquest.goo")) then
         local field = validField(questTask.Zone) or colorField(questTask.Color, bees)
@@ -116,6 +126,7 @@ end
 local function apply(plan)
     wants.memorymatch = plan ~= nil and plan.action == "memorymatch"
     wants.puffshrooms = plan ~= nil and plan.action == "puffshrooms"
+    wants.ants = plan ~= nil and plan.action == "ants"
     if plan and plan.action == "field" then
         FarmState.setOverride("quest", plan.field, OVERRIDE_PRIORITY, plan.label)
     else

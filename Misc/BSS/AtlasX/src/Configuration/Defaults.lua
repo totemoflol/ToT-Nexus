@@ -23,6 +23,7 @@ return {
         rotate = false, -- rotate between field 1-3 (Atlas "Field Interval")
         fieldinterval = 15, -- minutes per field when rotating
         pattern = "Snake",
+        crabfallback = "Auto", -- Atlas X: field farmed while the Coconut Crab is up and Kill Coconut Crab is off ("Auto" = best white field)
         patternstart = "Top Left", -- Atlas key: corner the pattern starts in (Top Left/Top Right/Bottom Left/Bottom Right/Closest)
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
@@ -127,6 +128,7 @@ return {
         tokens = true, -- "Collect Tokens" tasks with a field
         memorymatch = true, -- "Match Pairs" tasks
         puffshrooms = true, -- Puffshroom tasks
+        ants = false, -- "Farm Ants": a quest task for the Ant Field sends the character to the Ant Challenge platform
         whitefield = "Auto", -- field for white pollen tasks ("Auto" = best for bee count)
         redfield = "Auto",
         bluefield = "Auto",
@@ -243,6 +245,7 @@ return {
         walkspeed = 70,
         walkfallback = true, -- Atlas X: when Walk finds no way (or is stuck for good) fly there instead
         walkavoid = true, -- Atlas X: Walk plans a path around obstacles instead of walking into them
+        walkbaked = true, -- Atlas X: Walk uses routes stored beforehand (Game/BakedRoutes.lua) instead of planning
         walkglide = true, -- Atlas X: Walk opens the glider on the way down when that is faster
         tweenavoid = true, -- Atlas X: Tween flies over or around obstacles instead of through them
         jumpenabled = false,

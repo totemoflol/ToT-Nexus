@@ -80,7 +80,11 @@ return function(window)
     farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
     farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
     farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })
-    farming:AddMissing("Switch", "Farm Ants")
+    farming:AddSwitch({
+        Text = "Farm Ants",
+        Flag = "autoquest.ants",
+        Tooltip = "The Ant Field cannot be farmed (it is entered by playing the Ant Challenge). When a quest task asks for it, fly to the Ant Challenge platform, where the game asks for the ticket, and wait there a few seconds (needs Farm Quests and 15 bees)",
+    })
     farming:AddMissing("Switch", "Farm Rage Tokens")
     farming:AddSwitch({ Text = "Farm Puffshrooms", Flag = "autoquest.puffshrooms" })
     farming:AddMissing("Switch", "Farm Blooms")

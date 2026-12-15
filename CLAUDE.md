@@ -644,6 +644,24 @@ reverse proxy with TLS and a secret path, ufw, a systemd unit, the Lua side conn
 named there could not be read (its GitHub address returned 404 and lobehub.com is outside this session's network), so its transports,
 connect URL and install steps are left for ChatGPT to read first (A.3). Checked live: Delta 1.0.750.2046 has WebSocket.connect and request.
 
+Changed 2026-12-15 (Coconut Crab options, Ant Field, baked routes) - OFFLINE ONLY, the Roblox client was disconnected: compiled, linted, and the
+logic tested with stub modules in a Luau interpreter; NOTHING of this was seen in the game yet.
+- Ant Field is not a farm field: `Fields.NOT_FARMABLE`, `Fields.farmable(name)`; left out of `Fields.names()` (every field dropdown), ignored by Autofarm
+  field slots, Badges and Quest farming. Quests > Quest Settings > Farm Ants (`autoquest.ants`, replaces the " !" placeholder; Atlas key, in AtlasFormat SAME):
+  a quest task with Zone "Ant Field" (15+ bees) is answered by `Features/Quests/AntChallenge.lua` (Runner job, priority 66): Tween to `workspace.Toys["Ant Challenge"]`
+  Platform (the spot where the game asks for the ant pass), stay 6 s, come again after 5 min while the task is open. The challenge is not played. With the
+  switch off a task for the Ant Field is skipped.
+- Farming > Farming, under Field: a tree (`UI/Branch.lua`: indented rows, branch lines) with Kill Coconut Crab (`combat.killcrab`, the same flag as Combat >
+  Coconut Crab) and Fallback Field (`autofarm.crabfallback`, "Auto" = best white field the bees allow, never the Coconut Field). The branch shows while a farm
+  field (Field 1, and 2/3 when rotating) is the Coconut Field; otherwise one grey line says it will appear. Built inside a pcall (an error only logs a warning).
+  `Features/Farming/CoconutCrab.lua`: every 2 s, when Autofarm would farm the Coconut Field (`Autofarm.chosenField("crab")`), Kill Coconut Crab is off and the
+  crab is up (`Bosses.isUp`), FarmState override "crab" (priority 30) sends Autofarm to the fallback until the crab is gone; never starts farming by itself.
+  `FarmState.override(exceptSource)` is new. Logic checked with stubs (8 cases). The tree's look, the switch showing/hiding and the crab trip: NOT seen.
+- Baked routes: `Game/BakedRoutes.lua` (empty list + `find(start, goal, bees)`, 10 stub tests pass), used first by `Movement.walkTo` (setting `vars.walkbaked`,
+  Config > Movement > Use Baked Routes; a baked route has no planning, no glide shortcuts; a stuck step still replans). `Movement.transportsFor(target)` is exported.
+  `Misc/BSS/tools/BakeRoutes.lua` (executor script, uses the test loader getgenv().AXG) writes the entries for every field both ways to AtlasX_Recordings/baked-routes.lua
+  and the clipboard. TO DO in the game: run it, paste the text into BakedRoutes.list, walk every route once, keep the ones that arrive.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

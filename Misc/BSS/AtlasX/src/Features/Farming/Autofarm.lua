@@ -41,7 +41,7 @@ function Autofarm.fieldSlots()
     local slots = {}
     for index = 1, 3 do
         local field = Config.get("autofarm.field" .. index)
-        if field and field ~= "None" and field ~= "" and Fields.zone(field) then
+        if field and field ~= "None" and field ~= "" and Fields.farmable(field) then
             table.insert(slots, field)
         end
         if not Config.get("autofarm.rotate") then
@@ -51,9 +51,11 @@ function Autofarm.fieldSlots()
     return slots
 end
 
-function Autofarm.currentField()
-    local override = FarmState.override()
-    if override and Fields.zone(override) then
+-- The field Autofarm would farm, leaving out one override source (the Coconut
+-- Crab rule asks what the field is without its own override).
+function Autofarm.chosenField(exceptSource)
+    local override = FarmState.override(exceptSource)
+    if override and Fields.farmable(override) then
         return override
     end
     local slots = Autofarm.fieldSlots()
@@ -66,6 +68,10 @@ function Autofarm.currentField()
     local interval = math.max(Config.get("autofarm.fieldinterval"), 1) * 60
     local index = math.floor((os.clock() - rotationStart) / interval) % #slots + 1
     return slots[index]
+end
+
+function Autofarm.currentField()
+    return Autofarm.chosenField(nil)
 end
 
 -- Target kinds enabled in Farm Settings (Game/Tokens.lua SettingKeys).

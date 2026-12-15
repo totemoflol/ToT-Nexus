@@ -49,6 +49,7 @@ local Route = require("Game/Route")
 local WalkPath = require("Game/WalkPath")
 local Input = require("Game/Input")
 local RecordedRoutes = require("Game/RecordedRoutes")
+local BakedRoutes = require("Game/BakedRoutes")
 local Glide = require("Game/Glide")
 local Logger = require("Core/Logger")
 
@@ -575,6 +576,11 @@ local function transports(target)
     return #list > 0 and list or nil
 end
 
+-- The transports the planner is offered for a trip to `target` (the baking tool plans with them).
+function Movement.transportsFor(target)
+    return transports(target)
+end
+
 -- Fires the cannon the character stands on and rides it to `step.landing`.
 -- With a glider the first jump press goes out while the throw is still rising
 -- (the game opens the glider on the second press), the glider opens at the top
@@ -683,7 +689,16 @@ local function walkTo(token, target, options)
         end
         return result, info
     end
-    if planned then
+    -- A route worked out beforehand (Game/BakedRoutes.lua) needs no planning.
+    local baked, bakedName, bakedLength
+    if planned and Config.get("vars.walkbaked") ~= false then
+        baked, bakedName, bakedLength = BakedRoutes.find(root.Position, target, Hive.beeCount())
+    end
+    if baked then
+        steps = baked
+        Logger.info(("Walk route: %s (baked), %d steps, %d studs"):format(bakedName, #baked, bakedLength))
+        deadline = math.max(deadline, os.clock() + bakedLength / walkSpeed * 2 + 6)
+    elseif planned then
         local okStraight, straight = pcall(WalkPath.straightOk, root.Position, target)
         if okStraight and not straight then
             local result, info = plan(false)
@@ -713,6 +728,7 @@ local function walkTo(token, target, options)
 
     -- A walk that goes downhill may be flown instead (Game/Glide.lua).
     local glideOn = options.avoid ~= false
+        and baked == nil
         and options.glide ~= false
         and startDistance >= GLIDE_MIN_DISTANCE
         and Config.get("vars.walkglide") ~= false

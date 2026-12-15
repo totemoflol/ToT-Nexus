@@ -21,6 +21,8 @@ local FollowPlayer = require("Features/Misc/FollowPlayer")
 local Sprouts = require("Features/Farming/Sprouts")
 local Badges = require("Features/Farming/Badges")
 local Face = require("Features/Farming/Face")
+local Branch = require("UI/Branch")
+local Logger = require("Core/Logger")
 
 return function(window)
     local tab = window:AddTab({ Name = "Farming", Split = true })
@@ -29,6 +31,53 @@ return function(window)
     -- [Atlas shot] Field, Autofarm, Auto Sprinkler, Auto Dig
     local farm = tab:AddSection("Farming")
     farm:AddDropdown({ Text = "Field", Flag = "autofarm.field1", Options = Fields.names })
+
+    local treeOk, treeError = pcall(function()
+        -- A tree under Field: options that only matter when a farm field is the Coconut
+        -- Field (the Coconut Crab spawns there). The branch is drawn while that field is
+        -- chosen; until then one grey line says it will appear.
+        local COCONUT = "Coconut Field"
+        local coconutHint = farm:AddLabel({
+            Text = "Coconut Field adds: Kill Coconut Crab, Fallback Field",
+            Sub = true,
+        })
+        local coconut = Branch.group(farm)
+        coconut:AddSwitch({
+            Text = "Kill Coconut Crab",
+            Flag = "combat.killcrab",
+            Tooltip = "On: fight the Coconut Crab when it spawns (same switch as Combat > Coconut Crab). Off: farm the Fallback Field while it is up",
+        })
+        coconut:AddDropdown({
+            Text = "Fallback Field",
+            Flag = "autofarm.crabfallback",
+            Options = function()
+                local list = { "Auto" }
+                for _, name in ipairs(Data.Fields) do
+                    if name ~= COCONUT then
+                        table.insert(list, name)
+                    end
+                end
+                return list
+            end,
+            Tooltip = "Field to farm while the Coconut Crab is up and Kill Coconut Crab is off; Auto = the best white field your bees allow. Back to the Coconut Field when the crab is gone",
+        })
+        coconut:Layout()
+        local function refreshCoconut()
+            local chosen = Config.get("autofarm.field1") == COCONUT
+            if not chosen and Config.get("autofarm.rotate") then
+                chosen = Config.get("autofarm.field2") == COCONUT or Config.get("autofarm.field3") == COCONUT
+            end
+            coconut.Frame.Visible = chosen
+            coconutHint.Frame.Visible = not chosen
+        end
+        refreshCoconut()
+        for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "autofarm.rotate" }) do
+            window.Maid:Give(Config.onChanged(flag, refreshCoconut))
+        end
+    end)
+    if not treeOk then
+        Logger.warn("Coconut Field options could not be built: " .. tostring(treeError))
+    end
     farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
     farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing your collector (scythe, rake ...) the whole time this is on" })

@@ -124,7 +124,7 @@ local function pickField(list)
     for _, entry in ipairs(list) do
         local task_ = entry.data.Task
         local zone = task_ and task_.Type == "Collect Pollen" and task_.Zone
-        if zone and not entry.data.Collectible and Fields.zone(zone) then
+        if zone and not entry.data.Collectible and Fields.farmable(zone) then
             local remaining = (entry.data.GoalAmount or 0) - (entry.data.CurrentAmount or 0)
             local center = Fields.center(zone)
             if remaining > 0 and center and not Movement.isBlocked(center) then

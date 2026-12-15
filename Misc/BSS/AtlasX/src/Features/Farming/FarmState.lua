@@ -29,11 +29,13 @@ function FarmState.clearOverride(source)
     overrides[source] = nil
 end
 
--- Returns field, source, reason of the strongest override (or nil).
-function FarmState.override()
+-- Returns field, source, reason of the strongest override (or nil). With
+-- `exceptSource` that source is left out (a feature asking what the field would
+-- be without its own override).
+function FarmState.override(exceptSource)
     local best, bestSource
     for source, entry in pairs(overrides) do
-        if not best or entry.priority > best.priority then
+        if source ~= exceptSource and (not best or entry.priority > best.priority) then
             best, bestSource = entry, source
         end
     end

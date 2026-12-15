@@ -10,6 +10,15 @@ local Data = require("Game/Data")
 
 local Fields = {}
 
+-- Zones that exist in workspace.FlowerZones but cannot be farmed: the Ant Field
+-- is only entered by playing the Ant Challenge (Toys["Ant Challenge"], an ant pass).
+-- They are left out of every field list and never chosen for Autofarm.
+Fields.NOT_FARMABLE = { ["Ant Field"] = true }
+
+function Fields.farmable(name)
+    return type(name) == "string" and not Fields.NOT_FARMABLE[name] and Fields.zone(name) ~= nil
+end
+
 function Fields.zone(name)
     local zones = workspace:FindFirstChild("FlowerZones")
     return zones and zones:FindFirstChild(name)
@@ -23,7 +32,7 @@ function Fields.names()
     end
     local names = {}
     for _, zone in ipairs(zones:GetChildren()) do
-        if zone:IsA("BasePart") then
+        if zone:IsA("BasePart") and not Fields.NOT_FARMABLE[zone.Name] then
             table.insert(names, zone.Name)
         end
     end

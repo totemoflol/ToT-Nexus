@@ -271,6 +271,7 @@ AtlasFormat.SAME = {
     "autoquest.mobs",
     "autoquest.memorymatch",
     "autoquest.puffshrooms",
+    "autoquest.ants",
     "toys.enabled",
     "vars.walkspeedenabled",
     "sprouts.collect",
@@ -1174,6 +1175,7 @@ return {
         rotate = false, -- rotate between field 1-3 (Atlas "Field Interval")
         fieldinterval = 15, -- minutes per field when rotating
         pattern = "Snake",
+        crabfallback = "Auto", -- Atlas X: field farmed while the Coconut Crab is up and Kill Coconut Crab is off ("Auto" = best white field)
         patternstart = "Top Left", -- Atlas key: corner the pattern starts in (Top Left/Top Right/Bottom Left/Bottom Right/Closest)
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
@@ -1278,6 +1280,7 @@ return {
         tokens = true, -- "Collect Tokens" tasks with a field
         memorymatch = true, -- "Match Pairs" tasks
         puffshrooms = true, -- Puffshroom tasks
+        ants = false, -- "Farm Ants": a quest task for the Ant Field sends the character to the Ant Challenge platform
         whitefield = "Auto", -- field for white pollen tasks ("Auto" = best for bee count)
         redfield = "Auto",
         bluefield = "Auto",
@@ -1394,6 +1397,7 @@ return {
         walkspeed = 70,
         walkfallback = true, -- Atlas X: when Walk finds no way (or is stuck for good) fly there instead
         walkavoid = true, -- Atlas X: Walk plans a path around obstacles instead of walking into them
+        walkbaked = true, -- Atlas X: Walk uses routes stored beforehand (Game/BakedRoutes.lua) instead of planning
         walkglide = true, -- Atlas X: Walk opens the glider on the way down when that is faster
         tweenavoid = true, -- Atlas X: Tween flies over or around obstacles instead of through them
         jumpenabled = false,
@@ -3573,7 +3577,7 @@ function Autofarm.fieldSlots()
     local slots = {}
     for index = 1, 3 do
         local field = Config.get("autofarm.field" .. index)
-        if field and field ~= "None" and field ~= "" and Fields.zone(field) then
+        if field and field ~= "None" and field ~= "" and Fields.farmable(field) then
             table.insert(slots, field)
         end
         if not Config.get("autofarm.rotate") then
@@ -3583,9 +3587,11 @@ function Autofarm.fieldSlots()
     return slots
 end
 
-function Autofarm.currentField()
-    local override = FarmState.override()
-    if override and Fields.zone(override) then
+-- The field Autofarm would farm, leaving out one override source (the Coconut
+-- Crab rule asks what the field is without its own override).
+function Autofarm.chosenField(exceptSource)
+    local override = FarmState.override(exceptSource)
+    if override and Fields.farmable(override) then
         return override
     end
     local slots = Autofarm.fieldSlots()
@@ -3598,6 +3604,10 @@ function Autofarm.currentField()
     local interval = math.max(Config.get("autofarm.fieldinterval"), 1) * 60
     local index = math.floor((os.clock() - rotationStart) / interval) % #slots + 1
     return slots[index]
+end
+
+function Autofarm.currentField()
+    return Autofarm.chosenField(nil)
 end
 
 -- Target kinds enabled in Farm Settings (Game/Tokens.lua SettingKeys).
@@ -4081,7 +4091,7 @@ local function pickField(list)
     for _, entry in ipairs(list) do
         local task_ = entry.data.Task
         local zone = task_ and task_.Type == "Collect Pollen" and task_.Zone
-        if zone and not entry.data.Collectible and Fields.zone(zone) then
+        if zone and not entry.data.Collectible and Fields.farmable(zone) then
             local remaining = (entry.data.GoalAmount or 0) - (entry.data.CurrentAmount or 0)
             local center = Fields.center(zone)
             if remaining > 0 and center and not Movement.isBlocked(center) then
@@ -4160,6 +4170,97 @@ function Badges.init()
 end
 
 return Badges
+end
+BUNDLED_MODULES["Features/Farming/CoconutCrab"] = function(...)
+--[[
+    Features/Farming/CoconutCrab.lua
+    The Coconut Crab rule for Autofarm (Farming tab: under Field, shown while a
+    farm field is the Coconut Field):
+
+        Kill Coconut Crab ON    the crab is fought by Combat > Boss Killer when it
+                                spawns (combat.killcrab, the same setting as the
+                                Combat tab); nothing changes here.
+        Kill Coconut Crab OFF   while the crab is up, Autofarm farms the Fallback
+                                Field instead (autofarm.crabfallback; "Auto" = the
+                                best white field the hive's bees allow) and goes
+                                back to the Coconut Field when the crab is gone.
+
+    The fallback is a FarmState override (source "crab"), so converting, sprinklers
+    and tokens work as usual. It is only set while Autofarm is running (or another
+    feature is farming): it never starts farming by itself.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Data = require("Game/Data")
+local Fields = require("Game/Fields")
+local Hive = require("Game/Hive")
+local Bosses = require("Game/Bosses")
+local FarmState = require("Features/Farming/FarmState")
+local Autofarm = require("Features/Farming/Autofarm")
+
+local CoconutCrab = {}
+
+local SOURCE = "crab"
+local COCONUT = "Coconut Field"
+local OVERRIDE_PRIORITY = 30 -- above quests (20) and badges (15), below sprouts (40)
+local CHECK_INTERVAL = 2 -- seconds
+
+local active = false -- the fallback is set
+
+-- The best white field (the Coconut Field is white) the bees allow, never the Coconut Field.
+local function autoFallback()
+    local bees = Hive.beeCount()
+    local best, bestBees = nil, -1
+    for _, field in ipairs(Data.Fields) do
+        local info = Data.FieldInfo[field]
+        if field ~= COCONUT and info and info.color == "White" and info.bees <= (bees or 0) and info.bees > bestBees and Fields.farmable(field) then
+            best, bestBees = field, info.bees
+        end
+    end
+    return best
+end
+
+-- The Fallback Field to farm now, or nil when there is none to go to.
+function CoconutCrab.fallbackField()
+    local chosen = Config.get("autofarm.crabfallback")
+    if type(chosen) == "string" and chosen ~= "Auto" and chosen ~= COCONUT and Fields.farmable(chosen) then
+        return chosen
+    end
+    return autoFallback()
+end
+
+local function crabUp()
+    local boss = Bosses.byName("Coconut Crab")
+    return boss ~= nil and Bosses.isUp(boss)
+end
+
+function CoconutCrab.update()
+    -- Is the Coconut Field what Autofarm would farm (not counting this rule's own override)?
+    local farming = Config.get("autofarm.enabled") == true or FarmState.override(SOURCE) ~= nil
+    local wanted = farming and Config.get("combat.killcrab") ~= true and Autofarm.chosenField(SOURCE) == COCONUT and crabUp()
+    local fallback = wanted and CoconutCrab.fallbackField() or nil
+    if fallback then
+        FarmState.setOverride(SOURCE, fallback, OVERRIDE_PRIORITY, "Coconut Crab is up")
+        if not active then
+            active = true
+            Logger.info("Coconut Crab is up: farming " .. fallback .. " until it is gone")
+        end
+    elseif active then
+        active = false
+        FarmState.clearOverride(SOURCE)
+        Logger.info("Coconut Crab rule: back to the chosen field")
+    end
+end
+
+function CoconutCrab.init()
+    TaskManager:Loop("coconutcrab", CHECK_INTERVAL, CoconutCrab.update)
+end
+
+return CoconutCrab
 end
 BUNDLED_MODULES["Features/Farming/Convert"] = function(...)
 --[[
@@ -4694,11 +4795,13 @@ function FarmState.clearOverride(source)
     overrides[source] = nil
 end
 
--- Returns field, source, reason of the strongest override (or nil).
-function FarmState.override()
+-- Returns field, source, reason of the strongest override (or nil). With
+-- `exceptSource` that source is left out (a feature asking what the field would
+-- be without its own override).
+function FarmState.override(exceptSource)
     local best, bestSource
     for source, entry in pairs(overrides) do
-        if not best or entry.priority > best.priority then
+        if source ~= exceptSource and (not best or entry.priority > best.priority) then
             best, bestSource = entry, source
         end
     end
@@ -8811,6 +8914,79 @@ end
 
 return Route
 end
+BUNDLED_MODULES["Features/Quests/AntChallenge"] = function(...)
+--[[
+    Features/Quests/AntChallenge.lua
+    Auto Quest > Farm Ants. The Ant Field cannot be farmed (it is entered by
+    playing the Ant Challenge, which asks for an ant pass at its platform). When a
+    quest task for the Ant Field is active, this job flies (Tween) to the platform
+    of workspace.Toys["Ant Challenge"], the spot where the game asks for the ticket,
+    waits a few seconds there and goes back to farming. It comes again after
+    REVISIT_SECONDS while the task is still open. The challenge itself is not played.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Logger = require("Core/Logger")
+local Runner = require("Features/Runner")
+local Movement = require("Game/Movement")
+local Toys = require("Game/Toys")
+local Player = require("Game/Player")
+local QuestFarming = require("Features/Quests/QuestFarming")
+
+local AntChallenge = {}
+
+local PRIORITY = 66 -- below bosses (68), above puffshrooms (65)
+local STAY_SECONDS = 6
+local REVISIT_SECONDS = 300
+local ARRIVE_TOLERANCE = 8
+
+local nextVisit = 0
+
+function AntChallenge.ready()
+    return os.clock() >= nextVisit and QuestFarming.wants("ants") and Toys.exists("Ant Challenge")
+end
+
+function AntChallenge.run(job)
+    local position = Toys.platformPosition("Ant Challenge")
+    if not position then
+        nextVisit = os.clock() + 60
+        return
+    end
+    local arrived, why = Movement.to(position, {
+        mode = "Tween",
+        tolerance = ARRIVE_TOLERANCE,
+        label = "Ant Challenge",
+        shouldContinue = function()
+            return Runner.shouldContinue(job)
+        end,
+    })
+    if not arrived then
+        if why ~= "cancelled" then
+            nextVisit = os.clock() + 60
+            Logger.warn("Ant Challenge: could not reach the platform (" .. tostring(why) .. ")")
+        end
+        return
+    end
+    Logger.info("Ant Challenge: at the platform (quest task for the Ant Field)")
+    local until_ = os.clock() + STAY_SECONDS
+    while os.clock() < until_ and Runner.shouldContinue(job) and Player.alive() do
+        task.wait(0.5)
+    end
+    nextVisit = os.clock() + REVISIT_SECONDS
+end
+
+function AntChallenge.init()
+    Runner.register({
+        Name = "Ant Challenge",
+        Priority = PRIORITY,
+        Ready = AntChallenge.ready,
+        Run = AntChallenge.run,
+    })
+end
+
+return AntChallenge
+end
 BUNDLED_MODULES["Features/Quests/AutoQuest"] = function(...)
 --[[
     Features/Quests/AutoQuest.lua
@@ -8895,8 +9071,9 @@ local QuestData = require("Game/QuestData")
 local QuestFarming = {}
 
 local OVERRIDE_PRIORITY = 20
+local ANT_MIN_BEES = 15 -- the Ant Challenge needs 15 bees
 local current = nil -- { quest, task, action, field, label }
-local wants = { memorymatch = false, puffshrooms = false }
+local wants = { memorymatch = false, puffshrooms = false, ants = false }
 local lastProblem = nil
 
 local function colorField(color, bees)
@@ -8909,12 +9086,21 @@ local function colorField(color, bees)
 end
 
 local function validField(name)
-    return type(name) == "string" and Fields.zone(name) ~= nil and name or nil
+    return Fields.farmable(name) and name or nil
 end
 
 -- What to do for one task, or nil when this feature does not handle it.
 function QuestFarming.actionFor(questTask, bees)
     local taskType = tostring(questTask.Type or "")
+    -- The Ant Field cannot be farmed (it is entered by playing the Ant Challenge): a
+    -- task for it only sends the character to the Ant Challenge platform, once in a while
+    -- (Features/Quests/AntChallenge.lua), and never to Autofarm.
+    if questTask.Zone == "Ant Field" then
+        if Config.get("autoquest.ants") and bees >= ANT_MIN_BEES then
+            return { action = "ants" }
+        end
+        return nil
+    end
     if (taskType == "Collect Pollen" and Config.get("autoquest.pollen"))
         or (taskType == "Collect Goo" and Config.get("autoquest.goo")) then
         local field = validField(questTask.Zone) or colorField(questTask.Color, bees)
@@ -8980,6 +9166,7 @@ end
 local function apply(plan)
     wants.memorymatch = plan ~= nil and plan.action == "memorymatch"
     wants.puffshrooms = plan ~= nil and plan.action == "puffshrooms"
+    wants.ants = plan ~= nil and plan.action == "ants"
     if plan and plan.action == "field" then
         FarmState.setOverride("quest", plan.field, OVERRIDE_PRIORITY, plan.label)
     else
@@ -9068,6 +9255,8 @@ return {
     "Features/Combat/MobAvoidance",
     "Features/Quests/AutoQuest",
     "Features/Quests/QuestFarming",
+    "Features/Quests/AntChallenge",
+    "Features/Farming/CoconutCrab",
     "Features/Progression/Blender",
     "Features/Progression/AutoProgression",
     "Features/Misc/AutoItems",
@@ -10099,6 +10288,93 @@ end
 
 return Webhook
 end
+BUNDLED_MODULES["Game/BakedRoutes"] = function(...)
+--[[
+    Game/BakedRoutes.lua
+    Walk routes worked out once and stored here, so a trip does not have to be
+    planned on the spot (the planner takes seconds on a slow device and its answer
+    never changes: the map is static). Misc/BSS/tools/BakeRoutes.lua writes this
+    list from the planner's own answers (cannon trips, recorded routes and glides
+    included) and every route is walked once in the game before it is kept.
+
+    A route starts near `from` and ends near `to`. Movement.walkTo asks
+    BakedRoutes.find(start, goal, bees) first; when nothing fits (another start
+    or goal, too few bees) the planner runs as before. A route that goes wrong in
+    the game falls back to the planner like any other (replan), and the switch
+    Config > Movement > Use Baked Routes (vars.walkbaked) turns the table off.
+
+    Step helpers (what the generator writes):
+        w(x, y, z)                         walk to
+        j(x, y, z, lx, ly, lz)             jump at (x, y, z), landing near (lx, ly, lz)
+        c(x, y, z, lx, ly, lz)             fire the Red Cannon standing at (x, y, z), landing (glide) at (lx, ly, lz)
+        g(x, y, z, gx, gy, gz)             glide down from (x, y, z) to (gx, gy, gz)
+        r(route, index, x, y, z, lx, ly, lz)  a step of a recorded route (Game/RecordedRoutes.lua)
+]]
+
+local BakedRoutes = {}
+
+local START_RADIUS = 45 -- studs from `from` that still count as the start (a neighbouring hive slot)
+local GOAL_RADIUS = 30
+
+local function v(x, y, z)
+    return Vector3.new(x, y, z)
+end
+
+local function w(x, y, z)
+    return { position = v(x, y, z), jump = false }
+end
+
+local function j(x, y, z, lx, ly, lz)
+    return { position = v(x, y, z), jump = true, landing = v(lx, ly, lz) }
+end
+
+local function c(x, y, z, lx, ly, lz)
+    return { position = v(x, y, z), jump = false, transport = "Red Cannon", landing = v(lx, ly, lz) }
+end
+
+local function g(x, y, z, gx, gy, gz)
+    return { position = v(x, y, z), jump = false, glide = { goal = v(gx, gy, gz) } }
+end
+
+local function r(route, index, x, y, z, lx, ly, lz)
+    local step = { position = v(x, y, z), jump = lx ~= nil, route = route, routeIndex = index }
+    if lx ~= nil then
+        step.landing = v(lx, ly, lz)
+    end
+    return step
+end
+
+-- Written by Misc/BSS/tools/BakeRoutes.lua. Empty until the routes are baked and walked.
+BakedRoutes.list = {
+}
+
+-- A copy of the steps of the baked route for this trip, its name and its length, or nil.
+-- `bees` is the hive's bee count (0 when unknown); a route may name `minBees`.
+function BakedRoutes.find(start, goal, bees)
+    for _, route in ipairs(BakedRoutes.list) do
+        if (start - route.from).Magnitude <= START_RADIUS and (goal - route.to).Magnitude <= GOAL_RADIUS
+            and not (bees and bees > 0 and bees < (route.minBees or 0)) then
+            local steps, length, previous = {}, 0, start
+            for index, step in ipairs(route.steps) do
+                steps[index] = table.clone(step)
+                length += (step.position - previous).Magnitude
+                previous = step.position
+            end
+            -- end exactly at the goal (the last step is where the planner stopped)
+            if (previous - goal).Magnitude > 2 then
+                table.insert(steps, { position = goal, jump = false })
+                length += (goal - previous).Magnitude
+            end
+            return steps, route.name, length
+        end
+    end
+    return nil
+end
+
+BakedRoutes.helpers = { w = w, j = j, c = c, g = g, r = r }
+
+return BakedRoutes
+end
 BUNDLED_MODULES["Game/Bosses"] = function(...)
 --[[
     Game/Bosses.lua
@@ -10869,6 +11145,15 @@ local Data = require("Game/Data")
 
 local Fields = {}
 
+-- Zones that exist in workspace.FlowerZones but cannot be farmed: the Ant Field
+-- is only entered by playing the Ant Challenge (Toys["Ant Challenge"], an ant pass).
+-- They are left out of every field list and never chosen for Autofarm.
+Fields.NOT_FARMABLE = { ["Ant Field"] = true }
+
+function Fields.farmable(name)
+    return type(name) == "string" and not Fields.NOT_FARMABLE[name] and Fields.zone(name) ~= nil
+end
+
 function Fields.zone(name)
     local zones = workspace:FindFirstChild("FlowerZones")
     return zones and zones:FindFirstChild(name)
@@ -10882,7 +11167,7 @@ function Fields.names()
     end
     local names = {}
     for _, zone in ipairs(zones:GetChildren()) do
-        if zone:IsA("BasePart") then
+        if zone:IsA("BasePart") and not Fields.NOT_FARMABLE[zone.Name] then
             table.insert(names, zone.Name)
         end
     end
@@ -12339,6 +12624,7 @@ local Route = require("Game/Route")
 local WalkPath = require("Game/WalkPath")
 local Input = require("Game/Input")
 local RecordedRoutes = require("Game/RecordedRoutes")
+local BakedRoutes = require("Game/BakedRoutes")
 local Glide = require("Game/Glide")
 local Logger = require("Core/Logger")
 
@@ -12865,6 +13151,11 @@ local function transports(target)
     return #list > 0 and list or nil
 end
 
+-- The transports the planner is offered for a trip to `target` (the baking tool plans with them).
+function Movement.transportsFor(target)
+    return transports(target)
+end
+
 -- Fires the cannon the character stands on and rides it to `step.landing`.
 -- With a glider the first jump press goes out while the throw is still rising
 -- (the game opens the glider on the second press), the glider opens at the top
@@ -12973,7 +13264,16 @@ local function walkTo(token, target, options)
         end
         return result, info
     end
-    if planned then
+    -- A route worked out beforehand (Game/BakedRoutes.lua) needs no planning.
+    local baked, bakedName, bakedLength
+    if planned and Config.get("vars.walkbaked") ~= false then
+        baked, bakedName, bakedLength = BakedRoutes.find(root.Position, target, Hive.beeCount())
+    end
+    if baked then
+        steps = baked
+        Logger.info(("Walk route: %s (baked), %d steps, %d studs"):format(bakedName, #baked, bakedLength))
+        deadline = math.max(deadline, os.clock() + bakedLength / walkSpeed * 2 + 6)
+    elseif planned then
         local okStraight, straight = pcall(WalkPath.straightOk, root.Position, target)
         if okStraight and not straight then
             local result, info = plan(false)
@@ -13003,6 +13303,7 @@ local function walkTo(token, target, options)
 
     -- A walk that goes downhill may be flown instead (Game/Glide.lua).
     local glideOn = options.avoid ~= false
+        and baked == nil
         and options.glide ~= false
         and startDistance >= GLIDE_MIN_DISTANCE
         and Config.get("vars.walkglide") ~= false
@@ -16085,6 +16386,7 @@ return function(window, app)
     movement:AddMissing("Button", "Copy Discord", { Note = "Not available." })
     -- Atlas X
     movement:AddSwitch({ Text = "Walk Pathfinding", Flag = "vars.walkavoid", Tooltip = "Walk plans a way around walls, fences and buildings (and jumps low fences) instead of walking into them" })
+    movement:AddSwitch({ Text = "Use Baked Routes", Flag = "vars.walkbaked", Tooltip = "Walk uses routes that were worked out beforehand (hive to fields and back) instead of planning each trip; anything not stored is planned as before" })
     movement:AddSwitch({ Text = "Glide Downhill", Flag = "vars.walkglide", Tooltip = "When the way goes downhill, Walk opens the equipped glider and glides down instead of walking round (needs a glider; only used when it saves a few seconds)" })
     movement:AddSwitch({ Text = "Walk Falls Back To Tween", Flag = "vars.walkfallback", Tooltip = "When Walk finds no way (a cannon trip, a high ledge) or stays stuck, fly there instead of pushing against it" })
     movement:AddSwitch({ Text = "Avoid Obstacles", Flag = "vars.tweenavoid", Tooltip = "Tween flies over or around walls, fences and buildings instead of through them; open space is still crossed in a straight line" })
@@ -16528,6 +16830,8 @@ local FollowPlayer = require("Features/Misc/FollowPlayer")
 local Sprouts = require("Features/Farming/Sprouts")
 local Badges = require("Features/Farming/Badges")
 local Face = require("Features/Farming/Face")
+local Branch = require("UI/Branch")
+local Logger = require("Core/Logger")
 
 return function(window)
     local tab = window:AddTab({ Name = "Farming", Split = true })
@@ -16536,6 +16840,53 @@ return function(window)
     -- [Atlas shot] Field, Autofarm, Auto Sprinkler, Auto Dig
     local farm = tab:AddSection("Farming")
     farm:AddDropdown({ Text = "Field", Flag = "autofarm.field1", Options = Fields.names })
+
+    local treeOk, treeError = pcall(function()
+        -- A tree under Field: options that only matter when a farm field is the Coconut
+        -- Field (the Coconut Crab spawns there). The branch is drawn while that field is
+        -- chosen; until then one grey line says it will appear.
+        local COCONUT = "Coconut Field"
+        local coconutHint = farm:AddLabel({
+            Text = "Coconut Field adds: Kill Coconut Crab, Fallback Field",
+            Sub = true,
+        })
+        local coconut = Branch.group(farm)
+        coconut:AddSwitch({
+            Text = "Kill Coconut Crab",
+            Flag = "combat.killcrab",
+            Tooltip = "On: fight the Coconut Crab when it spawns (same switch as Combat > Coconut Crab). Off: farm the Fallback Field while it is up",
+        })
+        coconut:AddDropdown({
+            Text = "Fallback Field",
+            Flag = "autofarm.crabfallback",
+            Options = function()
+                local list = { "Auto" }
+                for _, name in ipairs(Data.Fields) do
+                    if name ~= COCONUT then
+                        table.insert(list, name)
+                    end
+                end
+                return list
+            end,
+            Tooltip = "Field to farm while the Coconut Crab is up and Kill Coconut Crab is off; Auto = the best white field your bees allow. Back to the Coconut Field when the crab is gone",
+        })
+        coconut:Layout()
+        local function refreshCoconut()
+            local chosen = Config.get("autofarm.field1") == COCONUT
+            if not chosen and Config.get("autofarm.rotate") then
+                chosen = Config.get("autofarm.field2") == COCONUT or Config.get("autofarm.field3") == COCONUT
+            end
+            coconut.Frame.Visible = chosen
+            coconutHint.Frame.Visible = not chosen
+        end
+        refreshCoconut()
+        for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "autofarm.rotate" }) do
+            window.Maid:Give(Config.onChanged(flag, refreshCoconut))
+        end
+    end)
+    if not treeOk then
+        Logger.warn("Coconut Field options could not be built: " .. tostring(treeError))
+    end
     farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
     farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing your collector (scythe, rake ...) the whole time this is on" })
@@ -17008,7 +17359,11 @@ return function(window)
     farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
     farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
     farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })
-    farming:AddMissing("Switch", "Farm Ants")
+    farming:AddSwitch({
+        Text = "Farm Ants",
+        Flag = "autoquest.ants",
+        Tooltip = "The Ant Field cannot be farmed (it is entered by playing the Ant Challenge). When a quest task asks for it, fly to the Ant Challenge platform, where the game asks for the ticket, and wait there a few seconds (needs Farm Quests and 15 bees)",
+    })
     farming:AddMissing("Switch", "Farm Rage Tokens")
     farming:AddSwitch({ Text = "Farm Puffshrooms", Flag = "autoquest.puffshrooms" })
     farming:AddMissing("Switch", "Farm Blooms")
@@ -18682,6 +19037,97 @@ function Binding.write(control, options, value)
 end
 
 return Binding
+end
+BUNDLED_MODULES["UI/Branch"] = function(...)
+--[[
+    UI/Branch.lua
+    A "tree branch" under a control: rows that belong to it are drawn indented
+    with branch lines in front (|- and L), so a player sees they hang off the
+    control above. Used for options that only matter for one choice (the
+    Coconut Field's Kill Coconut Crab and Fallback Field).
+
+        local group = Branch.group(section)          -- like a section for the rows inside
+        local kill  = group:AddSwitch({ ... })
+        local pick  = group:AddDropdown({ ... })     -- the last row may open its list
+        group:Layout()                               -- draws the lines; call again after
+                                                     -- showing / hiding a row
+        group.Frame.Visible = false                  -- hides the whole branch
+
+    The rows have their normal height (Theme.Sizes.ControlHeight) plus the list gap;
+    the lines are drawn from those numbers, so a dropdown that opens does not
+    move them (only the last row may grow).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Theme = require("UI/Theme")
+local Create = require("UI/Create")
+
+local Branch = {}
+
+local INDENT = 22 -- studs of shift for the rows
+local LINE_X = 8 -- x of the vertical line (inside the holder)
+local TICK_LENGTH = 10
+
+function Branch.group(section)
+    local holder = Create("Frame", {
+        Name = "Branch",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    })
+    local inner = Create("Frame", {
+        Name = "Rows",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(INDENT, 0),
+        Size = UDim2.new(1, -INDENT, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Parent = holder,
+    }, { Create.list(Theme.Sizes.ControlGap) })
+
+    -- The rows are added through a section-like table whose Box is the inner frame.
+    local group = setmetatable({ Box = inner, Frame = holder, Rows = inner, _lines = {} }, { __index = section })
+
+    local function line(name, position, size)
+        return Create("Frame", {
+            Name = name,
+            BackgroundColor3 = Theme.Colors.Disabled,
+            BackgroundTransparency = 0.25,
+            BorderSizePixel = 0,
+            Position = position,
+            Size = size,
+            Parent = holder,
+        })
+    end
+
+    -- Draws the vertical line and one tick per visible row (the last one ends the line).
+    function group:Layout()
+        for _, instance in ipairs(self._lines) do
+            instance:Destroy()
+        end
+        self._lines = {}
+        local rowHeight = Theme.Sizes.ControlHeight
+        local step = rowHeight + Theme.Sizes.ControlGap
+        local visible = 0
+        for _, child in ipairs(inner:GetChildren()) do
+            if child:IsA("GuiObject") and child.Visible then
+                visible += 1
+                local middle = (visible - 1) * step + math.floor(rowHeight / 2)
+                table.insert(self._lines, line("Tick", UDim2.fromOffset(LINE_X, middle), UDim2.fromOffset(TICK_LENGTH, 1)))
+            end
+        end
+        if visible > 0 then
+            local lastMiddle = (visible - 1) * step + math.floor(rowHeight / 2)
+            table.insert(self._lines, line("Stem", UDim2.fromOffset(LINE_X, 0), UDim2.fromOffset(1, lastMiddle + 1)))
+        end
+    end
+
+    return group
+end
+
+return Branch
 end
 BUNDLED_MODULES["UI/ClickBurst"] = function(...)
 --[[
