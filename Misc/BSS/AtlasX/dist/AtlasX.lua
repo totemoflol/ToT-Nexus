@@ -14147,6 +14147,24 @@ local function params()
 end
 
 -- Jump height of the local character (studs), conservative.
+-- Parts overlapping the body box at `cframe`, by their real shape. (GetPartBoundsInBox compares
+-- bounding boxes only: an arch, a wedge or a tilted slab then "blocks" all the empty air in its box,
+-- e.g. the 35 Bee Gate frame that the character walks through.) The probe part is never parented.
+local probe = nil
+local function overlapping(cframe)
+    if not probe then
+        probe = Instance.new("Part")
+        probe.Name = "AtlasXProbe"
+        probe.Anchored = true
+        probe.CanCollide = false
+        probe.CanQuery = false
+        probe.CanTouch = false
+        probe.Size = BODY
+    end
+    probe.CFrame = cframe
+    return workspace:GetPartsInPart(probe, overlapParams)
+end
+
 -- Jump physics of the local character. Measured from a hand-recorded run (owner's jump
 -- power 77, walk speed 33, gravity 192.5): the apex above the take-off was 17.4 studs
 -- (77^2 / (2 * 192.5) = 15.4, so the effective take-off speed is about 1.065 x the jump
@@ -14265,7 +14283,7 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked, transports)
     -- Parts in the body box over a floor at (x, floorY, z).
     function search.blockers(x, floorY, z)
         budget.tick()
-        return workspace:GetPartBoundsInBox(CFrame.new(x, floorY + BODY_LIFT, z), BODY, overlapParams)
+        return overlapping(CFrame.new(x, floorY + BODY_LIFT, z))
     end
 
     -- Height of a continuous slope up to (x, z) from (fromX, fromZ) at floor
@@ -14337,7 +14355,7 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked, transports)
             local height = node.y + physics.v0 * tt - 0.5 * physics.g * tt * tt
             local x, z = fromX + (toX - fromX) * fraction, fromZ + (toZ - fromZ) * fraction
             budget.tick()
-            if #workspace:GetPartBoundsInBox(CFrame.new(x, height + BODY_LIFT, z), BODY, overlapParams) > 0 then
+            if #overlapping(CFrame.new(x, height + BODY_LIFT, z)) > 0 then
                 return false
             end
         end
@@ -14651,7 +14669,7 @@ local function legWalkable(a, b)
         if math.abs(ray.Position.Y - expected) > STEP_UP + 0.5 then
             return false
         end
-        local parts = workspace:GetPartBoundsInBox(CFrame.new(x, ray.Position.Y + BODY_LIFT, z), BODY, overlapParams)
+        local parts = overlapping(CFrame.new(x, ray.Position.Y + BODY_LIFT, z))
         if #parts > 0 then
             return false
         end
@@ -14686,7 +14704,7 @@ local function toSteps(chain, from, to)
                 local side = Vector3.new(-along.Unit.Z, 0, along.Unit.X)
                 for _, offset in ipairs({ 2, -2, 3.5, -3.5, 5, -5 }) do
                     local x, z = pos.X + side.X * offset, pos.Z + side.Z * offset
-                    if supported(x, z, pos.Y) and #workspace:GetPartBoundsInBox(CFrame.new(x, pos.Y + BODY_LIFT, z), BODY, overlapParams) == 0 then
+                    if supported(x, z, pos.Y) and #overlapping(CFrame.new(x, pos.Y + BODY_LIFT, z)) == 0 then
                         point.pos = Vector3.new(x, pos.Y, z)
                         break
                     end
