@@ -600,6 +600,23 @@ Pepper Patch three times each, all `[Walk OK]`, hive -> Pepper 19.9 / 16.4 / 16.
 route needed a restart in 2 of 5 runs), Pepper -> hive 11.5-11.7 s on foot. Not tested: through the full Atlas X, below 35 bees,
 other hive slots.
 
+Changed 2026-12-15 (Red Cannon glide): the cannon trip opens the glider at the top of the throw and glides to the goal
+(`Game/Glide.lua`, used by `Movement.useTransport`/`transports`). Read from the game's Controls script: jump pressed twice in the air
+(0.2 s of Freefall, presses 0.15 s apart) opens the Glider = a BodyVelocity "SteeringVelocity" set every 0.1 s to (look.X*Speed,
+Float, look.Z*Speed): 70 studs/s across, 24 down, steered by facing (the module turns the root CFrame); landing closes it. The
+throw (216, 293, -364 studs/s at the barrel (-233, 28, 331)) is slowed on the way, so its top is NOT the ballistic one: measured
+(14, 250, -85) 1.65 s after the shot (`Glide.CANNON_APEX`). Fields are 200-500 studs from the top, which is nearer than the slope
+needs (250 high), so the flight takes a bend: waypoint W on the ellipse |AW| + |WT| = drop * 70/24 (12 angles tried, first clear one
+wins), each leg checked with a Blockcast of a 6x8x6 box (a first version sampled the ground by rays every 20 studs and flew into a
+statue/sign once: 144 studs short at Pineapple). The first jump press goes out when the throw's upward speed drops below 70, the
+glider opens (`Glide.fly`) below 8. Fields beyond the glide reach (Pepper Patch, Coconut, Ant) keep the Mountain Top landing; Pepper
+still uses the recorded route. Without a glider equipped the old behaviour stays (Space at 0.9 s, landing at Mountain Top).
+Live (harness: modules by commit hash, WalkSpeed 80 for speed, character really flew): 15 flights from the cannon, all landed within
+10 studs of the field centre (Pineapple, Cactus, Pumpkin, Pine Tree, Mushroom, Sunflower, Dandelion, Blue Flower, Bamboo, Clover,
+Spider, Strawberry, Rose, Stump, Mountain Top), 3-10 s in the air; through `Movement.to` (Walk) hive -> Stump Field 14 s and hive ->
+Pineapple Patch 16.5 s, both `[Walk OK]` with "Glide: landed 0/4 studs from the goal". Not tested: through the full Atlas X,
+without a glider, below 25 bees, with another glider (its Speed / Float are read from the game's Parachutes data).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
