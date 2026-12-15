@@ -591,6 +591,15 @@ Sim experiment (not in the repo): a layered height map sampled at 2 studs and a 
 reliable macro. Branch `claude/adoring-knuth-50p794` holds planner experiments (jump physics, GetPartsInPart body check, recorded
 routes tried before the Tween fallback) that are NOT in `main`.
 
+Changed 2026-12-15 (new Pepper route): the owner recorded the Pepper climb again with the Route Recorder (4 pieces) and it replaces
+the first hand recording in `Game/RecordedRoutes.lua` ("Pepper climb"): 24 steps, 8 jumps, 472 studs (old: 10 jumps, 497 studs), from
+the hive spawn (-186.6, 5.9, 332) to (-496.9, 123.2, 527.5) in Pepper Patch. It goes up Strong Hill beside the 35 Bee Gate (door at
+x -399..-358, z 391..397; the route stays at x -340..-325 there) instead of over the gate platform; minBees stays 35 (not known to be
+lower: it was recorded with 50 bees). Live (harness: Movement + deps by commit ffdbc46, only this route offered, Walk mode): hive <->
+Pepper Patch three times each, all `[Walk OK]`, hive -> Pepper 19.9 / 16.4 / 16.2 s with 8 jumps and no stuck / restart line (the old
+route needed a restart in 2 of 5 runs), Pepper -> hive 11.5-11.7 s on foot. Not tested: through the full Atlas X, below 35 bees,
+other hive slots.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
