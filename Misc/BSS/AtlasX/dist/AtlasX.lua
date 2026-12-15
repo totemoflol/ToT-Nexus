@@ -2526,16 +2526,6 @@ local CIRCLE_RADIUS = 12
 local PLATFORM_HEIGHT = 38 -- studs above the field's surface
 local TERRITORY_MARGIN = 4 -- studs kept between the character's head height and the territory's top
 local PLATFORM_SIZE = Vector3.new(40, 1, 40)
--- Flights from the hive slot at x -3 to the Coconut Field were sent back by the game (to (-114, 5, 272))
--- 5 times out of 5, from x -120 they arrived 4 times out of 4 (cause not found). A character near the
--- hive therefore walks to this spot first.
-local STAGING = Vector3.new(-120, 6, 330)
-local STAGING_NEAR = 200 -- only when the character is this close to it
--- The way there: the flight over to the field's ground first (the planned route avoids the map's
--- barriers; a straight flight to the platform up in the air cut the corner of Map.Boundary's
--- wedge and the game sent the character back to (-114, 5, 272), twice), then a short hop up
--- onto the platform. The crab spawns as the character enters its territory, so the hop is
--- made at once.
 local PLATFORM_TASK = "bossplatform"
 local HOLD_DRIFT = 6 -- studs of drift from the spot before the character is flown back
 
@@ -2579,13 +2569,6 @@ local function fightOnPlatform(boss, center, continue)
         Vector3.new(stand.X, center.Y + 3, stand.Z), -- on the field under the platform
         stand, -- up onto it
     }
-    local here = Player.root()
-    if here and boss.Territory == "CoconutTerritory" then
-        local fromStaging = (here.Position - STAGING).Magnitude
-        if fromStaging > 25 and fromStaging < STAGING_NEAR then
-            Movement.to(STAGING, { mode = "Walk", tolerance = 6, label = "staging", shouldContinue = continue })
-        end
-    end
     for _, leg in ipairs(legs) do
         local arrived, why = Movement.to(leg, options)
         if not arrived then
@@ -13036,6 +13019,38 @@ local function avoidRoute(token, from, target, options)
     return waypoints
 end
 
+--[[
+    The hives cannot be crossed to the north-west: a flight that starts over or inside the hive row
+    and heads for the Coconut Field is sent back by the game to (-114, 5, 272) (seen 8 times out of 8
+    from the hive slot at x -3; from beside the Red Cannon the same flight arrived every time). The way
+    the owner knows is: fly to the Red Cannon first, then on to the Coconut Field. Returns the spot to
+    fly to first (the Red Cannon's platform), or nil when the trip needs no detour.
+]]
+local HIVE_AREA = { minX = -215, maxX = 30, minZ = 285, maxZ = 395 } -- the hive row (z 331) and what stands over it
+local COCONUT_MARGIN = 80 -- studs round the Coconut Field that count as "going there"
+
+function Movement.hiveWaypoint(from, target)
+    if from.X < HIVE_AREA.minX or from.X > HIVE_AREA.maxX or from.Z < HIVE_AREA.minZ or from.Z > HIVE_AREA.maxZ then
+        return nil
+    end
+    local zones = workspace:FindFirstChild("FlowerZones")
+    local field = zones and zones:FindFirstChild("Coconut Field")
+    if not field then
+        return nil
+    end
+    local offset = field.CFrame:PointToObjectSpace(target)
+    if math.abs(offset.X) > field.Size.X / 2 + COCONUT_MARGIN or math.abs(offset.Z) > field.Size.Z / 2 + COCONUT_MARGIN then
+        return nil
+    end
+    local toys = workspace:FindFirstChild("Toys")
+    local cannon = toys and toys:FindFirstChild("Red Cannon")
+    local platform = cannon and cannon:FindFirstChild("Platform")
+    if not (platform and platform:IsA("BasePart")) then
+        return nil
+    end
+    return platform.Position + Vector3.new(0, 3, 0)
+end
+
 local function tweenTo(token, target, options)
     local root = Player.root()
     if not root then
@@ -13054,6 +13069,20 @@ local function tweenTo(token, target, options)
     root = Player.root()
     if not root then
         return false, "no character"
+    end
+    if not options.direct then
+        local via = Movement.hiveWaypoint(root.Position, target)
+        if via then
+            Logger.info("Tween: by the Red Cannon first (the hives cannot be crossed to the Coconut Field)")
+            local ok, reason, extra = glide(token, via, { shouldContinue = options.shouldContinue, tolerance = 8 }, speed)
+            if not ok and reason ~= "timed out" then
+                return false, reason .. " (red cannon waypoint)", extra
+            end
+            root = Player.root()
+            if not root then
+                return false, "no character"
+            end
+        end
     end
     local points = avoidRoute(token, root.Position, target, options)
     if not Movement.isCurrent(token) then

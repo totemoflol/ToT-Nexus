@@ -43,16 +43,6 @@ local CIRCLE_RADIUS = 12
 local PLATFORM_HEIGHT = 38 -- studs above the field's surface
 local TERRITORY_MARGIN = 4 -- studs kept between the character's head height and the territory's top
 local PLATFORM_SIZE = Vector3.new(40, 1, 40)
--- Flights from the hive slot at x -3 to the Coconut Field were sent back by the game (to (-114, 5, 272))
--- 5 times out of 5, from x -120 they arrived 4 times out of 4 (cause not found). A character near the
--- hive therefore walks to this spot first.
-local STAGING = Vector3.new(-120, 6, 330)
-local STAGING_NEAR = 200 -- only when the character is this close to it
--- The way there: the flight over to the field's ground first (the planned route avoids the map's
--- barriers; a straight flight to the platform up in the air cut the corner of Map.Boundary's
--- wedge and the game sent the character back to (-114, 5, 272), twice), then a short hop up
--- onto the platform. The crab spawns as the character enters its territory, so the hop is
--- made at once.
 local PLATFORM_TASK = "bossplatform"
 local HOLD_DRIFT = 6 -- studs of drift from the spot before the character is flown back
 
@@ -96,13 +86,6 @@ local function fightOnPlatform(boss, center, continue)
         Vector3.new(stand.X, center.Y + 3, stand.Z), -- on the field under the platform
         stand, -- up onto it
     }
-    local here = Player.root()
-    if here and boss.Territory == "CoconutTerritory" then
-        local fromStaging = (here.Position - STAGING).Magnitude
-        if fromStaging > 25 and fromStaging < STAGING_NEAR then
-            Movement.to(STAGING, { mode = "Walk", tolerance = 6, label = "staging", shouldContinue = continue })
-        end
-    end
     for _, leg in ipairs(legs) do
         local arrived, why = Movement.to(leg, options)
         if not arrived then
