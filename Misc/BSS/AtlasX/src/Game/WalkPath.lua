@@ -139,7 +139,7 @@ local function partTop(part)
 end
 
 -- Search state ---------------------------------------------------------------
-local function makeSearch(from, to, pad, jumpMax, budget)
+local function makeSearch(from, to, pad, jumpMax, budget, blocked)
     local flat = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
     local direction = flat.Magnitude > 0 and flat.Unit or Vector3.new(1, 0, 0)
     local side = Vector3.new(-direction.Z, 0, direction.X)
@@ -182,6 +182,13 @@ local function makeSearch(from, to, pad, jumpMax, budget)
     -- Node for the cell containing (x, z) standing at floor y; false = blocked.
     function search.node(cx, cz, fromY)
         local x, z = cx * CELL, cz * CELL
+        if blocked then
+            for _, point in ipairs(blocked) do
+                if (x - point.X) ^ 2 + (z - point.Z) ^ 2 < 36 then
+                    return false, nil, nil -- a spot the walker got stuck at
+                end
+            end
+        end
         local floorY = search.floor(x, z, fromY)
         if not floorY then
             return false, nil, nil
@@ -261,8 +268,8 @@ local function makeBudget(yieldFn)
 end
 
 -- One A* run inside a corridor. Returns the node chain or nil, reason.
-local function runSearch(from, to, pad, jumpMax, budget, trace)
-    local search = makeSearch(from, to, pad, jumpMax, budget)
+local function runSearch(from, to, pad, jumpMax, budget, trace, blocked)
+    local search = makeSearch(from, to, pad, jumpMax, budget, blocked)
     params()
     local startCx, startCz = math.floor(from.X / CELL + 0.5), math.floor(from.Z / CELL + 0.5)
     local goalCx, goalCz = math.floor(to.X / CELL + 0.5), math.floor(to.Z / CELL + 0.5)
@@ -468,7 +475,7 @@ function WalkPath.plan(from, to, options)
     end
     local key = roundedKey(from, to)
     local cached = cache[key]
-    if cached and os.clock() - cached.time < CACHE_SECONDS then
+    if cached and not options.fresh and os.clock() - cached.time < CACHE_SECONDS then
         return table.clone(cached.steps), cached.info
     end
     local budget = makeBudget(options.yield)
@@ -476,7 +483,7 @@ function WalkPath.plan(from, to, options)
     local jumpMax = jumpHeight()
     local chain, evaluated, reason
     for _, pad in ipairs(PADDING) do
-        chain, evaluated = runSearch(from, to, pad, jumpMax, budget, options.trace)
+        chain, evaluated = runSearch(from, to, pad, jumpMax, budget, options.trace, options.blocked)
         if chain or evaluated == "cancelled" or budget.cancelled then
             break
         end
@@ -494,6 +501,9 @@ function WalkPath.plan(from, to, options)
         previous = step.position
     end
     local info = { cells = evaluated, length = length, direct = straight }
+    if options.blocked and #options.blocked > 0 then
+        return steps, info -- a plan around a stuck spot is not cached
+    end
     if cacheCount >= CACHE_LIMIT then
         table.clear(cache)
         cacheCount = 0

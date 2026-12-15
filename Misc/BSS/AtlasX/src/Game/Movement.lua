@@ -46,6 +46,7 @@ local Config = require("Configuration/ConfigManager")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
 local Route = require("Game/Route")
+local WalkPath = require("Game/WalkPath")
 local Logger = require("Core/Logger")
 
 local Movement = {}
@@ -383,19 +384,32 @@ end
 local STOPPED_SPEED = 2 -- studs/s: below this the humanoid has stopped
 local REISSUE_WHEN_STOPPED = 0.15 -- seconds before a stopped walk is sent again
 
-local function walkTo(token, target, options)
+local function formatPosition(position)
+    return ("(%d, %d, %d)"):format(position.X, position.Y, position.Z)
+end
+
+-- Stuck handling inside one leg: a stall of STUCK_CHECK seconds with less than
+-- STUCK_PROGRESS studs gained is an attempt (1: jump, 2: step sideways, 3: give
+-- up so the caller can plan around the spot).
+local STUCK_CHECK = 0.8
+local STUCK_PROGRESS = 1.2
+local MAX_REPLANS = 3
+local PLAN_MIN_DISTANCE = 30 -- shorter walks are not planned
+local SENT_BACK_WALK = 40 -- one-frame jump (studs) that means the game sent us back
+
+-- Walks to one point. Returns true, or false and a reason ("stuck",
+-- "timed out", "cancelled", "no character", "sent back by the game" + where).
+local function walkLeg(token, target, options, tolerance, deadline)
     local humanoid = Player.humanoid()
     local root = Player.root()
     if not humanoid or not root then
         return false, "no character"
     end
-    local tolerance = options.tolerance or 4
-    local walkSpeed = math.max(humanoid.WalkSpeed, 8)
-    local timeout = options.timeout or (distance(root.Position, target) / walkSpeed * 2 + 4)
-    local deadline = os.clock() + timeout
     local lastIssue = 0
-    local lastProgressCheck = os.clock()
+    local lastCheck = os.clock()
     local lastDistance = distance(root.Position, target)
+    local lastPosition = root.Position
+    local attempts = 0
 
     while os.clock() < deadline do
         if not Movement.isCurrent(token) or not Player.alive() then
@@ -405,10 +419,16 @@ local function walkTo(token, target, options)
             return false, "cancelled"
         end
         root = Player.root()
-        if not root then
+        humanoid = Player.humanoid()
+        if not root or not humanoid then
             return false, "no character"
         end
-        local remaining = distance(root.Position, target)
+        local position = root.Position
+        if (position - lastPosition).Magnitude >= SENT_BACK_WALK then
+            return false, "sent back by the game", position
+        end
+        lastPosition = position
+        local remaining = distance(position, target)
         if remaining <= tolerance then
             return true
         end
@@ -420,27 +440,158 @@ local function walkTo(token, target, options)
         local stopped = root.AssemblyLinearVelocity.Magnitude < STOPPED_SPEED
         local refresh = os.clock() - lastIssue > 2 or (stopped and os.clock() - lastIssue > REISSUE_WHEN_STOPPED)
         if refresh then
-            humanoid:MoveTo(Vector3.new(target.X, root.Position.Y, target.Z))
+            humanoid:MoveTo(Vector3.new(target.X, position.Y, target.Z))
             lastIssue = os.clock()
         end
-        -- Stuck detection: less than 2 studs of progress in 1.5 s -> jump.
-        if os.clock() - lastProgressCheck > 1.5 then
-            if lastDistance - remaining < 2 then
-                humanoid.Jump = true
-                humanoid:MoveTo(Vector3.new(target.X, root.Position.Y, target.Z))
-                lastIssue = os.clock()
+        if os.clock() - lastCheck > STUCK_CHECK then
+            local gained = lastDistance - remaining
+            if gained < STUCK_PROGRESS then
+                attempts += 1
+                if attempts == 1 then
+                    humanoid.Jump = true
+                    humanoid:MoveTo(Vector3.new(target.X, position.Y, target.Z))
+                elseif attempts == 2 then
+                    local toward = Vector3.new(target.X - position.X, 0, target.Z - position.Z)
+                    if toward.Magnitude > 0.1 then
+                        local side = Vector3.new(-toward.Unit.Z, 0, toward.Unit.X)
+                        humanoid:MoveTo(position + side * 6 * (token % 2 == 0 and 1 or -1))
+                        lastIssue = os.clock()
+                    end
+                else
+                    return false, "stuck", position
+                end
+            elseif gained > STUCK_PROGRESS * 2 then
+                attempts = 0
             end
             lastDistance = remaining
-            lastProgressCheck = os.clock()
+            lastCheck = os.clock()
         end
         task.wait(0.05)
     end
     return false, "timed out"
 end
 
-local function formatPosition(position)
-    return ("(%d, %d, %d)"):format(position.X, position.Y, position.Z)
+-- Take-off for a jump step: jump, then head for the landing spot.
+local function jumpTo(token, landing, options)
+    local humanoid = Player.humanoid()
+    if not humanoid then
+        return
+    end
+    humanoid.Jump = true
+    humanoid:MoveTo(Vector3.new(landing.X, landing.Y, landing.Z))
+    local until_ = os.clock() + 1.6
+    while os.clock() < until_ and Movement.isCurrent(token) do
+        local root = Player.root()
+        if root and (Vector3.new(root.Position.X, 0, root.Position.Z) - Vector3.new(landing.X, 0, landing.Z)).Magnitude < 3.5 then
+            return
+        end
+        task.wait(0.05)
+    end
 end
+
+local function planYield(token, options)
+    return function()
+        task.wait()
+        return Movement.isCurrent(token) and (not options.shouldContinue or options.shouldContinue())
+    end
+end
+
+local function walkTo(token, target, options)
+    local humanoid = Player.humanoid()
+    local root = Player.root()
+    if not humanoid or not root then
+        return false, "no character"
+    end
+    local tolerance = options.tolerance or 4
+    local walkSpeed = math.max(humanoid.WalkSpeed, 8)
+    local startDistance = distance(root.Position, target)
+    local deadline = os.clock() + (options.timeout or (startDistance / walkSpeed * 2 + 4))
+
+    -- Planning: only for real trips whose straight line is not walkable.
+    local steps = { { position = target } }
+    local planned = options.avoid ~= false
+        and startDistance >= PLAN_MIN_DISTANCE
+        and Config.get("vars.walkavoid") ~= false
+    local blockedPoints = {}
+    local function plan(fresh)
+        local current = Player.root()
+        if not current then
+            return nil
+        end
+        local ok, result, info = pcall(WalkPath.plan, current.Position, target, {
+            yield = planYield(token, options),
+            fresh = fresh,
+            blocked = blockedPoints,
+        })
+        if not ok then
+            Logger.warn("Walk route failed: " .. tostring(result))
+            return nil
+        end
+        if not result then
+            if info ~= "cancelled" then
+                Logger.debug("Walk route: " .. tostring(info) .. ", walking straight")
+            end
+            return nil
+        end
+        return result, info
+    end
+    if planned then
+        local okStraight, straight = pcall(WalkPath.straightOk, root.Position, target)
+        if okStraight and not straight then
+            local result, info = plan(false)
+            if result then
+                steps = result
+                local jumps = 0
+                for _, step in ipairs(result) do
+                    if step.jump then
+                        jumps += 1
+                    end
+                end
+                Logger.info(("Walk route: %d steps (%d jumps), %d studs (straight %d)"):format(
+                    #result, jumps, info.length, info.direct))
+                -- the planned way is longer than the straight line: more time
+                deadline = math.max(deadline, os.clock() + info.length / walkSpeed * 2 + 6)
+            end
+            if not Movement.isCurrent(token) then
+                return false, "cancelled"
+            end
+        end
+    end
+
+    local replans = 0
+    local index = 1
+    while index <= #steps do
+        local step = steps[index]
+        local last = index == #steps
+        local ok, reason, where = walkLeg(token, step.position, options, last and tolerance or (step.jump and 2.5 or 4), deadline)
+        if ok then
+            if step.jump and step.landing then
+                jumpTo(token, step.landing, options)
+            end
+            index += 1
+        elseif reason == "stuck" and planned and replans < MAX_REPLANS then
+            replans += 1
+            local current = Player.root()
+            if current then
+                -- remember the spot in front of the character as blocked and plan again
+                local toward = Vector3.new(step.position.X - current.Position.X, 0, step.position.Z - current.Position.Z)
+                local ahead = toward.Magnitude > 0.1 and current.Position + toward.Unit * 4 or current.Position
+                table.insert(blockedPoints, ahead)
+                Logger.info(("Walk stuck at %s, planning around it (%d/%d)"):format(formatPosition(current.Position), replans, MAX_REPLANS))
+            end
+            local result = plan(true)
+            if not result then
+                return false, "stuck", where
+            end
+            steps, index = result, 1
+            deadline = math.max(deadline, os.clock() + 12)
+        else
+            return false, reason, where
+        end
+    end
+    return true
+end
+
 
 -- The blocked entry covering `target` while the hive still has no more
 -- bees than when the game sent us back, else nil.
@@ -503,10 +654,10 @@ local function report(result, options)
     end
     local name = options.label or formatPosition(result.target)
     if result.ok then
-        Logger.success(("[Tween OK] reached %s (%d studs, %.1f s)"):format(name, result.distance, result.seconds))
+        Logger.success(("[%s OK] reached %s (%d studs, %.1f s)"):format(result.mode == "Walk" and "Walk" or "Tween", name, result.distance, result.seconds))
         return
     end
-    local line = ("[Tween FAIL] %s: %s after %.1f s"):format(name, result.reason, result.seconds)
+    local line = ("[%s FAIL] %s: %s after %.1f s"):format(result.mode == "Walk" and "Walk" or "Tween", name, result.reason, result.seconds)
     if result.sentTo then
         line ..= (" (sent to %s; %d bees, this zone probably needs more)"):format(formatPosition(result.sentTo), Hive.beeCount())
     elseif result.blockedBees then
@@ -553,7 +704,10 @@ function Movement.to(target, options)
     end
     local ok, reason, sentTo
     if mode == "Walk" then
-        ok, reason = walkTo(token, target, options)
+        ok, reason, sentTo = walkTo(token, target, options)
+        if reason == "sent back by the game" then
+            options.fallbackTween = nil -- the game said no; flying there would be sent back too
+        end
         if not ok and options.fallbackTween and Movement.isCurrent(token) then
             ok, reason, sentTo = tweenTo(token, target, options)
         end
