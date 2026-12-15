@@ -14048,11 +14048,11 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
     search.key = key
 
     -- Floor below (x, z) reachable from height y, or nil.
-    function search.floor(x, z, y)
+    function search.floor(x, z, y, exact)
         -- remembered per cell and 3-stud band of the starting height (the map is static)
         local fk = ((math.floor(x / CELL + 0.5) + 16384) * 32768 + (math.floor(z / CELL + 0.5) + 16384)) * 64
             + math.clamp(math.floor(y / 3) + 16, 0, 63)
-        local known = memoFloors[fk]
+        local known = not exact and memoFloors[fk] or nil
         if known ~= nil then
             return known or nil
         end
@@ -14060,8 +14060,10 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked)
         local top = y + STEP_UP + 0.4
         local hit = workspace:Raycast(Vector3.new(x, top, z), Vector3.new(0, -(STEP_UP + 0.4 + DROP_MAX), 0), rayParams)
         local result = hit and hit.Normal.Y >= MIN_NORMAL_Y and hit.Position.Y or false
-        memoFloors[fk] = result
-        memoCount += 1
+        if not exact then
+            memoFloors[fk] = result
+            memoCount += 1
+        end
         return result or nil
     end
 
@@ -14243,7 +14245,7 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
     local goalCx, goalCz = math.floor(to.X / CELL + 0.5), math.floor(to.Z / CELL + 0.5)
 
     -- The start stands wherever the character is; use its own floor height.
-    local startFloor = search.floor(from.X, from.Z, from.Y - 1) or (from.Y - 3)
+    local startFloor = search.floor(from.X, from.Z, from.Y - 1, true) or (from.Y - 3)
     local startKey = search.key(startCx, startCz, startFloor)
     local goalFloor = to.Y - 3 -- the floor under the goal (root height is about 3 above it)
     local function toGoal(cx, cz, y)
