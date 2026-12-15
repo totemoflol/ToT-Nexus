@@ -574,6 +574,23 @@ Patch on foot with 10 jumps 5 times (17-25 s; two runs needed one restart at ste
 (walking down, 11.4 s) every time. Other recorded routes can be added to `RecordedRoutes.list` the same way (Stump Field is the
 other field still using the Tween fallback).
 
+Changed 2026-12-15 (Route Recorder): `Misc/BSS/tools/RouteRecorder.lua` (a tool for the owner, not part of Atlas X; the owner
+runs it by loadstring while walking by hand). Draggable window: name box, REC / PAUSE (one button), UNDO PIECE, CLOSE ROUTE, NEW
+ROUTE, COPY LUA, COPY JSON, "-" minimizes. A route is recorded in pieces (REC ... PAUSE, repeat). Samples every 0.1 s (kept when
+moved 0.6 studs or each second) with state, floor part, normal, glider; events for jump key, state changes and the E key. CLOSE
+turns the pieces into steps: take-off is paired with the next Landed (< 3 s) as `step(x, y, z, {landing})`, walk runs are
+simplified (Douglas-Peucker 1.2 studs), duplicates within 0.6 studs dropped, gaps over 8 studs between pieces are listed as
+WARNING lines. COPY LUA puts a ready `{ name, minBees, steps }` entry for `Game/RecordedRoutes.lua` on the clipboard and in
+`AtlasX_Recordings/<name>-<time>.lua` (executor workspace); COPY JSON saves every sample and event (`.json`). API:
+`getgenv().AXRecorder` (startPiece, pausePiece, undoPiece, closeRoute, newRoute, exportLua, exportJson, copyLua, copyJson,
+stop). It keeps the character awake (Idled + a nudge every 240 s). Checked live (Delta): loaded by commit hash, two pieces
+recorded with a walk and a jump, closed, Lua / JSON exported and written to the folder, every button clicked, stop() removes
+the window; test files deleted. NOT checked: a long hand-walked route with many jumps (the owner is going to record those).
+Sim experiment (not in the repo): a layered height map sampled at 2 studs and a jump simulator + A* designed a Pepper route of
+436 studs (hand route 497) but it got stuck at 2 steps live (thin geometry, air control); the hand-recorded route stays the
+reliable macro. Branch `claude/adoring-knuth-50p794` holds planner experiments (jump physics, GetPartsInPart body check, recorded
+routes tried before the Tween fallback) that are NOT in `main`.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
