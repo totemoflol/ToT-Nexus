@@ -519,6 +519,24 @@ because the client was DISCONNECTED FOR BEING IDLE 20 MINUTES (Roblox counts inp
 Anti AFK; the stuck logs after Rose are that disconnect, not the planner) - those trips are NOT tested. Failed searches cost a
 few seconds of sliced work once (then cached). Not tested: through the full Atlas X (UI switch, Runner jobs), at the owner's low FPS.
 
+Changed 2026-12-15 (later): Walk follow-up after live tests with the movement harness (Movement + its modules loaded by commit
+hash, character really walking, anti-idle script running in the client). (1) Idle disconnect: the earlier batch died because the
+harness had no Anti AFK; `Features/Misc/AntiAfk.lua` (setting misc.antiafk) now also nudges every 4 minutes as a backup to the
+Idled event. (2) `Walk Falls Back To Tween` (`vars.walkfallback`, default true, Config > Movement): when the walk planner finds
+no path ("no path", returned at once) or the walk stays stuck after 3 replans, `Movement.to` flies there instead with the
+obstacle-aware Tween route (`Game/Route.lua`); NOT used after "sent back by the game". Needed for Pineapple Patch, Stump Field,
+Pepper Patch and Mountain Top, which sit on levels the walk planner cannot reach (a 48-stud cliff to Level 3, probably a cannon /
+portal / ladder trip in the game). (3) The planner counts the goal's HEIGHT now (a goal on a cliff top used to be "reached" at the
+cliff's foot, because `Movement.distance` is horizontal only), and a planned walk only counts as arrived within 25 studs in
+height. (4) `Game/WalkPath.lua` keeps a cell memo, a floor-height memo and a tops memo across plans (reset when the Gates'
+CanCollide states change or past 160000 entries), shortcuts the chain by bisection, nudges edge nodes inward; cold plan of the
+600-stud Cactus trip 3.5 s -> 1.3 s (sliced work), nearby starts reuse the cells. (5) `Features/Misc/NavWarmup.lua`: 25 s after
+start (and 6 s after field / movement settings change) plans hive <-> field1..3 in the background (read-only, sliced). Live
+results (character walked, jump power 77, walk speed 33): Walk OK both ways hive <-> Mushroom, Sunflower, Dandelion, Rose,
+Clover, Spider, Cactus, Blue Flower, Pumpkin, Pine Tree, Bamboo, Strawberry, Wealth Clock; fallback Tween OK (first real flights
+of `Route.lua`, 'around'/'over' routes of 400-800 studs, arrived at remaining 0) for Pineapple, Stump, Pepper, Mountain Top and
+back. NOT tested: through the full Atlas X (UI, Runner jobs, NavWarmup), at the owner's low FPS, the kick question.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
