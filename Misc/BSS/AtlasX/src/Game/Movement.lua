@@ -639,6 +639,21 @@ local function walkTo(token, target, options)
     while index <= #steps do
         local step = steps[index]
         local last = index == #steps
+        -- A jump is made at speed and facing the landing: first run to a point a few studs before the
+        -- take-off, on the line from the landing through it.
+        if step.jump and step.landing and not step.approached then
+            step.approached = true
+            local root = Player.root()
+            local along = Vector3.new(step.landing.X - step.position.X, 0, step.landing.Z - step.position.Z)
+            if root and along.Magnitude > 1 then
+                local approach = step.position - along.Unit * 7
+                local previousStep = steps[index - 1]
+                -- only when it lies roughly where the character comes from (not behind a wall or off a ledge)
+                if previousStep and distance(approach, previousStep.position) < distance(step.position, previousStep.position) then
+                    walkLeg(token, Vector3.new(approach.X, step.position.Y, approach.Z), options, 3, os.clock() + 3)
+                end
+            end
+        end
         local ok, reason, where = walkLeg(token, step.position, options, last and tolerance or ((step.jump or step.transport) and 2.5 or 4), deadline, planned and last and ARRIVE_HEIGHT or nil)
         if ok then
             if step.transport then

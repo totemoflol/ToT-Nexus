@@ -12283,6 +12283,21 @@ local function walkTo(token, target, options)
     while index <= #steps do
         local step = steps[index]
         local last = index == #steps
+        -- A jump is made at speed and facing the landing: first run to a point a few studs before the
+        -- take-off, on the line from the landing through it.
+        if step.jump and step.landing and not step.approached then
+            step.approached = true
+            local root = Player.root()
+            local along = Vector3.new(step.landing.X - step.position.X, 0, step.landing.Z - step.position.Z)
+            if root and along.Magnitude > 1 then
+                local approach = step.position - along.Unit * 7
+                local previousStep = steps[index - 1]
+                -- only when it lies roughly where the character comes from (not behind a wall or off a ledge)
+                if previousStep and distance(approach, previousStep.position) < distance(step.position, previousStep.position) then
+                    walkLeg(token, Vector3.new(approach.X, step.position.Y, approach.Z), options, 3, os.clock() + 3)
+                end
+            end
+        end
         local ok, reason, where = walkLeg(token, step.position, options, last and tolerance or ((step.jump or step.transport) and 2.5 or 4), deadline, planned and last and ARRIVE_HEIGHT or nil)
         if ok then
             if step.transport then
@@ -14196,7 +14211,7 @@ local function jumpPhysics()
     local apex = v0 * v0 / (2 * gravity)
     return {
         v0 = v0, g = gravity, speed = speed, apex = apex,
-        max = math.min(apex + 0.8, MAX_JUMP_HEIGHT), -- highest ledge landed on (the humanoid steps up the last stud)
+        max = math.min(apex * 0.92 + 0.8, MAX_JUMP_HEIGHT), -- highest ledge planned for: a margin below what a human cleared (17.4)
     }
 end
 
@@ -14573,22 +14588,37 @@ local function runSearch(from, to, pad, jumpMax, budget, trace, blocked, cellLim
                             end
                         end
                     end
-                    if wantsJump and (info == false or info) then
+                    if wantsJump then
+                        -- Candidates one cell farther each; the take-off must be neither too close (the jump is
+                        -- not as high as the ledge yet when it reaches its face) nor too far (out of reach), with a
+                        -- margin on both sides because the walker is not exact. The best of the first few wins.
                         local stepLength = (diagonal and 1.4142 or 1) * CELL
+                        local bestLanding, bestScore, bestDy, bestDistance, firstAt
                         for reach = 1, MAX_JUMP_CELLS do
+                            if firstAt and reach > firstAt + 3 then
+                                break
+                            end
                             local distance = reach * stepLength
                             local landing = search.landing(node.cx + d[1] * reach, node.cz + d[2] * reach, node)
                             if landing then
                                 local dy = landing.y - node.y
                                 if dy <= jumpMax and dy >= -6 and (dy > STEP_UP or reach > 1 or info == false) then
                                     local _, reachable, nearest = jumpFlight(physics, dy)
-                                    if distance <= reachable and distance >= nearest and search.arcClear(node, landing, dy, physics) then
-                                        jumpInfo = landing
-                                        jumpCost = distance + 6 + math.max(dy, 0) * 0.6
-                                        break
+                                    local low, high = nearest * 1.25, reachable * 0.85
+                                    if distance >= low and distance <= high and search.arcClear(node, landing, dy, physics) then
+                                        local score = math.abs(distance - (low + high) / 2) + math.max(dy, 0) * 0.3
+                                        if not bestScore or score < bestScore then
+                                            bestLanding, bestScore, bestDy, bestDistance = landing, score, dy, distance
+                                        end
+                                        firstAt = firstAt or reach
                                     end
                                 end
                             end
+                        end
+                        if bestLanding then
+                            jumpInfo = bestLanding
+                            jumpCost = bestDistance + 6 + math.max(bestDy, 0) * 0.6
+                                + math.max(bestDy - physics.apex * 0.7, 0) * 2 -- high ledges are riskier
                         end
                     end
                     if info then
