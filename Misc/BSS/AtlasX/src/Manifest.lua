@@ -66,6 +66,7 @@ return {
     "Game/Effects",
     "Game/Fields",
     "Game/GameModules",
+    "Game/Glide",
     "Game/Hive",
     "Game/Input",
     "Game/Monsters",
