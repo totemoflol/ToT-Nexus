@@ -44,12 +44,6 @@ local FREE_ZONE = 12 -- studs next to the start and goal that are not sampled
 local MAX_SHAPECAST = 900 -- the engine refuses shapecasts longer than 1024
 local MIN_OBSTACLE_SIZE = 3 -- largest side (studs) below which a part is ignored
 local END_GRACE = 4.5 -- a hit this close to either end of a leg is the ground the end rests on
--- The map's wall (workspace.Map.Boundary, collision group GlobalBarriers): a flight that touches it is
--- sent back to the hive by the game (seen at the wedge between the hive and the Coconut Field: the planned
--- legs passed within a few studs of it and the flight, which cuts corners, clipped it). The legs are
--- checked against it with a much bigger box than the character.
-local BARRIER_BOX = Vector3.new(16, 16, 16)
-local BARRIER_GRACE = 6 -- a hit this close to a leg's end is the waypoint resting beside the wall
 local MAX_CLIMB = 300 -- studs above the higher end a route may go
 local MIN_PLAN_DISTANCE = 30 -- shorter trips are flown straight
 local AROUND_OFFSETS = { 25, -25, 50, -50, 90, -90, 150, -150 }
@@ -125,37 +119,8 @@ local function makeBudget(yieldFn)
     return budget
 end
 
--- The map wall (Map.Boundary) within the barrier box's reach of the leg a -> b, or nil.
-local barrierParams, barrierParamsAt = nil, 0
-local function barrierHit(a, b)
-    local now = os.clock()
-    if not barrierParams or now - barrierParamsAt > 30 then
-        barrierParamsAt = now
-        barrierParams = nil
-        local map = workspace:FindFirstChild("Map")
-        local boundary = map and map:FindFirstChild("Boundary")
-        if boundary then
-            barrierParams = RaycastParams.new()
-            barrierParams.FilterType = Enum.RaycastFilterType.Include
-            barrierParams.FilterDescendantsInstances = { boundary }
-        end
-    end
-    if not barrierParams then
-        return nil
-    end
-    local rem = b - a
-    if rem.Magnitude < 1 or rem.Magnitude > MAX_SHAPECAST then
-        return nil
-    end
-    local hit = workspace:Blockcast(CFrame.new(a), BARRIER_BOX, rem, barrierParams)
-    if hit and (hit.Position - a).Magnitude > BARRIER_GRACE and (hit.Position - b).Magnitude > BARRIER_GRACE then
-        return hit
-    end
-    return nil
-end
-
 -- First obstacle between a and b for the character-sized box, or nil.
-local function firstObstacle(a, b, params, budget)
+local function firstHit(a, b, params, budget)
     local cur = a
     for _ = 1, 24 do
         local rem = b - cur
@@ -181,12 +146,6 @@ local function firstObstacle(a, b, params, budget)
         end
     end
     return nil
-end
-
--- First thing a flight from a to b would run into: an obstacle for the character-sized box, or
--- the map wall within the bigger barrier box.
-local function firstHit(a, b, params, budget)
-    return firstObstacle(a, b, params, budget) or barrierHit(a, b)
 end
 
 -- Height of the highest obstacle surface at (x, z) below yTop, or nil.
