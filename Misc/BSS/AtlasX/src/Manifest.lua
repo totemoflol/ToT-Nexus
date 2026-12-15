@@ -76,6 +76,7 @@ return {
     "Game/Route",
     "Game/Tokens",
     "Game/Toys",
+    "Game/WalkPath",
     "Loading/Bootstrap",
     "Loading/Pacer",
     "Tabs/Combat",

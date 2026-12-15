@@ -13562,6 +13562,525 @@ end
 
 return Toys
 end
+BUNDLED_MODULES["Game/WalkPath"] = function(...)
+--[[
+    Game/WalkPath.lua
+    Ground path planner for Walk movement.
+
+    Humanoid:MoveTo in a straight line walks into walls, fences, machines and
+    cliffs. Roblox's PathfindingService does not help in this game (checked
+    live: NoPath to almost every field, even from the hive area, and "too
+    long" past a few hundred studs), so Atlas X plans over the real
+    collision geometry itself.
+
+    WalkPath.plan(from, to, options) returns a list of steps
+        { position = Vector3, jump = boolean }
+    (from excluded, to last) or nil and a reason.
+
+    How it plans (a grid A* built lazily while it searches):
+      * cells are CELL studs wide; a node is a cell plus a floor height, so
+        bridges, platforms and multi-level areas work (the floor under a
+        neighbour is found by a downward ray from just above the current
+        floor, not from the sky);
+      * a cell can be stood in when the floor is walkable (upward normal),
+        within STEP_UP of the current floor (or a drop of up to DROP_MAX) and
+        a body-sized box above the floor touches no collidable part;
+      * a low obstacle (a fence, a kerb) that is thin enough and lower than
+        the character can jump becomes a jump edge over it;
+      * diagonal moves need both side cells free (no corner cutting);
+      * the result is simplified: nodes in a line merge, and farther
+        look-ahead legs replace a run of nodes when a swept box and floor
+        samples show the straight leg is walkable.
+    Work is time-sliced (SLICE_SECONDS per frame) through options.yield, and
+    results are cached by rounded start and goal.
+
+    Only parts that are collidable count; the character, other players' ghost
+    parts and the game's effect folders are ignored.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua); this module needs none
+
+local WalkPath = {}
+
+local Players = game:GetService("Players")
+
+-- Tunables ------------------------------------------------------------------
+local CELL = 4 -- grid size in studs
+local STEP_UP = 2.3 -- highest rise between neighbouring floors that is walked
+local DROP_MAX = 14 -- longest drop that is accepted
+local MIN_NORMAL_Y = 0.6 -- flattest-to-steepest floor that is walkable (cos 53 deg)
+local BODY = Vector3.new(3.4, 4.2, 3.4) -- clearance box
+local BODY_LIFT = 4.2 -- box centre above the floor (bottom 2.1: steps and kerbs are ignored)
+local JUMP_CLEARANCE = 5 -- studs above the jump-over obstacle the body box must clear
+local MAX_JUMP_HEIGHT = 8.5 -- never plan a jump over something higher than this
+local MAX_NODES = 14000 -- cells evaluated per search
+local PADDING = { 60, 140, 300 } -- corridor padding around the straight line, tried in turn
+local HEURISTIC_WEIGHT = 1.15 -- slightly greedy: faster, a little longer paths
+local SLICE_SECONDS = 0.004 -- planning work per frame before it yields
+local CACHE_SECONDS = 600
+local CACHE_LIMIT = 48
+local LOOKAHEAD = 10 -- nodes the simplifier tries to skip at once
+local MIN_PLAN_DISTANCE = 12
+
+-- Folders whose contents move or are only effects.
+local IGNORED_FOLDERS = {
+    "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons",
+    "GhostPlayerParts",
+}
+
+local DIRECTIONS = {
+    { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
+    { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 },
+}
+
+local cache = {}
+local cacheCount = 0
+
+-- Shared query parameters (rebuilt every few seconds: players come and go) ----
+local rayParams, overlapParams, paramsAt = nil, nil, 0
+
+local function buildParams()
+    local list = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Character then
+            list[#list + 1] = player.Character
+        end
+    end
+    for _, name in ipairs(IGNORED_FOLDERS) do
+        local folder = workspace:FindFirstChild(name)
+        if folder then
+            list[#list + 1] = folder
+        end
+    end
+    rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.RespectCanCollide = true
+    rayParams.FilterDescendantsInstances = list
+    overlapParams = OverlapParams.new()
+    overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+    overlapParams.RespectCanCollide = true
+    overlapParams.MaxParts = 6
+    overlapParams.FilterDescendantsInstances = list
+    paramsAt = os.clock()
+end
+
+local function params()
+    if not rayParams or os.clock() - paramsAt > 3 then
+        buildParams()
+    end
+end
+
+-- Jump height of the local character (studs), conservative.
+local function jumpHeight()
+    local character = Players.LocalPlayer and Players.LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local height = 6
+    if humanoid then
+        local ok, value = pcall(function()
+            if humanoid.UseJumpPower then
+                return humanoid.JumpPower ^ 2 / (2 * workspace.Gravity)
+            end
+            return humanoid.JumpHeight
+        end)
+        if ok and type(value) == "number" and value > 0 then
+            height = value
+        end
+    end
+    return math.min(height * 0.8, MAX_JUMP_HEIGHT)
+end
+
+-- Top of a part in world space (from its eight corners).
+local function partTop(part)
+    local cf, size = part.CFrame, part.Size
+    local top = -math.huge
+    for _, sx in ipairs({ -0.5, 0.5 }) do
+        for _, sy in ipairs({ -0.5, 0.5 }) do
+            for _, sz in ipairs({ -0.5, 0.5 }) do
+                top = math.max(top, cf:PointToWorldSpace(Vector3.new(sx * size.X, sy * size.Y, sz * size.Z)).Y)
+            end
+        end
+    end
+    return top
+end
+
+-- Search state ---------------------------------------------------------------
+local function makeSearch(from, to, pad, jumpMax, budget)
+    local flat = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+    local direction = flat.Magnitude > 0 and flat.Unit or Vector3.new(1, 0, 0)
+    local side = Vector3.new(-direction.Z, 0, direction.X)
+    local length = flat.Magnitude
+    local search = {
+        cells = {}, -- key -> info or false
+        evaluated = 0,
+    }
+
+    -- Corridor test: distance from the straight line and from the ends.
+    function search.inCorridor(x, z)
+        local dx, dz = x - from.X, z - from.Z
+        local along = dx * direction.X + dz * direction.Z
+        local across = dx * side.X + dz * side.Z
+        return along > -pad and along < length + pad and math.abs(across) < pad
+    end
+
+    local function key(cx, cz, y)
+        return ((cx + 16384) * 32768 + (cz + 16384)) * 128 + math.clamp(math.floor(y / 6) + 32, 0, 127)
+    end
+    search.key = key
+
+    -- Floor below (x, z) reachable from height y, or nil.
+    function search.floor(x, z, y)
+        budget.tick()
+        local top = y + STEP_UP + 0.4
+        local hit = workspace:Raycast(Vector3.new(x, top, z), Vector3.new(0, -(STEP_UP + 0.4 + DROP_MAX), 0), rayParams)
+        if not hit or hit.Normal.Y < MIN_NORMAL_Y then
+            return nil
+        end
+        return hit.Position.Y
+    end
+
+    -- Parts in the body box over a floor at (x, floorY, z).
+    function search.blockers(x, floorY, z)
+        budget.tick()
+        return workspace:GetPartBoundsInBox(CFrame.new(x, floorY + BODY_LIFT, z), BODY, overlapParams)
+    end
+
+    -- Node for the cell containing (x, z) standing at floor y; false = blocked.
+    function search.node(cx, cz, fromY)
+        local x, z = cx * CELL, cz * CELL
+        local floorY = search.floor(x, z, fromY)
+        if not floorY then
+            return false, nil, nil
+        end
+        local k = key(cx, cz, floorY)
+        local cached = search.cells[k]
+        if cached ~= nil then
+            return cached, floorY, k
+        end
+        search.evaluated += 1
+        local parts = search.blockers(x, floorY, z)
+        local info
+        if #parts == 0 then
+            info = { cx = cx, cz = cz, y = floorY }
+        else
+            info = false
+            local tallest = -math.huge
+            for _, part in ipairs(parts) do
+                tallest = math.max(tallest, part:IsA("Terrain") and math.huge or partTop(part))
+            end
+            search.cells[k .. "t"] = tallest -- remembered for jump-over tests
+        end
+        search.cells[k] = info
+        return info, floorY, k
+    end
+    return search
+end
+
+-- Binary min-heap on field f --------------------------------------------------
+local function heapPush(heap, node)
+    heap[#heap + 1] = node
+    local i = #heap
+    while i > 1 do
+        local parent = i // 2
+        if heap[parent].f <= heap[i].f then
+            break
+        end
+        heap[parent], heap[i] = heap[i], heap[parent]
+        i = parent
+    end
+end
+
+local function heapPop(heap)
+    local top = heap[1]
+    local last = table.remove(heap)
+    if #heap > 0 then
+        heap[1] = last
+        local i, n = 1, #heap
+        while true do
+            local l, r, s = i * 2, i * 2 + 1, i
+            if l <= n and heap[l].f < heap[s].f then s = l end
+            if r <= n and heap[r].f < heap[s].f then s = r end
+            if s == i then break end
+            heap[s], heap[i] = heap[i], heap[s]
+            i = s
+        end
+    end
+    return top
+end
+
+-- Work budget: yields now and then so planning never holds a frame.
+local function makeBudget(yieldFn)
+    local budget = { cancelled = false, sliceStart = os.clock() }
+    function budget.tick()
+        if os.clock() - budget.sliceStart >= SLICE_SECONDS then
+            if yieldFn then
+                if yieldFn() == false then
+                    budget.cancelled = true
+                end
+            else
+                task.wait()
+            end
+            budget.sliceStart = os.clock()
+        end
+    end
+    return budget
+end
+
+-- One A* run inside a corridor. Returns the node chain or nil, reason.
+local function runSearch(from, to, pad, jumpMax, budget, trace)
+    local search = makeSearch(from, to, pad, jumpMax, budget)
+    params()
+    local startCx, startCz = math.floor(from.X / CELL + 0.5), math.floor(from.Z / CELL + 0.5)
+    local goalCx, goalCz = math.floor(to.X / CELL + 0.5), math.floor(to.Z / CELL + 0.5)
+
+    -- The start stands wherever the character is; use its own floor height.
+    local startFloor = search.floor(from.X, from.Z, from.Y - 1) or (from.Y - 3)
+    local startKey = search.key(startCx, startCz, startFloor)
+    local startNode = { cx = startCx, cz = startCz, y = startFloor, g = 0, key = startKey }
+    startNode.f = ((startCx - goalCx) ^ 2 + (startCz - goalCz) ^ 2) ^ 0.5 * CELL * HEURISTIC_WEIGHT
+    local open, best, closed = { startNode }, {}, {}
+    best[startKey] = startNode
+    local nearest, nearestH = startNode, math.huge
+
+    while #open > 0 do
+        if budget.cancelled then
+            return nil, "cancelled"
+        end
+        if search.evaluated > MAX_NODES then
+            break
+        end
+        local node = heapPop(open)
+        if not closed[node.key] then
+            closed[node.key] = true
+            local h = ((node.cx - goalCx) ^ 2 + (node.cz - goalCz) ^ 2) ^ 0.5 * CELL
+            if h < nearestH then
+                nearest, nearestH = node, h
+            end
+            if h <= CELL * 1.5 then
+                nearest = node
+                break
+            end
+            for _, d in ipairs(DIRECTIONS) do
+                local ncx, ncz = node.cx + d[1], node.cz + d[2]
+                local nx, nz = ncx * CELL, ncz * CELL
+                if search.inCorridor(nx, nz) then
+                    local diagonal = d[1] ~= 0 and d[2] ~= 0
+                    local cost = (diagonal and 1.4142 or 1) * CELL
+                    local info = search.node(ncx, ncz, node.y)
+                    local jump = false
+                    -- Corner cutting: both side cells must be walkable too.
+                    if info and diagonal then
+                        local a = search.node(node.cx + d[1], node.cz, node.y)
+                        local b = search.node(node.cx, node.cz + d[2], node.y)
+                        if not a or not b then
+                            info = false
+                        end
+                    end
+                    -- A step up or down that is too big is not a walk: info is nil from floor().
+                    if info and math.abs(info.y - node.y) > STEP_UP and info.y > node.y then
+                        info = false
+                    end
+                    if info == false and not diagonal then
+                        -- Jump over something low and thin: land two cells on.
+                        local _, floorY, k = search.node(ncx, ncz, node.y)
+                        local top = search.cells[(k or "") .. "t"]
+                        if top and top - node.y <= jumpMax then
+                            -- The body must clear it, and the cell beyond must be a floor.
+                            local jx, jz = node.cx + d[1] * 2, node.cz + d[2] * 2
+                            local landing = search.node(jx, jz, node.y)
+                            if landing and math.abs(landing.y - node.y) <= STEP_UP + 1 then
+                                info, ncx, ncz, jump = landing, jx, jz, true
+                                cost = CELL * 2 + 6
+                            end
+                        end
+                    end
+                    if info then
+                        local k = info.cx and search.key(info.cx, info.cz, info.y)
+                        local g = node.g + cost + (info.y < node.y - 6 and 3 or 0)
+                        local known = best[k]
+                        if not known or g < known.g then
+                            local nh = ((info.cx - goalCx) ^ 2 + (info.cz - goalCz) ^ 2) ^ 0.5 * CELL
+                            local neighbour = {
+                                cx = info.cx, cz = info.cz, y = info.y, g = g, key = k,
+                                f = g + nh * HEURISTIC_WEIGHT, parent = node, jump = jump,
+                            }
+                            best[k] = neighbour
+                            heapPush(open, neighbour)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local reached = nearestH <= CELL * 2.5
+    if not reached then
+        if trace then
+            trace(("search stopped %d cells, nearest %.0f studs from the goal"):format(search.evaluated, nearestH))
+        end
+        return nil, "no path", nearest
+    end
+    local chain = {}
+    local cursor = nearest
+    while cursor do
+        table.insert(chain, 1, cursor)
+        cursor = cursor.parent
+    end
+    return chain, search.evaluated
+end
+
+-- Straight leg a -> b is walkable: a swept body box is clear and the floor
+-- under samples every 3 studs stays within STEP_UP of the straight line.
+local function legWalkable(a, b)
+    params()
+    local d = b - a
+    local length = d.Magnitude
+    if length < 1 then
+        return true
+    end
+    local sweep = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+    -- body box swept along the leg (at the leg's own start height)
+    local steps = math.max(1, math.ceil(length / 3))
+    local lastY = a.Y
+    for i = 1, steps do
+        local t = i / steps
+        local x, z = a.X + sweep.X * t, a.Z + sweep.Z * t
+        local ray = workspace:Raycast(Vector3.new(x, lastY + STEP_UP + 0.4, z), Vector3.new(0, -(STEP_UP + 0.4 + 6), 0), rayParams)
+        if not ray or ray.Normal.Y < MIN_NORMAL_Y then
+            return false
+        end
+        local expected = a.Y + (b.Y - a.Y) * t
+        if math.abs(ray.Position.Y - expected) > STEP_UP + 0.5 then
+            return false
+        end
+        local parts = workspace:GetPartBoundsInBox(CFrame.new(x, ray.Position.Y + BODY_LIFT, z), BODY, overlapParams)
+        if #parts > 0 then
+            return false
+        end
+        lastY = ray.Position.Y
+    end
+    return true
+end
+
+-- Chain of nodes -> steps (positions at standing height, jump flags), merged
+-- and shortcut where a longer straight leg is walkable.
+local function toSteps(chain, from, to)
+    local points = {}
+    for index, node in ipairs(chain) do
+        points[#points + 1] = { pos = Vector3.new(node.cx * CELL, node.y, node.cz * CELL), jump = node.jump == true }
+        if index == 1 then
+            points[1].pos = Vector3.new(from.X, node.y, from.Z)
+            points[1].jump = false
+        end
+    end
+    -- Shortcuts: from point i, jump ahead to the farthest j (within LOOKAHEAD)
+    -- whose straight leg is walkable and contains no jump step.
+    local result = { points[1] }
+    local i = 1
+    while i < #points do
+        local reach = i + 1
+        local limit = math.min(#points, i + LOOKAHEAD)
+        for j = limit, i + 2, -1 do
+            local hasJump = false
+            for k = i + 1, j do
+                if points[k].jump then
+                    hasJump = true
+                    break
+                end
+            end
+            if not hasJump and legWalkable(points[i].pos, points[j].pos) then
+                reach = j
+                break
+            end
+        end
+        result[#result + 1] = points[reach]
+        i = reach
+    end
+    -- A jump step is "jump here, then land there": the flag marks the take-off
+    -- waypoint (the one before the landing).
+    local steps = {}
+    for index = 2, #result do
+        local previous = result[index - 1]
+        local current = result[index]
+        local standing = current.pos + Vector3.new(0, 3, 0)
+        if current.jump then
+            -- take-off just before the obstacle: halfway between previous and landing
+            steps[#steps + 1] = { position = previous.pos + Vector3.new(0, 3, 0), jump = true, landing = standing }
+        end
+        steps[#steps + 1] = { position = standing, jump = false }
+    end
+    -- the last step is the goal itself
+    steps[#steps] = { position = to, jump = false }
+    return steps
+end
+
+local function roundedKey(from, to)
+    local function r(v)
+        return math.floor(v / 6 + 0.5)
+    end
+    return ("%d,%d,%d>%d,%d,%d"):format(r(from.X), r(from.Y), r(from.Z), r(to.X), r(to.Y), r(to.Z))
+end
+
+--[[
+    WalkPath.plan(from, to, options)
+    options.yield   function called now and then; return false to abort
+    options.trace   function(message) for diagnostics
+    Returns steps and an info table { cells, length, direct }, or nil and a reason.
+]]
+function WalkPath.plan(from, to, options)
+    options = options or {}
+    local straight = (to - from).Magnitude
+    if straight < MIN_PLAN_DISTANCE then
+        return { { position = to, jump = false } }, { cells = 0, length = straight, direct = straight }
+    end
+    local key = roundedKey(from, to)
+    local cached = cache[key]
+    if cached and os.clock() - cached.time < CACHE_SECONDS then
+        return table.clone(cached.steps), cached.info
+    end
+    local budget = makeBudget(options.yield)
+    params()
+    local jumpMax = jumpHeight()
+    local chain, evaluated, reason
+    for _, pad in ipairs(PADDING) do
+        chain, evaluated = runSearch(from, to, pad, jumpMax, budget, options.trace)
+        if chain or evaluated == "cancelled" or budget.cancelled then
+            break
+        end
+    end
+    if budget.cancelled then
+        return nil, "cancelled"
+    end
+    if not chain then
+        return nil, "no path"
+    end
+    local steps = toSteps(chain, from, to)
+    local length, previous = 0, from
+    for _, step in ipairs(steps) do
+        length += (step.position - previous).Magnitude
+        previous = step.position
+    end
+    local info = { cells = evaluated, length = length, direct = straight }
+    if cacheCount >= CACHE_LIMIT then
+        table.clear(cache)
+        cacheCount = 0
+    end
+    cache[key] = { time = os.clock(), steps = table.clone(steps), info = info }
+    cacheCount += 1
+    return steps, info
+end
+
+-- True when the straight walk from a to b has nothing in the way.
+function WalkPath.straightOk(a, b)
+    params()
+    return legWalkable(Vector3.new(a.X, a.Y - 3, a.Z), Vector3.new(b.X, b.Y - 3, b.Z))
+end
+
+function WalkPath.clearCache()
+    table.clear(cache)
+    cacheCount = 0
+end
+
+return WalkPath
+end
 BUNDLED_MODULES["Loading/Bootstrap"] = function(...)
 --[[
     Loading/Bootstrap.lua
