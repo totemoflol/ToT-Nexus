@@ -723,6 +723,18 @@ tokens pooled on the ground at one time, 33-36 studs below; moving one onto the 
 Still unknown why Atlas's fight is 3-4x faster (ideas not checked: boosters / items Atlas uses itself, its Preset's combat options (stingers, starsaw, babylove, craboil
 were all false in the files), the account's buffs at that moment). Kick report 3 follow-up: the hop fix above is in; cause of the kick unknown.
 
+Changed 2026-12-16 (Atlas crab fight, second look - THE CRAB WAS KILLED BY MISTAKE): I ran the recovered Atlas v3 loader again with killcrab + Tween set in its files (backed up in
+AtlasX_Dev/backup3 and put back) and a hook on every remote call, polling too slowly (every ~12-25 s): Atlas killed the crab in 65 s while the owner had asked me not to kill it
+(its timer now shows ~30 h to the next one; the next try has to stop the fight in the first 20 s). What the run showed: crab hp 250000 at 25 s, 229k at 35 s (2.3k/s from the very
+start), 189k at 47 s, 114k at 60 s, 0 at 86 s: the rate rose from ~2.3k/s to 4-7k/s (with bursts of 10-12k/s at 56-57 s), smooth, not steady like Atlas X's ~750/s. Atlas stood at the
+crab's lane (z 495, horizontal distance 1-4 from the crab, root y 109) on its field-sized platform and only called ToolCollect (361 calls, no arguments - the same as the game's own
+LocalCollect.Run, so AutoDig is not the difference) through __namecall; it set WalkSpeed 73 at 8 s; used no item (PlayerActiveTimes unchanged: no Stinger / Oil / Glue / Gumdrops); the owner's
+Demon Mask (+25% bee attack, +35% defense, +20% ability rate, "Demon Bee" abilities) was already worn when the run began (Atlas X: combat.demonmask off). LIMIT: only __namecall was hooked;
+a VM that calls `remote.FireServer(remote, ...)` through a stored function would not show, so the next run needs hookfunction on RemoteEvent.FireServer / RemoteFunction.InvokeServer too.
+Not yet checked (for the next crab): falling coconuts landing on the crab (Atlas stood on the lane; WarningDisk particles), ability tokens that spawn at the character, the bee
+attack modifiers (ClientStatCache.Modifiers.BeeAttack / BeeAttackMultiplier / BeeAbilityRate) during the fight, the Demon Mask on/off with the same platform.
+Atlas's crab code itself is `__untranslated("junk")` in pass5-named.lua (handler 106, state 6 after `killcrab`), so it cannot be read.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
