@@ -790,6 +790,10 @@ Owner report: an ALT runs walk speed 70 and flies fast with no kicks, so speed a
 The server sets Humanoid.WalkSpeed itself (ReplicatedStorage.StatModifiers.PlayerMovespeed, a server-run module, base 20). The detector is server-only (ServerStorage/ServerScriptService are empty
 from the client); no client script reports to it (174 remotes, none looks like a check). Next if the main is kicked again: a run with no Atlas X at all, to separate the account from the script.
 
+Changed 2026-12-16 (field rotation removed): Farm Settings lost the Field 2 / Field 3 dropdowns and the Field Interval slider, Debug lost "Farm Multiple Fields" (owner: useless). Autofarm
+now farms `autofarm.field1` (or a field another feature asks for via FarmState); the rotation code is gone. `autofarm.field2/field3/rotate/fieldinterval` stay in Defaults and AtlasFormat only so
+config files keep Atlas's keys (unused). NavWarmup plans field 1 only. Compiled and rebuilt identically; not looked at on screen.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

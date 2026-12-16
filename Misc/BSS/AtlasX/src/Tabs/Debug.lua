@@ -96,7 +96,6 @@ return function(window)
     -- [Atlas shot] in this order
     local debug = tab:AddSection("Debug")
     debug:AddMissing("Switch", "Anonymous Mode")
-    debug:AddSwitch({ Text = "Farm Multiple Fields", Flag = "autofarm.rotate", Tooltip = "Cycle Field -> Field 2 -> Field 3 (Farming > Farm Settings)" })
     debug:AddSwitch({ Text = "Mobile Toggle Button", Flag = "ui.mobilebutton" })
     debug:AddSwitch({ Text = "Show Console", Flag = "ui.console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })

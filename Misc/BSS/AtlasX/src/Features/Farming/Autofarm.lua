@@ -3,8 +3,7 @@
     Farms pollen in the selected field.
 
     Each cycle:
-      1. Pick the field (Field 1, or rotate Field 1-3 every
-         autofarm.fieldinterval minutes - Atlas "field farming rotation").
+      1. Pick the field (the Field setting, or a field another feature asks for).
       2. Travel there, place sprinklers when needed.
       3. Walk the selected pattern while swinging the collector; between
          pattern points walk to the nearest token/bubble/flame/cloud inside
@@ -32,25 +31,9 @@ local Face = require("Features/Farming/Face")
 
 local Autofarm = {}
 
-local rotationStart = os.clock()
 local MAX_TARGETS_PER_POINT = 40 -- targets collected before the pattern moves on
 local RECHECK_INTERVAL = 0.1 -- seconds between looks for a better target while walking
 local RETARGET_GAIN = 6 -- switch to a new target this many studs nearer than the current one
-
--- Field slots in use (Field 1 always, Field 2/3 when rotating and not "None").
-function Autofarm.fieldSlots()
-    local slots = {}
-    for index = 1, 3 do
-        local field = Config.get("autofarm.field" .. index)
-        if field and field ~= "None" and field ~= "" and Fields.farmable(field) then
-            table.insert(slots, field)
-        end
-        if not Config.get("autofarm.rotate") then
-            break
-        end
-    end
-    return slots
-end
 
 -- The field Autofarm would farm, leaving out one override source (the Coconut
 -- Crab rule asks what the field is without its own override).
@@ -59,16 +42,11 @@ function Autofarm.chosenField(exceptSource)
     if override and Fields.farmable(override) then
         return override
     end
-    local slots = Autofarm.fieldSlots()
-    if #slots == 0 then
-        return nil
+    local field = Config.get("autofarm.field1")
+    if field and field ~= "None" and field ~= "" and Fields.farmable(field) then
+        return field
     end
-    if #slots == 1 then
-        return slots[1]
-    end
-    local interval = math.max(Config.get("autofarm.fieldinterval"), 1) * 60
-    local index = math.floor((os.clock() - rotationStart) / interval) % #slots + 1
-    return slots[index]
+    return nil
 end
 
 function Autofarm.currentField()
@@ -461,13 +439,10 @@ function Autofarm.init()
     -- Leaves are found with events on workspace.Flowers, only while needed.
     Binder.toggle("autofarm.farmleaves", Tokens.watchLeaves, Tokens.unwatchLeaves)
 
-    -- Restart rotation and sprinklers when the field selection changes.
-    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "autofarm.rotate" }) do
-        Config.onChanged(flag, function()
-            rotationStart = os.clock()
-            Sprinklers.reset()
-        end)
-    end
+    -- Place the sprinklers again when the field changes.
+    Config.onChanged("autofarm.field1", function()
+        Sprinklers.reset()
+    end)
     Config.onChanged("autofarm.enabled", function(enabled)
         if not enabled and not FarmState.override() then
             local current = Runner.current()

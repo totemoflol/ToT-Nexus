@@ -18,10 +18,10 @@ return {
     autofarm = {
         enabled = false,
         field1 = "Sunflower Field",
-        field2 = "None",
-        field3 = "None",
-        rotate = false, -- rotate between field 1-3 (Atlas "Field Interval")
-        fieldinterval = 15, -- minutes per field when rotating
+        field2 = "None", -- unused: field rotation was removed; kept so config files keep Atlas's keys
+        field3 = "None", -- unused (see field2)
+        rotate = false, -- unused (see field2)
+        fieldinterval = 15, -- unused (see field2)
         pattern = "Snake",
         crabfallback = "Auto", -- Atlas X: field farmed while the Coconut Crab is up and Kill Coconut Crab is off ("Auto" = best white field)
         patternstart = "Top Left", -- Atlas key: corner the pattern starts in (Top Left/Top Right/Bottom Left/Bottom Right/Closest)

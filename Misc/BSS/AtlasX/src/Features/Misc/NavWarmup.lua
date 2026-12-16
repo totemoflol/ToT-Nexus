@@ -29,7 +29,7 @@ local TASK = "navwarmup"
 
 local function fieldList()
     local list = {}
-    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3" }) do
+    for _, flag in ipairs({ "autofarm.field1" }) do
         local name = Config.get(flag)
         if type(name) == "string" and name ~= "None" and Fields.zone(name) then
             table.insert(list, name)
@@ -84,7 +84,7 @@ end
 
 function NavWarmup.init()
     schedule(START_DELAY)
-    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "vars.movement" }) do
+    for _, flag in ipairs({ "autofarm.field1", "vars.movement" }) do
         Config.onChanged(flag, function()
             schedule(RESTART_DELAY)
         end)

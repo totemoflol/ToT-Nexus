@@ -71,16 +71,11 @@ return function(window)
         coconut:Layout()
         local function refreshCoconut()
             local chosen = Config.get("autofarm.field1") == COCONUT
-            if not chosen and Config.get("autofarm.rotate") then
-                chosen = Config.get("autofarm.field2") == COCONUT or Config.get("autofarm.field3") == COCONUT
-            end
             coconut.Frame.Visible = chosen
             coconutHint.Frame.Visible = not chosen
         end
         refreshCoconut()
-        for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "autofarm.rotate" }) do
-            window.Maid:Give(Config.onChanged(flag, refreshCoconut))
-        end
+        window.Maid:Give(Config.onChanged("autofarm.field1", refreshCoconut))
     end)
     if not treeOk then
         Logger.warn("Coconut Field options could not be built: " .. tostring(treeError))
@@ -99,9 +94,6 @@ return function(window)
         Tooltip = "Corner of the field where the pattern begins; Closest starts at the corner nearest to you",
     })
     farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
-    farmSettings:AddDropdown({ Text = "Field 2", Flag = "autofarm.field2", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
-    farmSettings:AddDropdown({ Text = "Field 3", Flag = "autofarm.field3", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
-    farmSettings:AddSlider({ Text = "Field Interval", Flag = "autofarm.fieldinterval", Min = 1, Max = 60, Suffix = "m" })
     farmSettings:AddModal({
         Text = "Priority Tokens",
         Flag = "autofarm.prioritytokens",

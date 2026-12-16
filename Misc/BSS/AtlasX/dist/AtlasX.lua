@@ -1170,10 +1170,10 @@ return {
     autofarm = {
         enabled = false,
         field1 = "Sunflower Field",
-        field2 = "None",
-        field3 = "None",
-        rotate = false, -- rotate between field 1-3 (Atlas "Field Interval")
-        fieldinterval = 15, -- minutes per field when rotating
+        field2 = "None", -- unused: field rotation was removed; kept so config files keep Atlas's keys
+        field3 = "None", -- unused (see field2)
+        rotate = false, -- unused (see field2)
+        fieldinterval = 15, -- unused (see field2)
         pattern = "Snake",
         crabfallback = "Auto", -- Atlas X: field farmed while the Coconut Crab is up and Kill Coconut Crab is off ("Auto" = best white field)
         patternstart = "Top Left", -- Atlas key: corner the pattern starts in (Top Left/Top Right/Bottom Left/Bottom Right/Closest)
@@ -3649,8 +3649,7 @@ BUNDLED_MODULES["Features/Farming/Autofarm"] = function(...)
     Farms pollen in the selected field.
 
     Each cycle:
-      1. Pick the field (Field 1, or rotate Field 1-3 every
-         autofarm.fieldinterval minutes - Atlas "field farming rotation").
+      1. Pick the field (the Field setting, or a field another feature asks for).
       2. Travel there, place sprinklers when needed.
       3. Walk the selected pattern while swinging the collector; between
          pattern points walk to the nearest token/bubble/flame/cloud inside
@@ -3678,25 +3677,9 @@ local Face = require("Features/Farming/Face")
 
 local Autofarm = {}
 
-local rotationStart = os.clock()
 local MAX_TARGETS_PER_POINT = 40 -- targets collected before the pattern moves on
 local RECHECK_INTERVAL = 0.1 -- seconds between looks for a better target while walking
 local RETARGET_GAIN = 6 -- switch to a new target this many studs nearer than the current one
-
--- Field slots in use (Field 1 always, Field 2/3 when rotating and not "None").
-function Autofarm.fieldSlots()
-    local slots = {}
-    for index = 1, 3 do
-        local field = Config.get("autofarm.field" .. index)
-        if field and field ~= "None" and field ~= "" and Fields.farmable(field) then
-            table.insert(slots, field)
-        end
-        if not Config.get("autofarm.rotate") then
-            break
-        end
-    end
-    return slots
-end
 
 -- The field Autofarm would farm, leaving out one override source (the Coconut
 -- Crab rule asks what the field is without its own override).
@@ -3705,16 +3688,11 @@ function Autofarm.chosenField(exceptSource)
     if override and Fields.farmable(override) then
         return override
     end
-    local slots = Autofarm.fieldSlots()
-    if #slots == 0 then
-        return nil
+    local field = Config.get("autofarm.field1")
+    if field and field ~= "None" and field ~= "" and Fields.farmable(field) then
+        return field
     end
-    if #slots == 1 then
-        return slots[1]
-    end
-    local interval = math.max(Config.get("autofarm.fieldinterval"), 1) * 60
-    local index = math.floor((os.clock() - rotationStart) / interval) % #slots + 1
-    return slots[index]
+    return nil
 end
 
 function Autofarm.currentField()
@@ -4107,13 +4085,10 @@ function Autofarm.init()
     -- Leaves are found with events on workspace.Flowers, only while needed.
     Binder.toggle("autofarm.farmleaves", Tokens.watchLeaves, Tokens.unwatchLeaves)
 
-    -- Restart rotation and sprinklers when the field selection changes.
-    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "autofarm.rotate" }) do
-        Config.onChanged(flag, function()
-            rotationStart = os.clock()
-            Sprinklers.reset()
-        end)
-    end
+    -- Place the sprinklers again when the field changes.
+    Config.onChanged("autofarm.field1", function()
+        Sprinklers.reset()
+    end)
     Config.onChanged("autofarm.enabled", function(enabled)
         if not enabled and not FarmState.override() then
             local current = Runner.current()
@@ -6738,7 +6713,7 @@ local TASK = "navwarmup"
 
 local function fieldList()
     local list = {}
-    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3" }) do
+    for _, flag in ipairs({ "autofarm.field1" }) do
         local name = Config.get(flag)
         if type(name) == "string" and name ~= "None" and Fields.zone(name) then
             table.insert(list, name)
@@ -6793,7 +6768,7 @@ end
 
 function NavWarmup.init()
     schedule(START_DELAY)
-    for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "vars.movement" }) do
+    for _, flag in ipairs({ "autofarm.field1", "vars.movement" }) do
         Config.onChanged(flag, function()
             schedule(RESTART_DELAY)
         end)
@@ -17386,7 +17361,6 @@ return function(window)
     -- [Atlas shot] in this order
     local debug = tab:AddSection("Debug")
     debug:AddMissing("Switch", "Anonymous Mode")
-    debug:AddSwitch({ Text = "Farm Multiple Fields", Flag = "autofarm.rotate", Tooltip = "Cycle Field -> Field 2 -> Field 3 (Farming > Farm Settings)" })
     debug:AddSwitch({ Text = "Mobile Toggle Button", Flag = "ui.mobilebutton" })
     debug:AddSwitch({ Text = "Show Console", Flag = "ui.console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
@@ -17528,16 +17502,11 @@ return function(window)
         coconut:Layout()
         local function refreshCoconut()
             local chosen = Config.get("autofarm.field1") == COCONUT
-            if not chosen and Config.get("autofarm.rotate") then
-                chosen = Config.get("autofarm.field2") == COCONUT or Config.get("autofarm.field3") == COCONUT
-            end
             coconut.Frame.Visible = chosen
             coconutHint.Frame.Visible = not chosen
         end
         refreshCoconut()
-        for _, flag in ipairs({ "autofarm.field1", "autofarm.field2", "autofarm.field3", "autofarm.rotate" }) do
-            window.Maid:Give(Config.onChanged(flag, refreshCoconut))
-        end
+        window.Maid:Give(Config.onChanged("autofarm.field1", refreshCoconut))
     end)
     if not treeOk then
         Logger.warn("Coconut Field options could not be built: " .. tostring(treeError))
@@ -17556,9 +17525,6 @@ return function(window)
         Tooltip = "Corner of the field where the pattern begins; Closest starts at the corner nearest to you",
     })
     farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
-    farmSettings:AddDropdown({ Text = "Field 2", Flag = "autofarm.field2", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
-    farmSettings:AddDropdown({ Text = "Field 3", Flag = "autofarm.field3", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
-    farmSettings:AddSlider({ Text = "Field Interval", Flag = "autofarm.fieldinterval", Min = 1, Max = 60, Suffix = "m" })
     farmSettings:AddModal({
         Text = "Priority Tokens",
         Flag = "autofarm.prioritytokens",
