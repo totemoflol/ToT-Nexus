@@ -878,6 +878,18 @@ rings and sparks (styles dot / streak / bubble / ember / diamond / cross), `Wind
 Checked live (harness, a temporary ScreenGui): 47 icons built without errors, every bee has a theme, 46 pictures preloaded in 0.5 s, a click makes 8-12 objects and all are gone after 1.4 s. NOT looked at
 on screen (nobody has seen how the colours / effects look) and not loaded into the running Atlas X.
 
+Changed 2026-12-16 (KICK 6: FARM PRECISE + the effect hook; hook-free Farm Precise built): kicked 17:23:13 local (DisconnectLuaKick), 20 min after Farm Precise + Precise Convert were switched ON at 17:03 (Precise Mark had
+run 1 h 31 min clean before that, 15:31-17:02, and precise OFF 2 h 44 min clean, 11:46-14:30). The recorder: NO client stall (worst frame 0.15 s in the last minute, 3 stalls all session), memory 1.9 GB, server messages
+only ordinary alerts, remotes only Sprinkler Builder every 20 min, status Farming Pepper Patch. So the zero-yield spin / freeze theory is REJECTED (the spin fix was in this build). What the game says about the
+targets (shared modules): BeeAbilityDefs["Target Practice"]: "Running on a target activates it"; shots collect pollen; "If you are shot while standing on a target ... consumes your Flame Heat to instantly convert"
+(Precise Convert); LocalFX.LocalTargetPracticeBeam only draws (the touch test there, isOnDisk: 4.25 studs, -5..+20 height, is for colours); the server decides activation. Nothing client-side looks like a check.
+What Farm Precise adds on top of walking: (1) the hook `hookfunction(LocalFX.ClientRun)` (Game/Effects.lua; ~20 calls/s) installed for PreciseTargets, (2) chasing far targets in bursts at walk speed 70 (server
+WalkSpeed 33.35), (3) near-perfect accuracy (94% of targets reached). Not told apart yet. First experiment (this commit): Farm Precise WITHOUT the hook - `PreciseTargets.setEnabled` now only for Precise Convert
+(`convert.standInPrecise`, default now false), Farm Precise finds the targets as Crosshair parts in workspace.Particles (`Tokens.preciseOpen`: size >= 1 and colour near the game's idle brown (144,119,87) or
+Precise-Mark violet (119,85,255); grey = another player's, green = touched, blue = purple). The colours are read from LocalTargetPracticeBeam and NOT yet verified live (the client was kicked: no crosshairs to
+sample); if they are wrong the farmer ignores precise (no kick, no precise honey). SessionLog now records `precise = { hook, visits }` and prints it. If the hook-free run is also kicked: next candidates are the
+chase pattern (limit distance / add human delays / skip some targets) and the speed (walk speed 70 vs 33).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

@@ -88,7 +88,7 @@ return {
         defaultMask = "None", -- mask to put back after converting / fighting
         instantToggle = false, -- use an instant converter instead of walking to the hive
         instantType = "Micro-Converter",
-        standInPrecise = true, -- Precise Convert: hold the last Precise target (Atlas default.json: true)
+        standInPrecise = false, -- Precise Convert: stand in the purple targets (Atlas default true). It needs the effect hook; every kick report so far had it on, so it starts off
         standInPreciseAt = 75, -- ...once the bag is this % full (Atlas default.json: 75)
     },
 

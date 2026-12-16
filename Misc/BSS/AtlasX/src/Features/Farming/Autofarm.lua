@@ -28,6 +28,7 @@ local PreciseTargets = require("Game/PreciseTargets")
 local FarmState = require("Features/Farming/FarmState")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
+local Stats = require("Features/Home/Stats")
 
 local Autofarm = {}
 
@@ -206,6 +207,9 @@ local function collectTargets(job, field, radiusOverride)
             return true
         end
         Tokens.markVisited(target)
+        if kind == "precise" then
+            Stats.increment("precisevisits")
+        end
         -- Stop at once when the target is gone (picked up on the way or
         -- despawned), and switch when something much nearer or urgent shows
         -- up, so no time is spent walking to nothing.
@@ -431,7 +435,9 @@ function Autofarm.init()
 
     -- Precise targets are read from the game's effects while either option needs them.
     local function updatePrecise()
-        PreciseTargets.setEnabled(Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true)
+        -- Only Precise Convert reads the game's effect events (it needs the purple state and the
+        -- shots); Farm Precise alone finds the targets in the world and installs no hook.
+        PreciseTargets.setEnabled(Config.get("convert.standInPrecise") == true)
     end
     Config.onChanged("autofarm.farmprecise", updatePrecise)
     Config.onChanged("convert.standInPrecise", updatePrecise)

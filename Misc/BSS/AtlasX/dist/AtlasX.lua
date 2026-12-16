@@ -1274,7 +1274,7 @@ return {
         defaultMask = "None", -- mask to put back after converting / fighting
         instantToggle = false, -- use an instant converter instead of walking to the hive
         instantType = "Micro-Converter",
-        standInPrecise = true, -- Precise Convert: hold the last Precise target (Atlas default.json: true)
+        standInPrecise = false, -- Precise Convert: stand in the purple targets (Atlas default true). It needs the effect hook; every kick report so far had it on, so it starts off
         standInPreciseAt = 75, -- ...once the bag is this % full (Atlas default.json: 75)
     },
 
@@ -3919,6 +3919,7 @@ local PreciseTargets = require("Game/PreciseTargets")
 local FarmState = require("Features/Farming/FarmState")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
+local Stats = require("Features/Home/Stats")
 
 local Autofarm = {}
 
@@ -4097,6 +4098,9 @@ local function collectTargets(job, field, radiusOverride)
             return true
         end
         Tokens.markVisited(target)
+        if kind == "precise" then
+            Stats.increment("precisevisits")
+        end
         -- Stop at once when the target is gone (picked up on the way or
         -- despawned), and switch when something much nearer or urgent shows
         -- up, so no time is spent walking to nothing.
@@ -4322,7 +4326,9 @@ function Autofarm.init()
 
     -- Precise targets are read from the game's effects while either option needs them.
     local function updatePrecise()
-        PreciseTargets.setEnabled(Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true)
+        -- Only Precise Convert reads the game's effect events (it needs the purple state and the
+        -- shots); Farm Precise alone finds the targets in the world and installs no hook.
+        PreciseTargets.setEnabled(Config.get("convert.standInPrecise") == true)
     end
     Config.onChanged("autofarm.farmprecise", updatePrecise)
     Config.onChanged("convert.standInPrecise", updatePrecise)
@@ -8231,6 +8237,8 @@ local TaskManager = require("Core/TaskManager")
 local Services = require("Core/Services")
 local Runner = require("Features/Runner")
 local Remotes = require("Game/Remotes")
+local Effects = require("Game/Effects")
+local Stats = require("Features/Home/Stats")
 local Player = require("Game/Player")
 
 local SessionLog = {}
@@ -8373,6 +8381,7 @@ local function write(clean, message)
         code = kickCode,
         account = accountMarks(),
         perf = perfFacts(),
+        precise = { hook = Effects.active(), visits = Stats.get("precisevisits") },
         serverMessages = serverMessages,
         server = serverFacts(),
         settings = activeFlags(),
@@ -8422,6 +8431,10 @@ local function reportPrevious()
         for _, line in ipairs(type(previous.perf.stalls) == "table" and previous.perf.stalls or {}) do
             table.insert(lines, "  stall " .. tostring(line))
         end
+    end
+    if type(previous.precise) == "table" then
+        table.insert(lines, ("Precise: effect hook %s, %s targets walked to this session"):format(
+            previous.precise.hook and "ON" or "off", tostring(previous.precise.visits)))
     end
     table.insert(lines, "Messages the server sent:")
     for _, line in ipairs(type(previous.serverMessages) == "table" and previous.serverMessages or {}) do
@@ -16603,6 +16616,22 @@ function Tokens.unwatchLeaves()
     table.clear(leafFlowers)
 end
 
+local PRECISE_IDLE = Color3.fromRGB(144, 119, 87)
+local PRECISE_MARK = Color3.fromRGB(119, 85, 255)
+local PRECISE_COLOR_TOLERANCE = 0.12 -- summed difference of the three channels (0..3)
+
+local function colorNear(a, b)
+    return math.abs(a.R - b.R) + math.abs(a.G - b.G) + math.abs(a.B - b.B) < PRECISE_COLOR_TOLERANCE
+end
+
+-- A Crosshair part that is yours (or a Precise Mark target), not touched yet and not shot.
+function Tokens.preciseOpen(part)
+    if not part:IsA("BasePart") or not part.Parent or part.Size.X < 1 then
+        return false
+    end
+    return colorNear(part.Color, PRECISE_IDLE) or colorNear(part.Color, PRECISE_MARK)
+end
+
 -- Options read by providers (set by Autofarm from the settings).
 Tokens.comboAmount = 0
 -- Set by Autofarm from autofarm.ignorehoneytokens: plain honey tokens are left
@@ -16663,9 +16692,14 @@ Tokens.Providers = {
         if PreciseTargets.tracking() then
             return PreciseTargets.untouched()
         end
-        -- No effect hook on this executor: every Crosshair (they grow in
-        -- from size 0, so size says nothing); each is visited once.
-        return particles("Crosshair")
+        -- No effect hook (Farm Precise alone does not install one): the targets are read from the
+        -- world. Each is a Crosshair part; the game colours it by state (LocalTargetPracticeBeam):
+        -- brown (144,119,87) = yours and not yet touched, violet (119,85,255) = a Precise Mark target,
+        -- grey (100,99,92) = another player's, green (17,134,19) = touched, blue (90,61,255) = turned
+        -- purple. Only the first two are walked to; a part shrinking away (size < 1) has been shot.
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            return child.Name == "Crosshair" and Tokens.preciseOpen(child)
+        end)
     end,
     precisemark = function()
         return partsIn(workspace:FindFirstChild("Stations"), function(station)
@@ -16868,8 +16902,11 @@ function Tokens.available(part, kind)
     if not part or not part.Parent then
         return false
     end
-    if kind == "precise" and type(part) == "table" then
-        return PreciseTargets.isAlive(part) and not part.Touched
+    if kind == "precise" then
+        if type(part) == "table" then
+            return PreciseTargets.isAlive(part) and not part.Touched
+        end
+        return Tokens.preciseOpen(part)
     end
     if kind == "tokens" or kind == "bubbles" then
         return visible(part)

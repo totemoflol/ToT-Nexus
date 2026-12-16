@@ -27,6 +27,8 @@ local TaskManager = require("Core/TaskManager")
 local Services = require("Core/Services")
 local Runner = require("Features/Runner")
 local Remotes = require("Game/Remotes")
+local Effects = require("Game/Effects")
+local Stats = require("Features/Home/Stats")
 local Player = require("Game/Player")
 
 local SessionLog = {}
@@ -169,6 +171,7 @@ local function write(clean, message)
         code = kickCode,
         account = accountMarks(),
         perf = perfFacts(),
+        precise = { hook = Effects.active(), visits = Stats.get("precisevisits") },
         serverMessages = serverMessages,
         server = serverFacts(),
         settings = activeFlags(),
@@ -218,6 +221,10 @@ local function reportPrevious()
         for _, line in ipairs(type(previous.perf.stalls) == "table" and previous.perf.stalls or {}) do
             table.insert(lines, "  stall " .. tostring(line))
         end
+    end
+    if type(previous.precise) == "table" then
+        table.insert(lines, ("Precise: effect hook %s, %s targets walked to this session"):format(
+            previous.precise.hook and "ON" or "off", tostring(previous.precise.visits)))
     end
     table.insert(lines, "Messages the server sent:")
     for _, line in ipairs(type(previous.serverMessages) == "table" and previous.serverMessages or {}) do
