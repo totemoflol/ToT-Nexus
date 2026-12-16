@@ -868,6 +868,16 @@ pollen/min while not converting, converting pollen/min, share of time at the hiv
 the window is spent converting (one cycle: share at the hive = c / (c + v)); "Bag full" when the bag is full and nothing converts for 20 s; "Measuring ..." for the first 30 s. The 40% / 8 s / 20 s limits are
 my choice. Offline: 5 stub scenarios (fast, slow, rising, full) and the migration; not looked at on screen, not run in the game.
 
+Changed 2026-12-16 (toggle button icon themes, 6e74a87): owner: "different bees should have different icon themes" for the UI toggle button. `UI/IconThemes.lua`: Special > Appearance > Toggle Icon now lists "Atlas X"
+and all 46 bee types as "<Bee> Bee" (BeeTypes.GetTypes keys: Baby ... Windy). Each icon has a theme read from the game (thumbnail = BeeTypes[bee].Thumbnail; ring / glow / face from the bee's own
+BodyColor / FaceColor / ColorType3, the most vivid of the three is the accent; weak ones - black / white / grey bees - have an accent override in SIGNATURE) and a signature: Windy = wind streaks + fast ring + bob,
+Precise = red crosshair "cross" sparks, Buoyant / Bubble = bubbles (hollow circles drifting up) + bob, Fire / Spicy / Rage / Demon / Crimson = embers rising + glow pulse, Frosty / Diamond = turning shards,
+Ninja = turning stars, Shocked / Photon / Vector = quick bolt streaks (+ pulse), Baby / Music = tinted accent + bob; all other bees: round sparks in their colours. `Logo.createIcon` dresses the badge with the theme
+(ring gradient, glow colour, face tint, ring speed, pulse and bob in the same Heartbeat connection as the ring; Lite Mode's `Logo.Still` stops them), `ClickBurst.release(holder, opened, theme)` builds the
+rings and sparks (styles dot / streak / bubble / ember / diamond / cross), `Window:SetToggleIcon` keeps `ToggleTheme`. Roblox fonts may lack star / heart glyphs, so every spark is a Frame or an image, no text.
+Checked live (harness, a temporary ScreenGui): 47 icons built without errors, every bee has a theme, 46 pictures preloaded in 0.5 s, a click makes 8-12 objects and all are gone after 1.4 s. NOT looked at
+on screen (nobody has seen how the colours / effects look) and not loaded into the running Atlas X.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
