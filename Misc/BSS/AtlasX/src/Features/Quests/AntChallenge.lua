@@ -125,10 +125,10 @@ local function questVisit()
     return not playing and os.clock() >= nextVisit and QuestFarming.wants("ants") and Toys.exists(TOY)
 end
 
--- `starting` keeps the job "ready" after the pass is spent: the Runner asks the job itself
+-- `starting` / `playing` keep the job "ready" after the pass is spent: the Runner asks the job itself
 -- whether it should go on (Runner.shouldContinue), and without a pass canPlay() is false.
 function AntChallenge.ready()
-    return starting or AntChallenge.canPlay() or AntChallenge.canBuy() or questVisit()
+    return starting or playing or AntChallenge.canPlay() or AntChallenge.canBuy() or questVisit()
 end
 
 -- Back to normal: converting is allowed again and the toy's cooldown is waited out.
