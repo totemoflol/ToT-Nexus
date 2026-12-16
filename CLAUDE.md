@@ -914,6 +914,15 @@ runs WITHOUT the hook: precise off 2 h 44 min, Precise Mark only 1 h 31 min (cle
 Hook-free Precise Convert TESTED LIVE (2026-12-16 19:09, build 437b623, owner's main, Farm Precise + Precise Mark + Precise Convert at 25% all ON): the record reads precise.hook = false; in the first 2 minutes 44 of
 45 then 84 targets were seen, the farmer walked to 77, the status showed "Precise Convert: standing in a purple target", no stalls (worst frame 0.09 s). Kick test 11 started 19:09 (check-ins hourly).
 
+KICK 8 (2026-12-16 19:29:31 local, 20 min after the 19:09 load of build 437b623): `precise.hook = false` (confirmed in the record), Farm Precise + Precise Mark + Precise Convert (25%) ON, walk speed override 70 ON,
+no stall (worst frame 0.09 s, 0 stalls), 876 targets walked to, remotes only Sprinkler Builder, server messages ordinary. THE EFFECT HOOK IS NOT THE CAUSE. Kicked runs: 73 s, 20 min, 28 min, 20 min (all with Farm Precise on
+and walk speed 70; the first three with the hook, this one without). Clean runs: precise off 2 h 44 min and Precise Mark only 1 h 31 min (both walk speed 70). Differences left: chasing the precise targets, Precise
+Convert, and the speed at which that happens. The owner's alts run walk speed 70-80 with no kicks but have NO Precise bee. Hypothesis (unproven): the server checks how fast the player reaches a precise target against
+its own WalkSpeed for the player (33.35 here; ReplicatedStorage.StatModifiers.PlayerMovespeed is a server-run module that sets Humanoid.WalkSpeed, base 20), or the reaction time / accuracy. Test 12: all precise ON with the
+walk speed override OFF (speed 33.35). If clean for hours: speed is it, then cap the chase speed (and skip targets not reachable at the game's speed in the target's ~2.7 s life). If kicked: the chase pattern
+itself (accuracy, reaction) is next.
+Also fixed: `PlayerMods` put the walk speed back to 16 when the override was switched off; it now remembers the value the game wrote (`PlayerMods.gameWalkSpeed()`) and restores that.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

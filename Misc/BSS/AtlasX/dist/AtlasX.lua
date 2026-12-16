@@ -8135,6 +8135,38 @@ local PlayerMods = {}
 local DEFAULT_WALKSPEED = 16
 local DEFAULT_JUMPPOWER = 50
 
+-- The game sets the walk speed itself (ReplicatedStorage.StatModifiers.PlayerMovespeed, base 20
+-- plus buffs: 33.35 on the owner's account). While an override is on, the value the game last
+-- wrote is remembered here so that switching the override off puts THAT back (it used to put
+-- back 16) and other features can ask what speed the server believes the character has.
+local gameValues = { WalkSpeed = nil, JumpPower = nil }
+local lastWritten = {}
+local tracked = {} -- humanoid -> connection
+
+local function track(humanoid, property)
+    if tracked[property] and tracked[property].humanoid == humanoid then
+        return
+    end
+    if tracked[property] then
+        tracked[property].connection:Disconnect()
+    end
+    gameValues[property] = humanoid[property]
+    tracked[property] = {
+        humanoid = humanoid,
+        connection = humanoid:GetPropertyChangedSignal(property):Connect(function()
+            local value = humanoid[property]
+            if lastWritten[property] == nil or math.abs(value - lastWritten[property]) > 0.01 then
+                gameValues[property] = value -- not ours: the game changed it
+            end
+        end),
+    }
+end
+
+-- The walk speed the game gave the character (nil before the first override).
+function PlayerMods.gameWalkSpeed()
+    return gameValues.WalkSpeed
+end
+
 local function bindValue(flag, taskName, valueFlag, property, default)
     Binder.toggle(flag, function()
         TaskManager:Loop(taskName, 0.5, function()
@@ -8143,14 +8175,22 @@ local function bindValue(flag, taskName, valueFlag, property, default)
                 if property == "JumpPower" then
                     humanoid.UseJumpPower = true
                 end
-                humanoid[property] = Config.get(valueFlag)
+                track(humanoid, property)
+                local value = Config.get(valueFlag)
+                lastWritten[property] = value
+                humanoid[property] = value
             end
         end)
     end, function()
         TaskManager:Cancel(taskName)
         local humanoid = Player.humanoid()
         if humanoid then
-            humanoid[property] = default
+            lastWritten[property] = nil
+            humanoid[property] = gameValues[property] or default
+        end
+        if tracked[property] then
+            tracked[property].connection:Disconnect()
+            tracked[property] = nil
         end
     end, { automation = false })
 end
