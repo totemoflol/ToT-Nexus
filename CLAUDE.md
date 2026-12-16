@@ -931,6 +931,11 @@ Limit"): `PlayerMods.limited(value)` caps the override at (game speed) * (1 + bo
 change). Plan: when test 12 has run ~1 h clean, turn the override back on at +0% (test 13); if clean 2 h, raise the bonus by 25 % steps; the first kick marks the line. If the check is about accuracy or reaction time and not
 speed, no setting helps; the stepped test shows that too.
 
+Kick test 12 RESULT + test 13 (2026-12-16): all precise ON, no hook, walk speed override OFF (the game's own speed 33-53, buffs) ran 58+ min CLEAN (20:18-21:16, 2409 targets walked to; the 4 kicks at override 70 came after 73 s /
+20 / 28 / 20 min). Owner: "too slow ... cannot keep chains ... put it at walkspeed 60 maybe, then test". Test 13 started 21:16:43: build 42502e6, override ON at a flat 60, precise ON. NOTE: edited config keys that are not
+Atlas keys (vars.precisespeedbonus) are read from the `atlasx` block of the file, not from `vars`, so a file edit of them is ignored: set them through the live Config (`AtlasX.Config.set`) instead; the limiter
+was therefore at +0% for the first seconds and was set to 100 live (an effective flat 60; the cap is game speed * (1 + bonus/100)). Recorded Humanoid.WalkSpeed 47..60 during the first minute, velocity max 60.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
