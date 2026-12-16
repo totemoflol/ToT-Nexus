@@ -762,6 +762,10 @@ kick may have a second cause. Evidence for: the 2026-12-16 kick (game log "Serve
 write (hours after the kick in this case), not the kick; `SessionLog` now freezes the record when the game shows a non-reconnect error and stores the error code and account marks
 (`account`: stats named *exploit*/*cheat*). Owner's saved config: autoquest.enabled set to false (backup AtlasX/backups/Atlas X.before-questfix.json).
 
+Changed 2026-12-16 (Quests tab): the "Check Every" slider and "Check Once Now" button are gone (owner: players should not be told about them); `autoquest.interval` is removed
+from Defaults, AutoQuest looks at the givers every 15 s (`IDLE_CHECK`) and only while `autoquest.enabled` is on (that one switch stops every quest remote, per-giver switches do not matter then).
+Compiled and rebuilt identically; not looked at on screen. The kick test build (655c78b) keeps running in the owner's client.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

@@ -120,7 +120,6 @@ return {
             ["Brown Bear"] = true,
             ["Polar Bear"] = true,
         },
-        interval = 15, -- seconds between quest claim/turn-in attempts
         -- Quest farming (Atlas autoquest.pollen/goo/mobs/... task switches)
         farm = false, -- farm what the active quests ask for
         pollen = true, -- "Collect Pollen" tasks

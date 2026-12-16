@@ -1272,7 +1272,6 @@ return {
             ["Brown Bear"] = true,
             ["Polar Bear"] = true,
         },
-        interval = 15, -- seconds between quest claim/turn-in attempts
         -- Quest farming (Atlas autoquest.pollen/goo/mobs/... task switches)
         farm = false, -- farm what the active quests ask for
         pollen = true, -- "Collect Pollen" tasks
@@ -9202,13 +9201,12 @@ local SETTLE_WAIT = 1.5 -- seconds to wait for the server after a remote
 local MIN_REST = 60 -- seconds a giver rests after a failed attempt (doubles)
 local MAX_REST = 1800
 local MIN_BETWEEN = 20 -- seconds between two remotes for the same giver
-local FORCE_FOR = 120 -- "Check Once Now" lets the job run this long even when the switch is off
+local IDLE_CHECK = 15 -- seconds between looks at the quest givers when nothing is due
 
 local rest = {} -- npc -> { until = os.clock(), step = seconds }
 local lastSent = {} -- npc -> os.clock()
 local scanned = { at = -math.huge, list = {} }
 local nextScan = 0
-local forcedUntil = 0
 local busy = false
 
 -- What the game would do for `npcName` right now: { npc, remote, argument,
@@ -9357,7 +9355,7 @@ function AutoQuest.run(job)
         local list = AutoQuest.scan(true)
         local action = list[1]
         if not action then
-            nextScan = os.clock() + math.max(Config.get("autoquest.interval") or 15, 5)
+            nextScan = os.clock() + IDLE_CHECK
             return
         end
         AutoQuest.perform(action, job)
@@ -9372,7 +9370,7 @@ end
 
 function AutoQuest.ready()
     local now = os.clock()
-    if Config.get("autoquest.enabled") ~= true and now >= forcedUntil then
+    if Config.get("autoquest.enabled") ~= true then
         return false
     end
     if now < nextScan then
@@ -9381,17 +9379,8 @@ function AutoQuest.ready()
     if #AutoQuest.scan() > 0 then
         return true
     end
-    nextScan = now + math.max(Config.get("autoquest.interval") or 15, 5)
+    nextScan = now + IDLE_CHECK
     return false
-end
-
--- "Check Once Now": rest times are cleared and the job may run for a while
--- even when the Auto Quest switch is off. Returns how many givers are due.
-function AutoQuest.checkNow()
-    rest = {}
-    nextScan = 0
-    forcedUntil = os.clock() + FORCE_FOR
-    return #AutoQuest.scan(true)
 end
 
 function AutoQuest.init()
@@ -17715,7 +17704,6 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Theme = require("UI/Theme")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
-local AutoQuest = require("Features/Quests/AutoQuest")
 local QuestFarming = require("Features/Quests/QuestFarming")
 
 local function colorFieldOptions(color)
@@ -17743,16 +17731,6 @@ return function(window)
     local quests = tab:AddSection("Quests")
     quests:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
     quests:AddModal({ Text = "Auto Claim Quests", Flag = "autoquest.npcs", Options = Data.QuestGivers })
-    -- Atlas X
-    quests:AddSlider({ Text = "Check Every", Flag = "autoquest.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
-    quests:AddButton({
-        Text = "Check Once Now",
-        Callback = function()
-            local due = AutoQuest.checkNow()
-            window:Notify("Auto Quest", due > 0 and (due .. " quest giver(s) have something to do; going there")
-                or "Nothing to take or turn in right now")
-        end,
-    })
 
     -- [Atlas shot] one switch per quest giver. Atlas X keeps one list of
     -- quest givers (the same list as "Auto Claim Quests") and does every

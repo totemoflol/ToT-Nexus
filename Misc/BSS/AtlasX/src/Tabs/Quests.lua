@@ -11,7 +11,6 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Theme = require("UI/Theme")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
-local AutoQuest = require("Features/Quests/AutoQuest")
 local QuestFarming = require("Features/Quests/QuestFarming")
 
 local function colorFieldOptions(color)
@@ -39,16 +38,6 @@ return function(window)
     local quests = tab:AddSection("Quests")
     quests:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
     quests:AddModal({ Text = "Auto Claim Quests", Flag = "autoquest.npcs", Options = Data.QuestGivers })
-    -- Atlas X
-    quests:AddSlider({ Text = "Check Every", Flag = "autoquest.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
-    quests:AddButton({
-        Text = "Check Once Now",
-        Callback = function()
-            local due = AutoQuest.checkNow()
-            window:Notify("Auto Quest", due > 0 and (due .. " quest giver(s) have something to do; going there")
-                or "Nothing to take or turn in right now")
-        end,
-    })
 
     -- [Atlas shot] one switch per quest giver. Atlas X keeps one list of
     -- quest givers (the same list as "Auto Claim Quests") and does every
