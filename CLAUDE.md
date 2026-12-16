@@ -898,6 +898,11 @@ Changed 2026-12-16 (toggle icons cut down): owner: too many bees, wants special 
 Tadpole, Vector, Photon (+ the Atlas X badge) - Windy / the mythics / the event bees. New burst style "pixel" for Digital (small hard squares on a 6 px grid, green accent, flickering glow, ring 110/s). Tadpole = bubbles,
 Fuzzy = soft round sparks + bob. A saved icon that is no longer listed goes back to "Atlas X" (Tabs/Special.lua). The earlier note about 46 bees describes the first version.
 
+Changed 2026-12-16 (Balance over 3 seconds): owner: "calculate 3 seconds instead of a min since there can be sudden bursts". `Features/Home/Balance.lua`: the rates (collecting, converting, honey) are now the last
+RATE_WINDOW = 3 samples (one per second), shown per SECOND ("Collecting: X pollen / s (last 3 s)"); a burst shows at once and is gone 3 s later. "Low conversion rate" now fires when the bag gained pollen over the last
+3 s while converting the whole time (was 8 s); the other cause (more than 40% of the last 5 minutes converting) is a longer figure on purpose ("At the hive: N% of the last 5 min"). Verdict after 5 s of data (was 30).
+Offline: 10 stub scenarios (burst in and out, falling / rising bag, one burst not flipping it, share, full bag); not looked at on screen.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
