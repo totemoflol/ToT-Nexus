@@ -117,6 +117,7 @@ return {
     "UI/Controls/Switch",
     "UI/Controls/Textbox",
     "UI/Create",
+    "UI/IconThemes",
     "UI/Library",
     "UI/Logo",
     "UI/Notify",

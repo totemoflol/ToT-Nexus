@@ -7,6 +7,14 @@
                                            the icon, two gold rings and a
                                            spray of honey sparks
 
+    The sparks and rings come from the icon's theme (UI/IconThemes.lua, passed
+    to release): their colours and one of these shapes:
+        dot      round glows that fly out (the default, honey sparks)
+        streak   thin bars that shoot out along their direction (wind, bolts)
+        bubble   hollow circles that drift up and out
+        ember    small glows that rise with a flicker
+        diamond  small turning squares (shards)
+        cross    little plus signs (a crosshair; "turn" spins them)
     `holder` is a transparent Frame filling the button that holds the icon;
     it gets a UIScale and Rotation. Rings and sparks are parented to the
     button (holder.Parent) so they are not scaled or clipped, and destroy
@@ -84,33 +92,159 @@ local function ring(button, delay, size, thickness, color)
     end)
 end
 
-local function spark(button, index)
-    local angle = (index / SPARK_COUNT) * math.pi * 2 + math.random() * 0.4
-    local distance = SPARK_DISTANCE * (0.75 + math.random() * 0.5)
-    local size = 5 + math.random(0, 3)
-    local part = Create("ImageLabel", {
+local DEFAULT_BURST = {
+    style = "dot",
+    count = SPARK_COUNT,
+    distance = SPARK_DISTANCE,
+    colors = { GOLD, AMBER },
+    rings = {
+        { size = 96, thickness = 2.5, color = GOLD, delay = 0 },
+        { size = 72, thickness = 1.5, color = AMBER, delay = 0.09 },
+    },
+}
+
+local function bar(parent, length, thickness, color, rotation)
+    return Create("Frame", {
         Name = "ClickSpark",
-        BackgroundTransparency = 1,
-        Image = GLOW_IMAGE,
-        ImageColor3 = index % 2 == 0 and GOLD or AMBER,
+        BackgroundColor3 = color,
+        BorderSizePixel = 0,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(size * 2, size * 2),
+        Size = UDim2.fromOffset(length, thickness),
+        Rotation = rotation or 0,
         ZIndex = 6,
-        Parent = button,
-    })
+        Parent = parent,
+    }, { Create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+end
+
+-- One spark of `burst.style`; index/count spread them round the icon.
+local function spark(button, index, burst)
+    local style = burst.style
+    local count = burst.count or SPARK_COUNT
+    local color = burst.colors[(index % #burst.colors) + 1]
+    local angle = (index / count) * math.pi * 2 + math.random() * 0.4
+    local distance = (burst.distance or SPARK_DISTANCE) * (0.75 + math.random() * 0.5)
     local life = 0.4 + math.random() * 0.2
-    tween(part, life, {
-        Position = UDim2.new(0.5, math.cos(angle) * distance, 0.5, math.sin(angle) * distance),
-        Size = UDim2.fromOffset(1, 1),
-        ImageTransparency = 1,
-    }, Enum.EasingStyle.Quad)
+    local dx, dy = math.cos(angle) * distance, math.sin(angle) * distance
+    local part
+    local fade = {}
+    local move = {}
+
+    if style == "streak" then
+        local length = 10 + math.random(0, 8)
+        part = bar(button, length, 2, color, math.deg(angle))
+        dx, dy = dx * 1.25, dy * 1.25
+        life = 0.28 + math.random() * 0.12
+        move = { Size = UDim2.fromOffset(2, 2) }
+        fade = { BackgroundTransparency = 1 }
+    elseif style == "bubble" then
+        local size = 6 + math.random(0, 5)
+        part = Create("Frame", {
+            Name = "ClickSpark",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size, size),
+            ZIndex = 6,
+            Parent = button,
+        }, {
+            Create("UICorner", { CornerRadius = UDim.new(1, 0) }),
+            Create("UIStroke", { Color = color, Thickness = 1.5, Transparency = 0.1 }),
+        })
+        dy = dy - distance * 0.6 -- they float up
+        life = 0.55 + math.random() * 0.25
+        move = { Size = UDim2.fromOffset(size + 6, size + 6) }
+        fade = { _stroke = true }
+    elseif style == "ember" then
+        local size = 4 + math.random(0, 3)
+        part = Create("ImageLabel", {
+            Name = "ClickSpark",
+            BackgroundTransparency = 1,
+            Image = GLOW_IMAGE,
+            ImageColor3 = color,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size * 2, size * 2),
+            ZIndex = 6,
+            Parent = button,
+        })
+        dx = dx * 0.6 + (math.random() - 0.5) * 14
+        dy = -math.abs(dy) - distance * 0.4 -- embers rise
+        life = 0.5 + math.random() * 0.3
+        move = { Size = UDim2.fromOffset(1, 1) }
+        fade = { ImageTransparency = 1 }
+    elseif style == "diamond" then
+        local size = 5 + math.random(0, 3)
+        part = Create("Frame", {
+            Name = "ClickSpark",
+            BackgroundColor3 = color,
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size, size),
+            Rotation = 45,
+            ZIndex = 6,
+            Parent = button,
+        })
+        move = { Size = UDim2.fromOffset(1, 1), Rotation = 45 + (math.random() < 0.5 and 180 or -180) }
+        fade = { BackgroundTransparency = 1 }
+    elseif style == "cross" then
+        local size = 8 + math.random(0, 3)
+        part = Create("Frame", {
+            Name = "ClickSpark",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size, size),
+            ZIndex = 6,
+            Parent = button,
+        })
+        local across = bar(part, size, 1.5, color)
+        local upright = bar(part, 1.5, size, color)
+        if burst.turn then
+            move = { Rotation = (math.random() < 0.5 and 1 or -1) * 270 }
+        end
+        fade = { _children = { across, upright } }
+    else -- dot
+        local size = 5 + math.random(0, 3)
+        part = Create("ImageLabel", {
+            Name = "ClickSpark",
+            BackgroundTransparency = 1,
+            Image = GLOW_IMAGE,
+            ImageColor3 = color,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size * 2, size * 2),
+            ZIndex = 6,
+            Parent = button,
+        })
+        move = { Size = UDim2.fromOffset(1, 1) }
+        fade = { ImageTransparency = 1 }
+    end
+
+    local goal = { Position = UDim2.new(0.5, dx, 0.5, dy) }
+    for key, value in pairs(move) do
+        goal[key] = value
+    end
+    if not fade._stroke and not fade._children then
+        for key, value in pairs(fade) do
+            goal[key] = value
+        end
+    end
+    tween(part, life, goal, Enum.EasingStyle.Quad)
+    if fade._stroke then
+        tween(part:FindFirstChildOfClass("UIStroke"), life, { Transparency = 1 }, Enum.EasingStyle.Quad)
+    elseif fade._children then
+        for _, child in ipairs(fade._children) do
+            tween(child, life, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+        end
+    end
     task.delay(life + 0.05, function()
         part:Destroy()
     end)
 end
 
-function ClickBurst.release(holder, opened)
+function ClickBurst.release(holder, opened, theme)
     local button = holder.Parent
     local scale = scaleOf(holder)
     -- pop with overshoot (Back) from the dipped size
@@ -125,10 +259,12 @@ function ClickBurst.release(holder, opened)
         end
     end)
     if button then
-        ring(button, 0, 96, 2.5, GOLD)
-        ring(button, 0.09, 72, 1.5, AMBER)
-        for index = 1, SPARK_COUNT do
-            spark(button, index)
+        local burst = theme and theme.burst or DEFAULT_BURST
+        for _, entry in ipairs(burst.rings) do
+            ring(button, entry.delay, entry.size, entry.thickness, entry.color)
+        end
+        for index = 1, burst.count or SPARK_COUNT do
+            spark(button, index, burst)
         end
     end
 end

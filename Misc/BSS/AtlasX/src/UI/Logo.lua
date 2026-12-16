@@ -9,10 +9,11 @@
         Logo.create({ Size = 44, Parent = button, ZIndex = 5 })
         Logo.createIcon("Windy Bee", { Size = 48, Parent = button })
 
-    Icons (Logo.Icons): "Atlas X" (the badge) or a bee picture in the same
-    ring. Bee pictures are the game's own bee thumbnails, read from
-    ReplicatedStorage.BeeTypes (GetTypes()[name].Thumbnail) with the ids
-    seen live as a fallback.
+    Icons (Logo.Icons): "Atlas X" (the badge) or any of the game's 46 bees in the
+    same ring. Bee pictures are the game's own thumbnails; each bee has its own
+    theme (UI/IconThemes.lua): ring, glow and face in the bee's colours, a
+    ring speed, an optional pulse / bob, and its own click effect
+    (UI/ClickBurst.lua reads Logo.themeFor(name)).
 
     Roblox has no polygon shapes, so the hexagon is three rectangles of
     side x side*sqrt(3) rotated 0, 60 and 120 degrees about the centre.
@@ -21,8 +22,8 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Create = require("UI/Create")
+local IconThemes = require("UI/IconThemes")
 local Services = require("Core/Services")
-local GameModules = require("Game/GameModules")
 
 local Logo = {}
 
@@ -38,14 +39,12 @@ Logo.Colors = {
 -- colour sweep leaves the badge alone.
 local BASE = Color3.fromRGB(255, 254, 253)
 
-Logo.Icons = { "Atlas X", "Windy Bee", "Precise Bee", "Buoyant Bee" }
+Logo.Icons = IconThemes.names()
 
--- Bee type name in BeeTypes, and the thumbnail seen live (2026-12-13).
-local BEES = {
-    ["Windy Bee"] = { type = "Windy", image = "rbxassetid://2899099570" },
-    ["Precise Bee"] = { type = "Precise", image = "rbxassetid://8247848624" },
-    ["Buoyant Bee"] = { type = "Buoyant", image = "rbxassetid://8047010216" },
-}
+-- The theme of icon `name` (nil for the Atlas X badge), also used by the click effect.
+function Logo.themeFor(name)
+    return IconThemes.get(name)
+end
 
 local GLOW_IMAGE = "rbxassetid://8992230677" -- soft round glow (checked in game)
 local SQRT3 = math.sqrt(3)
@@ -79,11 +78,17 @@ local function hexagon(width, color, transparency, zIndex, parent)
     return holder
 end
 
--- Turns `gradient` while `owner` exists.
--- Logo.Still = true (Lite Mode) leaves the rings standing still.
+-- Turns `gradient` while `owner` exists and, for a themed icon, pulses its glow and bobs it.
+-- Logo.Still = true (Lite Mode) leaves everything standing still.
 Logo.Still = false
 
-local function spin(gradient, owner)
+local function spin(gradient, owner, theme, glow)
+    local speed = theme and theme.spin or RING_SPEED
+    local pulse = theme and theme.pulse or 0
+    local bob = theme and theme.bob or 0
+    local baseGlow = glow and glow.ImageTransparency or 0.55
+    local basePosition = owner.Position
+    local elapsed = 0
     local connection
     connection = Services.RunService.Heartbeat:Connect(function(dt)
         if not owner.Parent then
@@ -93,7 +98,14 @@ local function spin(gradient, owner)
         if Logo.Still then
             return
         end
-        gradient.Rotation = (gradient.Rotation + RING_SPEED * dt) % 360
+        elapsed += dt
+        gradient.Rotation = (gradient.Rotation + speed * dt) % 360
+        if pulse > 0 and glow then
+            glow.ImageTransparency = math.clamp(baseGlow - pulse * (0.5 + 0.5 * math.sin(elapsed * 5)), 0, 1)
+        end
+        if bob > 0 then
+            owner.Position = basePosition + UDim2.fromOffset(0, math.sin(elapsed * 2.2) * bob)
+        end
     end)
     owner.Destroying:Connect(function()
         connection:Disconnect()
@@ -101,7 +113,7 @@ local function spin(gradient, owner)
 end
 
 -- The round frame shared by every icon: glow, ring, face. Returns badge, face.
-local function shell(options, name)
+local function shell(options, name, theme)
     local width = options.Size or 44
     local zIndex = options.ZIndex or 1
     local badge = Create("Frame", {
@@ -113,12 +125,13 @@ local function shell(options, name)
         ZIndex = zIndex,
         Parent = options.Parent,
     })
+    local glow
     if width >= 32 then
-        Create("ImageLabel", {
+        glow = Create("ImageLabel", {
             Name = "Glow",
             BackgroundTransparency = 1,
             Image = GLOW_IMAGE,
-            ImageColor3 = Logo.Colors.Gold,
+            ImageColor3 = theme and theme.glow or Logo.Colors.Gold,
             ImageTransparency = 0.55,
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0.5, 0.5),
@@ -141,7 +154,7 @@ local function shell(options, name)
         Create("UICorner", { CornerRadius = UDim.new(1, 0) }),
         Create("UIGradient", {
             Rotation = 90,
-            Color = ColorSequence.new(Logo.Colors.FaceLight, Logo.Colors.Face),
+            Color = ColorSequence.new(theme and theme.faceTop or Logo.Colors.FaceLight, theme and theme.faceBottom or Logo.Colors.Face),
         }),
     })
     local stroke = Create("UIStroke", {
@@ -151,7 +164,7 @@ local function shell(options, name)
         Parent = face,
     })
     local shine = Create("UIGradient", {
-        Color = ColorSequence.new({
+        Color = theme and theme.ring or ColorSequence.new({
             ColorSequenceKeypoint.new(0, Logo.Colors.Gold),
             ColorSequenceKeypoint.new(0.45, Logo.Colors.Amber),
             ColorSequenceKeypoint.new(0.55, Color3.fromRGB(255, 240, 190)),
@@ -160,7 +173,7 @@ local function shell(options, name)
         Parent = stroke,
     })
     if options.Animated ~= false then
-        spin(shine, badge)
+        spin(shine, badge, theme, glow)
     end
     return badge, face, width, zIndex
 end
@@ -221,30 +234,18 @@ function Logo.create(options)
     return badge
 end
 
-local function beeImage(name)
-    local bee = BEES[name]
-    local types = GameModules.get("BeeTypes")
-    if types and type(types.GetTypes) == "function" then
-        local ok, all = pcall(types.GetTypes)
-        local entry = ok and type(all) == "table" and all[bee.type]
-        if type(entry) == "table" and type(entry.Thumbnail) == "string" and entry.Thumbnail ~= "" then
-            return entry.Thumbnail
-        end
-    end
-    return bee.image
-end
-
 -- `name` from Logo.Icons; anything unknown gives the Atlas X badge.
 function Logo.createIcon(name, options)
     options = options or {}
-    if not BEES[name] then
+    local theme = IconThemes.get(name)
+    if not theme then
         return Logo.create(options)
     end
-    local badge, face, _, zIndex = shell(options, "ToggleIcon")
+    local badge, face, _, zIndex = shell(options, "ToggleIcon", theme)
     Create("ImageLabel", {
         Name = "Bee",
         BackgroundTransparency = 1,
-        Image = beeImage(name),
+        Image = theme.image,
         ScaleType = Enum.ScaleType.Fit,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),

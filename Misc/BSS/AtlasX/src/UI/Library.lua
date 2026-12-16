@@ -495,7 +495,7 @@ function Library.new(options)
             if pressPosition and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
                 if (input.Position - pressPosition).Magnitude < 8 then
                     self:SetVisible(not self.Visible)
-                    ClickBurst.release(self.ToggleHolder, self.Visible)
+                    ClickBurst.release(self.ToggleHolder, self.Visible, self.ToggleTheme)
                 else
                     ClickBurst.settle(self.ToggleHolder) -- dragged: no show
                 end
@@ -719,8 +719,7 @@ function Window:SetToggleKey(keyName)
     return false
 end
 
--- The picture on the toggle button: a name from Logo.Icons
--- ("Atlas X", "Windy Bee", "Precise Bee", "Buoyant Bee").
+-- The picture on the toggle button: a name from Logo.Icons ("Atlas X" or any of the game's bees, "Windy Bee" ...).
 function Window:SetToggleIcon(name)
     if self.ToggleIconName == name and self.ToggleIcon and self.ToggleIcon.Parent then
         return
@@ -729,6 +728,7 @@ function Window:SetToggleIcon(name)
         self.ToggleIcon:Destroy()
     end
     self.ToggleIconName = name
+    self.ToggleTheme = Logo.themeFor(name) -- the click effect of this icon (nil = the Atlas X badge)
     self.ToggleIcon = Logo.createIcon(name, { Size = 48, ZIndex = 5, Parent = self.ToggleHolder })
 end
 

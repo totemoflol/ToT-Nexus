@@ -41,7 +41,7 @@ return function(window)
         Text = "Toggle Icon",
         Flag = "ui.toggleicon",
         Options = Logo.Icons,
-        Tooltip = "The picture on the button that opens and hides the window",
+        Tooltip = "The picture on the button that opens and hides the window. Every bee has its own colours, ring and click effect (Windy: wind streaks, Precise: crosshairs, Buoyant: bubbles, Fire: embers ...)",
     })
     appearance:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
 

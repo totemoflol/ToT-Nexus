@@ -19413,7 +19413,7 @@ return function(window)
         Text = "Toggle Icon",
         Flag = "ui.toggleicon",
         Options = Logo.Icons,
-        Tooltip = "The picture on the button that opens and hides the window",
+        Tooltip = "The picture on the button that opens and hides the window. Every bee has its own colours, ring and click effect (Windy: wind streaks, Precise: crosshairs, Buoyant: bubbles, Fire: embers ...)",
     })
     appearance:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
 
@@ -21052,6 +21052,14 @@ BUNDLED_MODULES["UI/ClickBurst"] = function(...)
                                            the icon, two gold rings and a
                                            spray of honey sparks
 
+    The sparks and rings come from the icon's theme (UI/IconThemes.lua, passed
+    to release): their colours and one of these shapes:
+        dot      round glows that fly out (the default, honey sparks)
+        streak   thin bars that shoot out along their direction (wind, bolts)
+        bubble   hollow circles that drift up and out
+        ember    small glows that rise with a flicker
+        diamond  small turning squares (shards)
+        cross    little plus signs (a crosshair; "turn" spins them)
     `holder` is a transparent Frame filling the button that holds the icon;
     it gets a UIScale and Rotation. Rings and sparks are parented to the
     button (holder.Parent) so they are not scaled or clipped, and destroy
@@ -21129,33 +21137,159 @@ local function ring(button, delay, size, thickness, color)
     end)
 end
 
-local function spark(button, index)
-    local angle = (index / SPARK_COUNT) * math.pi * 2 + math.random() * 0.4
-    local distance = SPARK_DISTANCE * (0.75 + math.random() * 0.5)
-    local size = 5 + math.random(0, 3)
-    local part = Create("ImageLabel", {
+local DEFAULT_BURST = {
+    style = "dot",
+    count = SPARK_COUNT,
+    distance = SPARK_DISTANCE,
+    colors = { GOLD, AMBER },
+    rings = {
+        { size = 96, thickness = 2.5, color = GOLD, delay = 0 },
+        { size = 72, thickness = 1.5, color = AMBER, delay = 0.09 },
+    },
+}
+
+local function bar(parent, length, thickness, color, rotation)
+    return Create("Frame", {
         Name = "ClickSpark",
-        BackgroundTransparency = 1,
-        Image = GLOW_IMAGE,
-        ImageColor3 = index % 2 == 0 and GOLD or AMBER,
+        BackgroundColor3 = color,
+        BorderSizePixel = 0,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(size * 2, size * 2),
+        Size = UDim2.fromOffset(length, thickness),
+        Rotation = rotation or 0,
         ZIndex = 6,
-        Parent = button,
-    })
+        Parent = parent,
+    }, { Create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+end
+
+-- One spark of `burst.style`; index/count spread them round the icon.
+local function spark(button, index, burst)
+    local style = burst.style
+    local count = burst.count or SPARK_COUNT
+    local color = burst.colors[(index % #burst.colors) + 1]
+    local angle = (index / count) * math.pi * 2 + math.random() * 0.4
+    local distance = (burst.distance or SPARK_DISTANCE) * (0.75 + math.random() * 0.5)
     local life = 0.4 + math.random() * 0.2
-    tween(part, life, {
-        Position = UDim2.new(0.5, math.cos(angle) * distance, 0.5, math.sin(angle) * distance),
-        Size = UDim2.fromOffset(1, 1),
-        ImageTransparency = 1,
-    }, Enum.EasingStyle.Quad)
+    local dx, dy = math.cos(angle) * distance, math.sin(angle) * distance
+    local part
+    local fade = {}
+    local move = {}
+
+    if style == "streak" then
+        local length = 10 + math.random(0, 8)
+        part = bar(button, length, 2, color, math.deg(angle))
+        dx, dy = dx * 1.25, dy * 1.25
+        life = 0.28 + math.random() * 0.12
+        move = { Size = UDim2.fromOffset(2, 2) }
+        fade = { BackgroundTransparency = 1 }
+    elseif style == "bubble" then
+        local size = 6 + math.random(0, 5)
+        part = Create("Frame", {
+            Name = "ClickSpark",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size, size),
+            ZIndex = 6,
+            Parent = button,
+        }, {
+            Create("UICorner", { CornerRadius = UDim.new(1, 0) }),
+            Create("UIStroke", { Color = color, Thickness = 1.5, Transparency = 0.1 }),
+        })
+        dy = dy - distance * 0.6 -- they float up
+        life = 0.55 + math.random() * 0.25
+        move = { Size = UDim2.fromOffset(size + 6, size + 6) }
+        fade = { _stroke = true }
+    elseif style == "ember" then
+        local size = 4 + math.random(0, 3)
+        part = Create("ImageLabel", {
+            Name = "ClickSpark",
+            BackgroundTransparency = 1,
+            Image = GLOW_IMAGE,
+            ImageColor3 = color,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size * 2, size * 2),
+            ZIndex = 6,
+            Parent = button,
+        })
+        dx = dx * 0.6 + (math.random() - 0.5) * 14
+        dy = -math.abs(dy) - distance * 0.4 -- embers rise
+        life = 0.5 + math.random() * 0.3
+        move = { Size = UDim2.fromOffset(1, 1) }
+        fade = { ImageTransparency = 1 }
+    elseif style == "diamond" then
+        local size = 5 + math.random(0, 3)
+        part = Create("Frame", {
+            Name = "ClickSpark",
+            BackgroundColor3 = color,
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size, size),
+            Rotation = 45,
+            ZIndex = 6,
+            Parent = button,
+        })
+        move = { Size = UDim2.fromOffset(1, 1), Rotation = 45 + (math.random() < 0.5 and 180 or -180) }
+        fade = { BackgroundTransparency = 1 }
+    elseif style == "cross" then
+        local size = 8 + math.random(0, 3)
+        part = Create("Frame", {
+            Name = "ClickSpark",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size, size),
+            ZIndex = 6,
+            Parent = button,
+        })
+        local across = bar(part, size, 1.5, color)
+        local upright = bar(part, 1.5, size, color)
+        if burst.turn then
+            move = { Rotation = (math.random() < 0.5 and 1 or -1) * 270 }
+        end
+        fade = { _children = { across, upright } }
+    else -- dot
+        local size = 5 + math.random(0, 3)
+        part = Create("ImageLabel", {
+            Name = "ClickSpark",
+            BackgroundTransparency = 1,
+            Image = GLOW_IMAGE,
+            ImageColor3 = color,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size * 2, size * 2),
+            ZIndex = 6,
+            Parent = button,
+        })
+        move = { Size = UDim2.fromOffset(1, 1) }
+        fade = { ImageTransparency = 1 }
+    end
+
+    local goal = { Position = UDim2.new(0.5, dx, 0.5, dy) }
+    for key, value in pairs(move) do
+        goal[key] = value
+    end
+    if not fade._stroke and not fade._children then
+        for key, value in pairs(fade) do
+            goal[key] = value
+        end
+    end
+    tween(part, life, goal, Enum.EasingStyle.Quad)
+    if fade._stroke then
+        tween(part:FindFirstChildOfClass("UIStroke"), life, { Transparency = 1 }, Enum.EasingStyle.Quad)
+    elseif fade._children then
+        for _, child in ipairs(fade._children) do
+            tween(child, life, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+        end
+    end
     task.delay(life + 0.05, function()
         part:Destroy()
     end)
 end
 
-function ClickBurst.release(holder, opened)
+function ClickBurst.release(holder, opened, theme)
     local button = holder.Parent
     local scale = scaleOf(holder)
     -- pop with overshoot (Back) from the dipped size
@@ -21170,10 +21304,12 @@ function ClickBurst.release(holder, opened)
         end
     end)
     if button then
-        ring(button, 0, 96, 2.5, GOLD)
-        ring(button, 0.09, 72, 1.5, AMBER)
-        for index = 1, SPARK_COUNT do
-            spark(button, index)
+        local burst = theme and theme.burst or DEFAULT_BURST
+        for _, entry in ipairs(burst.rings) do
+            ring(button, entry.delay, entry.size, entry.thickness, entry.color)
+        end
+        for index = 1, burst.count or SPARK_COUNT do
+            spark(button, index, burst)
         end
     end
 end
@@ -22817,6 +22953,185 @@ end
 
 return Create
 end
+BUNDLED_MODULES["UI/IconThemes"] = function(...)
+--[[
+    UI/IconThemes.lua
+    A look for every picture on the toggle button (Special > Appearance > Toggle
+    Icon). A theme says how the icon is dressed and how it behaves:
+
+        picture   the bee's own thumbnail (ReplicatedStorage.BeeTypes)
+        colours   the ring, the glow and the face take the bee's colours; they are
+                  read from the game (BeeTypes[bee].BodyColor / FaceColor /
+                  ColorType3), the most colourful of the three becomes the accent
+        idle      how fast the ring turns, whether the glow pulses, whether the
+                  icon bobs
+        burst     what the click does: the shape of the sparks (dot, streak, bubble,
+                  ember, diamond, cross), their colours, the two rings
+
+    Bees with a character of their own have it in SIGNATURE: Windy throws fast wind
+    streaks, Precise a red crosshair, Buoyant and Bubble bubbles, Fire / Spicy / Rage /
+    Demon embers that rise, Frosty and Diamond shards, Ninja turning stars, Shocked and
+    Photon quick bolts. Every other bee gets round sparks in its own colours.
+
+    Logo.Icons is IconThemes.names(): "Atlas X" and "<Bee> Bee" for the 46 bee types.
+    The three icons of the first version keep their names.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local GameModules = require("Game/GameModules")
+
+local IconThemes = {}
+
+IconThemes.ATLAS = "Atlas X"
+
+-- BeeTypes.GetTypes() keys (46 on 2026-12-16).
+local BEES = {
+    "Baby", "Basic", "Bear", "Bomber", "Brave", "Bubble", "Bucko", "Bumble", "Buoyant", "Carpenter",
+    "Cobalt", "Commander", "Cool", "Crimson", "Demo", "Demon", "Diamond", "Digital", "Exhausted", "Festive",
+    "Fire", "Frosty", "Fuzzy", "Gummy", "Hasty", "Honey", "Lion", "Looker", "Music", "Ninja",
+    "Photon", "Precise", "Puppy", "Rad", "Rage", "Rascal", "Riley", "Shocked", "Shy", "Spicy",
+    "Stubborn", "Tabby", "Tadpole", "Vector", "Vicious", "Windy",
+}
+
+-- Pictures seen live, used when BeeTypes cannot be read.
+local FALLBACK_IMAGES = {
+    Windy = "rbxassetid://2899099570",
+    Precise = "rbxassetid://8247848624",
+    Buoyant = "rbxassetid://8047010216",
+}
+
+-- What each bee does that the colours alone do not say. `accent` replaces the colour read
+-- from the game where the bee's own colours are black / white / grey.
+local SIGNATURE = {
+    Windy = { burst = "streak", spin = 120, bob = 2, count = 10, accent = Color3.fromRGB(150, 205, 255) },
+    Precise = { burst = "cross", spin = 70, count = 8, accent = Color3.fromRGB(235, 75, 78) },
+    Buoyant = { burst = "bubble", spin = 55, bob = 2.5, count = 9 },
+    Bubble = { burst = "bubble", spin = 55, bob = 2.5, count = 9 },
+    Fire = { burst = "ember", spin = 95, pulse = 0.25, count = 10 },
+    Spicy = { burst = "ember", spin = 95, pulse = 0.25, count = 10 },
+    Rage = { burst = "ember", spin = 100, pulse = 0.2, count = 10 },
+    Demon = { burst = "ember", spin = 90, pulse = 0.2, count = 10 },
+    Crimson = { burst = "ember", spin = 80, count = 9 },
+    Frosty = { burst = "diamond", spin = 40, count = 8, accent = Color3.fromRGB(150, 220, 255) },
+    Diamond = { burst = "diamond", spin = 45, count = 8, accent = Color3.fromRGB(140, 215, 255) },
+    Ninja = { burst = "cross", spin = 95, turn = true, count = 6 },
+    Shocked = { burst = "streak", spin = 120, pulse = 0.3, count = 9, accent = Color3.fromRGB(255, 226, 60) },
+    Photon = { burst = "streak", spin = 130, pulse = 0.3, count = 9 },
+    Vector = { burst = "streak", spin = 100, count = 8, accent = Color3.fromRGB(150, 210, 255) },
+    Baby = { accent = Color3.fromRGB(255, 160, 205), spin = 50, bob = 2 },
+    Music = { accent = Color3.fromRGB(190, 120, 255), bob = 2 },
+    Bomber = { accent = Color3.fromRGB(255, 150, 60) },
+    Basic = { accent = Color3.fromRGB(255, 200, 60) },
+}
+
+local DEFAULT_SPIN = 70
+local WHITE = Color3.fromRGB(255, 255, 255)
+
+function IconThemes.names()
+    local list = { IconThemes.ATLAS }
+    for _, bee in ipairs(BEES) do
+        table.insert(list, bee .. " Bee")
+    end
+    return list
+end
+
+-- The bee type for an icon name ("Windy Bee" -> "Windy"), or nil.
+function IconThemes.beeOf(name)
+    local bee = type(name) == "string" and string.match(name, "^(.-) Bee$")
+    for _, known in ipairs(BEES) do
+        if known == bee then
+            return bee
+        end
+    end
+    return nil
+end
+
+-- How colourful a colour is: saturation, with dark colours counting less.
+local function vividness(color)
+    local _, saturation, value = color:ToHSV()
+    return saturation * (0.4 + value * 0.6)
+end
+
+local function accentOf(entry, override)
+    if override then
+        return override
+    end
+    local best, bestScore = nil, -1
+    for _, key in ipairs({ "BodyColor", "FaceColor", "ColorType3" }) do
+        local color = entry and entry[key]
+        if typeof(color) == "Color3" then
+            local score = vividness(color)
+            if score > bestScore then
+                best, bestScore = color, score
+            end
+        end
+    end
+    return best or Color3.fromRGB(255, 200, 60)
+end
+
+local function beeEntry(bee)
+    local types = GameModules.get("BeeTypes")
+    if types and type(types.GetTypes) == "function" then
+        local ok, all = pcall(types.GetTypes)
+        local entry = ok and type(all) == "table" and all[bee]
+        if type(entry) == "table" then
+            return entry
+        end
+    end
+    return nil
+end
+
+-- The theme of icon `name`, or nil for the Atlas X badge / an unknown name.
+function IconThemes.get(name)
+    local bee = IconThemes.beeOf(name)
+    if not bee then
+        return nil
+    end
+    local entry = beeEntry(bee)
+    local image = entry and type(entry.Thumbnail) == "string" and entry.Thumbnail ~= "" and entry.Thumbnail or FALLBACK_IMAGES[bee]
+    if not image then
+        return nil -- no picture to show: the caller falls back to the badge
+    end
+    local signature = SIGNATURE[bee] or {}
+    local accent = accentOf(entry, signature.accent)
+    local light = accent:Lerp(WHITE, 0.55)
+    local dark = accent:Lerp(Color3.new(0, 0, 0), 0.82)
+    local darker = accent:Lerp(Color3.new(0, 0, 0), 0.92)
+    return {
+        name = name,
+        bee = bee,
+        image = image,
+        accent = accent,
+        light = light,
+        glow = accent,
+        ring = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, accent),
+            ColorSequenceKeypoint.new(0.45, accent:Lerp(Color3.new(0, 0, 0), 0.15)),
+            ColorSequenceKeypoint.new(0.55, light),
+            ColorSequenceKeypoint.new(1, accent),
+        }),
+        faceTop = dark:Lerp(WHITE, 0.08),
+        faceBottom = darker,
+        spin = signature.spin or DEFAULT_SPIN,
+        pulse = signature.pulse or 0, -- glow brightness swing, 0 = none
+        bob = signature.bob or 0, -- px the icon floats up and down, 0 = none
+        burst = {
+            style = signature.burst or "dot",
+            count = signature.count or 8,
+            distance = 44,
+            colors = { accent, light },
+            turn = signature.turn == true, -- stars that spin while they fly
+            rings = {
+                { size = 96, thickness = 2.5, color = accent, delay = 0 },
+                { size = 72, thickness = 1.5, color = light, delay = 0.09 },
+            },
+        },
+    }
+end
+
+return IconThemes
+end
 BUNDLED_MODULES["UI/Library"] = function(...)
 --[[
     UI/Library.lua
@@ -23315,7 +23630,7 @@ function Library.new(options)
             if pressPosition and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
                 if (input.Position - pressPosition).Magnitude < 8 then
                     self:SetVisible(not self.Visible)
-                    ClickBurst.release(self.ToggleHolder, self.Visible)
+                    ClickBurst.release(self.ToggleHolder, self.Visible, self.ToggleTheme)
                 else
                     ClickBurst.settle(self.ToggleHolder) -- dragged: no show
                 end
@@ -23539,8 +23854,7 @@ function Window:SetToggleKey(keyName)
     return false
 end
 
--- The picture on the toggle button: a name from Logo.Icons
--- ("Atlas X", "Windy Bee", "Precise Bee", "Buoyant Bee").
+-- The picture on the toggle button: a name from Logo.Icons ("Atlas X" or any of the game's bees, "Windy Bee" ...).
 function Window:SetToggleIcon(name)
     if self.ToggleIconName == name and self.ToggleIcon and self.ToggleIcon.Parent then
         return
@@ -23549,6 +23863,7 @@ function Window:SetToggleIcon(name)
         self.ToggleIcon:Destroy()
     end
     self.ToggleIconName = name
+    self.ToggleTheme = Logo.themeFor(name) -- the click effect of this icon (nil = the Atlas X badge)
     self.ToggleIcon = Logo.createIcon(name, { Size = 48, ZIndex = 5, Parent = self.ToggleHolder })
 end
 
@@ -24225,10 +24540,11 @@ BUNDLED_MODULES["UI/Logo"] = function(...)
         Logo.create({ Size = 44, Parent = button, ZIndex = 5 })
         Logo.createIcon("Windy Bee", { Size = 48, Parent = button })
 
-    Icons (Logo.Icons): "Atlas X" (the badge) or a bee picture in the same
-    ring. Bee pictures are the game's own bee thumbnails, read from
-    ReplicatedStorage.BeeTypes (GetTypes()[name].Thumbnail) with the ids
-    seen live as a fallback.
+    Icons (Logo.Icons): "Atlas X" (the badge) or any of the game's 46 bees in the
+    same ring. Bee pictures are the game's own thumbnails; each bee has its own
+    theme (UI/IconThemes.lua): ring, glow and face in the bee's colours, a
+    ring speed, an optional pulse / bob, and its own click effect
+    (UI/ClickBurst.lua reads Logo.themeFor(name)).
 
     Roblox has no polygon shapes, so the hexagon is three rectangles of
     side x side*sqrt(3) rotated 0, 60 and 120 degrees about the centre.
@@ -24237,8 +24553,8 @@ BUNDLED_MODULES["UI/Logo"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Create = require("UI/Create")
+local IconThemes = require("UI/IconThemes")
 local Services = require("Core/Services")
-local GameModules = require("Game/GameModules")
 
 local Logo = {}
 
@@ -24254,14 +24570,12 @@ Logo.Colors = {
 -- colour sweep leaves the badge alone.
 local BASE = Color3.fromRGB(255, 254, 253)
 
-Logo.Icons = { "Atlas X", "Windy Bee", "Precise Bee", "Buoyant Bee" }
+Logo.Icons = IconThemes.names()
 
--- Bee type name in BeeTypes, and the thumbnail seen live (2026-12-13).
-local BEES = {
-    ["Windy Bee"] = { type = "Windy", image = "rbxassetid://2899099570" },
-    ["Precise Bee"] = { type = "Precise", image = "rbxassetid://8247848624" },
-    ["Buoyant Bee"] = { type = "Buoyant", image = "rbxassetid://8047010216" },
-}
+-- The theme of icon `name` (nil for the Atlas X badge), also used by the click effect.
+function Logo.themeFor(name)
+    return IconThemes.get(name)
+end
 
 local GLOW_IMAGE = "rbxassetid://8992230677" -- soft round glow (checked in game)
 local SQRT3 = math.sqrt(3)
@@ -24295,11 +24609,17 @@ local function hexagon(width, color, transparency, zIndex, parent)
     return holder
 end
 
--- Turns `gradient` while `owner` exists.
--- Logo.Still = true (Lite Mode) leaves the rings standing still.
+-- Turns `gradient` while `owner` exists and, for a themed icon, pulses its glow and bobs it.
+-- Logo.Still = true (Lite Mode) leaves everything standing still.
 Logo.Still = false
 
-local function spin(gradient, owner)
+local function spin(gradient, owner, theme, glow)
+    local speed = theme and theme.spin or RING_SPEED
+    local pulse = theme and theme.pulse or 0
+    local bob = theme and theme.bob or 0
+    local baseGlow = glow and glow.ImageTransparency or 0.55
+    local basePosition = owner.Position
+    local elapsed = 0
     local connection
     connection = Services.RunService.Heartbeat:Connect(function(dt)
         if not owner.Parent then
@@ -24309,7 +24629,14 @@ local function spin(gradient, owner)
         if Logo.Still then
             return
         end
-        gradient.Rotation = (gradient.Rotation + RING_SPEED * dt) % 360
+        elapsed += dt
+        gradient.Rotation = (gradient.Rotation + speed * dt) % 360
+        if pulse > 0 and glow then
+            glow.ImageTransparency = math.clamp(baseGlow - pulse * (0.5 + 0.5 * math.sin(elapsed * 5)), 0, 1)
+        end
+        if bob > 0 then
+            owner.Position = basePosition + UDim2.fromOffset(0, math.sin(elapsed * 2.2) * bob)
+        end
     end)
     owner.Destroying:Connect(function()
         connection:Disconnect()
@@ -24317,7 +24644,7 @@ local function spin(gradient, owner)
 end
 
 -- The round frame shared by every icon: glow, ring, face. Returns badge, face.
-local function shell(options, name)
+local function shell(options, name, theme)
     local width = options.Size or 44
     local zIndex = options.ZIndex or 1
     local badge = Create("Frame", {
@@ -24329,12 +24656,13 @@ local function shell(options, name)
         ZIndex = zIndex,
         Parent = options.Parent,
     })
+    local glow
     if width >= 32 then
-        Create("ImageLabel", {
+        glow = Create("ImageLabel", {
             Name = "Glow",
             BackgroundTransparency = 1,
             Image = GLOW_IMAGE,
-            ImageColor3 = Logo.Colors.Gold,
+            ImageColor3 = theme and theme.glow or Logo.Colors.Gold,
             ImageTransparency = 0.55,
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0.5, 0.5),
@@ -24357,7 +24685,7 @@ local function shell(options, name)
         Create("UICorner", { CornerRadius = UDim.new(1, 0) }),
         Create("UIGradient", {
             Rotation = 90,
-            Color = ColorSequence.new(Logo.Colors.FaceLight, Logo.Colors.Face),
+            Color = ColorSequence.new(theme and theme.faceTop or Logo.Colors.FaceLight, theme and theme.faceBottom or Logo.Colors.Face),
         }),
     })
     local stroke = Create("UIStroke", {
@@ -24367,7 +24695,7 @@ local function shell(options, name)
         Parent = face,
     })
     local shine = Create("UIGradient", {
-        Color = ColorSequence.new({
+        Color = theme and theme.ring or ColorSequence.new({
             ColorSequenceKeypoint.new(0, Logo.Colors.Gold),
             ColorSequenceKeypoint.new(0.45, Logo.Colors.Amber),
             ColorSequenceKeypoint.new(0.55, Color3.fromRGB(255, 240, 190)),
@@ -24376,7 +24704,7 @@ local function shell(options, name)
         Parent = stroke,
     })
     if options.Animated ~= false then
-        spin(shine, badge)
+        spin(shine, badge, theme, glow)
     end
     return badge, face, width, zIndex
 end
@@ -24437,30 +24765,18 @@ function Logo.create(options)
     return badge
 end
 
-local function beeImage(name)
-    local bee = BEES[name]
-    local types = GameModules.get("BeeTypes")
-    if types and type(types.GetTypes) == "function" then
-        local ok, all = pcall(types.GetTypes)
-        local entry = ok and type(all) == "table" and all[bee.type]
-        if type(entry) == "table" and type(entry.Thumbnail) == "string" and entry.Thumbnail ~= "" then
-            return entry.Thumbnail
-        end
-    end
-    return bee.image
-end
-
 -- `name` from Logo.Icons; anything unknown gives the Atlas X badge.
 function Logo.createIcon(name, options)
     options = options or {}
-    if not BEES[name] then
+    local theme = IconThemes.get(name)
+    if not theme then
         return Logo.create(options)
     end
-    local badge, face, _, zIndex = shell(options, "ToggleIcon")
+    local badge, face, _, zIndex = shell(options, "ToggleIcon", theme)
     Create("ImageLabel", {
         Name = "Bee",
         BackgroundTransparency = 1,
-        Image = beeImage(name),
+        Image = theme.image,
         ScaleType = Enum.ScaleType.Fit,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
