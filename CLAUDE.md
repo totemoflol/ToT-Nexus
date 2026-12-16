@@ -911,6 +911,9 @@ bee shoots it); `Autofarm.standInPurple` walks to the nearest one and stays unti
 Game/Effects are no longer used for Precise (Effects is still hooked by Anti Lag > Hide Particles / Lite Mode's effect filter when those are on: both off in the owner's config). Evidence for the hook as the cause so far:
 runs WITHOUT the hook: precise off 2 h 44 min, Precise Mark only 1 h 31 min (clean); runs WITH it: kicked after 73 s, 20 min, 28 min (+ the older reports). Not proven (a hook-free full run has not completed yet).
 
+Hook-free Precise Convert TESTED LIVE (2026-12-16 19:09, build 437b623, owner's main, Farm Precise + Precise Mark + Precise Convert at 25% all ON): the record reads precise.hook = false; in the first 2 minutes 44 of
+45 then 84 targets were seen, the farmer walked to 77, the status showed "Precise Convert: standing in a purple target", no stalls (worst frame 0.09 s). Kick test 11 started 19:09 (check-ins hourly).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
