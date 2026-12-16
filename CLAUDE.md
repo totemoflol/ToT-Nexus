@@ -974,6 +974,27 @@ until both rates exist (the first conversion). The 5-minute share at the hive st
 (stubbed game modules, fake clock): collect 6000 vs convert 3000 -> Low, 2000 vs 6000 -> Balanced, a 3 s burst of 9000 flips
 to Low and back; the bundle rebuilt identically and compiles. NOT run in the game.
 
+Kick test 15 RESULT 2026-12-16: KICKED at 22:07:01 after 1552 s (25.9 min), "Server error. Please rejoin." (DisconnectLuaKick),
+status "Precise Convert: standing in a purple target", Pepper Patch, ping 68, 5 players, server age 52811 s, no stalls, no
+server message in the last 8 s. Override 70 uncapped + Pace Precise Targets: 40 chases in the last window, 39 of them with running
+speed above the game's, fastest implied speed 79 studs/s (pacing overshoots), fastest measured velocity 75, last chases implied
+45-73 studs/s with the game at 60-68 (Haste). Pacing at 70 did not stop the kick: with test 12 (game's own speed, clean 58+ min)
+and test 13/15 the only common factor left is the character's real speed while Precise targets exist. Kick tally with precise on:
+70 uncapped 73 s / 20 / 28 / 20 min, 60 flat 5.6 min, 70 + pacing 25.9 min; clean: no override 58+ min (2409 targets).
+TEST 16 STARTED 22:13:28 local (build 6a7e9a0): override 70 outside Precise, Precise Speed Limit +0% (vars.precisespeedbonus 0 in the
+atlasx block; running speed = the game's own speed while a Precise crosshair is around + 2 s), Pace Precise Targets OFF, Dynamic
+Walk Speed off, Farm Precise + Mark + Precise Convert 25% on, no hook. Live check (50 s in Pepper Patch, sampler every 0.1 s, game speed
+33-55 with Haste): with crosshairs up WalkSpeed was < 65 in 294 of 304 samples (10 samples = the switch-over tick when a crosshair
+appears), the same time without crosshairs 94 of 189 samples at 70. Backup of the config before: AtlasX/backups/Atlas X.before-test16.json.
+Next if kicked again: the speed is not the only factor (the account is flagged TriedToExploitPoolQuest=true) -> run with the override
+off during precise farming (test 12 config). If clean 2 h: bisect the bonus (+10%, +20%) with 1 h each.
+
+Auto Progression default route (owner question 2026-12-16): the engine follows Atlas's route format and handlers (60, 61, 91), but
+the built-in route used when toys.route is empty (`Data.DefaultRoute`, 12 steps, Jar/Rake ... Honey Dipper, 35 bees) is Atlas X's own
+early-game list written when Auto Progression was added, NOT Atlas's `u3.default` (that table sits in the protected part; handler 60
+only exports `config.toys.route or u3.default`). The owner's 25-step routes came in through Import Route; the executor's atlas/
+folder holds no route now (default.json and Preset 1.json have none).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
