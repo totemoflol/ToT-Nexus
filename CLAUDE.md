@@ -936,6 +936,13 @@ Kick test 12 RESULT + test 13 (2026-12-16): all precise ON, no hook, walk speed 
 Atlas keys (vars.precisespeedbonus) are read from the `atlasx` block of the file, not from `vars`, so a file edit of them is ignored: set them through the live Config (`AtlasX.Config.set`) instead; the limiter
 was therefore at +0% for the first seconds and was set to 100 live (an effective flat 60; the cap is game speed * (1 + bonus/100)). Recorded Humanoid.WalkSpeed 47..60 during the first minute, velocity max 60.
 
+Changed 2026-12-16 (Dynamic Walk Speed is back, now real): owner: "dynamic walkspeed is useful here, a multiplier up to 2x, readd it into the gui ... count base speed only, so it doesnt overspeed". The game's walk speed formula
+(read live; `Game/Speed.lua`): speed = (20 + sum of Add) * product of Mul over ClientStatCache.Modifiers.PlayerMovespeed[*].Mods; the owner's mods: Bees Mul 1.15, Coconut Clogs Add 7, Supreme Ant Amulet Add 2 (all without Dur)
+= 33.35 = the resting WalkSpeed to the digit; Haste is a Mul with Dur 20 and Combo stacks (value 2.0 at ten stacks); a mod with a Dur is a temporary buff. `Speed.base()` leaves temporary mods out, `Speed.current()` has them.
+Config > Movement: switch "Dynamic Walk Speed" (`vars.dynamicwalkspeed`) + slider "Speed Multiplier" 1.0-2.0 step 0.05 (`vars.dynamicwalkspeedmult`, default 1.5, atlasx block). Dynamic target = max(base * multiplier, current):
+the multiplier applies to the BASE only (never on top of Haste: 2x equals a full Haste), and it never goes below what the game gives at that moment. It replaces the fixed Walk Speed slider while on; both switches share one
+loop in `PlayerMods` (every 0.1 s). The Precise Speed Limit still caps either mode while a Precise target is up. Offline: 4 stub cases (the owner's numbers). Not deployed to the running Atlas X (kick test 13 runs a flat 60).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

@@ -263,6 +263,8 @@ return {
         tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
         walkspeedenabled = false,
         walkspeed = 70,
+        dynamicwalkspeed = false, -- Atlas X: walk speed = the game's BASE speed (no buffs) x dynamicwalkspeedmult, never below the game's own current speed
+        dynamicwalkspeedmult = 1.5, -- 1x - 2x (2x is the speed of a full Haste)
         precisespeedbonus = 0, -- % over the game's own walk speed allowed while a Precise target is up (Atlas X)
         walkglide = true, -- Atlas X: Walk opens the glider on the way down when that is faster
         jumpenabled = false,

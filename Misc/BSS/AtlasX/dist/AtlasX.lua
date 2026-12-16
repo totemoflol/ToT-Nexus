@@ -1449,6 +1449,8 @@ return {
         tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
         walkspeedenabled = false,
         walkspeed = 70,
+        dynamicwalkspeed = false, -- Atlas X: walk speed = the game's BASE speed (no buffs) x dynamicwalkspeedmult, never below the game's own current speed
+        dynamicwalkspeedmult = 1.5, -- 1x - 2x (2x is the speed of a full Haste)
         precisespeedbonus = 0, -- % over the game's own walk speed allowed while a Precise target is up (Atlas X)
         walkglide = true, -- Atlas X: Walk opens the glider on the way down when that is faster
         jumpenabled = false,
@@ -8119,7 +8121,7 @@ end
 BUNDLED_MODULES["Features/Misc/PlayerMods"] = function(...)
 --[[
     Features/Misc/PlayerMods.lua
-    Walk speed and jump power overrides (Atlas vars.walkspeed). The values
+    Walk speed (fixed, or Dynamic: a multiplier of the base speed) and jump power overrides (Atlas vars.walkspeed). The values
     are re-applied every 0.1 s (walk speed; 0.5 s for jump power) because the
     game resets them (e.g. on respawn or when speed buffs end). The game's own
     value is put back when switched off. While a Precise target is up the walk
@@ -8133,6 +8135,7 @@ local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Player = require("Game/Player")
 local Tokens = require("Game/Tokens")
+local Speed = require("Game/Speed")
 
 local PlayerMods = {}
 
@@ -8225,8 +8228,71 @@ local function bindValue(flag, taskName, valueFlag, property, default)
     end, { automation = false })
 end
 
+-- Dynamic Walk Speed: the BASE speed (Game/Speed.base: gear and bees, no temporary buffs) times the multiplier
+-- (1x - 2x), but never below what the game itself gives right now. Haste is x2.0 at ten stacks, so
+-- base * 2 is the speed of a full Haste: the multiplier never stacks on top of a buff.
+local MULT_MIN, MULT_MAX = 1, 2
+
+function PlayerMods.dynamicSpeed()
+    local base = Speed.base()
+    if not base then
+        return nil
+    end
+    local multiplier = math.clamp(tonumber(Config.get("vars.dynamicwalkspeedmult")) or 1.5, MULT_MIN, MULT_MAX)
+    return math.max(base * multiplier, Speed.current() or 0)
+end
+
+local function walkTarget()
+    if Config.get("vars.dynamicwalkspeed") == true then
+        local dynamic = PlayerMods.dynamicSpeed()
+        if dynamic then
+            return dynamic
+        end
+    end
+    return Config.get("vars.walkspeed")
+end
+
+local function walkWanted()
+    return Config.get("vars.walkspeedenabled") == true or Config.get("vars.dynamicwalkspeed") == true
+end
+
+local function walkStep()
+    local humanoid = Player.humanoid()
+    if not humanoid then
+        return
+    end
+    track(humanoid, "WalkSpeed")
+    local value = PlayerMods.limited(walkTarget())
+    lastWritten.WalkSpeed = value
+    if math.abs(humanoid.WalkSpeed - value) > 0.01 then
+        humanoid.WalkSpeed = value
+    end
+end
+
+local function startWalk()
+    TaskManager:Loop("vars.walkspeed", 0.1, walkStep)
+end
+
+local function stopWalk()
+    if walkWanted() then
+        return -- the other switch still wants the override
+    end
+    TaskManager:Cancel("vars.walkspeed")
+    local humanoid = Player.humanoid()
+    if humanoid then
+        lastWritten.WalkSpeed = nil
+        humanoid.WalkSpeed = gameValues.WalkSpeed or DEFAULT_WALKSPEED
+    end
+    if tracked.WalkSpeed then
+        tracked.WalkSpeed.connection:Disconnect()
+        tracked.WalkSpeed = nil
+    end
+end
+
 function PlayerMods.init()
-    bindValue("vars.walkspeedenabled", "vars.walkspeed", "vars.walkspeed", "WalkSpeed", DEFAULT_WALKSPEED)
+    -- Enable Walk Speed (a fixed speed) and Dynamic Walk Speed (a multiplier of the base speed) share one loop.
+    Binder.toggle("vars.walkspeedenabled", startWalk, stopWalk, { automation = false })
+    Binder.toggle("vars.dynamicwalkspeed", startWalk, stopWalk, { automation = false })
     bindValue("vars.jumpenabled", "vars.jumppower", "vars.jumppower", "JumpPower", DEFAULT_JUMPPOWER)
 end
 
@@ -16347,6 +16413,73 @@ end
 
 return Route
 end
+BUNDLED_MODULES["Game/Speed"] = function(...)
+--[[
+    Game/Speed.lua
+    The walk speed the game gives the character, worked out from its own formula.
+
+    The server sets Humanoid.WalkSpeed from the PlayerMovespeed modifiers
+    (ReplicatedStorage.StatModifiers; the list is ClientStatCache:Get().Modifiers
+    .PlayerMovespeed, each entry has Mods = { { Op = "Add" | "Mul", Value, Src, Dur? } }):
+
+        speed = (base + sum of the Add values) * product of the Mul values      base = 20
+
+    Seen live on 2026-12-16: Bees x1.15, Coconut Clogs +7, Supreme Ant Amulet +2 give
+    (20 + 9) * 1.15 = 33.35, which was the character's resting WalkSpeed to the digit.
+    A temporary buff carries a Dur (seconds) - Haste is x2.0 at ten stacks, 20 s - and
+    is left out of the BASE speed:
+
+        Speed.base()      the speed without temporary buffs (33.35 here)
+        Speed.current()   the speed with them (what the server believes right now)
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local GameModules = require("Game/GameModules")
+
+local Speed = {}
+
+local DEFAULT_BASE = 20 -- StatModifiers.GetBase("PlayerMovespeed")
+
+local function compute(includeTemporary)
+    local stats = GameModules.stats()
+    local list = stats and type(stats.Modifiers) == "table" and stats.Modifiers.PlayerMovespeed
+    if type(list) ~= "table" then
+        return nil
+    end
+    local base = DEFAULT_BASE
+    local modifiers = GameModules.get("StatModifiers")
+    if modifiers and type(modifiers.GetBase) == "function" then
+        local ok, value = pcall(modifiers.GetBase, "PlayerMovespeed", stats)
+        if ok and type(value) == "number" then
+            base = value
+        end
+    end
+    local add, multiply = 0, 1
+    for _, entry in pairs(list) do
+        for _, mod in ipairs(type(entry) == "table" and entry.Mods or {}) do
+            if not mod.Removed and (includeTemporary or mod.Dur == nil) and type(mod.Value) == "number" then
+                if mod.Op == "Add" then
+                    add += mod.Value
+                elseif mod.Op == "Mul" then
+                    multiply *= mod.Value
+                end
+            end
+        end
+    end
+    return (base + add) * multiply
+end
+
+function Speed.base()
+    return compute(false)
+end
+
+function Speed.current()
+    return compute(true)
+end
+
+return Speed
+end
 BUNDLED_MODULES["Game/TokenKinds"] = function(...)
 --[[
     Game/TokenKinds.lua
@@ -18455,6 +18588,12 @@ return function(window, app)
     movement:AddDropdown({ Text = "Movement", Flag = "vars.movement", Options = { "Tween", "Walk" }, Width = Theme.Sizes.WideControlWidth })
     movement:AddSwitch({ Text = "Enable Walk Speed", Flag = "vars.walkspeedenabled" })
     movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100 })
+    movement:AddSwitch({
+        Text = "Dynamic Walk Speed",
+        Flag = "vars.dynamicwalkspeed",
+        Tooltip = "Walk speed = your BASE speed (gear and bees, no Haste or other buffs) times Speed Multiplier, and never below what the game gives you at that moment. Haste is x2 at ten stacks, so the multiplier never stacks on a buff. Replaces the fixed Walk Speed while on",
+    })
+    movement:AddSlider({ Text = "Speed Multiplier", Flag = "vars.dynamicwalkspeedmult", Min = 1, Max = 2, Step = 0.05, Suffix = "x", Tooltip = "How much faster than your base speed (1x - 2x; 2x is the speed of a full Haste)" })
     movement:AddSlider({
         Text = "Precise Speed Limit",
         Flag = "vars.precisespeedbonus",

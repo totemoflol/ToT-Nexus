@@ -1,6 +1,6 @@
 --[[
     Features/Misc/PlayerMods.lua
-    Walk speed and jump power overrides (Atlas vars.walkspeed). The values
+    Walk speed (fixed, or Dynamic: a multiplier of the base speed) and jump power overrides (Atlas vars.walkspeed). The values
     are re-applied every 0.1 s (walk speed; 0.5 s for jump power) because the
     game resets them (e.g. on respawn or when speed buffs end). The game's own
     value is put back when switched off. While a Precise target is up the walk
@@ -14,6 +14,7 @@ local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Player = require("Game/Player")
 local Tokens = require("Game/Tokens")
+local Speed = require("Game/Speed")
 
 local PlayerMods = {}
 
@@ -106,8 +107,71 @@ local function bindValue(flag, taskName, valueFlag, property, default)
     end, { automation = false })
 end
 
+-- Dynamic Walk Speed: the BASE speed (Game/Speed.base: gear and bees, no temporary buffs) times the multiplier
+-- (1x - 2x), but never below what the game itself gives right now. Haste is x2.0 at ten stacks, so
+-- base * 2 is the speed of a full Haste: the multiplier never stacks on top of a buff.
+local MULT_MIN, MULT_MAX = 1, 2
+
+function PlayerMods.dynamicSpeed()
+    local base = Speed.base()
+    if not base then
+        return nil
+    end
+    local multiplier = math.clamp(tonumber(Config.get("vars.dynamicwalkspeedmult")) or 1.5, MULT_MIN, MULT_MAX)
+    return math.max(base * multiplier, Speed.current() or 0)
+end
+
+local function walkTarget()
+    if Config.get("vars.dynamicwalkspeed") == true then
+        local dynamic = PlayerMods.dynamicSpeed()
+        if dynamic then
+            return dynamic
+        end
+    end
+    return Config.get("vars.walkspeed")
+end
+
+local function walkWanted()
+    return Config.get("vars.walkspeedenabled") == true or Config.get("vars.dynamicwalkspeed") == true
+end
+
+local function walkStep()
+    local humanoid = Player.humanoid()
+    if not humanoid then
+        return
+    end
+    track(humanoid, "WalkSpeed")
+    local value = PlayerMods.limited(walkTarget())
+    lastWritten.WalkSpeed = value
+    if math.abs(humanoid.WalkSpeed - value) > 0.01 then
+        humanoid.WalkSpeed = value
+    end
+end
+
+local function startWalk()
+    TaskManager:Loop("vars.walkspeed", 0.1, walkStep)
+end
+
+local function stopWalk()
+    if walkWanted() then
+        return -- the other switch still wants the override
+    end
+    TaskManager:Cancel("vars.walkspeed")
+    local humanoid = Player.humanoid()
+    if humanoid then
+        lastWritten.WalkSpeed = nil
+        humanoid.WalkSpeed = gameValues.WalkSpeed or DEFAULT_WALKSPEED
+    end
+    if tracked.WalkSpeed then
+        tracked.WalkSpeed.connection:Disconnect()
+        tracked.WalkSpeed = nil
+    end
+end
+
 function PlayerMods.init()
-    bindValue("vars.walkspeedenabled", "vars.walkspeed", "vars.walkspeed", "WalkSpeed", DEFAULT_WALKSPEED)
+    -- Enable Walk Speed (a fixed speed) and Dynamic Walk Speed (a multiplier of the base speed) share one loop.
+    Binder.toggle("vars.walkspeedenabled", startWalk, stopWalk, { automation = false })
+    Binder.toggle("vars.dynamicwalkspeed", startWalk, stopWalk, { automation = false })
     bindValue("vars.jumpenabled", "vars.jumppower", "vars.jumppower", "JumpPower", DEFAULT_JUMPPOWER)
 end
 
