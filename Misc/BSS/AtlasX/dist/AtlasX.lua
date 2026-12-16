@@ -237,6 +237,14 @@ AtlasFormat.SAME = {
     "combat.windymin",
     "combat.windymax",
     "combat.stingers",
+    "combat.wlstingers",
+    "combat.starsaw",
+    "combat.wlstarsaw",
+    "combat.giftedvicious",
+    "combat.donatevials",
+    "combat.killmondochick",
+    "ant.enabled",
+    "ant.antpass",
     "combat.demonmask",
     "combat.dmwhitelist",
     "antilag.textures",
@@ -1259,7 +1267,13 @@ return {
         killwindy = false,
         windymin = 1,
         windymax = 25,
-        stingers = false, -- use a Stinger when a Vicious Bee fight starts
+        stingers = false, -- use a Stinger every 30 s in the fights of wlstingers
+        wlstingers = { ["Vicious Bee"] = true }, -- fights Auto Stingers works in (none ticked = none); Atlas combat.wlstingers
+        starsaw = false, -- Stingers for the Star Saw ability: in the fights of wlstarsaw and while a Star Aura runs
+        wlstarsaw = {}, -- fights Auto Star Saw works in; Atlas combat.wlstarsaw
+        giftedvicious = false, -- Vicious Bee: fight only Gifted ones
+        donatevials = false, -- give Cloud Vials to the Wind Shrine once there are 3 or more
+        killmondochick = false, -- Mondo Chick on Mountain Top Field (25+ bees)
         demonmask = false, -- wear Demon Mask while fighting
         dmwhitelist = {}, -- bosses to wear it for (empty = all), Atlas combat.dmwhitelist
         -- timed bosses (Features/Combat/BossKiller.lua)
@@ -1278,6 +1292,11 @@ return {
             ["Rhino Beetle"] = false,
             Ladybug = false,
         },
+    },
+
+    ant = {
+        enabled = false, -- play the Ant Challenge when an Ant Pass is owned
+        antpass = false, -- buy an Ant Pass (Tickets) at the Ant Pass Dispenser when there is none
     },
 
     autoquest = {
@@ -2519,6 +2538,7 @@ local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
 local TaskManager = require("Core/TaskManager")
+local FightItems = require("Features/Combat/FightItems")
 
 local BossKiller = {}
 
@@ -2671,6 +2691,7 @@ function BossKiller.run(job)
     Logger.info("Fighting " .. boss.Name)
     Runner.setStatus("Fighting " .. boss.Name)
     local masked = wearDemonMask(boss)
+    FightItems.begin(boss.Name, BossKiller.MAX_FIGHT)
 
     local started = os.clock()
     local continue = function()
@@ -2708,6 +2729,7 @@ function BossKiller.run(job)
         task.wait(0.3)
     end
 
+    FightItems.finish()
     if not Bosses.isUp(boss) then
         Logger.success("Defeated " .. boss.Name)
     elseif os.clock() - started >= BossKiller.MAX_FIGHT then
@@ -2854,16 +2876,174 @@ end
 
 return BugRun
 end
+BUNDLED_MODULES["Features/Combat/FightItems"] = function(...)
+--[[
+    Features/Combat/FightItems.lua
+    Stingers and the Star Saw during a fight (Combat > Auto Stingers, Stingers
+    Whitelist, Auto Star Saw, Star Saw Whitelist).
+
+    A Stinger gives the bees x1.5 attack for 30 s (item "Stinger"). The Star Saw
+    is not an item: it is a player ability of the Star Amulet (ReplicatedStorage
+    .PlayerAbilities["Star Saw"]): "Every 3rd Stinger you use is refunded and
+    summons a Star Saw for 30s" that circles the player, hurts monsters, collects
+    tokens and converts pollen. So both switches use the same item:
+      Auto Stingers   a Stinger every 30 s during the fights in Stingers Whitelist
+      Auto Star Saw   a Stinger every 30 s during the fights in Star Saw Whitelist,
+                      and while a Star Aura (Pop / Scorching / Gummy / Guiding Star)
+                      is running, so every third one brings the saw.
+    Atlas keeps the same two lists (combat.wlstingers / combat.wlstarsaw, keyed by
+    the fight's name; handlers 33, 112, 305) and uses a Stinger at most every 29 s.
+
+    A fight calls FightItems.begin(name, maxSeconds) when it starts; the loop ends by
+    itself at maxSeconds or on FightItems.finish().
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Binder = require("Features/Binder")
+local Runner = require("Features/Runner")
+local Remotes = require("Game/Remotes")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+
+local FightItems = {}
+
+-- The fights Atlas X knows, as the two whitelists list them (Atlas uses the same names).
+FightItems.FIGHTS = {
+    "Vicious Bee", "Windy Bee", "Coconut Crab", "King Beetle", "Tunnel Bear",
+    "Stump Snail", "Commando Chick", "Robo Party", "Mondo Chick", "Ant Challenge",
+}
+
+local COOLDOWN = 30 -- seconds between Stingers (the buff lasts 30 s; Atlas waits 29 s)
+local STAR_AURAS = { "Pop Star Aura", "Scorching Star Aura", "Gummy Star Aura", "Guiding Star Aura" }
+local TASK = "fightitems"
+
+local lastStinger = -math.huge
+local activeFight, deadline = nil, 0
+local auraIcons = nil -- aura name -> picture id, read from the game once
+
+local function listed(flag, fight)
+    local set = Config.get(flag)
+    return type(set) == "table" and set[fight] == true
+end
+
+-- True when a Stinger should be used in `fight`.
+function FightItems.wanted(fight)
+    return (Config.get("combat.stingers") == true and listed("combat.wlstingers", fight))
+        or (Config.get("combat.starsaw") == true and listed("combat.wlstarsaw", fight))
+end
+
+local function stingerCount()
+    local stats = GameModules.stats()
+    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.Stinger) or 0
+end
+
+-- Uses a Stinger when the cooldown allows. Returns true when one was used.
+function FightItems.use(reason)
+    if os.clock() - lastStinger < COOLDOWN then
+        return false
+    end
+    if stingerCount() <= 0 then
+        return false
+    end
+    lastStinger = os.clock()
+    Remotes.useItem("Stinger")
+    Logger.info("Used a Stinger (" .. reason .. ")")
+    return true
+end
+
+local function step()
+    if not activeFight or os.clock() > deadline then
+        TaskManager:Cancel(TASK)
+        activeFight = nil
+        return false
+    end
+    if FightItems.wanted(activeFight) then
+        FightItems.use(activeFight)
+    end
+    return true
+end
+
+function FightItems.begin(fight, maxSeconds)
+    deadline = os.clock() + (maxSeconds or 300)
+    if activeFight == fight and TaskManager:Has(TASK) then
+        return -- the same fight goes on: only the deadline moves
+    end
+    activeFight = fight
+    if FightItems.wanted(fight) then
+        FightItems.use(fight) -- at the start, not after the first wait
+    end
+    TaskManager:Loop(TASK, 1, step)
+end
+
+function FightItems.finish()
+    activeFight = nil
+    TaskManager:Cancel(TASK)
+end
+
+-- Star Aura running? Each aura is a tile in the buff bar (Hive.buffFill).
+local function starAuraActive()
+    if not auraIcons then
+        auraIcons = {}
+        local buffs = GameModules.get("Buffs")
+        for _, name in ipairs(STAR_AURAS) do
+            local ok, def = pcall(function()
+                return buffs.Get(name)
+            end)
+            local id = ok and type(def) == "table" and def.Icon and tostring(def.Icon):match("%d+")
+            if id then
+                auraIcons[name] = id
+            end
+        end
+    end
+    for _, id in pairs(auraIcons) do
+        if Hive.buffFill(id) ~= nil then
+            return true
+        end
+    end
+    return false
+end
+
+-- Auto Star Saw outside the whitelisted fights: while farming with a Star Aura up.
+local function farmingStep()
+    if not string.find(Runner.status() or "", "^Farming") then
+        return
+    end
+    if os.clock() - lastStinger >= COOLDOWN and starAuraActive() then
+        FightItems.use("Star Aura")
+    end
+end
+
+function FightItems.init()
+    Binder.toggle("combat.starsaw", function()
+        TaskManager:Loop("fightitems.aura", 2, farmingStep)
+    end, function()
+        TaskManager:Cancel("fightitems.aura")
+    end)
+end
+
+return FightItems
+end
 BUNDLED_MODULES["Features/Combat/Hunter"] = function(...)
 --[[
     Features/Combat/Hunter.lua
-    Fights Vicious Bee and Windy Bee within the configured level range
-    (Atlas combat.killvicious / killwindy, viciousmin/max, windymin/max).
+    Fights Vicious Bee, Gifted Vicious Bee, Windy Bee and Mondo Chick
+    (Atlas combat.killvicious / giftedvicious / killwindy / killmondochick,
+    viciousmin/max, windymin/max).
 
     The player's bees attack monsters near the player, so "fighting" means
     staying close to the monster while dodging: the character circles the
-    monster at a short distance and jumps. Optional Stinger use and Demon
-    Mask while the fight lasts.
+    monster at a short distance and jumps. Optional Stingers / Star Saw
+    (Features/Combat/FightItems) and Demon Mask while the fight lasts.
+
+    Gifted Vicious Only: Atlas goes through the types "vicious" and
+    "giftedvicious" and skips the plain one when the option is on (handler 33).
+    Mondo Chick (Lvl 8) stands on Mountain Top Field; Atlas hunts it only with
+    25 or more bees. The character travels there like to any fight and keeps
+    moving and jumping to stay out of its attacks.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -2877,17 +3057,46 @@ local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
 local Remotes = require("Game/Remotes")
 local Input = require("Game/Input")
+local Hive = require("Game/Hive")
+local FightItems = require("Features/Combat/FightItems")
 
 local Hunter = {}
 
 local FIGHT_TIMEOUT = 240
 local CIRCLE_RADIUS = 9
+local MONDO_TIMEOUT = 900 -- Atlas default "mondochicktime" is 15 (minutes)
+local MONDO_RADIUS = 14 -- the chick is big; stay a little further out than for bees
+local MONDO_MIN_BEES = 25
+local FIGHT_NAMES = { Vicious = "Vicious Bee", Windy = "Windy Bee", Mondo = "Mondo Chick" }
+
+-- Bees in the hive, read at most every 30 s (it walks every hive cell).
+local beeCache, beeCacheAt = 0, -math.huge
+
+local function beeCount()
+    if os.clock() - beeCacheAt > 30 then
+        beeCache, beeCacheAt = Hive.beeCount(), os.clock()
+    end
+    return beeCache
+end
 
 local function findTarget()
     if Config.get("combat.killvicious") then
-        local found = Monsters.find(Data.Monsters.Vicious, Config.get("combat.viciousmin"), Config.get("combat.viciousmax"))
+        -- Gifted ones are always fought; the plain ones unless Gifted Vicious Only is on.
+        local gifted = Monsters.find(Data.Monsters.GiftedVicious, Config.get("combat.viciousmin"), Config.get("combat.viciousmax"))
+        if gifted[1] then
+            return gifted[1], "Vicious"
+        end
+        if not Config.get("combat.giftedvicious") then
+            local found = Monsters.find(Data.Monsters.Vicious, Config.get("combat.viciousmin"), Config.get("combat.viciousmax"))
+            if found[1] then
+                return found[1], "Vicious"
+            end
+        end
+    end
+    if Config.get("combat.killmondochick") and beeCount() >= MONDO_MIN_BEES then
+        local found = Monsters.find(Data.Monsters.Mondo)
         if found[1] then
-            return found[1], "Vicious"
+            return found[1], "Mondo"
         end
     end
     if Config.get("combat.killwindy") then
@@ -2910,9 +3119,9 @@ function Hunter.run(job)
     if Config.get("combat.demonmask") then
         Remotes.equip("Demon Mask", "Accessory")
     end
-    if kind == "Vicious" and Config.get("combat.stingers") then
-        Remotes.useItem("Stinger")
-    end
+    local timeout = kind == "Mondo" and MONDO_TIMEOUT or FIGHT_TIMEOUT
+    local radius = kind == "Mondo" and MONDO_RADIUS or CIRCLE_RADIUS
+    FightItems.begin(FIGHT_NAMES[kind], timeout)
 
     local started = os.clock()
     local angle = 0
@@ -2920,13 +3129,13 @@ function Hunter.run(job)
         return Runner.shouldContinue(job) and Monsters.alive(monster)
     end
 
-    while continue() and os.clock() - started < FIGHT_TIMEOUT do
+    while continue() and os.clock() - started < timeout do
         local center = Monsters.position(monster)
         if not center then
             break
         end
         angle += math.pi / 3
-        local offset = Vector3.new(math.cos(angle) * CIRCLE_RADIUS, 0, math.sin(angle) * CIRCLE_RADIUS)
+        local offset = Vector3.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
         local groundY = kind == "Windy" and (Player.position() or center).Y or center.Y
         local target = Vector3.new(center.X + offset.X, groundY, center.Z + offset.Z)
         if Movement.distanceTo(center) > 40 then
@@ -2938,6 +3147,7 @@ function Hunter.run(job)
         task.wait(0.2)
     end
 
+    FightItems.finish()
     if not Monsters.alive(monster) then
         Logger.success("Defeated " .. monster.Name)
     end
@@ -2953,7 +3163,6 @@ function Hunter.init()
     Runner.register({
         Name = "Hunting",
         Priority = 70,
-        Flag = "combat.killvicious",
         Ready = function()
             return findTarget() ~= nil
         end,
@@ -3263,6 +3472,7 @@ local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
+local FightItems = require("Features/Combat/FightItems")
 
 local RoboChallenge = {}
 
@@ -3492,6 +3702,7 @@ local function fight(job, monster)
         return Runner.shouldContinue(job) and Monsters.alive(monster) and RoboChallenge.inChallenge()
     end
     Runner.setStatus("RBC: fighting " .. monster.Name)
+    FightItems.begin("Robo Party", 90)
     local angle = 0
     local started = os.clock()
     while continue() and os.clock() - started < 60 do
@@ -4024,7 +4235,8 @@ function Autofarm.run(job)
         Face.applyShiftLock() -- [Atlas] on reaching the field
     end
 
-    if Config.get("autofarm.autosprinkler") and Sprinklers.needsPlacement(field) then
+    -- The Ant Challenge asks for a sprinkler even when Auto Sprinkler is off.
+    if (Config.get("autofarm.autosprinkler") or field == "Ant Field") and Sprinklers.needsPlacement(field) then
         Runner.setStatus("Placing sprinklers in " .. field)
         Sprinklers.place(field, continue)
     end
@@ -4715,7 +4927,7 @@ function Convert.init()
         Name = "Converting",
         Priority = 100,
         Ready = function()
-            return FarmState.wantsConvert() and (converting or bagIsFull())
+            return FarmState.wantsConvert() and not FarmState.noConvert() and (converting or bagIsFull())
         end,
         Run = Convert.run,
     })
@@ -5062,6 +5274,7 @@ local Config = require("Configuration/ConfigManager")
 local FarmState = {}
 
 local overrides = {} -- source -> { field, priority, reason }
+local noConvert = {} -- source -> true
 
 -- Set by Face Settings (Face Refresh): while true the collector does not
 -- swing, so fresh flames are left alone.
@@ -5093,6 +5306,17 @@ end
 
 function FarmState.clearAll()
     overrides = {}
+    noConvert = {}
+end
+
+-- A feature that must not be interrupted by a trip to the hive (the Ant Challenge:
+-- leaving the arena ends it) holds converting off with its own source name.
+function FarmState.setNoConvert(source, on)
+    noConvert[source] = on == true or nil
+end
+
+function FarmState.noConvert()
+    return next(noConvert) ~= nil
 end
 
 -- True when something wants pollen farmed (and therefore converted).
@@ -9431,38 +9655,215 @@ end
 BUNDLED_MODULES["Features/Quests/AntChallenge"] = function(...)
 --[[
     Features/Quests/AntChallenge.lua
-    Auto Quest > Farm Ants. The Ant Field cannot be farmed (it is entered by
-    playing the Ant Challenge, which asks for an ant pass at its platform). When a
-    quest task for the Ant Field is active, this job flies (Tween) to the platform
-    of workspace.Toys["Ant Challenge"], the spot where the game asks for the ticket,
-    waits a few seconds there and goes back to farming. It comes again after
-    REVISIT_SECONDS while the task is still open. The challenge itself is not played.
+    The Ant Challenge (Combat > Ant Challenge: Auto Ant Challenge, Use Ant Pass)
+    and the Auto Quest > Farm Ants visit.
+
+    The Ant Field cannot be farmed in the normal way: it is the arena of the
+    Ant Challenge toy (workspace.Toys["Ant Challenge"], platform near
+    (91, 30, 545); Requirements: 1 "AntPass" item, not during a Robo Bear
+    Challenge round; Cooldown 20 s; a Busy value is true while it is played).
+    What Atlas does (handler 129, pass5-named.lua 29713-30500) and Atlas X does:
+
+      Auto Challenge  (ant.enabled)  with 20 or more bees, an Ant Pass and the toy not
+                      busy: go to the platform, press Activate (the game spends the pass
+                      and puts the character in the arena), then farm the Ant Field like
+                      any field. The owner's description: avoid the ants, farm there, and
+                      plant a sprinkler (a Supreme Saturator or any sprinkler).
+      Use Ant Pass    (ant.antpass)  with no Ant Pass and 20 or more bees, buy one at the
+                      Ant Pass Dispenser (it costs Tickets, Atlas looks at it when it has
+                      fewer than 10 passes).
+
+    While the challenge runs: Autofarm is pointed at "Ant Field" through FarmState
+    (Fields.allowAnt lets it farm there), a sprinkler is placed even when Auto Sprinkler is
+    off (Autofarm.run), the trip to the hive is held back (FarmState.setNoConvert: leaving
+    the arena ends the challenge), Mob Avoidance jumps away from chasing ants, and Stingers
+    can be used (fight name "Ant Challenge" in the whitelists). The challenge ends when the
+    toy's Busy turns false, the character is out of the arena for 10 s, or after 10 minutes.
+
+    The farm-ants quest visit (Auto Quest > Farm Ants) is kept: when a quest task asks for the
+    Ant Field and the challenge is not on, the character goes to the platform and waits a few
+    seconds, every 5 minutes.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
 local Runner = require("Features/Runner")
+local FarmState = require("Features/Farming/FarmState")
+local FightItems = require("Features/Combat/FightItems")
+local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Toys = require("Game/Toys")
 local Player = require("Game/Player")
+local Hive = require("Game/Hive")
+local GameModules = require("Game/GameModules")
 local QuestFarming = require("Features/Quests/QuestFarming")
 
 local AntChallenge = {}
 
 local PRIORITY = 66 -- below bosses (68), above puffshrooms (65)
-local STAY_SECONDS = 6
+local ANT_FIELD = "Ant Field"
+local TOY = "Ant Challenge"
+local DISPENSER = "Ant Pass Dispenser"
+local MIN_BEES = 20 -- Atlas: 20 or more bees
+local ENTER_WAIT = 8 -- seconds to find the character inside the arena after Activate
+local MAX_CHALLENGE = 600
+local OUTSIDE_LIMIT = 10 -- seconds outside the arena that end the challenge
+local GRACE = 6 -- seconds after entering during which a false Busy is not trusted
+local AFTER_CHALLENGE = 25 -- toy cooldown 20 s plus a little
+local BUY_RETRY = 1800
+local STAY_SECONDS = 6 -- quest visit
 local REVISIT_SECONDS = 300
 local ARRIVE_TOLERANCE = 8
+local WATCH = "antchallenge.watch"
 
-local nextVisit = 0
+local playing = false
+local enteredAt, outsideSince = 0, nil
+local nextPlay, nextBuy, nextVisit = 0, 0, 0
 
-function AntChallenge.ready()
-    return os.clock() >= nextVisit and QuestFarming.wants("ants") and Toys.exists("Ant Challenge")
+-- Bees in the hive, read at most every 30 s (it walks every hive cell).
+local beeCache, beeCacheAt = 0, -math.huge
+
+local function beeCount()
+    if os.clock() - beeCacheAt > 30 then
+        beeCache, beeCacheAt = Hive.beeCount(), os.clock()
+    end
+    return beeCache
 end
 
-function AntChallenge.run(job)
-    local position = Toys.platformPosition("Ant Challenge")
+local function count(item)
+    local stats = GameModules.stats()
+    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs[item]) or 0
+end
+
+local function busy()
+    local toy = Toys.get(TOY)
+    local value = toy and toy:FindFirstChild("Busy")
+    return value ~= nil and value.Value == true
+end
+
+function AntChallenge.canPlay()
+    return Config.get("ant.enabled") == true
+        and not playing
+        and os.clock() >= nextPlay
+        and Toys.exists(TOY)
+        and not busy()
+        and count("AntPass") >= 1
+        and beeCount() >= MIN_BEES
+end
+
+function AntChallenge.canBuy()
+    if Config.get("ant.antpass") ~= true or playing or os.clock() < nextBuy or count("AntPass") >= 1 then
+        return false
+    end
+    local dispenser = Toys.get(DISPENSER)
+    local cost = dispenser and dispenser:FindFirstChild("CostAmount")
+    return dispenser ~= nil and count("Ticket") >= (cost and cost.Value or 1) and beeCount() >= MIN_BEES
+end
+
+local function questVisit()
+    return not playing and os.clock() >= nextVisit and QuestFarming.wants("ants") and Toys.exists(TOY)
+end
+
+function AntChallenge.ready()
+    return AntChallenge.canPlay() or AntChallenge.canBuy() or questVisit()
+end
+
+-- Back to normal: farming goes back to the chosen field and converting is allowed again.
+local function stop(reason)
+    if not playing then
+        return
+    end
+    playing = false
+    Fields.allowAnt(false)
+    FarmState.clearOverride("antchallenge")
+    FarmState.setNoConvert("antchallenge", false)
+    FightItems.finish()
+    TaskManager:Cancel(WATCH)
+    nextPlay = os.clock() + AFTER_CHALLENGE
+    Logger.info("Ant Challenge: over (" .. reason .. ")")
+end
+
+local function watchStep()
+    if not playing then
+        return false
+    end
+    local now = os.clock()
+    local position = Player.position()
+    local inside = position ~= nil and Fields.contains(ANT_FIELD, position, 8)
+    if inside then
+        outsideSince = nil
+    else
+        outsideSince = outsideSince or now
+    end
+    if outsideSince and now - outsideSince >= OUTSIDE_LIMIT then
+        stop("left the arena")
+    elseif now - enteredAt >= GRACE and not busy() then
+        stop("the toy is free again")
+    elseif now - enteredAt >= MAX_CHALLENGE then
+        stop("time limit")
+    end
+    return true
+end
+
+local function play(job)
+    local continue = function()
+        return Runner.shouldContinue(job)
+    end
+    Runner.setStatus("Ant Challenge: going to the platform")
+    local ok, reason, why = Toys.activate(TOY, continue)
+    if not ok then
+        if reason ~= "cancelled" then
+            nextPlay = os.clock() + 120
+            Logger.warn(("Ant Challenge: could not start it (%s %s)"):format(tostring(reason), tostring(why or "")))
+        end
+        return
+    end
+    -- The game spends the pass and moves the character into the arena.
+    local deadline = os.clock() + ENTER_WAIT
+    local entered = false
+    while os.clock() < deadline and continue() do
+        local position = Player.position()
+        if position and Fields.contains(ANT_FIELD, position, 4) then
+            entered = true
+            break
+        end
+        task.wait(0.25)
+    end
+    if not entered then
+        nextPlay = os.clock() + 120
+        Logger.warn("Ant Challenge: the character did not get into the arena (no pass, or a Robo Bear round?)")
+        return
+    end
+    Logger.info("Ant Challenge: started, farming the Ant Field")
+    playing = true
+    enteredAt, outsideSince = os.clock(), nil
+    Fields.allowAnt(true)
+    FarmState.setNoConvert("antchallenge", true)
+    FarmState.setOverride("antchallenge", ANT_FIELD, 60, "Ant Challenge")
+    FightItems.begin("Ant Challenge", MAX_CHALLENGE)
+    TaskManager:Loop(WATCH, 1, watchStep)
+end
+
+local function buyPass(job)
+    Runner.setStatus("Ant Challenge: buying an Ant Pass")
+    local ok, reason, why = Toys.activate(DISPENSER, function()
+        return Runner.shouldContinue(job)
+    end)
+    if ok then
+        Logger.info("Ant Challenge: used the Ant Pass Dispenser")
+        nextBuy = os.clock() + 60
+    elseif reason ~= "cancelled" then
+        nextBuy = os.clock() + BUY_RETRY
+        Logger.warn(("Ant Challenge: the Ant Pass Dispenser did not work (%s %s)"):format(tostring(reason), tostring(why or "")))
+    end
+end
+
+-- Auto Quest > Farm Ants: only visit the platform (the challenge itself is Auto Ant Challenge).
+local function visit(job)
+    local position = Toys.platformPosition(TOY)
     if not position then
         nextVisit = os.clock() + 60
         return
@@ -9470,7 +9871,7 @@ function AntChallenge.run(job)
     local arrived, why = Movement.to(position, {
         mode = "Tween",
         tolerance = ARRIVE_TOLERANCE,
-        label = "Ant Challenge",
+        label = TOY,
         shouldContinue = function()
             return Runner.shouldContinue(job)
         end,
@@ -9488,6 +9889,20 @@ function AntChallenge.run(job)
         task.wait(0.5)
     end
     nextVisit = os.clock() + REVISIT_SECONDS
+end
+
+function AntChallenge.run(job)
+    if AntChallenge.canPlay() then
+        play(job)
+    elseif AntChallenge.canBuy() then
+        buyPass(job)
+    elseif questVisit() then
+        visit(job)
+    end
+end
+
+function AntChallenge.isPlaying()
+    return playing
 end
 
 function AntChallenge.init()
@@ -9956,6 +10371,7 @@ return {
     "Features/Toys/WindShrine",
     "Features/Toys/StickerStacker",
     "Features/Planters/AutoPlanters",
+    "Features/Combat/FightItems",
     "Features/Combat/Hunter",
     "Features/Combat/BugRun",
     "Features/Combat/RoboChallenge",
@@ -10835,10 +11251,15 @@ local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Movement = require("Game/Movement")
 local Remotes = require("Game/Remotes")
+local GameModules = require("Game/GameModules")
 
 local WindShrine = {}
 
 local nextDonation = 0
+local nextVials = 0
+local VIAL_ITEM = "Cloud Vial"
+local VIAL_MIN = 3 -- Atlas donates Cloud Vials once it has 3
+local VIAL_RECHECK = 300 -- seconds between two vial donations
 
 local function shrinePosition()
     for _, folderName in ipairs({ "NPCs", "Toys" }) do
@@ -10854,9 +11275,8 @@ local function shrinePosition()
     return nil
 end
 
-function WindShrine.donate(job)
-    local item = Config.get("toys.windshrineitem")
-    local amount = math.max(math.floor(Config.get("toys.windshrineamount")), 1)
+-- Donates `amount` of `item` (walking to the shrine first when it can be found).
+function WindShrine.donateItem(job, item, amount)
     local position = shrinePosition()
     if position and job then
         Runner.setStatus("Donating to Wind Shrine")
@@ -10875,8 +11295,29 @@ function WindShrine.donate(job)
     else
         Logger.warn("Wind Shrine donation failed: " .. tostring(err))
     end
+    return ok
+end
+
+function WindShrine.donate(job)
+    local item = Config.get("toys.windshrineitem")
+    local amount = math.max(math.floor(Config.get("toys.windshrineamount")), 1)
+    local ok = WindShrine.donateItem(job, item, amount)
     nextDonation = os.clock() + math.max(Config.get("toys.windshrineinterval"), 1) * 60
     return ok
+end
+
+-- Combat > Donate Vials: with 3 or more Cloud Vials, give all of them to the shrine.
+local function vialCount()
+    local stats = GameModules.stats()
+    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.CloudVial) or 0
+end
+
+function WindShrine.donateVials(job)
+    local count = vialCount()
+    if count >= VIAL_MIN then
+        WindShrine.donateItem(job, VIAL_ITEM, count)
+    end
+    nextVials = os.clock() + VIAL_RECHECK
 end
 
 function WindShrine.init()
@@ -10889,6 +11330,16 @@ function WindShrine.init()
             return Config.get("toys.windshrine") == true and os.clock() >= nextDonation
         end,
         Run = WindShrine.donate,
+    })
+    Runner.register({
+        Name = "Wind Shrine (Cloud Vials)",
+        Priority = 85,
+        StuckWatch = true,
+        Flag = "combat.donatevials",
+        Ready = function()
+            return Config.get("combat.donatevials") == true and os.clock() >= nextVials and vialCount() >= VIAL_MIN
+        end,
+        Run = WindShrine.donateVials,
     })
 end
 
@@ -11561,7 +12012,9 @@ end
 -- Monster name prefixes used by the combat features.
 Data.Monsters = {
     Vicious = "Vicious Bee",
+    GiftedVicious = "Gifted Vicious Bee",
     Windy = "Windy Bee",
+    Mondo = "Mondo Chick",
 }
 
 -- Main flower colour of each field and the bees needed to enter it
@@ -11873,8 +12326,22 @@ local Fields = {}
 -- They are left out of every field list and never chosen for Autofarm.
 Fields.NOT_FARMABLE = { ["Ant Field"] = true }
 
+-- While the Ant Challenge is being played the character stands inside the Ant Field
+-- and farming there is allowed (Features/Quests/AntChallenge.lua switches this).
+local antPlayed = false
+
+function Fields.allowAnt(on)
+    antPlayed = on == true
+end
+
 function Fields.farmable(name)
-    return type(name) == "string" and not Fields.NOT_FARMABLE[name] and Fields.zone(name) ~= nil
+    if type(name) ~= "string" then
+        return false
+    end
+    if Fields.NOT_FARMABLE[name] and not (antPlayed and name == "Ant Field") then
+        return false
+    end
+    return Fields.zone(name) ~= nil
 end
 
 function Fields.zone(name)
@@ -12964,21 +13431,26 @@ end
 -- is above 0.8 (Atlas handler 119 uses the same test). Icon: rbxassetid://5144723635.
 local BUBBLE_BLOAT_ICON = "5144723635"
 
-function Hive.bubbleBloatFill()
+-- The fill (0..1) of the buff tile whose picture has asset id `iconId`, or nil when no such buff is running.
+function Hive.buffFill(iconId)
     local gui = Player.get():FindFirstChild("PlayerGui")
     local screen = gui and gui:FindFirstChild("ScreenGui")
     local grid = screen and screen:FindFirstChild("TileGrid")
     if not grid then
-        return 0
+        return nil
     end
     for _, tile in ipairs(grid:GetChildren()) do
         local icon = tile:FindFirstChild("Icon", true)
-        if icon and string.find(tostring(icon.Image), BUBBLE_BLOAT_ICON, 1, true) then
+        if icon and string.find(tostring(icon.Image), iconId, 1, true) then
             local bar = tile:FindFirstChild("Bar", true)
-            return bar and bar.Size.Y.Scale or 0
+            return bar and bar.Size.Y.Scale or 1
         end
     end
-    return 0
+    return nil
+end
+
+function Hive.bubbleBloatFill()
+    return Hive.buffFill(BUBBLE_BLOAT_ICON) or 0
 end
 
 return Hive
@@ -17251,6 +17723,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Bugs = require("Game/Bugs")
 local Bosses = require("Game/Bosses")
+local FightItems = require("Features/Combat/FightItems")
 
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Split = true })
@@ -17260,10 +17733,10 @@ return function(window)
     local combat = tab:AddSection("Combat")
     combat:AddSwitch({ Text = "Auto Demon Mask", Flag = "combat.demonmask", Tooltip = "Wear the Demon Mask while fighting" })
     combat:AddModal({ Text = "Demon Mask Whitelist", Flag = "combat.dmwhitelist", Options = { "Commando Chick", "Coconut Crab", "Tunnel Bear", "King Beetle", "Stump Snail" }, Tooltip = "Bosses to wear the Demon Mask for (none ticked = all)" })
-    combat:AddSwitch({ Text = "Auto Stingers", Flag = "combat.stingers", Tooltip = "Use a Stinger on Vicious Bees" })
-    combat:AddMissing("Dropdown", "Stingers Whitelist")
-    combat:AddMissing("Switch", "Auto Star Saw")
-    combat:AddMissing("Dropdown", "Star Saw Whitelist")
+    combat:AddSwitch({ Text = "Auto Stingers", Flag = "combat.stingers", Tooltip = "Use a Stinger (x1.5 bee attack for 30 s) every 30 s during the fights ticked in Stingers Whitelist" })
+    combat:AddModal({ Text = "Stingers Whitelist", Flag = "combat.wlstingers", Options = FightItems.FIGHTS, Tooltip = "Fights where Auto Stingers is used (none ticked = none)" })
+    combat:AddSwitch({ Text = "Auto Star Saw", Flag = "combat.starsaw", Tooltip = "Keep using Stingers so every third one summons the Star Saw (a Star Amulet ability): in the fights ticked in Star Saw Whitelist, and while a Star Aura runs" })
+    combat:AddModal({ Text = "Star Saw Whitelist", Flag = "combat.wlstarsaw", Options = FightItems.FIGHTS, Tooltip = "Fights where Auto Star Saw is used (none ticked = only while a Star Aura runs)" })
 
     -- Features/Combat/BossKiller.lua: fights a boss when its timer says it is up
     local bosses = tab:AddSection("Bosses", false, true)
@@ -17291,15 +17764,15 @@ return function(window)
     vicious:AddSwitch({ Text = "Kill Vicious Bee", Flag = "combat.killvicious" })
     vicious:AddSlider({ Text = "Min Level", Flag = "combat.viciousmin", Min = 1, Max = 12 })
     vicious:AddSlider({ Text = "Max Level", Flag = "combat.viciousmax", Min = 1, Max = 12 })
-    vicious:AddMissing("Switch", "Gifted Vicious Only")
-    vicious:AddMissing("Switch", "Donate Vials")
+    vicious:AddSwitch({ Text = "Gifted Vicious Only", Flag = "combat.giftedvicious", Tooltip = "Fight only Gifted Vicious Bees, not the plain ones" })
+    vicious:AddSwitch({ Text = "Donate Vials", Flag = "combat.donatevials", Tooltip = "With 3 or more Cloud Vials, give them all to the Wind Shrine" })
 
     local crab = tab:AddSection("Coconut Crab", false, true)
     crab:AddSwitch({ Text = "Kill Coconut Crab", Flag = "combat.killcrab" })
     crab:AddDropdown({ Text = "Kill Method", Flag = "combat.crabmethod", Options = { "Walk", "Tween" }, Tooltip = "Tween: fly above the field and stand on an invisible platform where the crab cannot hurt you while the bees fight it (measured: the crab spawns for you there and does no damage). Walk: fight on the field (the crab hurts a lot)." })
 
-    local mondo = tab:AddSection("Mondo Chick", false, true, { Missing = true })
-    mondo:AddMissing("Switch", "Kill Mondo Chick")
+    local mondo = tab:AddSection("Mondo Chick", false, true)
+    mondo:AddSwitch({ Text = "Kill Mondo Chick", Flag = "combat.killmondochick", Tooltip = "Go to Mountain Top Field when the Mondo Chick is there (25+ bees) and stay out of its attacks until it is dead" })
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open: one line per boss, a check mark when it is up,
@@ -17320,9 +17793,9 @@ return function(window)
     windy:AddSlider({ Text = "Min Level", Flag = "combat.windymin", Min = 1, Max = 25 })
     windy:AddSlider({ Text = "Max Level", Flag = "combat.windymax", Min = 1, Max = 25 })
 
-    local ants = tab:AddSection("Ant Challenge", true, true, { Missing = true })
-    ants:AddMissing("Switch", "Auto Ant Challenge")
-    ants:AddMissing("Switch", "Use Ant Pass")
+    local ants = tab:AddSection("Ant Challenge", true, true)
+    ants:AddSwitch({ Text = "Auto Ant Challenge", Flag = "ant.enabled", Tooltip = "With an Ant Pass and 20+ bees: start the challenge, plant a sprinkler, farm the Ant Field and dodge the ants" })
+    ants:AddSwitch({ Text = "Use Ant Pass", Flag = "ant.antpass", Tooltip = "With no Ant Pass left, buy one at the Ant Pass Dispenser (costs Tickets)" })
 
     local snail = tab:AddSection("Stump Snail", true, true)
     snail:AddSwitch({ Text = "Kill Stump Snail", Flag = "combat.snail" })

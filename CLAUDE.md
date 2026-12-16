@@ -816,6 +816,27 @@ and the leaderboard / scoreboard models in workspace.Toys; each label is watched
 off; Roblox's player list (corner leaderboard) is hidden while on (StarterGui:SetCoreGuiEnabled PlayerList). Not paused by Stop Everything. Seen live: your name is in exactly two labels
 (the hive OwnerName and the pad), the leaderboards did not list it. Config > Movement > "Dynamic Walk Speed" (a " !" placeholder) removed at the owner's request.
 
+Changed 2026-12-16 (Combat: 4 small items + Kill Mondo Chick + Ant Challenge; NOT run in the game; Commando options and Stick Bug skipped on request): from Atlas handlers 33/112/128/129/305 and
+game data read live.
+- Stingers Whitelist / Auto Star Saw / Star Saw Whitelist (`Features/Combat/FightItems.lua`, Atlas combat.wlstingers / starsaw / wlstarsaw, sets keyed by fight name): the Star Saw is NOT an item, it
+  is a player ability from the Star Amulet (PlayerAbilities["Star Saw"]: "Every 3rd Stinger you use is refunded and summons a Star Saw for 30s", hurts monsters, collects tokens, converts pollen), so both
+  switches use the item "Stinger" (x1.5 bee attack 30 s; Atlas uses one at most every 29 s; Atlas X every 30 s). `FightItems.begin(name, maxSeconds)` is called by Hunter (Vicious Bee, Windy Bee, Mondo
+  Chick), BossKiller (boss names), RoboChallenge ("Robo Party") and AntChallenge; Auto Star Saw also uses a Stinger while farming with a Star Aura buff tile up (`Hive.buffFill(iconId)`, icons from
+  Buffs.Get("<name> Aura").Icon). Default wlstingers = Vicious Bee (the old behaviour), wlstarsaw empty; none ticked = none.
+- Gifted Vicious Only (combat.giftedvicious): Hunter now also fights "Gifted Vicious Bee" (before, only plain "Vicious Bee" was found); with the switch the plain ones are skipped (Atlas handler 33 loops
+  over "vicious" and "giftedvicious"). The Hunter job no longer has Flag combat.killvicious (its Ready decides, so Windy/Mondo work without it).
+- Donate Vials (combat.donatevials): Runner job "Wind Shrine (Cloud Vials)" (priority 85): with 3+ Cloud Vials (stats.Eggs.CloudVial; the owner had 7) walks to NPCs["Wind Shrine"] and donates them all
+  (WindShrineDonation is a RemoteFunction), every 5 minutes at most. Amount "all" is a guess (Atlas's amount was not readable).
+- Kill Mondo Chick (combat.killmondochick, owner: "tween or walk to Mountain Top, then avoid the chick's attacks"): in Hunter as kind "Mondo": monster "Mondo Chick (Lvl 8)", 25+ bees (Atlas), circles at 14
+  studs and jumps, up to 900 s (Atlas mondochicktime 15). Atlas's loot / prep options are not built. Attack avoidance is the same circling+jumping as the other hunts: untuned.
+- Ant Challenge (`Features/Quests/AntChallenge.lua`; Atlas ant.enabled / ant.antpass): toy workspace.Toys["Ant Challenge"] (platform (91,30,545), cost 1 AntPass, cooldown 20 s, Busy BoolValue, not during an
+  RBC round; arena = FlowerZones["Ant Field"] 128x50; monsters Ant, Flying Ant, Giant Ant, Army Ant, Fire Ant). Auto Ant Challenge: 20+ bees, an Ant Pass (stats.Eggs.AntPass; owner had 1), toy free ->
+  Toys.activate, wait up to 8 s for the character to be inside the zone, then FarmState override "antchallenge" -> "Ant Field" (priority 60; `Fields.allowAnt(true)` lets Autofarm farm it), sprinkler
+  forced in Autofarm.run for the Ant Field, `FarmState.setNoConvert` holds converting off (leaving ends it), MobAvoidance jumps, a watch loop ends it when Busy is false (after a 6 s grace), the
+  character is out of the arena 10 s, or 10 min. Use Ant Pass: with no pass, tickets >= the dispenser's CostAmount and 20+ bees: Toys.activate("Ant Pass Dispenser") (it costs Tickets; Atlas's code looks
+  at it when it has fewer than 10 passes), retried every 30 min. The quest visit (Farm Ants) is kept. NOT seen: how the arena is entered, how long it lasts, what ends it, what happens at the end.
+Offline: 22 stub checks (Stinger rules, Ant conditions, Hunter selection). Compiled, rebuilt identically.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

@@ -363,7 +363,8 @@ function Autofarm.run(job)
         Face.applyShiftLock() -- [Atlas] on reaching the field
     end
 
-    if Config.get("autofarm.autosprinkler") and Sprinklers.needsPlacement(field) then
+    -- The Ant Challenge asks for a sprinkler even when Auto Sprinkler is off.
+    if (Config.get("autofarm.autosprinkler") or field == "Ant Field") and Sprinklers.needsPlacement(field) then
         Runner.setStatus("Placing sprinklers in " .. field)
         Sprinklers.place(field, continue)
     end

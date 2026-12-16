@@ -25,6 +25,7 @@ local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
 local TaskManager = require("Core/TaskManager")
+local FightItems = require("Features/Combat/FightItems")
 
 local BossKiller = {}
 
@@ -177,6 +178,7 @@ function BossKiller.run(job)
     Logger.info("Fighting " .. boss.Name)
     Runner.setStatus("Fighting " .. boss.Name)
     local masked = wearDemonMask(boss)
+    FightItems.begin(boss.Name, BossKiller.MAX_FIGHT)
 
     local started = os.clock()
     local continue = function()
@@ -214,6 +216,7 @@ function BossKiller.run(job)
         task.wait(0.3)
     end
 
+    FightItems.finish()
     if not Bosses.isUp(boss) then
         Logger.success("Defeated " .. boss.Name)
     elseif os.clock() - started >= BossKiller.MAX_FIGHT then

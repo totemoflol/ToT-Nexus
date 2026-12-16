@@ -16,6 +16,7 @@ local Config = require("Configuration/ConfigManager")
 local FarmState = {}
 
 local overrides = {} -- source -> { field, priority, reason }
+local noConvert = {} -- source -> true
 
 -- Set by Face Settings (Face Refresh): while true the collector does not
 -- swing, so fresh flames are left alone.
@@ -47,6 +48,17 @@ end
 
 function FarmState.clearAll()
     overrides = {}
+    noConvert = {}
+end
+
+-- A feature that must not be interrupted by a trip to the hive (the Ant Challenge:
+-- leaving the arena ends it) holds converting off with its own source name.
+function FarmState.setNoConvert(source, on)
+    noConvert[source] = on == true or nil
+end
+
+function FarmState.noConvert()
+    return next(noConvert) ~= nil
 end
 
 -- True when something wants pollen farmed (and therefore converted).

@@ -15,8 +15,22 @@ local Fields = {}
 -- They are left out of every field list and never chosen for Autofarm.
 Fields.NOT_FARMABLE = { ["Ant Field"] = true }
 
+-- While the Ant Challenge is being played the character stands inside the Ant Field
+-- and farming there is allowed (Features/Quests/AntChallenge.lua switches this).
+local antPlayed = false
+
+function Fields.allowAnt(on)
+    antPlayed = on == true
+end
+
 function Fields.farmable(name)
-    return type(name) == "string" and not Fields.NOT_FARMABLE[name] and Fields.zone(name) ~= nil
+    if type(name) ~= "string" then
+        return false
+    end
+    if Fields.NOT_FARMABLE[name] and not (antPlayed and name == "Ant Field") then
+        return false
+    end
+    return Fields.zone(name) ~= nil
 end
 
 function Fields.zone(name)

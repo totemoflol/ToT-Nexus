@@ -100,7 +100,13 @@ return {
         killwindy = false,
         windymin = 1,
         windymax = 25,
-        stingers = false, -- use a Stinger when a Vicious Bee fight starts
+        stingers = false, -- use a Stinger every 30 s in the fights of wlstingers
+        wlstingers = { ["Vicious Bee"] = true }, -- fights Auto Stingers works in (none ticked = none); Atlas combat.wlstingers
+        starsaw = false, -- Stingers for the Star Saw ability: in the fights of wlstarsaw and while a Star Aura runs
+        wlstarsaw = {}, -- fights Auto Star Saw works in; Atlas combat.wlstarsaw
+        giftedvicious = false, -- Vicious Bee: fight only Gifted ones
+        donatevials = false, -- give Cloud Vials to the Wind Shrine once there are 3 or more
+        killmondochick = false, -- Mondo Chick on Mountain Top Field (25+ bees)
         demonmask = false, -- wear Demon Mask while fighting
         dmwhitelist = {}, -- bosses to wear it for (empty = all), Atlas combat.dmwhitelist
         -- timed bosses (Features/Combat/BossKiller.lua)
@@ -119,6 +125,11 @@ return {
             ["Rhino Beetle"] = false,
             Ladybug = false,
         },
+    },
+
+    ant = {
+        enabled = false, -- play the Ant Challenge when an Ant Pass is owned
+        antpass = false, -- buy an Ant Pass (Tickets) at the Ant Pass Dispenser when there is none
     },
 
     autoquest = {

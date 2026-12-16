@@ -10,6 +10,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Bugs = require("Game/Bugs")
 local Bosses = require("Game/Bosses")
+local FightItems = require("Features/Combat/FightItems")
 
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Split = true })
@@ -19,10 +20,10 @@ return function(window)
     local combat = tab:AddSection("Combat")
     combat:AddSwitch({ Text = "Auto Demon Mask", Flag = "combat.demonmask", Tooltip = "Wear the Demon Mask while fighting" })
     combat:AddModal({ Text = "Demon Mask Whitelist", Flag = "combat.dmwhitelist", Options = { "Commando Chick", "Coconut Crab", "Tunnel Bear", "King Beetle", "Stump Snail" }, Tooltip = "Bosses to wear the Demon Mask for (none ticked = all)" })
-    combat:AddSwitch({ Text = "Auto Stingers", Flag = "combat.stingers", Tooltip = "Use a Stinger on Vicious Bees" })
-    combat:AddMissing("Dropdown", "Stingers Whitelist")
-    combat:AddMissing("Switch", "Auto Star Saw")
-    combat:AddMissing("Dropdown", "Star Saw Whitelist")
+    combat:AddSwitch({ Text = "Auto Stingers", Flag = "combat.stingers", Tooltip = "Use a Stinger (x1.5 bee attack for 30 s) every 30 s during the fights ticked in Stingers Whitelist" })
+    combat:AddModal({ Text = "Stingers Whitelist", Flag = "combat.wlstingers", Options = FightItems.FIGHTS, Tooltip = "Fights where Auto Stingers is used (none ticked = none)" })
+    combat:AddSwitch({ Text = "Auto Star Saw", Flag = "combat.starsaw", Tooltip = "Keep using Stingers so every third one summons the Star Saw (a Star Amulet ability): in the fights ticked in Star Saw Whitelist, and while a Star Aura runs" })
+    combat:AddModal({ Text = "Star Saw Whitelist", Flag = "combat.wlstarsaw", Options = FightItems.FIGHTS, Tooltip = "Fights where Auto Star Saw is used (none ticked = only while a Star Aura runs)" })
 
     -- Features/Combat/BossKiller.lua: fights a boss when its timer says it is up
     local bosses = tab:AddSection("Bosses", false, true)
@@ -50,15 +51,15 @@ return function(window)
     vicious:AddSwitch({ Text = "Kill Vicious Bee", Flag = "combat.killvicious" })
     vicious:AddSlider({ Text = "Min Level", Flag = "combat.viciousmin", Min = 1, Max = 12 })
     vicious:AddSlider({ Text = "Max Level", Flag = "combat.viciousmax", Min = 1, Max = 12 })
-    vicious:AddMissing("Switch", "Gifted Vicious Only")
-    vicious:AddMissing("Switch", "Donate Vials")
+    vicious:AddSwitch({ Text = "Gifted Vicious Only", Flag = "combat.giftedvicious", Tooltip = "Fight only Gifted Vicious Bees, not the plain ones" })
+    vicious:AddSwitch({ Text = "Donate Vials", Flag = "combat.donatevials", Tooltip = "With 3 or more Cloud Vials, give them all to the Wind Shrine" })
 
     local crab = tab:AddSection("Coconut Crab", false, true)
     crab:AddSwitch({ Text = "Kill Coconut Crab", Flag = "combat.killcrab" })
     crab:AddDropdown({ Text = "Kill Method", Flag = "combat.crabmethod", Options = { "Walk", "Tween" }, Tooltip = "Tween: fly above the field and stand on an invisible platform where the crab cannot hurt you while the bees fight it (measured: the crab spawns for you there and does no damage). Walk: fight on the field (the crab hurts a lot)." })
 
-    local mondo = tab:AddSection("Mondo Chick", false, true, { Missing = true })
-    mondo:AddMissing("Switch", "Kill Mondo Chick")
+    local mondo = tab:AddSection("Mondo Chick", false, true)
+    mondo:AddSwitch({ Text = "Kill Mondo Chick", Flag = "combat.killmondochick", Tooltip = "Go to Mountain Top Field when the Mondo Chick is there (25+ bees) and stay out of its attacks until it is dead" })
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open: one line per boss, a check mark when it is up,
@@ -79,9 +80,9 @@ return function(window)
     windy:AddSlider({ Text = "Min Level", Flag = "combat.windymin", Min = 1, Max = 25 })
     windy:AddSlider({ Text = "Max Level", Flag = "combat.windymax", Min = 1, Max = 25 })
 
-    local ants = tab:AddSection("Ant Challenge", true, true, { Missing = true })
-    ants:AddMissing("Switch", "Auto Ant Challenge")
-    ants:AddMissing("Switch", "Use Ant Pass")
+    local ants = tab:AddSection("Ant Challenge", true, true)
+    ants:AddSwitch({ Text = "Auto Ant Challenge", Flag = "ant.enabled", Tooltip = "With an Ant Pass and 20+ bees: start the challenge, plant a sprinkler, farm the Ant Field and dodge the ants" })
+    ants:AddSwitch({ Text = "Use Ant Pass", Flag = "ant.antpass", Tooltip = "With no Ant Pass left, buy one at the Ant Pass Dispenser (costs Tickets)" })
 
     local snail = tab:AddSection("Stump Snail", true, true)
     snail:AddSwitch({ Text = "Kill Stump Snail", Flag = "combat.snail" })

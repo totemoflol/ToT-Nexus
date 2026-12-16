@@ -20,6 +20,7 @@ return {
     "Features/Toys/WindShrine",
     "Features/Toys/StickerStacker",
     "Features/Planters/AutoPlanters",
+    "Features/Combat/FightItems",
     "Features/Combat/Hunter",
     "Features/Combat/BugRun",
     "Features/Combat/RoboChallenge",

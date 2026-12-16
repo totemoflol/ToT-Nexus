@@ -14,10 +14,15 @@ local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Movement = require("Game/Movement")
 local Remotes = require("Game/Remotes")
+local GameModules = require("Game/GameModules")
 
 local WindShrine = {}
 
 local nextDonation = 0
+local nextVials = 0
+local VIAL_ITEM = "Cloud Vial"
+local VIAL_MIN = 3 -- Atlas donates Cloud Vials once it has 3
+local VIAL_RECHECK = 300 -- seconds between two vial donations
 
 local function shrinePosition()
     for _, folderName in ipairs({ "NPCs", "Toys" }) do
@@ -33,9 +38,8 @@ local function shrinePosition()
     return nil
 end
 
-function WindShrine.donate(job)
-    local item = Config.get("toys.windshrineitem")
-    local amount = math.max(math.floor(Config.get("toys.windshrineamount")), 1)
+-- Donates `amount` of `item` (walking to the shrine first when it can be found).
+function WindShrine.donateItem(job, item, amount)
     local position = shrinePosition()
     if position and job then
         Runner.setStatus("Donating to Wind Shrine")
@@ -54,8 +58,29 @@ function WindShrine.donate(job)
     else
         Logger.warn("Wind Shrine donation failed: " .. tostring(err))
     end
+    return ok
+end
+
+function WindShrine.donate(job)
+    local item = Config.get("toys.windshrineitem")
+    local amount = math.max(math.floor(Config.get("toys.windshrineamount")), 1)
+    local ok = WindShrine.donateItem(job, item, amount)
     nextDonation = os.clock() + math.max(Config.get("toys.windshrineinterval"), 1) * 60
     return ok
+end
+
+-- Combat > Donate Vials: with 3 or more Cloud Vials, give all of them to the shrine.
+local function vialCount()
+    local stats = GameModules.stats()
+    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.CloudVial) or 0
+end
+
+function WindShrine.donateVials(job)
+    local count = vialCount()
+    if count >= VIAL_MIN then
+        WindShrine.donateItem(job, VIAL_ITEM, count)
+    end
+    nextVials = os.clock() + VIAL_RECHECK
 end
 
 function WindShrine.init()
@@ -68,6 +93,16 @@ function WindShrine.init()
             return Config.get("toys.windshrine") == true and os.clock() >= nextDonation
         end,
         Run = WindShrine.donate,
+    })
+    Runner.register({
+        Name = "Wind Shrine (Cloud Vials)",
+        Priority = 85,
+        StuckWatch = true,
+        Flag = "combat.donatevials",
+        Ready = function()
+            return Config.get("combat.donatevials") == true and os.clock() >= nextVials and vialCount() >= VIAL_MIN
+        end,
+        Run = WindShrine.donateVials,
     })
 end
 

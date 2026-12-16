@@ -222,7 +222,9 @@ end
 -- Monster name prefixes used by the combat features.
 Data.Monsters = {
     Vicious = "Vicious Bee",
+    GiftedVicious = "Gifted Vicious Bee",
     Windy = "Windy Bee",
+    Mondo = "Mondo Chick",
 }
 
 -- Main flower colour of each field and the bees needed to enter it

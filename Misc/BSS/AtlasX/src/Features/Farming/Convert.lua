@@ -293,7 +293,7 @@ function Convert.init()
         Name = "Converting",
         Priority = 100,
         Ready = function()
-            return FarmState.wantsConvert() and (converting or bagIsFull())
+            return FarmState.wantsConvert() and not FarmState.noConvert() and (converting or bagIsFull())
         end,
         Run = Convert.run,
     })

@@ -35,6 +35,7 @@ local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
+local FightItems = require("Features/Combat/FightItems")
 
 local RoboChallenge = {}
 
@@ -264,6 +265,7 @@ local function fight(job, monster)
         return Runner.shouldContinue(job) and Monsters.alive(monster) and RoboChallenge.inChallenge()
     end
     Runner.setStatus("RBC: fighting " .. monster.Name)
+    FightItems.begin("Robo Party", 90)
     local angle = 0
     local started = os.clock()
     while continue() and os.clock() - started < 60 do

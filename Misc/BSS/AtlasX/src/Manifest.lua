@@ -18,6 +18,7 @@ return {
     "Features/Binder",
     "Features/Combat/BossKiller",
     "Features/Combat/BugRun",
+    "Features/Combat/FightItems",
     "Features/Combat/Hunter",
     "Features/Combat/MobAvoidance",
     "Features/Combat/Puffshrooms",
