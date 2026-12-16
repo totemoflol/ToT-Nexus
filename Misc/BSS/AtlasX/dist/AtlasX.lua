@@ -7492,7 +7492,10 @@ local MAX_FLAGS = 90
 
 local gameLog = {} -- the last errors / warnings the game printed
 local kickMessage = nil
+local kickCode = nil
+local frozen = false -- set when the game shows a kick: the record is kept as it was
 local sessionStart = os.time()
+local GameModules = require("Game/GameModules")
 
 local function path()
     return Info.Folder .. "/session-" .. Player.get().Name .. ".json"
@@ -7555,9 +7558,26 @@ local function serverFacts()
     return facts
 end
 
+-- Account marks the game keeps on the player that bear on a kick (stats
+-- whose name says exploit / cheat, e.g. TriedToExploitPoolQuest).
+local function accountMarks()
+    local marks = {}
+    local ok = pcall(function()
+        local stats = GameModules.stats()
+        for key, value in pairs(stats or {}) do
+            local name = tostring(key):lower()
+            if value and (name:find("exploit", 1, true) or name:find("cheat", 1, true)) then
+                table.insert(marks, tostring(key) .. "=" .. tostring(value))
+            end
+        end
+    end)
+    table.sort(marks)
+    return ok and marks or nil
+end
+
 local function write(clean, message)
-    if not FileSystem.available() then
-        return
+    if not FileSystem.available() or frozen then
+        return -- after a kick nothing is written: the file keeps what was true when it happened
     end
     local record = {
         clean = clean,
@@ -7569,6 +7589,8 @@ local function write(clean, message)
         field = Config.get("autofarm.field1"),
         position = position(),
         message = message,
+        code = kickCode,
+        account = accountMarks(),
         server = serverFacts(),
         settings = activeFlags(),
         remotes = Remotes.recent(),
@@ -7591,7 +7613,8 @@ local function reportPrevious()
     local lines = {
         ("Last session ended without unloading (kick, crash or closed game)."),
         ("Last record: %s, up %d s"):format(os.date("%Y-%m-%d %H:%M:%S", tonumber(previous.time) or 0), (tonumber(previous.time) or 0) - (tonumber(previous.startedAt) or 0)),
-        "Message shown by the game: " .. tostring(previous.message),
+        "Message shown by the game: " .. tostring(previous.message) .. (previous.code and (" (" .. tostring(previous.code) .. ")") or ""),
+        "Account marks: " .. table.concat(type(previous.account) == "table" and previous.account or {}, ", "),
         (function()
             local server = type(previous.server) == "table" and previous.server or {}
             local now = serverFacts()
@@ -7623,7 +7646,7 @@ function SessionLog.init()
         return
     end
     reportPrevious()
-    write(false, nil)
+    task.defer(write, false, nil) -- the first record reads game stats; not on the loading thread
 
     pcall(function()
         TaskManager:Add("sessionlog.messages", Services.LogService.MessageOut:Connect(function(text, kind)
@@ -7642,7 +7665,14 @@ function SessionLog.init()
             local message = Services.GuiService:GetErrorMessage()
             if message and message ~= "" then
                 kickMessage = message
+                pcall(function()
+                    kickCode = tostring(Services.GuiService:GetErrorCode())
+                end)
                 write(false, message)
+                -- "Reconnecting" can pass; anything else is the end of the session.
+                if not message:lower():find("reconnect", 1, true) then
+                    frozen = true
+                end
             end
         end))
     end)
@@ -9121,13 +9151,33 @@ end
 BUNDLED_MODULES["Features/Quests/AutoQuest"] = function(...)
 --[[
     Features/Quests/AutoQuest.lua
-    Turns in and accepts quests from the selected NPCs.
+    Takes and turns in quests the way the game's own NPC dialogue does.
 
-    Uses the quest-pool remotes: CompleteQuestFromPool (seen in the
-    recovered Atlas remote hook) and GiveQuestFromPool (standard BSS name,
-    not present in the recovered material - unverified). Turning in an
-    unfinished quest is rejected by the server, so the loop is safe to run
-    continuously. Farming what a quest asks for is Quest Farming
+    The game keeps a state per quest giver (ReplicatedStorage.NPCs):
+    "Start" (a quest can be taken), "Finish" (it can be turned in),
+    "Ongoing", "Cooldown", "Unready". The NPC dialogue script
+    (PlayerGui.Camera.Controllers.NPC) sends exactly one remote for a state
+    and only for "Start" and "Finish":
+        Repeat Quest   Start  -> GiveQuestFromPool     (the event's QuestPool)
+                       Finish -> CompleteQuestFromPool  (the event's QuestPool)
+        Single Quest   Start  -> GiveQuest              (the event's Quest)
+                       Finish -> CompleteQuest          (the event's Quest)
+    The pool name is NOT the bear's name (Brown Bear uses "Brown Bear 2"),
+    and some givers have no pool at all (Spirit Bear's quests are single
+    quests).
+
+    Why this is careful: the server marks accounts that send pool-quest
+    calls it did not expect (stat TriedToExploitPoolQuest) and the owner's
+    account had it set; "Server error. Please rejoin." kicks followed a
+    version of this feature that fired both remotes with the bear's name
+    every few seconds. So Atlas X now
+      - asks the game's own NPCs module what the state is and sends nothing
+        unless it is "Start" or "Finish",
+      - stands on the giver's platform first (where the dialogue opens),
+      - sends the game's own argument, once, then checks that the state
+        really changed; if it did not, that giver rests for a growing time.
+
+    Farming what a quest asks for is Quest Farming
     (Features/Quests/QuestFarming.lua).
 ]]
 
@@ -9136,34 +9186,221 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
-local TaskManager = require("Core/TaskManager")
-local Binder = require("Features/Binder")
+local Services = require("Core/Services")
+local Runner = require("Features/Runner")
+local Movement = require("Game/Movement")
+local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
+local GameModules = require("Game/GameModules")
 
 local AutoQuest = {}
 
-function AutoQuest.cycle()
-    local npcs = Util.setToList(Config.get("autoquest.npcs"))
-    for _, npc in ipairs(npcs) do
-        local okComplete = Remotes.event("CompleteQuestFromPool", npc)
-        task.wait(0.4)
-        local okGive = Remotes.event("GiveQuestFromPool", npc)
-        task.wait(0.4)
-        if not okComplete and not okGive then
-            Logger.debug("Quest remotes unavailable for " .. npc)
+local PRIORITY = 83 -- between planters (80) and the wind shrine (85)
+local ARRIVE_WITHIN = 14 -- studs from the giver's platform before a remote is sent
+local SCAN_CACHE = 2 -- seconds a scan of the quest givers is reused
+local SETTLE_WAIT = 1.5 -- seconds to wait for the server after a remote
+local MIN_REST = 60 -- seconds a giver rests after a failed attempt (doubles)
+local MAX_REST = 1800
+local MIN_BETWEEN = 20 -- seconds between two remotes for the same giver
+local FORCE_FOR = 120 -- "Check Once Now" lets the job run this long even when the switch is off
+
+local rest = {} -- npc -> { until = os.clock(), step = seconds }
+local lastSent = {} -- npc -> os.clock()
+local scanned = { at = -math.huge, list = {} }
+local nextScan = 0
+local forcedUntil = 0
+local busy = false
+
+-- What the game would do for `npcName` right now: { npc, remote, argument,
+-- text } or nil plus a reason. Mirrors the NPC dialogue script's updateMenu.
+function AutoQuest.actionFor(npcName)
+    local NPCs = GameModules.get("NPCs")
+    local stats = GameModules.stats()
+    if not NPCs or not stats then
+        return nil, "game data unavailable"
+    end
+    local okData, data = pcall(NPCs.Get, npcName)
+    if not okData or type(data) ~= "table" or type(data.Events) ~= "table" then
+        return nil, "unknown quest giver"
+    end
+    -- An override event (seasonal quests) comes first, as in the dialogue.
+    local okOverride, override, overridePhase = pcall(NPCs.ResolveOverrideEvent, npcName)
+    if okOverride and type(override) == "table" then
+        if override.Type == "Single Quest" and type(override.Quest) == "string" then
+            if overridePhase == "Start" then
+                return { npc = npcName, remote = "GiveQuest", argument = override.Quest, text = "take " .. override.Quest }
+            elseif overridePhase == "Finish" then
+                return { npc = npcName, remote = "CompleteQuest", argument = override.Quest, text = "turn in " .. override.Quest }
+            end
         end
+        return nil, "a dialogue is open for this giver" -- dialogues are not automated
+    end
+    local okPhase, index, phase = pcall(NPCs.GetNextEventPhase, npcName, stats)
+    local event = okPhase and type(index) == "number" and data.Events[index] or nil
+    if type(event) ~= "table" then
+        return nil, "no event"
+    end
+    if phase ~= "Start" and phase ~= "Finish" then
+        return nil, tostring(phase)
+    end
+    if event.Type == "Repeat Quest" and type(event.QuestPool) == "string" then
+        if phase == "Start" then
+            return { npc = npcName, remote = "GiveQuestFromPool", argument = event.QuestPool, text = "take a quest from " .. event.QuestPool }
+        end
+        return { npc = npcName, remote = "CompleteQuestFromPool", argument = event.QuestPool, text = "turn in a quest from " .. event.QuestPool }
+    end
+    if event.Type == "Single Quest" and type(event.Quest) == "string" then
+        if phase == "Start" then
+            return { npc = npcName, remote = "GiveQuest", argument = event.Quest, text = "take " .. event.Quest }
+        end
+        return { npc = npcName, remote = "CompleteQuest", argument = event.Quest, text = "turn in " .. event.Quest }
+    end
+    return nil, "not a quest event (" .. tostring(event.Type) .. ")"
+end
+
+local function platformOf(npcName)
+    local folder = Services.Workspace:FindFirstChild("NPCs")
+    local model = folder and folder:FindFirstChild(npcName)
+    local platform = model and model:FindFirstChild("Platform")
+    return platform and platform:IsA("BasePart") and platform or nil
+end
+
+-- Every selected giver that has something to do and is not resting.
+function AutoQuest.scan(force)
+    local now = os.clock()
+    if not force and now - scanned.at < SCAN_CACHE then
+        return scanned.list
+    end
+    local list = {}
+    local position = Player.position()
+    for _, npcName in ipairs(Util.setToList(Config.get("autoquest.npcs"))) do
+        local entry = rest[npcName]
+        if not entry or now >= entry.untilTime then
+            local action = AutoQuest.actionFor(npcName)
+            local platform = action and platformOf(npcName)
+            if action and platform then
+                action.platform = platform
+                action.distance = position and (position - platform.Position).Magnitude or 0
+                table.insert(list, action)
+            end
+        end
+    end
+    table.sort(list, function(a, b)
+        return a.distance < b.distance
+    end)
+    scanned = { at = now, list = list }
+    return list
+end
+
+local function restGiver(npcName)
+    local entry = rest[npcName] or { step = MIN_REST / 2 }
+    entry.step = math.min(entry.step * 2, MAX_REST)
+    entry.untilTime = os.clock() + entry.step
+    rest[npcName] = entry
+    return entry.step
+end
+
+-- Goes to the giver, sends the game's remote once and checks the result.
+function AutoQuest.perform(action, job)
+    local npcName = action.npc
+    Runner.setStatus("Quest: " .. npcName)
+    local target = action.platform.Position + Vector3.new(0, 3, 0)
+    local okMove, reason = Movement.to(target, {
+        tolerance = 8,
+        label = npcName,
+        shouldContinue = function()
+            return Runner.shouldContinue(job)
+        end,
+    })
+    if not okMove then
+        local seconds = restGiver(npcName)
+        Logger.warn(("[Quest FAIL] %s: could not get there (%s); resting %d s"):format(npcName, tostring(reason), seconds))
+        return false
+    end
+    task.wait(0.4)
+    local position = Player.position()
+    if not position or (position - action.platform.Position).Magnitude > ARRIVE_WITHIN then
+        local seconds = restGiver(npcName)
+        Logger.warn(("[Quest FAIL] %s: not close enough to the giver; resting %d s"):format(npcName, seconds))
+        return false
+    end
+    -- The state may have changed on the way; send only what is still due.
+    local fresh = AutoQuest.actionFor(npcName)
+    if not fresh or fresh.remote ~= action.remote or fresh.argument ~= action.argument then
+        return false
+    end
+    local since = os.clock() - (lastSent[npcName] or -math.huge)
+    if since < MIN_BETWEEN then
+        task.wait(MIN_BETWEEN - since)
+    end
+    lastSent[npcName] = os.clock()
+    local okSend, err = Remotes.event(fresh.remote, fresh.argument)
+    task.wait(SETTLE_WAIT)
+    local after = AutoQuest.actionFor(npcName)
+    if okSend and (not after or after.remote ~= fresh.remote or after.argument ~= fresh.argument) then
+        rest[npcName] = nil
+        Logger.success(("[Quest OK] %s: %s"):format(npcName, fresh.text))
+        return true
+    end
+    local seconds = restGiver(npcName)
+    Logger.warn(("[Quest FAIL] %s: %s was sent but the state did not change (%s); resting %d s"):format(
+        npcName, fresh.remote, tostring(err or "no reply"), seconds))
+    return false
+end
+
+function AutoQuest.run(job)
+    if busy then
+        return
+    end
+    busy = true
+    local ok, err = pcall(function()
+        local list = AutoQuest.scan(true)
+        local action = list[1]
+        if not action then
+            nextScan = os.clock() + math.max(Config.get("autoquest.interval") or 15, 5)
+            return
+        end
+        AutoQuest.perform(action, job)
+        scanned.at = -math.huge -- look again after an action
+    end)
+    busy = false
+    if not ok then
+        Logger.warn("Auto Quest: " .. tostring(err))
+        nextScan = os.clock() + 30
     end
 end
 
+function AutoQuest.ready()
+    local now = os.clock()
+    if Config.get("autoquest.enabled") ~= true and now >= forcedUntil then
+        return false
+    end
+    if now < nextScan then
+        return false
+    end
+    if #AutoQuest.scan() > 0 then
+        return true
+    end
+    nextScan = now + math.max(Config.get("autoquest.interval") or 15, 5)
+    return false
+end
+
+-- "Check Once Now": rest times are cleared and the job may run for a while
+-- even when the Auto Quest switch is off. Returns how many givers are due.
+function AutoQuest.checkNow()
+    rest = {}
+    nextScan = 0
+    forcedUntil = os.clock() + FORCE_FOR
+    return #AutoQuest.scan(true)
+end
+
 function AutoQuest.init()
-    Binder.toggle("autoquest.enabled", function()
-        Logger.info("Auto Quest started")
-        TaskManager:Loop("autoquest", function()
-            return math.max(Config.get("autoquest.interval"), 5)
-        end, AutoQuest.cycle)
-    end, function()
-        TaskManager:Cancel("autoquest")
-    end)
+    Runner.register({
+        Name = "Quests",
+        Priority = PRIORITY,
+        Ready = AutoQuest.ready,
+        Run = AutoQuest.run,
+    })
 end
 
 return AutoQuest
@@ -17511,8 +17748,9 @@ return function(window)
     quests:AddButton({
         Text = "Check Once Now",
         Callback = function()
-            AutoQuest.cycle()
-            window:Notify("Auto Quest", "Checked the selected quest givers")
+            local due = AutoQuest.checkNow()
+            window:Notify("Auto Quest", due > 0 and (due .. " quest giver(s) have something to do; going there")
+                or "Nothing to take or turn in right now")
         end,
     })
 

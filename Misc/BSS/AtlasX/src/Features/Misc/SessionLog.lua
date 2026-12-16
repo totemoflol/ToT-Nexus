@@ -37,7 +37,10 @@ local MAX_FLAGS = 90
 
 local gameLog = {} -- the last errors / warnings the game printed
 local kickMessage = nil
+local kickCode = nil
+local frozen = false -- set when the game shows a kick: the record is kept as it was
 local sessionStart = os.time()
+local GameModules = require("Game/GameModules")
 
 local function path()
     return Info.Folder .. "/session-" .. Player.get().Name .. ".json"
@@ -100,9 +103,26 @@ local function serverFacts()
     return facts
 end
 
+-- Account marks the game keeps on the player that bear on a kick (stats
+-- whose name says exploit / cheat, e.g. TriedToExploitPoolQuest).
+local function accountMarks()
+    local marks = {}
+    local ok = pcall(function()
+        local stats = GameModules.stats()
+        for key, value in pairs(stats or {}) do
+            local name = tostring(key):lower()
+            if value and (name:find("exploit", 1, true) or name:find("cheat", 1, true)) then
+                table.insert(marks, tostring(key) .. "=" .. tostring(value))
+            end
+        end
+    end)
+    table.sort(marks)
+    return ok and marks or nil
+end
+
 local function write(clean, message)
-    if not FileSystem.available() then
-        return
+    if not FileSystem.available() or frozen then
+        return -- after a kick nothing is written: the file keeps what was true when it happened
     end
     local record = {
         clean = clean,
@@ -114,6 +134,8 @@ local function write(clean, message)
         field = Config.get("autofarm.field1"),
         position = position(),
         message = message,
+        code = kickCode,
+        account = accountMarks(),
         server = serverFacts(),
         settings = activeFlags(),
         remotes = Remotes.recent(),
@@ -136,7 +158,8 @@ local function reportPrevious()
     local lines = {
         ("Last session ended without unloading (kick, crash or closed game)."),
         ("Last record: %s, up %d s"):format(os.date("%Y-%m-%d %H:%M:%S", tonumber(previous.time) or 0), (tonumber(previous.time) or 0) - (tonumber(previous.startedAt) or 0)),
-        "Message shown by the game: " .. tostring(previous.message),
+        "Message shown by the game: " .. tostring(previous.message) .. (previous.code and (" (" .. tostring(previous.code) .. ")") or ""),
+        "Account marks: " .. table.concat(type(previous.account) == "table" and previous.account or {}, ", "),
         (function()
             local server = type(previous.server) == "table" and previous.server or {}
             local now = serverFacts()
@@ -168,7 +191,7 @@ function SessionLog.init()
         return
     end
     reportPrevious()
-    write(false, nil)
+    task.defer(write, false, nil) -- the first record reads game stats; not on the loading thread
 
     pcall(function()
         TaskManager:Add("sessionlog.messages", Services.LogService.MessageOut:Connect(function(text, kind)
@@ -187,7 +210,14 @@ function SessionLog.init()
             local message = Services.GuiService:GetErrorMessage()
             if message and message ~= "" then
                 kickMessage = message
+                pcall(function()
+                    kickCode = tostring(Services.GuiService:GetErrorCode())
+                end)
                 write(false, message)
+                -- "Reconnecting" can pass; anything else is the end of the session.
+                if not message:lower():find("reconnect", 1, true) then
+                    frozen = true
+                end
             end
         end))
     end)

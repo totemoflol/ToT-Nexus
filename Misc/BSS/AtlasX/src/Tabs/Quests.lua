@@ -44,8 +44,9 @@ return function(window)
     quests:AddButton({
         Text = "Check Once Now",
         Callback = function()
-            AutoQuest.cycle()
-            window:Notify("Auto Quest", "Checked the selected quest givers")
+            local due = AutoQuest.checkNow()
+            window:Notify("Auto Quest", due > 0 and (due .. " quest giver(s) have something to do; going there")
+                or "Nothing to take or turn in right now")
         end,
     })
 

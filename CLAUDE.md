@@ -746,6 +746,22 @@ FlowerZones. Sizes/positions seen: boss platform (10,1,30) at (284.25,75,-61) ro
 platform part itself (ours matches). Boss timer days: live check through the harness (commit d20d10d): label "Coconut Crab: 1:06:21:57" reads "1d 06h 21m 41s".
 Still open: why Atlas kills the crab 3-9x faster; needs an Atlas run on a boss that is up with remote hooks (not the crab, it is down ~30 h).
 
+Changed 2026-12-16 (KICK LEAD: invalid quest remotes; fix in `Features/Quests/AutoQuest.lua`): the owner's server stats hold `TriedToExploitPoolQuest = true` (ClientStatCache:Get(); the game
+also has a hidden "Cheater Flag" item, EggTypes). The kick text "Server error. Please rejoin." (Roblox error 267, a server `Player:Kick`) exists in no client script (1334 scripts/modules
+decompiled and searched), so it comes from the server. Old Auto Quest fired CompleteQuestFromPool and GiveQuestFromPool with the BEAR NAME every 15 s for every selected bear, from anywhere
+on the map and whatever the quest state. The game's own NPC script (PlayerGui.Camera.Controllers.NPC `updateMenu`) sends one remote per state and only at "Start"/"Finish": Repeat Quest ->
+Give/CompleteQuestFromPool(event.QuestPool), Single Quest -> GiveQuest/CompleteQuest(event.Quest). Pool names differ from bear names: Brown Bear = "Brown Bear 2" ("Brown Bear" is the old
+pool, 4 h cooldown), Polar Bear/Black Bear/Honey Bee/Riley Bee/Bucko Bee = same name, Spirit Bear/Panda Bear/Onett/Black Bear (now) are Single Quests with NO pool, so
+GiveQuestFromPool("Spirit Bear") is a call for a pool that does not exist (RepeatQuests.GetPool -> nil). The state comes from ReplicatedStorage.NPCs (GetNextEventPhase(name, stats) ->
+(eventIndex, phase), ResolveOverrideEvent(name), Get(name).Events[i]); each giver's platform is workspace.NPCs.<name>.Platform. New AutoQuest = Runner job "Quests" (priority 83):
+reads the state with those functions, walks to the giver's platform, re-reads, sends the game's own remote and argument once, checks that the state changed, else the giver rests 60 s doubling
+to 30 min. `AutoQuest.checkNow()` backs the "Check Once Now" button. Offline: 13 state cases (stub NPCs module). Live: only reads (`actionFor` equivalents); no quest remote was sent by the
+new code. NOT proven that these calls caused the kicks: kick reports 1 and 2 (2026-12-14) had Auto Quest off (their remote lists held only Sprinkler Builder), the flag may be older or the
+kick may have a second cause. Evidence for: the 2026-12-16 kick (game log "Server Kick Message: Server error. Please rejoin." at 03:53:36 local, 40 min after load, Auto Quest on, remote list
+= only quest calls). IMPORTANT for reading old reports: Atlas X keeps running after the kick and the 4 s writer overwrote the record, so "up N s" in old reports is the time of the LAST
+write (hours after the kick in this case), not the kick; `SessionLog` now freezes the record when the game shows a non-reconnect error and stores the error code and account marks
+(`account`: stats named *exploit*/*cheat*). Owner's saved config: autoquest.enabled set to false (backup AtlasX/backups/Atlas X.before-questfix.json).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
