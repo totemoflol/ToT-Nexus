@@ -779,6 +779,12 @@ token and `otherDistance + RETARGET_GAIN < remaining` switched away, the target 
 only to a higher tier, or the same tier and clearly nearer; plus a yield when nothing moved. After: 76 of 81 targets reached (94%) vs ~76%; the debug showed real moves, no spins. The same
 loop could be a cause of the freezes noted on 2026-12-13 (zero-yield passes whenever an urgent target was far and plain tokens near). Remaining misses: targets 30-60 studs away at spawn.
 
+Changed 2026-12-16 (KICK 5, Auto Quest OFF): frozen record (SessionLog now freezes at the kick): `code = Enum.ConnectionError.DisconnectLuaKick` (a server `Player:Kick`), message "Server error. Please
+rejoin.", kicked 11:35:30 local = 73 s after that Atlas X load (11:34:17), Pepper Patch, 3 players, server age 14920 s, ping 74, version 625, `account = TriedToExploitPoolQuest=true`. Remotes: only
+Sprinkler Builder at load (11:34:18). So the quest remotes are NOT the (only) cause. Settings on in this and every earlier kick report: vars.walkspeedenabled (walk speed 70 in this session; the
+character really ran 70, peaks 89), autofarm.autodig, misc.antiafk, autofarm.farmprecise / convert.standInPrecise. Earlier sessions the same day ran 28+ min on the same settings, so the trigger is
+not a fixed timer. Open theory (unproven): the server checks speed (or a flagged account is checked more strictly); next test: walk speed override off, then Auto Dig off.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
