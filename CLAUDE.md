@@ -995,6 +995,21 @@ early-game list written when Auto Progression was added, NOT Atlas's `u3.default
 only exports `config.toys.route or u3.default`). The owner's 25-step routes came in through Import Route; the executor's atlas/
 folder holds no route now (default.json and Preset 1.json have none).
 
+Kick test 16 RESULT 2026-12-16: KICKED at 23:11:52 after 3504 s (58.4 min) with the speed cap (override 70 outside Precise,
+Precise Speed Limit +0%, pacing off, no hook): "Server error. Please rejoin." (DisconnectLuaKick), status "Precise Convert: standing in
+a purple target" (the status text may be stale: it stays until the next status), ping not recorded as unusual, no stalls (worst gap
+0.104 s), 2439 Precise targets visited, last chases at the cap (top 49 = game 49, then 33 = 33), only 2 of the last 40 chases above
+the game's speed, fastest measured velocity 72 over the session (the switch-over tick, or Haste), no server message in the last 50 s.
+So running at the game's own speed while a Precise crosshair is up does NOT prevent the kick. Tally with precise on, time to kick:
+70 uncapped 1.2 / 20 / 28 / 20 min, 60 flat 5.6, 70 + pacing 25.9, cap at game speed 58.4; no kick: no override 58 min (stopped by me,
+2409 targets: about as long and as many targets as this run, so test 12 is NOT shown to be safer). Precise OFF with 70: 2 h 44 clean;
+Precise Mark only: 1 h 31 clean. Reading: speed may lower the rate (the longest survival is the capped one) but is not the whole cause;
+what the successful runs lack is Farm Precise (touching ~42 targets / min at a ~94% touch rate), and the account is flagged
+(TriedToExploitPoolQuest=true). Ideas not yet tried: (1) Auto Rejoin (Debug > Auto Rejoin, misc.autorejoin, default off, never run live:
+teleports to game.PlaceId 5 s after GuiService.ErrorMessageChanged; the autoexec reloads Atlas X) so a kick costs about 15-30 s;
+(2) touch only part of the targets (a lower touch rate); (3) Precise Convert off while Farm Precise stays on (both kicked runs ended in
+its standing status). No config was changed after this kick: the owner's file still holds the test 16 settings.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
