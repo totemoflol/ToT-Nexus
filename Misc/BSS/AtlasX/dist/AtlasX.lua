@@ -3998,8 +3998,9 @@ local function targetKinds()
 end
 
 -- [Atlas convert.standInPrecise / standInPreciseAt] Precise Convert: once
--- the bag is this full, the farmer stays on the last target of a Precise
--- group until it is gone, so the bee's shot lands on the player.
+-- the bag is this full, the farmer stands on a purple target of a Precise
+-- group until it is shot (the part shrinks away) or gone, so the bee's shot lands on the player.
+-- The purple state is read from the target's colour in the world; no game function is hooked.
 local function preciseConvertActive()
     return Config.get("convert.standInPrecise") == true
         and Player.pollen() > 0
@@ -4025,7 +4026,7 @@ local function standInPurple(job)
             break
         end
         local best, bestDistance
-        for _, target in ipairs(PreciseTargets.purple()) do
+        for _, target in ipairs(Tokens.purpleTargets()) do
             local dx, dz = target.Position.X - here.X, target.Position.Z - here.Z
             local distance = math.sqrt(dx * dx + dz * dz)
             if not bestDistance or distance < bestDistance then
@@ -4044,7 +4045,7 @@ local function standInPurple(job)
                 tolerance = 1.5,
                 timeout = 1.2,
                 shouldContinue = function()
-                    return Runner.shouldContinue(job) and PreciseTargets.isAlive(best) and not best.Shot
+                    return Runner.shouldContinue(job) and Tokens.preciseTurnedPurple(best)
                 end,
             })
         else
@@ -4324,15 +4325,12 @@ function Autofarm.init()
         Run = Autofarm.run,
     })
 
-    -- Precise targets are read from the game's effects while either option needs them.
-    local function updatePrecise()
-        -- Only Precise Convert reads the game's effect events (it needs the purple state and the
-        -- shots); Farm Precise alone finds the targets in the world and installs no hook.
-        PreciseTargets.setEnabled(Config.get("convert.standInPrecise") == true)
-    end
-    Config.onChanged("autofarm.farmprecise", updatePrecise)
-    Config.onChanged("convert.standInPrecise", updatePrecise)
-    updatePrecise()
+    -- Precise targets (Farm Precise, Precise Convert) are read from the world: the Crosshair parts
+    -- and their colours (Tokens.preciseOpen / purpleTargets). The hook on LocalFX.ClientRun that read
+    -- the game's effect events (Game/PreciseTargets, Game/Effects) is NOT installed any more: every
+    -- kicked run so far had it on, and the long clean runs (precise off 2 h 44 min, Precise Mark only
+    -- 1 h 31 min) did not.
+    PreciseTargets.setEnabled(false)
 
     -- Ignore Honey Tokens follows its setting at once (not only on the next scan).
     Binder.watch("autofarm.ignorehoneytokens", function(ignore)
@@ -16637,6 +16635,7 @@ function Tokens.unwatchLeaves()
     table.clear(leafFlowers)
 end
 
+local PRECISE_PURPLE = Color3.fromRGB(90, 61, 255) -- a target of yours that has turned purple (the bee shoots it next)
 local PRECISE_IDLE = Color3.fromRGB(144, 119, 87)
 local PRECISE_MARK = Color3.fromRGB(119, 85, 255)
 local PRECISE_COLOR_TOLERANCE = 0.12 -- summed difference of the three channels (0..3)
@@ -16651,6 +16650,18 @@ function Tokens.preciseOpen(part)
         return false
     end
     return colorNear(part.Color, PRECISE_IDLE) or colorNear(part.Color, PRECISE_MARK)
+end
+
+-- A purple Crosshair part (the group has been touched; the bee's shot comes next) not yet shot.
+function Tokens.preciseTurnedPurple(part)
+    return part:IsA("BasePart") and part.Parent ~= nil and part.Size.X >= 1 and colorNear(part.Color, PRECISE_PURPLE)
+end
+
+-- Your purple targets, read from the world (Precise Convert stands in one).
+function Tokens.purpleTargets()
+    return partsIn(workspace:FindFirstChild("Particles"), function(child)
+        return child.Name == "Crosshair" and Tokens.preciseTurnedPurple(child)
+    end)
 end
 
 -- Options read by providers (set by Autofarm from the settings).
@@ -18933,7 +18944,7 @@ return function(window)
     convert:AddSwitch({
         Text = "Stand In Precise",
         Flag = "convert.standInPrecise",
-        Tooltip = "Once the bag reaches Precise At, stay on the last Precise target of each group until it is gone, so the bee's shot hits you",
+        Tooltip = "Once the bag reaches Precise At, stand on a purple Precise target until the bee shoots it, so the shot hits you",
     })
     convert:AddSlider({ Text = "Precise At", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
     convert:AddButton({

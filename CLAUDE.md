@@ -903,6 +903,14 @@ RATE_WINDOW = 3 samples (one per second), shown per SECOND ("Collecting: X polle
 3 s while converting the whole time (was 8 s); the other cause (more than 40% of the last 5 minutes converting) is a longer figure on purpose ("At the hive: N% of the last 5 min"). Verdict after 5 s of data (was 30).
 Offline: 10 stub scenarios (burst in and out, falling / rising bag, one burst not flipping it, share, full bag); not looked at on screen.
 
+KICK 7 (2026-12-16 17:59:48 local, 28 min after the 17:31 load; the hook-free test was CONTAMINATED): the record said `precise.hook = true` and status "Precise Convert: standing in a purple target": the saved config
+had convert.standInPrecise = true and standInPreciseAt = 25 (the owner switched Precise Convert on in the menu; it was false when the build loaded - the live read right after the load said false). Precise Convert
+installed the effect hook, so this kick is another kicked run WITH the hook; how long the hook-free Farm Precise ran before that is unknown. No client stall (worst frame 0.09 s, 0 stalls), 1098 targets walked to.
+Consequence: Precise Convert is now hook-free too. `Tokens.preciseTurnedPurple` / `Tokens.purpleTargets`: a Crosshair part of yours whose colour is the game's purple (90,61,255) and size >= 1 (it shrinks away when the
+bee shoots it); `Autofarm.standInPurple` walks to the nearest one and stays until it is shot or 4 s pass. `Autofarm.init` calls `PreciseTargets.setEnabled(false)`: Game/PreciseTargets and the Precise hook in
+Game/Effects are no longer used for Precise (Effects is still hooked by Anti Lag > Hide Particles / Lite Mode's effect filter when those are on: both off in the owner's config). Evidence for the hook as the cause so far:
+runs WITHOUT the hook: precise off 2 h 44 min, Precise Mark only 1 h 31 min (clean); runs WITH it: kicked after 73 s, 20 min, 28 min (+ the older reports). Not proven (a hook-free full run has not completed yet).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

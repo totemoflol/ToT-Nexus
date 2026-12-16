@@ -191,6 +191,7 @@ function Tokens.unwatchLeaves()
     table.clear(leafFlowers)
 end
 
+local PRECISE_PURPLE = Color3.fromRGB(90, 61, 255) -- a target of yours that has turned purple (the bee shoots it next)
 local PRECISE_IDLE = Color3.fromRGB(144, 119, 87)
 local PRECISE_MARK = Color3.fromRGB(119, 85, 255)
 local PRECISE_COLOR_TOLERANCE = 0.12 -- summed difference of the three channels (0..3)
@@ -205,6 +206,18 @@ function Tokens.preciseOpen(part)
         return false
     end
     return colorNear(part.Color, PRECISE_IDLE) or colorNear(part.Color, PRECISE_MARK)
+end
+
+-- A purple Crosshair part (the group has been touched; the bee's shot comes next) not yet shot.
+function Tokens.preciseTurnedPurple(part)
+    return part:IsA("BasePart") and part.Parent ~= nil and part.Size.X >= 1 and colorNear(part.Color, PRECISE_PURPLE)
+end
+
+-- Your purple targets, read from the world (Precise Convert stands in one).
+function Tokens.purpleTargets()
+    return partsIn(workspace:FindFirstChild("Particles"), function(child)
+        return child.Name == "Crosshair" and Tokens.preciseTurnedPurple(child)
+    end)
 end
 
 -- Options read by providers (set by Autofarm from the settings).

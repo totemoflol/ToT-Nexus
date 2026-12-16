@@ -162,7 +162,7 @@ return function(window)
     convert:AddSwitch({
         Text = "Stand In Precise",
         Flag = "convert.standInPrecise",
-        Tooltip = "Once the bag reaches Precise At, stay on the last Precise target of each group until it is gone, so the bee's shot hits you",
+        Tooltip = "Once the bag reaches Precise At, stand on a purple Precise target until the bee shoots it, so the shot hits you",
     })
     convert:AddSlider({ Text = "Precise At", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
     convert:AddButton({
