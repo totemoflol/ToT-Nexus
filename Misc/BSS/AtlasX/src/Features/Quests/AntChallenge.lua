@@ -70,10 +70,10 @@ local BUY_RETRY = 1800
 local STAY_SECONDS = 6 -- quest visit
 local REVISIT_SECONDS = 300
 local ARRIVE_TOLERANCE = 8
-local LANES = { 574, 593, 612 } -- z of the three door lanes (Door1-3)
-local LANE_X1, LANE_X2 = 26, 160 -- x range of the lanes between the side walls
-local ANT_RADIUS, GIANT_RADIUS, LANE_RADIUS = 15, 25, 20 -- Atlas's avoid radii
+local LANE_X1, LANE_X2 = 26, 160 -- x range between the two side walls (where the doors are)
+local ANT_RADIUS, GIANT_RADIUS = 15, 25 -- Atlas's avoid radii
 local EDGE = 6 -- studs kept from the arena's edge
+local SPAWN_STRIP = 28 -- studs from a side wall where ants appear: scored as dangerous
 local TICK = 0.1
 local SPRINKLER_PATIENCE = 20 -- seconds to wait for a safe moment to place it
 
@@ -144,17 +144,9 @@ local function stop(reason)
     Logger.info("Ant Challenge: over (" .. reason .. ")")
 end
 
--- Is the door lane `index` open? A door that is not "Really red" lets ants in.
-local function laneOpen(walls, index)
-    for _, door in ipairs(walls:GetDescendants()) do
-        if door.Name == "Door" .. index and door:IsA("BasePart") and door.BrickColor.Name ~= "Really red" then
-            return true
-        end
-    end
-    return false
-end
-
--- What to stay away from: { x, z, r } for an ant, { line = true, z, x1, x2, r } for an open lane.
+-- What to stay away from: { x, z, r } for every ant. (Atlas also avoids the door lanes whose door is not
+-- "Really red"; measured on 2026-12-16 all six doors stay open for the whole challenge, so those lines
+-- covered the whole arena and only pushed the character to the edges where the ants come in.)
 local function threats()
     local list = {}
     for _, monster in ipairs(Monsters.all()) do
@@ -169,28 +161,19 @@ local function threats()
             end
         end
     end
-    local toy = Toys.get(TOY)
-    local walls = toy and toy:FindFirstChild("Walls")
-    if walls then
-        for index, z in ipairs(LANES) do
-            if laneOpen(walls, index) then
-                table.insert(list, { line = true, z = z, x1 = LANE_X1, x2 = LANE_X2, r = LANE_RADIUS })
-            end
-        end
-    end
     return list
 end
 
 -- How far (studs) the point is outside every danger zone; negative = inside one.
 local function margin(x, z, list)
     local best = math.huge
+    -- the ants walk in from both side walls: the strips next to them are the worst place to stand
+    local fromWall = math.min(x - LANE_X1, LANE_X2 - x)
+    if fromWall < SPAWN_STRIP then
+        best = (fromWall - SPAWN_STRIP) * 0.5
+    end
     for _, threat in ipairs(list) do
-        local dx, dz
-        if threat.line then
-            dx, dz = x - math.clamp(x, threat.x1, threat.x2), z - threat.z
-        else
-            dx, dz = x - threat.x, z - threat.z
-        end
+        local dx, dz = x - threat.x, z - threat.z
         local clearance = math.sqrt(dx * dx + dz * dz) - threat.r
         if clearance < best then
             best = clearance
