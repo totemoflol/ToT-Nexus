@@ -3874,6 +3874,7 @@ local function collectTargets(job, field, radiusOverride)
         -- up, so no time is spent walking to nothing.
         local nextCheck = 0
         local switched = false
+        local chosenAt = os.clock()
         local continue = function()
             if not Runner.shouldContinue(job) or not Tokens.available(target, kind) then
                 return false
@@ -3884,7 +3885,12 @@ local function collectTargets(job, field, radiusOverride)
                 local other, otherDistance, otherKind = Tokens.nearest(kinds, field, here or position, radius)
                 if here and other and other ~= target then
                     local remaining = Vector3.new(target.Position.X - here.X, 0, target.Position.Z - here.Z).Magnitude
-                    if Tokens.tier(other, otherKind) > Tokens.tier(target, kind) or otherDistance + RETARGET_GAIN < remaining then
+                    -- Switch to something that matters more, or to something clearly nearer of the
+                    -- same kind of importance. Never to a LESS important one: with a far precise
+                    -- target and a nearer plain token, the old rule dropped the precise target, picked
+                    -- it again next loop, and spun without moving until the target was gone.
+                    local otherTier, targetTier = Tokens.tier(other, otherKind), Tokens.tier(target, kind)
+                    if otherTier > targetTier or (otherTier == targetTier and otherDistance + RETARGET_GAIN < remaining) then
                         switched = true
                         return false
                     end
@@ -3902,6 +3908,9 @@ local function collectTargets(job, field, radiusOverride)
         })
         if switched then
             Tokens.unmarkVisited(target) -- still there: come back for it later
+        end
+        if not arrived and os.clock() - chosenAt < 0.03 then
+            task.wait() -- nothing happened this frame: never loop without yielding
         end
         local hold = Tokens.HOLD[kind]
         if arrived and hold then
