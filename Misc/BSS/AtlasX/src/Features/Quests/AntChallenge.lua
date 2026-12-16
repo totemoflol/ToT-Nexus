@@ -65,6 +65,7 @@ local ARRIVE_TOLERANCE = 8
 local WATCH = "antchallenge.watch"
 
 local playing = false
+local starting = false -- from pressing Activate until the character stands in the arena
 local enteredAt, outsideSince = 0, nil
 local nextPlay, nextBuy, nextVisit = 0, 0, 0
 
@@ -112,8 +113,10 @@ local function questVisit()
     return not playing and os.clock() >= nextVisit and QuestFarming.wants("ants") and Toys.exists(TOY)
 end
 
+-- `starting` keeps the job "ready" after the pass is spent: the Runner asks the job itself
+-- whether it should go on (Runner.shouldContinue), and without a pass canPlay() is false.
 function AntChallenge.ready()
-    return AntChallenge.canPlay() or AntChallenge.canBuy() or questVisit()
+    return starting or AntChallenge.canPlay() or AntChallenge.canBuy() or questVisit()
 end
 
 -- Back to normal: farming goes back to the chosen field and converting is allowed again.
@@ -158,8 +161,10 @@ local function play(job)
         return Runner.shouldContinue(job)
     end
     Runner.setStatus("Ant Challenge: going to the platform")
+    starting = true
     local ok, reason, why = Toys.activate(TOY, continue)
     if not ok then
+        starting = false
         if reason ~= "cancelled" then
             nextPlay = os.clock() + 120
             Logger.warn(("Ant Challenge: could not start it (%s %s)"):format(tostring(reason), tostring(why or "")))
@@ -177,6 +182,7 @@ local function play(job)
         end
         task.wait(0.25)
     end
+    starting = false
     if not entered then
         nextPlay = os.clock() + 120
         Logger.warn("Ant Challenge: the character did not get into the arena (no pass, or a Robo Bear round?)")
