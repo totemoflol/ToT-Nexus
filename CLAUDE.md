@@ -837,6 +837,19 @@ game data read live.
   at it when it has fewer than 10 passes), retried every 30 min. The quest visit (Farm Ants) is kept. NOT seen: how the arena is entered, how long it lasts, what ends it, what happens at the end.
 Offline: 22 stub checks (Stinger rules, Ant conditions, Hunter selection). Compiled, rebuilt identically.
 
+Changed 2026-12-16 (Ant Challenge, TESTED LIVE on the owner's account, 5 passes = 50 tickets; builds b052099 .. 423bd73): what the game does: Activate at the platform (Requirements: 1 AntPass, not during an
+RBC round; ServerEffect: needs 20 bees, calls PollenTools.InstantConvert(player) FIRST - the bag is emptied/converted - then AntHillChallenge.Start) puts the character in the arena within ~2 s; the toy's
+Busy is true while it runs; ants (Ant, Giant Ant, Fire Ant: NoAi, walk fixed lanes in from BOTH side walls, doors L1-3/R1-3 at z 574/593/612 stay open the whole time, ants seen at z 570/586/602; Flying Ant and
+Army Ant have AI) come in growing numbers (5 -> 17 in 100 s); the boards from a past run read "Round: 30", "Round 30 Complete!", "Score: 153", "Time: 3:25", so the challenge is up to 30 rounds (~3.5 min) and
+dying ends it. A hit takes ~25 HP, HP regenerates ~2 per 2 s. The Ant Pass Dispenser costs 10 Tickets for 1 pass (Requirements: Tickets, and fewer than the AntPass capacity).
+Findings: (1) `Runner.shouldContinue(job)` asks the job's OWN Ready, so a job that spends its trigger item must stay ready while running (`starting`/`playing`); the first runs bailed out because the pass was
+gone. (2) With Autofarm farming the arena (override "Ant Field") the character died at 24 s and 59 s ("sent back by the game" when Autofarm tried to leave); Mob Avoidance's jumping alone is not enough. (3) Atlas's
+avoid list (ant 15, giant 25, open lanes 20) put the character at the arena edges (the ants' spawn) and it died at ~50 s; dropping the lane lines (doors are always open) and scoring the 28 studs next to the side
+walls as dangerous gave ~105 s (round ~14) with HP 60-100 most of the time, then died as ants reached 17. The job now holds the character itself (a dodging loop every 0.1 s: safest point by ring sampling,
+safe tokens only, sprinkler placed when safe), `FarmState` override and watch loop are gone. NOT solved: surviving later rounds. Ideas: weight radii by ant type (NoAi ants only hurt on their lane), predict lane
+movement, stay between lanes (z ~578/594), spend Stingers/Star Saw (FightItems begins "Ant Challenge" - only if the whitelists include it).
+The owner's config after the test: ant.enabled false, ant.antpass false. Atlas X was reloaded 5 times during the test, so the kick test's uptime restarted at 14:40 (precise still off).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
