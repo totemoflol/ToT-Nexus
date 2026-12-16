@@ -6542,24 +6542,24 @@ BUNDLED_MODULES["Features/Home/Balance"] = function(...)
     Home > Balance: are the hive's bees converting as fast as you collect?
 
     Once a second the bag (pollen) and the honey count are sampled and kept for the
-    last WINDOW seconds, split by whether Atlas X was converting (Convert.isConverting).
-    The RATES are the last RATE_WINDOW (3) seconds only, per second, so a sudden burst
-    (a token, a coconut, a Precise shot) shows at once instead of being averaged away:
-      collecting   pollen gained per second
-      converting   pollen lost per second
-      honey        honey gained per second
-    The share of the longer window spent converting ("at the hive") stays a 5-minute figure.
+    last WINDOW seconds. Two rates are measured, each over the last RATE_WINDOW (3)
+    seconds, so a sudden burst (a token, a coconut, a Precise shot) shows at once
+    instead of being averaged away:
+      collecting   pollen gained per second while farming in the field
+      converting   pollen lost per second while the bag is being converted
+                   (the hive's conversion speed; honey made per second is read beside it)
+    Collecting only moves while you farm and converting only while you are at the hive, so each
+    keeps its LAST measured value (up to HOLD seconds) while the other phase runs. Both are on
+    screen at all times and the verdict compares them: pollen coming in faster than the hive
+    converts it is too much.
 
     The verdict:
-      Balanced              the bag empties quickly enough: little of the time is spent at the hive
-      Low conversion rate   the bag gained pollen over the last 3 seconds while converting (more
-                            comes in than the hive converts) or more than LOW_SHARE of the last 5
-                            minutes went to converting
+      Balanced              the hive converts at least as fast as the field fills the bag
+      Low conversion rate   collecting is faster than converting, or the bag gained pollen over
+                            the last 3 seconds while converting
       Bag full              the bag is full and nothing is converting (waiting, or another job)
-    One cycle is a farm phase until the bag is full and a convert phase until it is empty, so with
-    collecting rate c and converting rate v the share of time at the hive is c / (c + v): above
-    LOW_SHARE the hive's conversion is the limit on honey per hour (more convert rate, from bees,
-    masks, Bubble Bloat and the like, or a smaller bag, would pay off).
+    The share of the last 5 minutes spent at the hive is shown as extra information (with
+    collecting c and converting v the share of one cycle at the hive is c / (c + v)).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -6568,21 +6568,80 @@ local Player = require("Game/Player")
 local Util = require("Core/Util")
 local TaskManager = require("Core/TaskManager")
 local Convert = require("Features/Farming/Convert")
+local Runner = require("Features/Runner")
 
 local Balance = {}
 
 local WINDOW = 300 -- seconds looked at
 local SAMPLE_INTERVAL = 1
 local RATE_WINDOW = 3 -- seconds the rates are calculated over
+local HOLD = 1800 -- seconds a rate is kept while its phase is not running
 local MIN_SECONDS = 5 -- samples needed before a verdict
-local MIN_CONVERT_SECONDS = 15 -- converting time needed before the share counts
-local LOW_SHARE = 0.4 -- more than this share of the time at the hive is too much
 local FULL_PERCENT = 99
 local FULL_WAIT = 20 -- seconds of a full bag without converting before "Bag full"
 
-local samples = {} -- { at, gain, loss, converting, honey }
+local samples = {} -- { at, gain, loss, converting, honey, percent, left, farming }
 local lastPollen, lastHoney = nil, nil
 local fullSince = nil
+local collectRate = nil -- { rate, at }: pollen per second gained while farming
+local convertRate = nil -- { rate, honey, at }: pollen per second converted, honey per second made
+
+-- True while Autofarm is working in the field (not walking there, not converting).
+local function farmingNow()
+    local job = Runner.current()
+    if not (job and job.Name == "Autofarm") then
+        return false
+    end
+    local status = Runner.status()
+    return status:find("^Farming") ~= nil or status:find("^Precise Convert") ~= nil
+end
+
+-- The newest `count` samples that match, newest first; none older than maxAge seconds, so a
+-- pause (Stop Everything, a stalled client) does not stretch them.
+local function newest(match, count, maxAge)
+    local list = {}
+    local from = os.clock() - maxAge
+    for index = #samples, 1, -1 do
+        local entry = samples[index]
+        if #list >= count or entry.at < from then
+            break
+        end
+        if match(entry) then
+            table.insert(list, entry)
+        end
+    end
+    return list
+end
+
+local function isFarming(entry)
+    return entry.farming and not entry.converting and entry.percent < FULL_PERCENT
+end
+
+-- A second of real conversion: pollen went down and the bag is not empty yet (the second in
+-- which it empties is only partly converting).
+local function isConverting(entry)
+    return entry.loss > 0 and entry.left > 0
+end
+
+local function updateRates(now)
+    local farm = newest(isFarming, RATE_WINDOW, RATE_WINDOW * 2)
+    if #farm >= RATE_WINDOW then
+        local gain = 0
+        for _, entry in ipairs(farm) do
+            gain += entry.gain
+        end
+        collectRate = { rate = gain / #farm, at = now }
+    end
+    local convert = newest(isConverting, RATE_WINDOW, RATE_WINDOW * 2)
+    if #convert > 0 then
+        local loss, honey = 0, 0
+        for _, entry in ipairs(convert) do
+            loss += entry.loss
+            honey += entry.honey
+        end
+        convertRate = { rate = loss / #convert, honey = honey / #convert, at = now }
+    end
+end
 
 local function sample()
     local now = os.clock()
@@ -6591,6 +6650,7 @@ local function sample()
         return
     end
     local converting = Convert.isConverting() == true
+    local percent = Player.pollenPercent()
     if lastPollen ~= nil then
         local change = pollen - lastPollen
         table.insert(samples, {
@@ -6599,13 +6659,17 @@ local function sample()
             loss = change < 0 and -change or 0,
             converting = converting,
             honey = (lastHoney and honey > lastHoney) and (honey - lastHoney) or 0,
+            percent = percent,
+            left = pollen,
+            farming = farmingNow(),
         })
         while samples[1] and now - samples[1].at > WINDOW do
             table.remove(samples, 1)
         end
+        updateRates(now)
     end
     lastPollen, lastHoney = pollen, honey
-    if Player.pollenPercent() >= FULL_PERCENT and not converting then
+    if percent >= FULL_PERCENT and not converting then
         fullSince = fullSince or now
     else
         fullSince = nil
@@ -6616,25 +6680,14 @@ Balance.sample = sample
 function Balance.reset()
     table.clear(samples)
     lastPollen, lastHoney, fullSince = nil, nil, nil
-end
-
--- The newest RATE_WINDOW samples (one per second, the newest first); none older than twice the window,
--- so a pause (Stop Everything, a stalled client) does not stretch them.
-local function recent()
-    local list = {}
-    local from = os.clock() - RATE_WINDOW * 2
-    for index = #samples, 1, -1 do
-        if #list >= RATE_WINDOW or samples[index].at < from then
-            break
-        end
-        table.insert(list, samples[index])
-    end
-    return list
+    collectRate, convertRate = nil, nil
 end
 
 -- Converting during the last RATE_WINDOW seconds and the bag gained pollen over them.
 local function fillingWhileConverting()
-    local last = recent()
+    local last = newest(function()
+        return true
+    end, RATE_WINDOW, RATE_WINDOW * 2)
     if #last < RATE_WINDOW then
         return false
     end
@@ -6648,36 +6701,33 @@ local function fillingWhileConverting()
     return net > 0
 end
 
-local function perSecond(amount, seconds)
-    return seconds > 0 and amount / seconds or 0
+-- The held rate when it is not older than HOLD seconds.
+local function fresh(rate)
+    if rate and os.clock() - rate.at <= HOLD then
+        return rate
+    end
+    return nil
 end
 
 -- { verdict = "Balanced" | "Low conversion rate" | "Bag full" | "Measuring ...", detail = {lines} }
 function Balance.status()
     -- the share of the whole window spent converting
-    local convertSeconds, farmSeconds = 0, 0
+    local convertSeconds = 0
     for _, entry in ipairs(samples) do
         if entry.converting then
             convertSeconds += 1
-        else
-            farmSeconds += 1
         end
     end
-    local total = convertSeconds + farmSeconds
+    local total = #samples
     local share = total > 0 and convertSeconds / total or 0
-    -- the rates: only the last RATE_WINDOW seconds
-    local gain, loss, honey = 0, 0, 0
-    local last = recent()
-    for _, entry in ipairs(last) do
-        gain += entry.gain
-        loss += entry.loss
-        honey += entry.honey
-    end
-    local seconds = #last
+    local collect, convert = fresh(collectRate), fresh(convertRate)
     local detail = {
-        ("Collecting: %s pollen / s (last %d s)"):format(Util.formatNumber(perSecond(gain, seconds)), RATE_WINDOW),
-        ("Converting: %s pollen / s (last %d s)"):format(Util.formatNumber(perSecond(loss, seconds)), RATE_WINDOW),
-        ("Honey: %s / s (last %d s)"):format(Util.formatNumber(perSecond(honey, seconds)), RATE_WINDOW),
+        collect and ("Collecting: %s pollen / s (last %d s in the field)"):format(Util.formatNumber(collect.rate), RATE_WINDOW)
+            or "Collecting: measuring ... (needs a few seconds in the field)",
+        convert and ("Converting: %s pollen / s (last %d s at the hive)"):format(Util.formatNumber(convert.rate), RATE_WINDOW)
+            or "Converting: measuring ... (needs one conversion)",
+        convert and ("Honey: %s / s while converting"):format(Util.formatNumber(convert.honey))
+            or "Honey: measuring ...",
         ("At the hive: %d%% of the last 5 min"):format(math.floor(share * 100 + 0.5)),
     }
     if total < MIN_SECONDS then
@@ -6690,11 +6740,21 @@ function Balance.status()
         table.insert(detail, 1, "The bag gained pollen over the last 3 s while converting")
         return { verdict = "Low conversion rate", detail = detail }
     end
-    if convertSeconds >= MIN_CONVERT_SECONDS and share > LOW_SHARE then
-        table.insert(detail, 1, ("More than %d%% of the last 5 minutes went to converting"):format(math.floor(LOW_SHARE * 100)))
-        return { verdict = "Low conversion rate", detail = detail }
+    if collect and convert then
+        if collect.rate > convert.rate then
+            table.insert(
+                detail,
+                1,
+                ("Pollen comes in faster than the hive converts it (%s vs %s per second)"):format(
+                    Util.formatNumber(collect.rate),
+                    Util.formatNumber(convert.rate)
+                )
+            )
+            return { verdict = "Low conversion rate", detail = detail }
+        end
+        return { verdict = "Balanced", detail = detail }
     end
-    return { verdict = "Balanced", detail = detail }
+    return { verdict = "Measuring ...", detail = detail }
 end
 
 TaskManager:Loop("home.balance", SAMPLE_INTERVAL, sample)

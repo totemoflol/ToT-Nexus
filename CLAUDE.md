@@ -962,6 +962,18 @@ Farm Precise + Mark + Convert 25%, no hook. First minute: 35 chases, implied spe
 by implied speed (pacing overshoots by up to ~30%: acceleration and a changing game speed; a safety factor of 0.8-0.9 is the next knob). Reading: clean = the server checks distance/time per target; kicked = it checks
 the instantaneous speed (then use the limiter, test 14's config: precisespeedbonus 0, precisepace off).
 
+Changed 2026-12-16: Home > Balance verdict (owner: it said "Balanced" although pollen came in faster than honey was
+converted). Cause: while farming the Converting rate was 0 and the verdict only looked at the share of the last 5 minutes
+spent at the hive, so the two rates were never compared. `Features/Home/Balance.lua` now keeps two rates, each over the last 3
+samples: Collecting = pollen gained per second while Autofarm is in the field (Runner job "Autofarm" with status "Farming ..."
+or "Precise Convert ...", bag not full, not converting) and Converting = pollen lost per second in seconds that really convert
+(loss > 0 and the bag not emptied that second), with the honey made per second beside it. Each keeps its last value (30 min)
+while the other phase runs, so both are on screen at all times, and the verdict is "Low conversion rate" when collecting >
+converting (or the bag gained pollen over 3 s while converting), "Balanced" otherwise, "Bag full" as before, "Measuring ..."
+until both rates exist (the first conversion). The 5-minute share at the hive stays as an information line. Checked offline only
+(stubbed game modules, fake clock): collect 6000 vs convert 3000 -> Low, 2000 vs 6000 -> Balanced, a 3 s burst of 9000 flips
+to Low and back; the bundle rebuilt identically and compiles. NOT run in the game.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
