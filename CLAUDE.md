@@ -890,6 +890,10 @@ Precise-Mark violet (119,85,255); grey = another player's, green = touched, blue
 sample); if they are wrong the farmer ignores precise (no kick, no precise honey). SessionLog now records `precise = { hook, visits }` and prints it. If the hook-free run is also kicked: next candidates are the
 chase pattern (limit distance / add human delays / skip some targets) and the speed (walk speed 70 vs 33).
 
+Hook-free Farm Precise TESTED LIVE (2026-12-16 17:31, build 21d9da5, owner's main): Crosshair colours measured over 40 targets: new part grey (126,126,126) for the first frames, then idle brown (144,119,87) or
+Precise-Mark violet (119,85,255), touched green (17,134,19), turned purple (90,61,255); `Tokens.preciseOpen` (brown / violet, size >= 1) is right. First minute with no effect hook: 34 of 39 targets reached (87%;
+94% with the hook). Kick test 10 started 17:31 with Farm Precise + Precise Mark on, Precise Convert off, no hook (config file edited first so the hook is never installed; backup AtlasX/backups/Atlas X.before-hookfree.json).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
