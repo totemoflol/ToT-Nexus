@@ -208,6 +208,34 @@ function Tokens.preciseOpen(part)
     return colorNear(part.Color, PRECISE_IDLE) or colorNear(part.Color, PRECISE_MARK)
 end
 
+local PRECISE_TOUCHED = Color3.fromRGB(17, 134, 19)
+local aroundCache, aroundAt = false, -math.huge
+
+-- True while any Crosshair part of yours is up (waiting, touched or purple, not yet shot). Read at most
+-- every 0.1 s. Used by the walk speed limit (Features/Misc/PlayerMods).
+function Tokens.preciseAround()
+    local now = os.clock()
+    if now - aroundAt < 0.1 then
+        return aroundCache
+    end
+    aroundAt = now
+    aroundCache = false
+    local folder = workspace:FindFirstChild("Particles")
+    if folder then
+        for _, child in ipairs(folder:GetChildren()) do
+            if child.Name == "Crosshair" and child:IsA("BasePart") and child.Size.X >= 1 then
+                local color = child.Color
+                if colorNear(color, PRECISE_IDLE) or colorNear(color, PRECISE_MARK)
+                    or colorNear(color, PRECISE_TOUCHED) or colorNear(color, PRECISE_PURPLE) then
+                    aroundCache = true
+                    break
+                end
+            end
+        end
+    end
+    return aroundCache
+end
+
 -- A purple Crosshair part (the group has been touched; the bee's shot comes next) not yet shot.
 function Tokens.preciseTurnedPurple(part)
     return part:IsA("BasePart") and part.Parent ~= nil and part.Size.X >= 1 and colorNear(part.Color, PRECISE_PURPLE)

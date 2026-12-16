@@ -923,6 +923,14 @@ walk speed override OFF (speed 33.35). If clean for hours: speed is it, then cap
 itself (accuracy, reaction) is next.
 Also fixed: `PlayerMods` put the walk speed back to 16 when the override was switched off; it now remembers the value the game wrote (`PlayerMods.gameWalkSpeed()`) and restores that.
 
+Changed 2026-12-16 (Precise Speed Limit, built while kick test 12 runs; NOT deployed yet): owner: production is slow at the game's own speed (it cannot keep chains), asks the max speed that does not kick. Unknown: the server
+does not tell; measured so far: precise off + override 70 clean 2 h 44 min; precise on + override 70 kicked 4 times (73 s, 20, 28, 20 min); precise on + NO override: running since 20:18 (test 12). The game's own walk speed is
+NOT fixed: 33.35 at rest, 53.13 seen at 20:19 with Haste + Coconut Haste Surge (Haste+ is +200% for 30 s), so a legit speed above 70 happens. New: `vars.precisespeedbonus` (0-100 %, default 0, Config > Movement > "Precise Speed
+Limit"): `PlayerMods.limited(value)` caps the override at (game speed) * (1 + bonus/100) while any of the player's Precise targets is up (`Tokens.preciseAround`: a Crosshair part, size >= 1, colour idle / mark / touched
+/ purple) and for 2 s after; the override applies in full the rest of the time. The game's speed = the last WalkSpeed value the game wrote (tracked in PlayerMods; the override loop now runs every 0.1 s and only writes on
+change). Plan: when test 12 has run ~1 h clean, turn the override back on at +0% (test 13); if clean 2 h, raise the bonus by 25 % steps; the first kick marks the line. If the check is about accuracy or reaction time and not
+speed, no setting helps; the stepped test shows that too.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

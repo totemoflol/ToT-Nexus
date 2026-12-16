@@ -1449,6 +1449,7 @@ return {
         tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
         walkspeedenabled = false,
         walkspeed = 70,
+        precisespeedbonus = 0, -- % over the game's own walk speed allowed while a Precise target is up (Atlas X)
         walkglide = true, -- Atlas X: Walk opens the glider on the way down when that is faster
         jumpenabled = false,
         jumppower = 70,
@@ -8119,8 +8120,10 @@ BUNDLED_MODULES["Features/Misc/PlayerMods"] = function(...)
 --[[
     Features/Misc/PlayerMods.lua
     Walk speed and jump power overrides (Atlas vars.walkspeed). The values
-    are re-applied every 0.5 s because the game resets them (e.g. on respawn
-    or when speed buffs end). Defaults are restored when switched off.
+    are re-applied every 0.1 s (walk speed; 0.5 s for jump power) because the
+    game resets them (e.g. on respawn or when speed buffs end). The game's own
+    value is put back when switched off. While a Precise target is up the walk
+    speed is limited, see PlayerMods.limited.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -8129,8 +8132,16 @@ local Config = require("Configuration/ConfigManager")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Player = require("Game/Player")
+local Tokens = require("Game/Tokens")
 
 local PlayerMods = {}
+
+-- While one of your Precise targets is up (and for GUARD_AFTER s after it) the walk speed override is
+-- limited to the game's own speed plus vars.precisespeedbonus %. The server judges how fast a player
+-- reaches a Precise target; every kicked run had precise on with the override at 70 while the game's
+-- speed was 33-53 (suspected, not proven). Haste raises the game's speed and so the limit.
+local GUARD_AFTER = 2
+local guardUntil = 0
 
 local DEFAULT_WALKSPEED = 16
 local DEFAULT_JUMPPOWER = 50
@@ -8167,9 +8178,23 @@ function PlayerMods.gameWalkSpeed()
     return gameValues.WalkSpeed
 end
 
+-- The override `value` limited to the game's speed + the bonus while Precise targets are up.
+function PlayerMods.limited(value)
+    local now = os.clock()
+    if Tokens.preciseAround() then
+        guardUntil = now + GUARD_AFTER
+    end
+    local gameSpeed = gameValues.WalkSpeed
+    if now < guardUntil and gameSpeed then
+        local bonus = math.clamp(tonumber(Config.get("vars.precisespeedbonus")) or 0, 0, 100)
+        return math.min(value, gameSpeed * (1 + bonus / 100))
+    end
+    return value
+end
+
 local function bindValue(flag, taskName, valueFlag, property, default)
     Binder.toggle(flag, function()
-        TaskManager:Loop(taskName, 0.5, function()
+        TaskManager:Loop(taskName, property == "WalkSpeed" and 0.1 or 0.5, function()
             local humanoid = Player.humanoid()
             if humanoid then
                 if property == "JumpPower" then
@@ -8177,8 +8202,13 @@ local function bindValue(flag, taskName, valueFlag, property, default)
                 end
                 track(humanoid, property)
                 local value = Config.get(valueFlag)
+                if property == "WalkSpeed" then
+                    value = PlayerMods.limited(value)
+                end
                 lastWritten[property] = value
-                humanoid[property] = value
+                if math.abs(humanoid[property] - value) > 0.01 then
+                    humanoid[property] = value
+                end
             end
         end)
     end, function()
@@ -16692,6 +16722,34 @@ function Tokens.preciseOpen(part)
     return colorNear(part.Color, PRECISE_IDLE) or colorNear(part.Color, PRECISE_MARK)
 end
 
+local PRECISE_TOUCHED = Color3.fromRGB(17, 134, 19)
+local aroundCache, aroundAt = false, -math.huge
+
+-- True while any Crosshair part of yours is up (waiting, touched or purple, not yet shot). Read at most
+-- every 0.1 s. Used by the walk speed limit (Features/Misc/PlayerMods).
+function Tokens.preciseAround()
+    local now = os.clock()
+    if now - aroundAt < 0.1 then
+        return aroundCache
+    end
+    aroundAt = now
+    aroundCache = false
+    local folder = workspace:FindFirstChild("Particles")
+    if folder then
+        for _, child in ipairs(folder:GetChildren()) do
+            if child.Name == "Crosshair" and child:IsA("BasePart") and child.Size.X >= 1 then
+                local color = child.Color
+                if colorNear(color, PRECISE_IDLE) or colorNear(color, PRECISE_MARK)
+                    or colorNear(color, PRECISE_TOUCHED) or colorNear(color, PRECISE_PURPLE) then
+                    aroundCache = true
+                    break
+                end
+            end
+        end
+    end
+    return aroundCache
+end
+
 -- A purple Crosshair part (the group has been touched; the bee's shot comes next) not yet shot.
 function Tokens.preciseTurnedPurple(part)
     return part:IsA("BasePart") and part.Parent ~= nil and part.Size.X >= 1 and colorNear(part.Color, PRECISE_PURPLE)
@@ -18397,6 +18455,15 @@ return function(window, app)
     movement:AddDropdown({ Text = "Movement", Flag = "vars.movement", Options = { "Tween", "Walk" }, Width = Theme.Sizes.WideControlWidth })
     movement:AddSwitch({ Text = "Enable Walk Speed", Flag = "vars.walkspeedenabled" })
     movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100 })
+    movement:AddSlider({
+        Text = "Precise Speed Limit",
+        Flag = "vars.precisespeedbonus",
+        Min = 0,
+        Max = 100,
+        Step = 5,
+        Suffix = "%",
+        Tooltip = "While one of your Precise targets is up, the walk speed is limited to the game's own speed (33 and up, more with Haste) plus this much. Running faster than the server expects at those targets is suspected of getting accounts kicked",
+    })
     -- [Atlas] tween speed is 1-12 (x10 studs/s, handler 186)
     movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
     movement:AddLabel("Speeds above 70 and 8 are not recommended")
