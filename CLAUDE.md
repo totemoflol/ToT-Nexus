@@ -956,6 +956,12 @@ Kick test 14 STARTED 2026-12-16 21:30:45 (build 2ed687a, owner's main): override
 `atlasx.vars`), Farm Precise + Mark + Convert 25% ON, no hook, pacing OFF, dynamic OFF. Verified live in the first minute: Humanoid.WalkSpeed 42-49 while a Precise target was up (the game's own speed then 43-49: Haste), up to 70
 otherwise (top velocity 70); the chase log recorded 23 chases, implied 38-55 studs/s, 1 above the game's speed. If this stays clean (2 h) the kick is the speed at which Precise targets are reached; the owner keeps full speed for chains.
 
+Kick test 15 STARTED 2026-12-16 21:41:09 (build 7ad4a96; replaced test 14 after ~10 min clean at the owner's request "reload my atlas x and config it to test", read as: his idea of keeping 70 and controlling the time per
+Precise target): override ON at 70, Precise Speed Limit at 100 (= no cap on running speed), `autofarm.precisepace` ON (pacing now uses the game's own speed with no bonus; the earlier version read the limiter's percentage),
+Farm Precise + Mark + Convert 25%, no hook. First minute: 35 chases, implied speeds 34-51 studs/s (the game's speed 38 at the time), top running speed 70, 8 chases above the game's speed by running speed but within it
+by implied speed (pacing overshoots by up to ~30%: acceleration and a changing game speed; a safety factor of 0.8-0.9 is the next knob). Reading: clean = the server checks distance/time per target; kicked = it checks
+the instantaneous speed (then use the limiter, test 14's config: precisespeedbonus 0, precisepace off).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
