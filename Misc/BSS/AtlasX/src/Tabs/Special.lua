@@ -45,6 +45,15 @@ return function(window)
     })
     appearance:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
 
+    -- An icon from an older list (all 46 bees were offered once) that is gone goes back to the badge.
+    local iconKnown = false
+    for _, name in ipairs(Logo.Icons) do
+        iconKnown = iconKnown or name == Config.get("ui.toggleicon")
+    end
+    if not iconKnown then
+        Config.set("ui.toggleicon", "Atlas X")
+    end
+
     if Config.get("ui.theme") == "Atlas Blue" then
         Config.set("ui.theme", "Classic Blue") -- renamed theme
     end

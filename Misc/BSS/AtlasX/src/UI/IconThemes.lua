@@ -12,13 +12,14 @@
         burst     what the click does: the shape of the sparks (dot, streak, bubble,
                   ember, diamond, cross), their colours, the two rings
 
-    Bees with a character of their own have it in SIGNATURE: Windy throws fast wind
-    streaks, Precise a red crosshair, Buoyant and Bubble bubbles, Fire / Spicy / Rage /
-    Demon embers that rise, Frosty and Diamond shards, Ninja turning stars, Shocked and
-    Photon quick bolts. Every other bee gets round sparks in its own colours.
+    Each bee has its character in SIGNATURE: Digital throws green pixels and its glow
+    flickers, Windy fast wind streaks, Precise a red crosshair, Buoyant and Tadpole
+    bubbles, Spicy embers that rise, Vector and Photon quick bolts, Fuzzy soft round
+    sparks.
 
-    Logo.Icons is IconThemes.names(): "Atlas X" and "<Bee> Bee" for the 46 bee types.
-    The three icons of the first version keep their names.
+    Logo.Icons is IconThemes.names(): "Atlas X" and "<Bee> Bee" for the special bees
+    listed in BEES (an icon name saved from an older version that is no longer in the
+    list shows the Atlas X badge).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -29,14 +30,9 @@ local IconThemes = {}
 
 IconThemes.ATLAS = "Atlas X"
 
--- BeeTypes.GetTypes() keys (46 on 2026-12-16).
-local BEES = {
-    "Baby", "Basic", "Bear", "Bomber", "Brave", "Bubble", "Bucko", "Bumble", "Buoyant", "Carpenter",
-    "Cobalt", "Commander", "Cool", "Crimson", "Demo", "Demon", "Diamond", "Digital", "Exhausted", "Festive",
-    "Fire", "Frosty", "Fuzzy", "Gummy", "Hasty", "Honey", "Lion", "Looker", "Music", "Ninja",
-    "Photon", "Precise", "Puppy", "Rad", "Rage", "Rascal", "Riley", "Shocked", "Shy", "Spicy",
-    "Stubborn", "Tabby", "Tadpole", "Vector", "Vicious", "Windy",
-}
+-- The special bees only (BeeTypes.GetTypes keys): Windy, the mythics, and the event bees Digital and
+-- Photon. No common or random bees.
+local BEES = { "Digital", "Windy", "Precise", "Buoyant", "Spicy", "Fuzzy", "Tadpole", "Vector", "Photon" }
 
 -- Pictures seen live, used when BeeTypes cannot be read.
 local FALLBACK_IMAGES = {
@@ -48,25 +44,15 @@ local FALLBACK_IMAGES = {
 -- What each bee does that the colours alone do not say. `accent` replaces the colour read
 -- from the game where the bee's own colours are black / white / grey.
 local SIGNATURE = {
+    Digital = { burst = "pixel", spin = 110, pulse = 0.3, count = 12, accent = Color3.fromRGB(120, 255, 120) },
     Windy = { burst = "streak", spin = 120, bob = 2, count = 10, accent = Color3.fromRGB(150, 205, 255) },
     Precise = { burst = "cross", spin = 70, count = 8, accent = Color3.fromRGB(235, 75, 78) },
     Buoyant = { burst = "bubble", spin = 55, bob = 2.5, count = 9 },
-    Bubble = { burst = "bubble", spin = 55, bob = 2.5, count = 9 },
-    Fire = { burst = "ember", spin = 95, pulse = 0.25, count = 10 },
+    Tadpole = { burst = "bubble", spin = 60, bob = 2, count = 8 },
     Spicy = { burst = "ember", spin = 95, pulse = 0.25, count = 10 },
-    Rage = { burst = "ember", spin = 100, pulse = 0.2, count = 10 },
-    Demon = { burst = "ember", spin = 90, pulse = 0.2, count = 10 },
-    Crimson = { burst = "ember", spin = 80, count = 9 },
-    Frosty = { burst = "diamond", spin = 40, count = 8, accent = Color3.fromRGB(150, 220, 255) },
-    Diamond = { burst = "diamond", spin = 45, count = 8, accent = Color3.fromRGB(140, 215, 255) },
-    Ninja = { burst = "cross", spin = 95, turn = true, count = 6 },
-    Shocked = { burst = "streak", spin = 120, pulse = 0.3, count = 9, accent = Color3.fromRGB(255, 226, 60) },
-    Photon = { burst = "streak", spin = 130, pulse = 0.3, count = 9 },
+    Fuzzy = { spin = 50, bob = 2, count = 10 },
     Vector = { burst = "streak", spin = 100, count = 8, accent = Color3.fromRGB(150, 210, 255) },
-    Baby = { accent = Color3.fromRGB(255, 160, 205), spin = 50, bob = 2 },
-    Music = { accent = Color3.fromRGB(190, 120, 255), bob = 2 },
-    Bomber = { accent = Color3.fromRGB(255, 150, 60) },
-    Basic = { accent = Color3.fromRGB(255, 200, 60) },
+    Photon = { burst = "streak", spin = 130, pulse = 0.3, count = 9 },
 }
 
 local DEFAULT_SPIN = 70

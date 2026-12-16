@@ -15,6 +15,7 @@
         ember    small glows that rise with a flicker
         diamond  small turning squares (shards)
         cross    little plus signs (a crosshair; "turn" spins them)
+        pixel    small hard-edged squares that jump out in steps (the Digital Bee)
     `holder` is a transparent Frame filling the button that holds the icon;
     it gets a UIScale and Rotation. Rings and sparks are parented to the
     button (holder.Parent) so they are not scaled or clipped, and destroy
@@ -173,6 +174,22 @@ local function spark(button, index, burst)
         life = 0.5 + math.random() * 0.3
         move = { Size = UDim2.fromOffset(1, 1) }
         fade = { ImageTransparency = 1 }
+    elseif style == "pixel" then
+        local size = 4 + math.random(0, 2)
+        part = Create("Frame", {
+            Name = "ClickSpark",
+            BackgroundColor3 = color,
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(size, size),
+            ZIndex = 6,
+            Parent = button,
+        })
+        -- on a coarse grid, so they jump from cell to cell like pixels
+        dx, dy = math.floor(dx / 6 + 0.5) * 6, math.floor(dy / 6 + 0.5) * 6
+        life = 0.3 + math.random() * 0.15
+        fade = { BackgroundTransparency = 1 }
     elseif style == "diamond" then
         local size = 5 + math.random(0, 3)
         part = Create("Frame", {

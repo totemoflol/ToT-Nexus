@@ -894,6 +894,10 @@ Hook-free Farm Precise TESTED LIVE (2026-12-16 17:31, build 21d9da5, owner's mai
 Precise-Mark violet (119,85,255), touched green (17,134,19), turned purple (90,61,255); `Tokens.preciseOpen` (brown / violet, size >= 1) is right. First minute with no effect hook: 34 of 39 targets reached (87%;
 94% with the hook). Kick test 10 started 17:31 with Farm Precise + Precise Mark on, Precise Convert off, no hook (config file edited first so the hook is never installed; backup AtlasX/backups/Atlas X.before-hookfree.json).
 
+Changed 2026-12-16 (toggle icons cut down): owner: too many bees, wants special ones only incl. Digital, no common / random bees. `UI/IconThemes.lua` BEES is now Digital, Windy, Precise, Buoyant, Spicy, Fuzzy,
+Tadpole, Vector, Photon (+ the Atlas X badge) - Windy / the mythics / the event bees. New burst style "pixel" for Digital (small hard squares on a 6 px grid, green accent, flickering glow, ring 110/s). Tadpole = bubbles,
+Fuzzy = soft round sparks + bob. A saved icon that is no longer listed goes back to "Atlas X" (Tabs/Special.lua). The earlier note about 46 bees describes the first version.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
