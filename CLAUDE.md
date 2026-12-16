@@ -943,6 +943,15 @@ Config > Movement: switch "Dynamic Walk Speed" (`vars.dynamicwalkspeed`) + slide
 the multiplier applies to the BASE only (never on top of Haste: 2x equals a full Haste), and it never goes below what the game gives at that moment. It replaces the fixed Walk Speed slider while on; both switches share one
 loop in `PlayerMods` (every 0.1 s). The Precise Speed Limit still caps either mode while a Precise target is up. Offline: 4 stub cases (the owner's numbers). Not deployed to the running Atlas X (kick test 13 runs a flat 60).
 
+KICK 9 (2026-12-16 21:22:19, 5 min 36 s after the 21:16:43 load; test 13): override ON at a flat 60, Farm Precise + Precise Mark + Precise Convert (25%) ON, no hook, no stall (worst frame 0.08 s), 225 targets walked
+to, remotes only the sprinkler. Tally of precise-ON runs (all no hook except the first three): override 70 -> kicked after 73 s, 20 min, 28 min, 20 min; override 60 -> kicked after 5.6 min; override OFF (game speed 33-53)
+-> 58+ min clean (test 12, 2409 targets). Precise OFF with override 70 -> 2 h 44 min clean; Precise Mark only with 70 -> 1 h 31 min clean. So: kicks happen when Precise targets are reached at a speed above the game's own;
+whether the server looks at the instantaneous speed or at distance / time per target is NOT known. Two levers built, to tell them apart: (1) the Precise Speed Limit (PlayerMods.limited: the override is capped at the game's speed
++ bonus % while a Precise target is up; tests the instantaneous-speed idea), (2) "Pace Precise Targets" (`autofarm.precisepace`, Farm Settings; the owner's idea "keep 70 speed, control the time taken to pick precise targets"):
+before running to a Precise target the farmer waits `distance/allowed - distance/running` s (allowed = game speed * (1 + bonus%)) so distance / time <= the game's speed even at 70 (tests the implied-speed idea).
+`Game/PreciseLog.lua` records every Precise chase (distance, seconds, implied speed, top run speed, game speed at that moment) and SessionLog prints "Precise chases: N, fastest implied X, fastest run Y, Z above the game's speed" in
+last-kick-<player>.txt: the next kick shows how fast the kicking chases were. `Tokens.preciseAge(part)` = seconds since a Crosshair part was first seen (about its age).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

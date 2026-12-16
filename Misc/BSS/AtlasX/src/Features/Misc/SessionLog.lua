@@ -29,6 +29,7 @@ local Runner = require("Features/Runner")
 local Remotes = require("Game/Remotes")
 local Effects = require("Game/Effects")
 local Stats = require("Features/Home/Stats")
+local PreciseLog = require("Game/PreciseLog")
 local Player = require("Game/Player")
 
 local SessionLog = {}
@@ -171,7 +172,7 @@ local function write(clean, message)
         code = kickCode,
         account = accountMarks(),
         perf = perfFacts(),
-        precise = { hook = Effects.active(), visits = Stats.get("precisevisits") },
+        precise = { hook = Effects.active(), visits = Stats.get("precisevisits"), chases = PreciseLog.summary() },
         serverMessages = serverMessages,
         server = serverFacts(),
         settings = activeFlags(),
@@ -225,6 +226,14 @@ local function reportPrevious()
     if type(previous.precise) == "table" then
         table.insert(lines, ("Precise: effect hook %s, %s targets walked to this session"):format(
             previous.precise.hook and "ON" or "off", tostring(previous.precise.visits)))
+    end
+    local chases = type(previous.precise) == "table" and previous.precise.chases
+    if type(chases) == "table" then
+        table.insert(lines, ("Precise chases: %s, fastest implied %s studs/s, fastest run %s studs/s, %s above the game's speed"):format(
+            tostring(chases.chases), tostring(chases.fastestImplied), tostring(chases.fastestVelocity), tostring(chases.aboveGame)))
+        for _, line in ipairs(type(chases.last) == "table" and chases.last or {}) do
+            table.insert(lines, "  " .. tostring(line))
+        end
     end
     table.insert(lines, "Messages the server sent:")
     for _, line in ipairs(type(previous.serverMessages) == "table" and previous.serverMessages or {}) do

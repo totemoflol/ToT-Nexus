@@ -1229,6 +1229,7 @@ return {
         farmleaves = false,
         farmmarks = false,
         farmprecise = true,
+        precisepace = false, -- wait before running to a Precise target so distance / time stays within the game's own speed
         farmprecisemark = true,
         farmfuzzbombs = false,
         farmfireflies = false,
@@ -3923,6 +3924,9 @@ local FarmState = require("Features/Farming/FarmState")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
 local Stats = require("Features/Home/Stats")
+local PreciseLog = require("Game/PreciseLog")
+local Speed = require("Game/Speed")
+local PlayerMods = require("Features/Misc/PlayerMods")
 
 local Autofarm = {}
 
@@ -4134,14 +4138,49 @@ local function collectTargets(job, field, radiusOverride)
             end
             return true
         end
+        -- Precise targets: the trip is timed. With Pace Precise Targets on, the farmer waits before
+        -- running so that distance / time stays at or under the game's own speed (+ the Precise Speed
+        -- Limit bonus) however fast the character runs; the log records what each chase looked like.
+        local chaseFrom
+        if kind == "precise" then
+            local here = Player.position()
+            if here then
+                chaseFrom = Vector3.new(target.Position.X - here.X, 0, target.Position.Z - here.Z).Magnitude
+                if Config.get("autofarm.precisepace") == true then
+                    local gameSpeed = PlayerMods.gameWalkSpeed() or Speed.current() or 33
+                    local allowed = gameSpeed * (1 + math.clamp(tonumber(Config.get("vars.precisespeedbonus")) or 0, 0, 100) / 100)
+                    local running = math.max(Player.humanoid() and Player.humanoid().WalkSpeed or allowed, allowed)
+                    local pause = chaseFrom / allowed - chaseFrom / running
+                    local until_ = chosenAt + pause
+                    while os.clock() < until_ and continue() do
+                        task.wait(0.03)
+                    end
+                end
+            end
+        end
+        local maxVelocity = 0
+        local innerContinue = continue
+        if kind == "precise" then
+            innerContinue = function()
+                local root = Player.root()
+                if root then
+                    local v = root.AssemblyLinearVelocity
+                    maxVelocity = math.max(maxVelocity, Vector3.new(v.X, 0, v.Z).Magnitude)
+                end
+                return continue()
+            end
+        end
         local arrived = Movement.to(target.Position, {
             mode = "Walk",
             avoid = false, -- token hops inside the field: no route planning
             fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
             tolerance = 2,
             timeout = 3,
-            shouldContinue = continue,
+            shouldContinue = innerContinue,
         })
+        if kind == "precise" and arrived and chaseFrom and chaseFrom > 3 then
+            PreciseLog.add(chaseFrom, os.clock() - chosenAt, maxVelocity, PlayerMods.gameWalkSpeed() or Speed.current())
+        end
         if switched then
             Tokens.unmarkVisited(target) -- still there: come back for it later
         end
@@ -8394,6 +8433,7 @@ local Runner = require("Features/Runner")
 local Remotes = require("Game/Remotes")
 local Effects = require("Game/Effects")
 local Stats = require("Features/Home/Stats")
+local PreciseLog = require("Game/PreciseLog")
 local Player = require("Game/Player")
 
 local SessionLog = {}
@@ -8536,7 +8576,7 @@ local function write(clean, message)
         code = kickCode,
         account = accountMarks(),
         perf = perfFacts(),
-        precise = { hook = Effects.active(), visits = Stats.get("precisevisits") },
+        precise = { hook = Effects.active(), visits = Stats.get("precisevisits"), chases = PreciseLog.summary() },
         serverMessages = serverMessages,
         server = serverFacts(),
         settings = activeFlags(),
@@ -8590,6 +8630,14 @@ local function reportPrevious()
     if type(previous.precise) == "table" then
         table.insert(lines, ("Precise: effect hook %s, %s targets walked to this session"):format(
             previous.precise.hook and "ON" or "off", tostring(previous.precise.visits)))
+    end
+    local chases = type(previous.precise) == "table" and previous.precise.chases
+    if type(chases) == "table" then
+        table.insert(lines, ("Precise chases: %s, fastest implied %s studs/s, fastest run %s studs/s, %s above the game's speed"):format(
+            tostring(chases.chases), tostring(chases.fastestImplied), tostring(chases.fastestVelocity), tostring(chases.aboveGame)))
+        for _, line in ipairs(type(chases.last) == "table" and chases.last or {}) do
+            table.insert(lines, "  " .. tostring(line))
+        end
     end
     table.insert(lines, "Messages the server sent:")
     for _, line in ipairs(type(previous.serverMessages) == "table" and previous.serverMessages or {}) do
@@ -15530,6 +15578,67 @@ end
 
 return Player
 end
+BUNDLED_MODULES["Game/PreciseLog"] = function(...)
+--[[
+    Game/PreciseLog.lua
+    What it looked like each time the farmer went for a Precise target, kept for the kick report.
+
+    The kicked runs all had Precise targets reached at a walk speed above the game's own, so
+    for every target reached the farmer records
+        distance   horizontal studs from where it was when it chose the target
+        seconds    from choosing it to arriving
+        implied    distance / seconds  (what a server comparing positions over time would see)
+        velocity   the highest horizontal speed of the character during the walk
+        game       the walk speed the game itself gave the character at that moment
+    Features/Misc/SessionLog writes PreciseLog.summary() into the session record; after a kick
+    the report shows whether the fastest chases were above the game's speed.
+]]
+
+local PreciseLog = {}
+
+local KEEP = 40
+local entries = {}
+local fastestImplied, fastestVelocity = 0, 0
+
+function PreciseLog.add(distance, seconds, velocity, gameSpeed)
+    local implied = seconds > 0 and distance / seconds or 0
+    table.insert(entries, { at = os.time(), distance = distance, seconds = seconds, implied = implied, velocity = velocity, game = gameSpeed or 0 })
+    if #entries > KEEP then
+        table.remove(entries, 1)
+    end
+    fastestImplied = math.max(fastestImplied, implied)
+    fastestVelocity = math.max(fastestVelocity, velocity)
+end
+
+-- { chases, fastestImplied, fastestVelocity, aboveGame, last = { "21:22:10 41 studs in 0.9 s (46/s, top 60, game 33)" ... } }
+function PreciseLog.summary()
+    local above = 0
+    local last = {}
+    for index, entry in ipairs(entries) do
+        if entry.game > 0 and entry.velocity > entry.game * 1.05 then
+            above += 1
+        end
+        if index > #entries - 6 then
+            table.insert(last, ("%s %.0f studs in %.2f s (%.0f/s, top %.0f, game %.0f)"):format(
+                os.date("%H:%M:%S", entry.at), entry.distance, entry.seconds, entry.implied, entry.velocity, entry.game))
+        end
+    end
+    return {
+        chases = #entries,
+        fastestImplied = math.floor(fastestImplied),
+        fastestVelocity = math.floor(fastestVelocity),
+        aboveGame = above,
+        last = last,
+    }
+end
+
+function PreciseLog.reset()
+    table.clear(entries)
+    fastestImplied, fastestVelocity = 0, 0
+end
+
+return PreciseLog
+end
 BUNDLED_MODULES["Game/PreciseTargets"] = function(...)
 --[[
     Game/PreciseTargets.lua
@@ -16847,10 +16956,21 @@ local function colorNear(a, b)
     return math.abs(a.R - b.R) + math.abs(a.G - b.G) + math.abs(a.B - b.B) < PRECISE_COLOR_TOLERANCE
 end
 
+-- When a Crosshair part was first looked at: about when it appeared (they live ~2.7 s).
+local firstSeenAt = setmetatable({}, { __mode = "k" })
+
+function Tokens.preciseAge(part)
+    local at = firstSeenAt[part]
+    return at and os.clock() - at or 0
+end
+
 -- A Crosshair part that is yours (or a Precise Mark target), not touched yet and not shot.
 function Tokens.preciseOpen(part)
     if not part:IsA("BasePart") or not part.Parent or part.Size.X < 1 then
         return false
+    end
+    if not firstSeenAt[part] then
+        firstSeenAt[part] = os.clock()
     end
     return colorNear(part.Color, PRECISE_IDLE) or colorNear(part.Color, PRECISE_MARK)
 end
@@ -19135,6 +19255,7 @@ return function(window)
     farmSettings:AddSwitch({ Text = "Farm Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walk to flowers with a leaf on them" })
     farmSettings:AddSwitch({ Text = "Farm Marks", Flag = "autofarm.farmmarks" })
     farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
+    farmSettings:AddSwitch({ Text = "Pace Precise Targets", Flag = "autofarm.precisepace", Tooltip = "Before running to a Precise target, wait so that distance divided by time stays within the game's own walk speed (plus the Precise Speed Limit), however fast you run. Reaching targets faster than the server expects is suspected of getting accounts kicked" })
     farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
     farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
     farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })

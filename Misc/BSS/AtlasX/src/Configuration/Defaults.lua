@@ -43,6 +43,7 @@ return {
         farmleaves = false,
         farmmarks = false,
         farmprecise = true,
+        precisepace = false, -- wait before running to a Precise target so distance / time stays within the game's own speed
         farmprecisemark = true,
         farmfuzzbombs = false,
         farmfireflies = false,

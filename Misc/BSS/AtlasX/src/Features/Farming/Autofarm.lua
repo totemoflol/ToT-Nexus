@@ -29,6 +29,9 @@ local FarmState = require("Features/Farming/FarmState")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
 local Stats = require("Features/Home/Stats")
+local PreciseLog = require("Game/PreciseLog")
+local Speed = require("Game/Speed")
+local PlayerMods = require("Features/Misc/PlayerMods")
 
 local Autofarm = {}
 
@@ -240,14 +243,49 @@ local function collectTargets(job, field, radiusOverride)
             end
             return true
         end
+        -- Precise targets: the trip is timed. With Pace Precise Targets on, the farmer waits before
+        -- running so that distance / time stays at or under the game's own speed (+ the Precise Speed
+        -- Limit bonus) however fast the character runs; the log records what each chase looked like.
+        local chaseFrom
+        if kind == "precise" then
+            local here = Player.position()
+            if here then
+                chaseFrom = Vector3.new(target.Position.X - here.X, 0, target.Position.Z - here.Z).Magnitude
+                if Config.get("autofarm.precisepace") == true then
+                    local gameSpeed = PlayerMods.gameWalkSpeed() or Speed.current() or 33
+                    local allowed = gameSpeed * (1 + math.clamp(tonumber(Config.get("vars.precisespeedbonus")) or 0, 0, 100) / 100)
+                    local running = math.max(Player.humanoid() and Player.humanoid().WalkSpeed or allowed, allowed)
+                    local pause = chaseFrom / allowed - chaseFrom / running
+                    local until_ = chosenAt + pause
+                    while os.clock() < until_ and continue() do
+                        task.wait(0.03)
+                    end
+                end
+            end
+        end
+        local maxVelocity = 0
+        local innerContinue = continue
+        if kind == "precise" then
+            innerContinue = function()
+                local root = Player.root()
+                if root then
+                    local v = root.AssemblyLinearVelocity
+                    maxVelocity = math.max(maxVelocity, Vector3.new(v.X, 0, v.Z).Magnitude)
+                end
+                return continue()
+            end
+        end
         local arrived = Movement.to(target.Position, {
             mode = "Walk",
             avoid = false, -- token hops inside the field: no route planning
             fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
             tolerance = 2,
             timeout = 3,
-            shouldContinue = continue,
+            shouldContinue = innerContinue,
         })
+        if kind == "precise" and arrived and chaseFrom and chaseFrom > 3 then
+            PreciseLog.add(chaseFrom, os.clock() - chosenAt, maxVelocity, PlayerMods.gameWalkSpeed() or Speed.current())
+        end
         if switched then
             Tokens.unmarkVisited(target) -- still there: come back for it later
         end

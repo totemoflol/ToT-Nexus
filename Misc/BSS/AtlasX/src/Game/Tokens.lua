@@ -200,10 +200,21 @@ local function colorNear(a, b)
     return math.abs(a.R - b.R) + math.abs(a.G - b.G) + math.abs(a.B - b.B) < PRECISE_COLOR_TOLERANCE
 end
 
+-- When a Crosshair part was first looked at: about when it appeared (they live ~2.7 s).
+local firstSeenAt = setmetatable({}, { __mode = "k" })
+
+function Tokens.preciseAge(part)
+    local at = firstSeenAt[part]
+    return at and os.clock() - at or 0
+end
+
 -- A Crosshair part that is yours (or a Precise Mark target), not touched yet and not shot.
 function Tokens.preciseOpen(part)
     if not part:IsA("BasePart") or not part.Parent or part.Size.X < 1 then
         return false
+    end
+    if not firstSeenAt[part] then
+        firstSeenAt[part] = os.clock()
     end
     return colorNear(part.Color, PRECISE_IDLE) or colorNear(part.Color, PRECISE_MARK)
 end
