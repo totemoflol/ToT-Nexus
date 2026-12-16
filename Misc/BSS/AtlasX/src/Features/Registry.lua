@@ -43,6 +43,7 @@ return {
     "Features/Misc/PlayerMods",
     "Features/Misc/Performance",
     "Features/Misc/Lite",
+    "Features/Misc/Anonymous",
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",
     "Features/Misc/SessionLog",

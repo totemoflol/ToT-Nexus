@@ -239,6 +239,7 @@ return {
 
     misc = {
         antiafk = true,
+        anonymous = false, -- show the own username as X on the hive, the hive pad and the leaderboards
         disablepopups = false, -- PlayerSettingsEvent "PollenPopUps" off
         hideparticles = false,
         safetriggers = false, -- disable dangerous touch triggers (Atlas native helper)

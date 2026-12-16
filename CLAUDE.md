@@ -810,6 +810,12 @@ balloon), alwaysConvertBalloon (false), convert6xBubbleBloat (false), convertFie
 Offline: 9 stub cases (coconut rules, master switch). Compiled, rebuilt identically. The balloon threshold semantics were left as they were (Atlas compares balloon fill*60 <= convertHiveBalloonAt,
 Atlas X converts when the balloon pollen is above it).
 
+Changed 2026-12-16 (Anonymous Mode, Dynamic Walk Speed removed): Debug > Anonymous Mode (`misc.anonymous`, `Features/Misc/Anonymous.lua`) shows the OWN username and display name as "X" (other
+players untouched) on every TextLabel under workspace.Honeycombs (hive slot `Display.Gui.Frame.OwnerName`), workspace.HivePlatforms (`Platform.Circle.SurfaceGui.TextLabel`), workspace.Leaderboards
+and the leaderboard / scoreboard models in workspace.Toys; each label is watched (Text changed) so a refresh is masked again; the game's own text is kept and restored when the mode is turned
+off; Roblox's player list (corner leaderboard) is hidden while on (StarterGui:SetCoreGuiEnabled PlayerList). Not paused by Stop Everything. Seen live: your name is in exactly two labels
+(the hive OwnerName and the pad), the leaderboards did not list it. Config > Movement > "Dynamic Walk Speed" (a " !" placeholder) removed at the owner's request.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

@@ -37,6 +37,7 @@ return {
     "Features/Hive/EggHatcher",
     "Features/Hive/HiveSlots",
     "Features/Home/Stats",
+    "Features/Misc/Anonymous",
     "Features/Misc/AntiAfk",
     "Features/Misc/AutoItems",
     "Features/Misc/AutoRejoin",
