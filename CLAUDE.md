@@ -952,6 +952,10 @@ before running to a Precise target the farmer waits `distance/allowed - distance
 `Game/PreciseLog.lua` records every Precise chase (distance, seconds, implied speed, top run speed, game speed at that moment) and SessionLog prints "Precise chases: N, fastest implied X, fastest run Y, Z above the game's speed" in
 last-kick-<player>.txt: the next kick shows how fast the kicking chases were. `Tokens.preciseAge(part)` = seconds since a Crosshair part was first seen (about its age).
 
+Kick test 14 STARTED 2026-12-16 21:30:45 (build 2ed687a, owner's main): override ON at 70, Precise Speed Limit +0% (config file edited first: `vars.walkspeed` is an Atlas key and is read from `vars`, `precisespeedbonus` is read from
+`atlasx.vars`), Farm Precise + Mark + Convert 25% ON, no hook, pacing OFF, dynamic OFF. Verified live in the first minute: Humanoid.WalkSpeed 42-49 while a Precise target was up (the game's own speed then 43-49: Haste), up to 70
+otherwise (top velocity 70); the chase log recorded 23 chases, implied 38-55 studs/s, 1 above the game's speed. If this stays clean (2 h) the kick is the speed at which Precise targets are reached; the owner keeps full speed for chains.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
