@@ -72,6 +72,13 @@ return {
     },
 
     convert = {
+        convertHoney = true, -- master switch: convert pollen at all (Atlas default.json: true)
+        alwaysConvertBalloon = false, -- empty the hive balloon on every trip, whatever it holds
+        convert6xBubbleBloat = false, -- empty the hive balloon while Bubble Bloat is at x6
+        convertField = false, -- use an instant converter from the field instead of going to it
+        coconut = false, -- use a Coconut item when the bag reaches coconutAt (and catch it)
+        coconutAt = 85, -- ...this % full (Atlas default.json: 85)
+        resetWhenConverting = false, -- respawn to get to the hive instead of walking
         convertHoneyAt = 100, -- convert when bag is this % full
         convertHiveBalloon = false, -- stay at the hive until the hive balloon is converted
         convertHiveBalloonAt = 0, -- ...only when the balloon holds at least this much pollen

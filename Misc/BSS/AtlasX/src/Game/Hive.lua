@@ -180,4 +180,27 @@ function Hive.balloonPollen()
     return 0
 end
 
+-- The Bubble Bloat buff's tile in the buff bar (PlayerGui.ScreenGui.TileGrid, one IconTile per
+-- buff; the picture of the buff is in Icon.Image and the Bar frame's height is the fill).
+-- Returns the bar's fill 0..1, or 0 when the buff is not active. The buff is "x6" when the fill
+-- is above 0.8 (Atlas handler 119 uses the same test). Icon: rbxassetid://5144723635.
+local BUBBLE_BLOAT_ICON = "5144723635"
+
+function Hive.bubbleBloatFill()
+    local gui = Player.get():FindFirstChild("PlayerGui")
+    local screen = gui and gui:FindFirstChild("ScreenGui")
+    local grid = screen and screen:FindFirstChild("TileGrid")
+    if not grid then
+        return 0
+    end
+    for _, tile in ipairs(grid:GetChildren()) do
+        local icon = tile:FindFirstChild("Icon", true)
+        if icon and string.find(tostring(icon.Image), BUBBLE_BLOAT_ICON, 1, true) then
+            local bar = tile:FindFirstChild("Bar", true)
+            return bar and bar.Size.Y.Scale or 0
+        end
+    end
+    return 0
+end
+
 return Hive

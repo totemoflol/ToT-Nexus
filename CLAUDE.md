@@ -794,6 +794,22 @@ Changed 2026-12-16 (field rotation removed): Farm Settings lost the Field 2 / Fi
 now farms `autofarm.field1` (or a field another feature asks for via FarmState); the rotation code is gone. `autofarm.field2/field3/rotate/fieldinterval` stay in Defaults and AtlasFormat only so
 config files keep Atlas's keys (unused). NavWarmup plans field 1 only. Compiled and rebuilt identically; not looked at on screen.
 
+Changed 2026-12-16 (Convert Settings, all seven " !" items; NOT run in the game, owner asked to implement first and test later): from Atlas handlers 119-123 (pass5-named.lua
+24515-25730, 25900-26380) and game data read live. `Features/Farming/Convert.lua`, keys in Defaults/AtlasFormat SAME (Atlas default.json values): convertHoney (true; off = only the hive
+balloon), alwaysConvertBalloon (false), convert6xBubbleBloat (false), convertField (false), coconut (false), coconutAt (85), resetWhenConverting (false).
+- Reset When Converting (owner: the bag is full, the player resets and goes back to the field): Atlas sets Humanoid.Health = 0 when more than 9 studs from the hive SpawnPos, waits for
+  CharacterAdded; Atlas X does the same in `Convert.run` before the hive trip (`resetToHive`, waits up to 12 s for a new character, then walks the few studs), Autofarm returns to the field afterwards.
+- Use Coconuts / Coconut At: the item "Coconut" (stats.Eggs.Coconut; the game: "Drops a huge Coconut into the field. Catch it to convert Pollen to Honey Tokens") via PlayerActivesCommand when the bag
+  is at Coconut At, farming, 10 s between uses (Atlas remembers the last use); `Convert.coconutStep` is a TaskManager loop; `Autofarm.targetKinds` adds "coconuts" while it is on so the farmer
+  catches it (Atlas handler near line 724 does the same). Owner has 500 coconuts.
+- Always Convert Balloon / Convert At 6x Bubble Bloat: in the balloon step after honey: convert the balloon when it holds pollen and (always, or Bubble Bloat tile bar > 0.8, or the old
+  threshold). Bubble Bloat = the buff tile in PlayerGui.ScreenGui.TileGrid whose Icon.Image has id 5144723635, the Bar frame's Size.Y.Scale is the fill (`Hive.bubbleBloatFill`); the buff's text is
+  "x6 Blue Field Capacity, x6 Convert Rate At Hive".
+- Convert In Field: best guess from handler 123 (the instant converter branch): with it on the instant converter is used where the player stands; off, toy converters (`workspace.Toys[name].Platform`,
+  e.g. "Instant Converter") are walked to first (Atlas: within 20 studs; Atlas X: 12). The Micro-Converter item works anywhere. It has no effect without Instant Converter.
+Offline: 9 stub cases (coconut rules, master switch). Compiled, rebuilt identically. The balloon threshold semantics were left as they were (Atlas compares balloon fill*60 <= convertHiveBalloonAt,
+Atlas X converts when the balloon pollen is above it).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

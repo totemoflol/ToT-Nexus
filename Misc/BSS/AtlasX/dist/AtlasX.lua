@@ -211,6 +211,13 @@ AtlasFormat.SAME = {
     "face.blooms",
     "face.fires",
     "face.refresh",
+    "convert.convertHoney",
+    "convert.alwaysConvertBalloon",
+    "convert.convert6xBubbleBloat",
+    "convert.convertField",
+    "convert.coconut",
+    "convert.coconutAt",
+    "convert.resetWhenConverting",
     "convert.convertHoneyAt",
     "convert.convertHiveBalloon",
     "convert.convertHiveBalloonAt",
@@ -1224,6 +1231,13 @@ return {
     },
 
     convert = {
+        convertHoney = true, -- master switch: convert pollen at all (Atlas default.json: true)
+        alwaysConvertBalloon = false, -- empty the hive balloon on every trip, whatever it holds
+        convert6xBubbleBloat = false, -- empty the hive balloon while Bubble Bloat is at x6
+        convertField = false, -- use an instant converter from the field instead of going to it
+        coconut = false, -- use a Coconut item when the bag reaches coconutAt (and catch it)
+        coconutAt = 85, -- ...this % full (Atlas default.json: 85)
+        resetWhenConverting = false, -- respawn to get to the hive instead of walking
         convertHoneyAt = 100, -- convert when bag is this % full
         convertHiveBalloon = false, -- stay at the hive until the hive balloon is converted
         convertHiveBalloonAt = 0, -- ...only when the balloon holds at least this much pollen
@@ -3739,6 +3753,11 @@ local function targetKinds()
     if Config.get("convert.standInPrecise") and not Config.get("autofarm.farmprecise") then
         table.insert(kinds, "precise") -- Precise Convert needs the targets
     end
+    -- Use Coconuts: the coconut that falls after the item is used has to be caught.
+    if Config.get("convert.coconut") == true and not Config.get("autofarm.farmcoconuts")
+        and Player.pollenPercent() >= (tonumber(Config.get("convert.coconutAt")) or 85) then
+        table.insert(kinds, "coconuts")
+    end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true
     updatePriority()
@@ -4415,6 +4434,17 @@ BUNDLED_MODULES["Features/Farming/Convert"] = function(...)
 
     Runs as a Runner job with the highest farming priority, so Autofarm
     hands over the character automatically when the bag is full.
+
+    Options (Atlas convert.*, from its handlers 119-123; see CLAUDE.md):
+      convertHoney          master switch (off: only the hive balloon, if on)
+      alwaysConvertBalloon  empty the hive balloon on every trip
+      convert6xBubbleBloat  empty the hive balloon while Bubble Bloat is x6
+      convertField          use the instant converter from the field; off
+                            walks to a converter toy (Instant Converter ...)
+      coconut / coconutAt   use a Coconut item at that bag % (a separate loop,
+                            Convert.coconutStep; Autofarm catches the coconut)
+      resetWhenConverting   respawn (Health = 0) when more than 9 studs from
+                            the hive, to arrive at once
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -4424,6 +4454,9 @@ local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local FarmState = require("Features/Farming/FarmState")
 local Stats = require("Features/Home/Stats")
+local Binder = require("Features/Binder")
+local TaskManager = require("Core/TaskManager")
+local GameModules = require("Game/GameModules")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
 local Input = require("Game/Input")
@@ -4436,7 +4469,16 @@ local converting = false
 local fullSince = nil
 local MAX_CONVERT_SECONDS = 600
 
+-- Convert Honey off still allows the hive balloon.
+local function conversionWanted()
+    return Config.get("convert.convertHoney") ~= false or Config.get("convert.convertHiveBalloon") == true
+end
+
 local function bagIsFull()
+    if not conversionWanted() then
+        fullSince = nil
+        return false
+    end
     local full = Player.pollenPercent() >= Config.get("convert.convertHoneyAt") and Player.pollen() > 0
     if not full then
         fullSince = nil
@@ -4456,8 +4498,40 @@ local function wearMask(name)
     end
 end
 
+-- Instant converters that are toys stand somewhere on the map (workspace.Toys[name].Platform);
+-- Atlas goes within 20 studs of one unless Convert In Field is on. Items such as the
+-- Micro-Converter have no platform and work anywhere.
+local TOY_REACH = 12
+
+local function approachConverterToy(converter, job)
+    if Config.get("convert.convertField") == true then
+        return true
+    end
+    local toys = workspace:FindFirstChild("Toys")
+    local toy = toys and toys:FindFirstChild(converter)
+    local platform = toy and toy:FindFirstChild("Platform")
+    if not platform or not platform:IsA("BasePart") then
+        return true
+    end
+    if Movement.distanceTo(platform.Position) <= TOY_REACH then
+        return true
+    end
+    Runner.setStatus("Walking to the " .. converter)
+    local ok = Movement.to(platform.Position + Vector3.new(0, 3, 0), {
+        tolerance = TOY_REACH - 4,
+        label = converter,
+        shouldContinue = function()
+            return Runner.shouldContinue(job)
+        end,
+    })
+    return ok == true
+end
+
 local function tryInstantConverter(job)
     local converter = Config.get("convert.instantType")
+    if not approachConverterToy(converter, job) then
+        return false
+    end
     local before = Player.pollen()
     local ok = Remotes.useItem(converter)
     if not ok then
@@ -4491,6 +4565,37 @@ local function startHoneyMaking()
     return ok
 end
 
+-- Reset When Converting: dying puts the character back on the hive's spawn pad, which is
+-- quicker than walking when the field is far. Atlas does it when more than 9 studs from
+-- the hive (Health = 0, then waits for CharacterAdded). Returns true when a new character
+-- stands there.
+local RESET_FROM = 9
+local RESPAWN_WAIT = 12
+
+local function resetToHive(hivePosition)
+    if Movement.distanceTo(hivePosition) <= RESET_FROM then
+        return false
+    end
+    local humanoid = Player.humanoid()
+    local before = Player.character()
+    if not humanoid or humanoid.Health <= 0 then
+        return false
+    end
+    Runner.setStatus("Resetting to reach the hive")
+    Logger.info("Reset: respawning at the hive to convert")
+    humanoid.Health = 0
+    local deadline = os.clock() + RESPAWN_WAIT
+    while os.clock() < deadline do
+        local character = Player.character()
+        if character and character ~= before and Player.alive() then
+            task.wait(0.6) -- let the new character settle
+            return true
+        end
+        task.wait(0.1)
+    end
+    return false
+end
+
 function Convert.run(job)
     converting = true
     local okRun, err = pcall(function()
@@ -4511,6 +4616,9 @@ function Convert.run(job)
         end
 
         Runner.setStatus("Converting honey")
+        if Config.get("convert.resetWhenConverting") == true then
+            resetToHive(hivePosition)
+        end
         if not Movement.to(hivePosition, { tolerance = 5 }) then
             return
         end
@@ -4541,7 +4649,9 @@ function Convert.run(job)
             local threshold = Config.get("convert.convertHiveBalloonAt")
             local balloonDeadline = os.clock() + MAX_CONVERT_SECONDS
             local balloon = Hive.balloonPollen()
-            if balloon > threshold then
+            local always = Config.get("convert.alwaysConvertBalloon") == true
+            local bloatAtSix = Config.get("convert.convert6xBubbleBloat") == true and Hive.bubbleBloatFill() > 0.8
+            if balloon > 0 and (always or bloatAtSix or balloon > threshold) then
                 while balloon > 0 and os.clock() < balloonDeadline do
                     if not Player.alive() or not FarmState.wantsConvert() then
                         return
@@ -4567,7 +4677,39 @@ function Convert.run(job)
     end
 end
 
+-- Use Coconuts: with the bag at coconutAt % and Autofarm working, use a Coconut item (it
+-- drops a big coconut into the field; catching it turns pollen into honey tokens). The
+-- item has a cooldown of 10 s in Atlas (it remembers the last use), and Autofarm catches
+-- the falling coconut (Autofarm.targetKinds adds "coconuts" while this is on).
+local COCONUT_COOLDOWN = 10
+local lastCoconut = -math.huge
+
+function Convert.coconutStep()
+    if converting or os.clock() - lastCoconut < COCONUT_COOLDOWN then
+        return
+    end
+    if not string.find(Runner.status() or "", "^Farming") then
+        return
+    end
+    if Player.pollen() <= 0 or Player.pollenPercent() < (tonumber(Config.get("convert.coconutAt")) or 85) then
+        return
+    end
+    local stats = GameModules.stats()
+    local count = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.Coconut) or 0
+    if count <= 0 then
+        return
+    end
+    lastCoconut = os.clock()
+    Remotes.useItem("Coconut")
+    Logger.info(("Used a Coconut at %d%% bag (%d left)"):format(Player.pollenPercent(), count - 1))
+end
+
 function Convert.init()
+    Binder.toggle("convert.coconut", function()
+        TaskManager:Loop("convert.coconut", 1, Convert.coconutStep)
+    end, function()
+        TaskManager:Cancel("convert.coconut")
+    end)
     Runner.register({
         Name = "Converting",
         Priority = 100,
@@ -12610,6 +12752,29 @@ function Hive.balloonPollen()
     return 0
 end
 
+-- The Bubble Bloat buff's tile in the buff bar (PlayerGui.ScreenGui.TileGrid, one IconTile per
+-- buff; the picture of the buff is in Icon.Image and the Bar frame's height is the fill).
+-- Returns the bar's fill 0..1, or 0 when the buff is not active. The buff is "x6" when the fill
+-- is above 0.8 (Atlas handler 119 uses the same test). Icon: rbxassetid://5144723635.
+local BUBBLE_BLOAT_ICON = "5144723635"
+
+function Hive.bubbleBloatFill()
+    local gui = Player.get():FindFirstChild("PlayerGui")
+    local screen = gui and gui:FindFirstChild("ScreenGui")
+    local grid = screen and screen:FindFirstChild("TileGrid")
+    if not grid then
+        return 0
+    end
+    for _, tile in ipairs(grid:GetChildren()) do
+        local icon = tile:FindFirstChild("Icon", true)
+        if icon and string.find(tostring(icon.Image), BUBBLE_BLOAT_ICON, 1, true) then
+            local bar = tile:FindFirstChild("Bar", true)
+            return bar and bar.Size.Y.Scale or 0
+        end
+    end
+    return 0
+end
+
 return Hive
 end
 BUNDLED_MODULES["Game/Input"] = function(...)
@@ -17574,22 +17739,22 @@ return function(window)
 
     -- Atlas convert.* keys
     local convert = tab:AddSection("Convert Settings", false, true)
-    convert:AddMissing("Switch", "Convert Honey")
+    convert:AddSwitch({ Text = "Convert Honey", Flag = "convert.convertHoney", Tooltip = "Convert pollen to honey when the bag is full. Off: only the hive balloon is converted (if that is on)" })
     convert:AddSlider({ Text = "Convert At", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
     convert:AddSlider({ Text = "Wait Before Converting", Flag = "convert.waitBeforeConverting", Min = 0, Max = 60, Suffix = "s" })
     convert:AddSlider({ Text = "Time To Wait", Flag = "convert.timeToWait", Min = 0, Max = 30, Suffix = "s" })
     convert:AddSwitch({ Text = "Convert Hive Balloon", Flag = "convert.convertHiveBalloon" })
     convert:AddTextbox({ Text = "Convert Balloon At", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
-    convert:AddMissing("Switch", "Always Convert Balloon")
-    convert:AddMissing("Switch", "Convert At 6x Bubble Bloat")
-    convert:AddMissing("Switch", "Convert In Field")
-    convert:AddMissing("Switch", "Use Coconuts")
-    convert:AddMissing("Slider", "Coconut At")
+    convert:AddSwitch({ Text = "Always Convert Balloon", Flag = "convert.alwaysConvertBalloon", Tooltip = "Empty the hive balloon on every trip to the hive, whatever it holds (needs Convert Hive Balloon)" })
+    convert:AddSwitch({ Text = "Convert At 6x Bubble Bloat", Flag = "convert.convert6xBubbleBloat", Tooltip = "Empty the hive balloon while Bubble Bloat is at x6, when the hive converts six times faster (needs Convert Hive Balloon)" })
+    convert:AddSwitch({ Text = "Convert In Field", Flag = "convert.convertField", Tooltip = "Use the instant converter from where you stand in the field. Off: walk to the converter first (needs Instant Converter)" })
+    convert:AddSwitch({ Text = "Use Coconuts", Flag = "convert.coconut", Tooltip = "At Coconut At, use a Coconut item and catch the falling coconut: it turns pollen into honey tokens" })
+    convert:AddSlider({ Text = "Coconut At", Flag = "convert.coconutAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
     convert:AddSwitch({ Text = "Instant Converter", Flag = "convert.instantToggle" })
     convert:AddDropdown({ Text = "Converter", Flag = "convert.instantType", Options = Data.InstantConverters })
     convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
     convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
-    convert:AddMissing("Switch", "Reset When Converting")
+    convert:AddSwitch({ Text = "Reset When Converting", Flag = "convert.resetWhenConverting", Tooltip = "When the bag is full and you are away from the hive, respawn to get there at once, then go back to the field" })
     convert:AddSwitch({
         Text = "Stand In Precise",
         Flag = "convert.standInPrecise",

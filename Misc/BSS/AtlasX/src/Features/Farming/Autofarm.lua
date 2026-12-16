@@ -93,6 +93,11 @@ local function targetKinds()
     if Config.get("convert.standInPrecise") and not Config.get("autofarm.farmprecise") then
         table.insert(kinds, "precise") -- Precise Convert needs the targets
     end
+    -- Use Coconuts: the coconut that falls after the item is used has to be caught.
+    if Config.get("convert.coconut") == true and not Config.get("autofarm.farmcoconuts")
+        and Player.pollenPercent() >= (tonumber(Config.get("convert.coconutAt")) or 85) then
+        table.insert(kinds, "coconuts")
+    end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true
     updatePriority()
