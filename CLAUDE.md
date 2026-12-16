@@ -785,6 +785,11 @@ Sprinkler Builder at load (11:34:18). So the quest remotes are NOT the (only) ca
 character really ran 70, peaks 89), autofarm.autodig, misc.antiafk, autofarm.farmprecise / convert.standInPrecise. Earlier sessions the same day ran 28+ min on the same settings, so the trigger is
 not a fixed timer. Open theory (unproven): the server checks speed (or a flagged account is checked more strictly); next test: walk speed override off, then Auto Dig off.
 
+Changed 2026-12-16 (kick test 6): main account reloaded at 11:46 local with the walk speed override OFF (speed 33.35; backup AtlasX/backups/Atlas X.before-walkspeedtest.json), Auto Quest off.
+Owner report: an ALT runs walk speed 70 and flies fast with no kicks, so speed alone is not the trigger for an unflagged account; the main account is the one with TriedToExploitPoolQuest.
+The server sets Humanoid.WalkSpeed itself (ReplicatedStorage.StatModifiers.PlayerMovespeed, a server-run module, base 20). The detector is server-only (ServerStorage/ServerScriptService are empty
+from the client); no client script reports to it (174 remotes, none looks like a check). Next if the main is kicked again: a run with no Atlas X at all, to separate the account from the script.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
