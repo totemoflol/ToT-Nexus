@@ -859,6 +859,15 @@ no anti-cheat string besides TeleportManager's kick; the server pushes ~100 Serv
 hook saw no FireServer from game scripts in 45 s (the hook may not see how they call). Confound in the precise-off test: that run used the build WITH the zero-yield spin fix (a59cdce); every kick report came from
 builds without it and with precise on, so "precise" and "the spin freeze" cannot be told apart yet. Plan: Farm Precise Mark on now (build with the spin fix), Farm Precise (the effect hook) after ~1.5 h clean.
 
+Changed 2026-12-16 (Wait Before Converting / Time To Wait; Home > Balance): the owner was right, they were the same thing. Atlas: `convert.waitBeforeConverting` is a SWITCH and `convert.timeToWait` its seconds
+(handlers 120/121: with the switch on, nothing is converted until `os.clock() - lastfullbag >= timeToWait`; Atlas default false / 15). Atlas X had two sliders with two meanings (seconds to keep farming; seconds to
+stay at the hive after the bag emptied). Now: a switch + one "Time To Wait" slider (0-60 s, default 15); the stay at the hive is gone. `Config.apply` migrates a saved number (before the merge, which drops a
+number where the default is a boolean): old waitBeforeConverting N>0 -> switch on, timeToWait N; 0 -> off.
+`Features/Home/Balance.lua` + Home tab section "Balance" (below Status): samples pollen and honey once a second for the last 300 s, split by Convert.isConverting; shows the verdict and lines (collecting
+pollen/min while not converting, converting pollen/min, share of time at the hive, honey/min). "Balanced" normally; "Low conversion rate" when the bag keeps rising for 8 s while converting or when more than 40% of
+the window is spent converting (one cycle: share at the hive = c / (c + v)); "Bag full" when the bag is full and nothing converts for 20 s; "Measuring ..." for the first 30 s. The 40% / 8 s / 20 s limits are
+my choice. Offline: 5 stub scenarios (fast, slow, rising, full) and the migration; not looked at on screen, not run in the game.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

@@ -37,6 +37,7 @@ return {
     "Features/Hive/ClaimHive",
     "Features/Hive/EggHatcher",
     "Features/Hive/HiveSlots",
+    "Features/Home/Balance",
     "Features/Home/Stats",
     "Features/Misc/Anonymous",
     "Features/Misc/AntiAfk",

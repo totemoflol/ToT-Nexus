@@ -875,7 +875,26 @@ local function migrateTweenSpeed(values)
     vars.tweenspeed = math.clamp(math.floor(speed / 10 + 0.5), 1, 12)
 end
 
+-- Older Atlas X versions kept the seconds to farm on after a full bag in convert.waitBeforeConverting
+-- (a number, 0 = off) and used timeToWait for a stay at the hive. Atlas has one feature: a switch
+-- (waitBeforeConverting) and its seconds (timeToWait). A saved number becomes the seconds.
+local function migrateConvertWait(values)
+    local convert = values.convert
+    if type(convert) ~= "table" or type(convert.waitBeforeConverting) ~= "number" then
+        return
+    end
+    local seconds = convert.waitBeforeConverting
+    convert.waitBeforeConverting = seconds > 0
+    if seconds > 0 then
+        convert.timeToWait = seconds
+    end
+end
+
 function Config.apply(values)
+    if type(values) == "table" then
+        values = Util.deepCopy(values)
+        migrateConvertWait(values) -- before the merge: a number where the default is a boolean would be dropped
+    end
     data = Util.merge(Defaults, values)
     migrateTweenSpeed(data)
     notifyAll()
@@ -1249,8 +1268,8 @@ return {
         convertHoneyAt = 100, -- convert when bag is this % full
         convertHiveBalloon = false, -- stay at the hive until the hive balloon is converted
         convertHiveBalloonAt = 0, -- ...only when the balloon holds at least this much pollen
-        waitBeforeConverting = 0, -- seconds to keep farming after the bag is full
-        timeToWait = 2, -- seconds to stay at the hive after pollen hits 0
+        waitBeforeConverting = false, -- keep farming for timeToWait seconds after the bag reaches convertHoneyAt (Atlas: a switch)
+        timeToWait = 15, -- ...this many seconds (Atlas default 15)
         autoHoneyMask = false, -- wear Honey Mask while converting
         defaultMask = "None", -- mask to put back after converting / fighting
         instantToggle = false, -- use an instant converter instead of walking to the hive
@@ -4638,7 +4657,8 @@ BUNDLED_MODULES["Features/Farming/Convert"] = function(...)
     hive balloon conversion").
 
     Flow (same as Atlas):
-      1. Bag reaches convert.convertHoneyAt % (after waitBeforeConverting s).
+      1. Bag reaches convert.convertHoneyAt % (and, with Wait Before Converting on,
+         timeToWait seconds later: Atlas's switch + seconds are one feature).
       2. Optional instant converter (PlayerActivesCommand).
       3. Otherwise travel to the hive (LocalPlayer.SpawnPos), read the
          Activate button and press E when it says "Make Honey".
@@ -4687,6 +4707,14 @@ local function conversionWanted()
     return Config.get("convert.convertHoney") ~= false or Config.get("convert.convertHiveBalloon") == true
 end
 
+-- Wait Before Converting (a switch, as in Atlas) with Time To Wait (its seconds).
+local function waitSeconds()
+    if Config.get("convert.waitBeforeConverting") ~= true then
+        return 0
+    end
+    return math.max(tonumber(Config.get("convert.timeToWait")) or 0, 0)
+end
+
 local function bagIsFull()
     if not conversionWanted() then
         fullSince = nil
@@ -4698,7 +4726,7 @@ local function bagIsFull()
         return false
     end
     fullSince = fullSince or os.clock()
-    return os.clock() - fullSince >= Config.get("convert.waitBeforeConverting")
+    return os.clock() - fullSince >= waitSeconds()
 end
 
 function Convert.isConverting()
@@ -4855,7 +4883,7 @@ function Convert.run(job)
             task.wait(0.5)
         end
 
-        task.wait(Config.get("convert.timeToWait"))
+        task.wait(0.5) -- let the last pollen count settle before the balloon check
 
         if Config.get("convert.convertHiveBalloon") then
             Runner.setStatus("Converting hive balloon")
@@ -6461,6 +6489,150 @@ function HiveSlots.init()
 end
 
 return HiveSlots
+end
+BUNDLED_MODULES["Features/Home/Balance"] = function(...)
+--[[
+    Features/Home/Balance.lua
+    Home > Balance: are the hive's bees converting as fast as you collect?
+
+    Once a second the bag (pollen) and the honey count are sampled for the last
+    WINDOW seconds, split by whether Atlas X was converting (Convert.isConverting):
+      collecting   pollen gained per minute while not converting
+      converting   pollen lost per minute while converting
+      at the hive  the share of the window spent converting
+      honey        honey gained per minute
+
+    The verdict:
+      Balanced              the bag empties quickly enough: little of the time is spent at the hive
+      Low conversion rate   the bag keeps filling while converting (more pollen comes in than the
+                            hive converts) or more than LOW_SHARE of the time goes to converting
+      Bag full              the bag is full and nothing is converting (waiting, or another job)
+    One cycle is a farm phase until the bag is full and a convert phase until it is empty, so with
+    collecting rate c and converting rate v the share of time at the hive is c / (c + v): above
+    LOW_SHARE the hive's conversion is the limit on honey per hour (more convert rate, from bees,
+    masks, Bubble Bloat and the like, or a smaller bag, would pay off).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Player = require("Game/Player")
+local Util = require("Core/Util")
+local TaskManager = require("Core/TaskManager")
+local Convert = require("Features/Farming/Convert")
+
+local Balance = {}
+
+local WINDOW = 300 -- seconds looked at
+local SAMPLE_INTERVAL = 1
+local MIN_SECONDS = 30 -- samples needed before a verdict
+local MIN_CONVERT_SECONDS = 15 -- converting time needed before the share counts
+local LOW_SHARE = 0.4 -- more than this share of the time at the hive is too much
+local FILLING_SECONDS = 8 -- the bag rising for this long while converting is "filling up"
+local FULL_PERCENT = 99
+local FULL_WAIT = 20 -- seconds of a full bag without converting before "Bag full"
+
+local samples = {} -- { at, gain, loss, converting, honey }
+local lastPollen, lastHoney = nil, nil
+local fullSince = nil
+
+local function sample()
+    local now = os.clock()
+    local pollen, honey = Player.pollen(), Player.honey()
+    if type(pollen) ~= "number" or type(honey) ~= "number" then
+        return
+    end
+    local converting = Convert.isConverting() == true
+    if lastPollen ~= nil then
+        local change = pollen - lastPollen
+        table.insert(samples, {
+            at = now,
+            gain = change > 0 and change or 0,
+            loss = change < 0 and -change or 0,
+            converting = converting,
+            honey = (lastHoney and honey > lastHoney) and (honey - lastHoney) or 0,
+        })
+        while samples[1] and now - samples[1].at > WINDOW do
+            table.remove(samples, 1)
+        end
+    end
+    lastPollen, lastHoney = pollen, honey
+    if Player.pollenPercent() >= FULL_PERCENT and not converting then
+        fullSince = fullSince or now
+    else
+        fullSince = nil
+    end
+end
+Balance.sample = sample
+
+function Balance.reset()
+    table.clear(samples)
+    lastPollen, lastHoney, fullSince = nil, nil, nil
+end
+
+-- The bag has been rising for FILLING_SECONDS in a row while converting.
+local function fillingWhileConverting()
+    local count, rising = 0, 0
+    for index = #samples, 1, -1 do
+        local entry = samples[index]
+        if not entry.converting then
+            break
+        end
+        count += 1
+        rising += entry.gain - entry.loss
+        if count >= FILLING_SECONDS then
+            return rising > 0
+        end
+    end
+    return false
+end
+
+local function perMinute(amount, seconds)
+    return seconds > 0 and amount / seconds * 60 or 0
+end
+
+-- { verdict = "Balanced" | "Low conversion rate" | "Bag full" | "Measuring ...", detail = {lines} }
+function Balance.status()
+    local convertSeconds, farmSeconds, gain, loss, honey = 0, 0, 0, 0, 0
+    for _, entry in ipairs(samples) do
+        honey += entry.honey
+        if entry.converting then
+            convertSeconds += 1
+            loss += entry.loss
+        else
+            farmSeconds += 1
+            gain += entry.gain
+        end
+    end
+    local total = convertSeconds + farmSeconds
+    local collectRate = perMinute(gain, farmSeconds)
+    local convertRate = perMinute(loss, convertSeconds)
+    local share = total > 0 and convertSeconds / total or 0
+    local detail = {
+        ("Collecting: %s pollen / min"):format(Util.formatNumber(collectRate)),
+        convertSeconds >= MIN_CONVERT_SECONDS and ("Converting: %s pollen / min"):format(Util.formatNumber(convertRate)) or "Converting: not enough data yet",
+        ("At the hive: %d%% of the time"):format(math.floor(share * 100 + 0.5)),
+        ("Honey: %s / min"):format(Util.formatNumber(perMinute(honey, total))),
+    }
+    if total < MIN_SECONDS then
+        return { verdict = "Measuring ...", detail = detail }
+    end
+    if fullSince and os.clock() - fullSince >= FULL_WAIT then
+        return { verdict = "Bag full", detail = detail }
+    end
+    if fillingWhileConverting() then
+        table.insert(detail, 1, "The bag is still filling while converting")
+        return { verdict = "Low conversion rate", detail = detail }
+    end
+    if convertSeconds >= MIN_CONVERT_SECONDS and share > LOW_SHARE then
+        table.insert(detail, 1, ("More than %d%% of the time goes to converting"):format(math.floor(LOW_SHARE * 100)))
+        return { verdict = "Low conversion rate", detail = detail }
+    end
+    return { verdict = "Balanced", detail = detail }
+end
+
+TaskManager:Loop("home.balance", SAMPLE_INTERVAL, sample)
+
+return Balance
 end
 BUNDLED_MODULES["Features/Home/Stats"] = function(...)
 --[[
@@ -18686,8 +18858,8 @@ return function(window)
     local convert = tab:AddSection("Convert Settings", false, true)
     convert:AddSwitch({ Text = "Convert Honey", Flag = "convert.convertHoney", Tooltip = "Convert pollen to honey when the bag is full. Off: only the hive balloon is converted (if that is on)" })
     convert:AddSlider({ Text = "Convert At", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
-    convert:AddSlider({ Text = "Wait Before Converting", Flag = "convert.waitBeforeConverting", Min = 0, Max = 60, Suffix = "s" })
-    convert:AddSlider({ Text = "Time To Wait", Flag = "convert.timeToWait", Min = 0, Max = 30, Suffix = "s" })
+    convert:AddSwitch({ Text = "Wait Before Converting", Flag = "convert.waitBeforeConverting", Tooltip = "When the bag is full, keep farming for Time To Wait seconds before going to convert" })
+    convert:AddSlider({ Text = "Time To Wait", Flag = "convert.timeToWait", Min = 0, Max = 60, Suffix = "s" })
     convert:AddSwitch({ Text = "Convert Hive Balloon", Flag = "convert.convertHiveBalloon" })
     convert:AddTextbox({ Text = "Convert Balloon At", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
     convert:AddSwitch({ Text = "Always Convert Balloon", Flag = "convert.alwaysConvertBalloon", Tooltip = "Empty the hive balloon on every trip to the hive, whatever it holds (needs Convert Hive Balloon)" })
@@ -18862,6 +19034,7 @@ local Info = require("Configuration/Info")
 local Runner = require("Features/Runner")
 local Stats = require("Features/Home/Stats")
 local Convert = require("Features/Farming/Convert")
+local Balance = require("Features/Home/Balance")
 local Autofarm = require("Features/Farming/Autofarm")
 
 return function(window)
@@ -18875,6 +19048,14 @@ return function(window)
         statLabels[line[1]] = status:AddLabel({ Text = line[1] .. ": " .. line[2], Sub = true })
     end
 
+    -- Balance: do the bees convert as fast as the bag fills? (Features/Home/Balance.lua)
+    local balance = tab:AddSection("Balance")
+    local balanceLabel = balance:AddLabel("Balance: measuring ...")
+    local balanceLines = {}
+    for index = 1, 5 do
+        balanceLines[index] = balance:AddLabel({ Text = " ", Sub = true })
+    end
+
     local function refresh()
         taskLabel:Set("Task: " .. Runner.status())
         fieldLabel:Set("Field: " .. tostring(Autofarm.currentField() or "-"))
@@ -18883,6 +19064,11 @@ return function(window)
             if label then
                 label:Set(line[1] .. ": " .. line[2])
             end
+        end
+        local result = Balance.status()
+        balanceLabel:Set("Balance: " .. result.verdict)
+        for index, label in ipairs(balanceLines) do
+            label:Set(result.detail[index] or " ")
         end
     end
     tab:Loop("ui.home", 1, refresh)
@@ -18921,6 +19107,7 @@ return function(window)
         Text = "Reset Session Stats",
         Callback = function()
             Stats.reset()
+            Balance.reset()
             refresh()
         end,
     })

@@ -11,6 +11,7 @@ local Info = require("Configuration/Info")
 local Runner = require("Features/Runner")
 local Stats = require("Features/Home/Stats")
 local Convert = require("Features/Farming/Convert")
+local Balance = require("Features/Home/Balance")
 local Autofarm = require("Features/Farming/Autofarm")
 
 return function(window)
@@ -24,6 +25,14 @@ return function(window)
         statLabels[line[1]] = status:AddLabel({ Text = line[1] .. ": " .. line[2], Sub = true })
     end
 
+    -- Balance: do the bees convert as fast as the bag fills? (Features/Home/Balance.lua)
+    local balance = tab:AddSection("Balance")
+    local balanceLabel = balance:AddLabel("Balance: measuring ...")
+    local balanceLines = {}
+    for index = 1, 5 do
+        balanceLines[index] = balance:AddLabel({ Text = " ", Sub = true })
+    end
+
     local function refresh()
         taskLabel:Set("Task: " .. Runner.status())
         fieldLabel:Set("Field: " .. tostring(Autofarm.currentField() or "-"))
@@ -32,6 +41,11 @@ return function(window)
             if label then
                 label:Set(line[1] .. ": " .. line[2])
             end
+        end
+        local result = Balance.status()
+        balanceLabel:Set("Balance: " .. result.verdict)
+        for index, label in ipairs(balanceLines) do
+            label:Set(result.detail[index] or " ")
         end
     end
     tab:Loop("ui.home", 1, refresh)
@@ -70,6 +84,7 @@ return function(window)
         Text = "Reset Session Stats",
         Callback = function()
             Stats.reset()
+            Balance.reset()
             refresh()
         end,
     })

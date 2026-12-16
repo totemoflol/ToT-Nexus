@@ -82,8 +82,8 @@ return {
         convertHoneyAt = 100, -- convert when bag is this % full
         convertHiveBalloon = false, -- stay at the hive until the hive balloon is converted
         convertHiveBalloonAt = 0, -- ...only when the balloon holds at least this much pollen
-        waitBeforeConverting = 0, -- seconds to keep farming after the bag is full
-        timeToWait = 2, -- seconds to stay at the hive after pollen hits 0
+        waitBeforeConverting = false, -- keep farming for timeToWait seconds after the bag reaches convertHoneyAt (Atlas: a switch)
+        timeToWait = 15, -- ...this many seconds (Atlas default 15)
         autoHoneyMask = false, -- wear Honey Mask while converting
         defaultMask = "None", -- mask to put back after converting / fighting
         instantToggle = false, -- use an instant converter instead of walking to the hive

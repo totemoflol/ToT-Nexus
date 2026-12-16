@@ -4,7 +4,8 @@
     hive balloon conversion").
 
     Flow (same as Atlas):
-      1. Bag reaches convert.convertHoneyAt % (after waitBeforeConverting s).
+      1. Bag reaches convert.convertHoneyAt % (and, with Wait Before Converting on,
+         timeToWait seconds later: Atlas's switch + seconds are one feature).
       2. Optional instant converter (PlayerActivesCommand).
       3. Otherwise travel to the hive (LocalPlayer.SpawnPos), read the
          Activate button and press E when it says "Make Honey".
@@ -53,6 +54,14 @@ local function conversionWanted()
     return Config.get("convert.convertHoney") ~= false or Config.get("convert.convertHiveBalloon") == true
 end
 
+-- Wait Before Converting (a switch, as in Atlas) with Time To Wait (its seconds).
+local function waitSeconds()
+    if Config.get("convert.waitBeforeConverting") ~= true then
+        return 0
+    end
+    return math.max(tonumber(Config.get("convert.timeToWait")) or 0, 0)
+end
+
 local function bagIsFull()
     if not conversionWanted() then
         fullSince = nil
@@ -64,7 +73,7 @@ local function bagIsFull()
         return false
     end
     fullSince = fullSince or os.clock()
-    return os.clock() - fullSince >= Config.get("convert.waitBeforeConverting")
+    return os.clock() - fullSince >= waitSeconds()
 end
 
 function Convert.isConverting()
@@ -221,7 +230,7 @@ function Convert.run(job)
             task.wait(0.5)
         end
 
-        task.wait(Config.get("convert.timeToWait"))
+        task.wait(0.5) -- let the last pollen count settle before the balloon check
 
         if Config.get("convert.convertHiveBalloon") then
             Runner.setStatus("Converting hive balloon")

@@ -278,7 +278,26 @@ local function migrateTweenSpeed(values)
     vars.tweenspeed = math.clamp(math.floor(speed / 10 + 0.5), 1, 12)
 end
 
+-- Older Atlas X versions kept the seconds to farm on after a full bag in convert.waitBeforeConverting
+-- (a number, 0 = off) and used timeToWait for a stay at the hive. Atlas has one feature: a switch
+-- (waitBeforeConverting) and its seconds (timeToWait). A saved number becomes the seconds.
+local function migrateConvertWait(values)
+    local convert = values.convert
+    if type(convert) ~= "table" or type(convert.waitBeforeConverting) ~= "number" then
+        return
+    end
+    local seconds = convert.waitBeforeConverting
+    convert.waitBeforeConverting = seconds > 0
+    if seconds > 0 then
+        convert.timeToWait = seconds
+    end
+end
+
 function Config.apply(values)
+    if type(values) == "table" then
+        values = Util.deepCopy(values)
+        migrateConvertWait(values) -- before the merge: a number where the default is a boolean would be dropped
+    end
     data = Util.merge(Defaults, values)
     migrateTweenSpeed(data)
     notifyAll()
