@@ -36,6 +36,17 @@ local GAME_LOG_MAX = 25
 local MAX_FLAGS = 90
 
 local gameLog = {} -- the last errors / warnings the game printed
+local serverMessages = {} -- the last messages the server sent through ServerMessage / ReceiveAlert / ClientPrint
+local MESSAGES_MAX = 15
+
+-- Client stalls: a frame that took longer than STALL_GAP s. A frozen client is one explanation for a
+-- server-side kick, so the record keeps the worst gaps of the last minutes.
+local STALL_GAP = 0.5
+local STALL_KEEP = 30
+local stalls = {} -- { at = os.time(), gap = seconds }
+local worstGap, worstGapAt = 0, 0 -- worst frame of the last WORST_WINDOW seconds
+local WORST_WINDOW = 60
+local lastFrame = nil
 local kickMessage = nil
 local kickCode = nil
 local frozen = false -- set when the game shows a kick: the record is kept as it was
@@ -120,6 +131,27 @@ local function accountMarks()
     return ok and marks or nil
 end
 
+local function perfFacts()
+    local facts = { worstGap60 = math.floor((os.clock() - worstGapAt <= WORST_WINDOW and worstGap or 0) * 1000) / 1000 }
+    local recent = {}
+    for index = #stalls, 1, -1 do
+        local entry = stalls[index]
+        table.insert(recent, ("%s %.2fs"):format(os.date("%H:%M:%S", entry.at), entry.gap))
+        if #recent >= 10 then
+            break
+        end
+    end
+    facts.stalls = recent
+    facts.stallCount = #stalls
+    pcall(function()
+        facts.memoryMb = math.floor(Services.Stats:GetTotalMemoryUsageMb())
+    end)
+    pcall(function()
+        facts.luaMb = math.floor(collectgarbage("count") / 1024)
+    end)
+    return facts
+end
+
 local function write(clean, message)
     if not FileSystem.available() or frozen then
         return -- after a kick nothing is written: the file keeps what was true when it happened
@@ -136,6 +168,8 @@ local function write(clean, message)
         message = message,
         code = kickCode,
         account = accountMarks(),
+        perf = perfFacts(),
+        serverMessages = serverMessages,
         server = serverFacts(),
         settings = activeFlags(),
         remotes = Remotes.recent(),
@@ -178,6 +212,17 @@ local function reportPrevious()
     for _, line in ipairs(type(previous.log) == "table" and previous.log or {}) do
         table.insert(lines, "  " .. tostring(line))
     end
+    if type(previous.perf) == "table" then
+        table.insert(lines, ("Client: worst frame in the last minute %s s, %s stalls over %.1f s recorded, memory %s MB, Lua %s MB"):format(
+            tostring(previous.perf.worstGap60), tostring(previous.perf.stallCount), STALL_GAP, tostring(previous.perf.memoryMb), tostring(previous.perf.luaMb)))
+        for _, line in ipairs(type(previous.perf.stalls) == "table" and previous.perf.stalls or {}) do
+            table.insert(lines, "  stall " .. tostring(line))
+        end
+    end
+    table.insert(lines, "Messages the server sent:")
+    for _, line in ipairs(type(previous.serverMessages) == "table" and previous.serverMessages or {}) do
+        table.insert(lines, "  " .. tostring(line))
+    end
     table.insert(lines, "Last game errors / warnings:")
     for _, line in ipairs(type(previous.game) == "table" and previous.game or {}) do
         table.insert(lines, "  " .. tostring(line))
@@ -202,6 +247,47 @@ function SessionLog.init()
                 end
             end
         end))
+    end)
+
+    -- Frame times (one Heartbeat connection, a subtraction per frame).
+    pcall(function()
+        TaskManager:Add("sessionlog.frames", Services.RunService.Heartbeat:Connect(function()
+            local now = os.clock()
+            if lastFrame then
+                local gap = now - lastFrame
+                if gap > worstGap or now - worstGapAt > WORST_WINDOW then
+                    worstGap, worstGapAt = gap, now
+                end
+                if gap >= STALL_GAP then
+                    table.insert(stalls, { at = os.time(), gap = gap })
+                    if #stalls > STALL_KEEP then
+                        table.remove(stalls, 1)
+                    end
+                end
+            end
+            lastFrame = now
+        end))
+    end)
+
+    -- Server messages: anything the server tells the client right before a kick.
+    pcall(function()
+        local events = Services.ReplicatedStorage:FindFirstChild("Events")
+        for _, name in ipairs({ "ServerMessage", "ReceiveAlert", "ClientPrint" }) do
+            local remote = events and events:FindFirstChild(name)
+            if remote and remote:IsA("RemoteEvent") then
+                TaskManager:Add("sessionlog.msg." .. name, remote.OnClientEvent:Connect(function(...)
+                    local parts = {}
+                    for index = 1, math.min(select("#", ...), 3) do
+                        local value = select(index, ...)
+                        table.insert(parts, type(value) == "table" and "{table}" or tostring(value):sub(1, 140))
+                    end
+                    table.insert(serverMessages, ("%s %s: %s"):format(os.date("%H:%M:%S"), name, table.concat(parts, " | ")))
+                    if #serverMessages > MESSAGES_MAX then
+                        table.remove(serverMessages, 1)
+                    end
+                end))
+            end
+        end
     end)
 
     -- The disconnect / kick prompt: record it the moment it appears.

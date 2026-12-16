@@ -144,7 +144,36 @@ local function stop(reason)
     Logger.info("Ant Challenge: over (" .. reason .. ")")
 end
 
--- What to stay away from: { x, z, r } for every ant. (Atlas also avoids the door lanes whose door is not
+-- The lawnmowers: the challenge spawns them as children of the toy's Obstacles folder (Atlas watches
+-- Obstacles.ChildRemoved; the folder is empty between challenges). They sweep along a lane, so each one
+-- is avoided by its size plus a margin, and a second zone is put where it will be in about 0.7 s.
+-- Not seen live (no lawnmower was looked at): the names and shapes are read from the folder.
+local MOWER_MARGIN = 14
+local MOWER_LOOKAHEAD = 0.7
+
+local function addMowers(list)
+    local toy = Toys.get(TOY)
+    local folder = toy and toy:FindFirstChild("Obstacles")
+    if not folder then
+        return
+    end
+    for _, obstacle in ipairs(folder:GetChildren()) do
+        local part = obstacle:IsA("BasePart") and obstacle
+            or (obstacle:IsA("Model") and (obstacle.PrimaryPart or obstacle:FindFirstChildWhichIsA("BasePart", true)))
+        if part then
+            local size = obstacle:IsA("Model") and obstacle:GetExtentsSize() or part.Size
+            local radius = math.max(size.X, size.Z) / 2 + MOWER_MARGIN
+            local position = part.Position
+            table.insert(list, { x = position.X, z = position.Z, r = radius })
+            local velocity = part.AssemblyLinearVelocity
+            if velocity.Magnitude > 4 then
+                table.insert(list, { x = position.X + velocity.X * MOWER_LOOKAHEAD, z = position.Z + velocity.Z * MOWER_LOOKAHEAD, r = radius })
+            end
+        end
+    end
+end
+
+-- What to stay away from: { x, z, r } for every ant and every lawnmower. (Atlas also avoids the door lanes whose door is not
 -- "Really red"; measured on 2026-12-16 all six doors stay open for the whole challenge, so those lines
 -- covered the whole arena and only pushed the character to the edges where the ants come in.)
 local function threats()
@@ -161,6 +190,7 @@ local function threats()
             end
         end
     end
+    addMowers(list)
     return list
 end
 

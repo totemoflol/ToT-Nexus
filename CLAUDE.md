@@ -850,6 +850,15 @@ safe tokens only, sprinkler placed when safe), `FarmState` override and watch lo
 movement, stay between lanes (z ~578/594), spend Stingers/Star Saw (FightItems begins "Ant Challenge" - only if the whitelists include it).
 The owner's config after the test: ant.enabled false, ant.antpass false. Atlas X was reloaded 5 times during the test, so the kick test's uptime restarted at 14:40 (precise still off).
 
+Changed 2026-12-16 (lawnmowers; kick diagnostics): Ant Challenge now also avoids the lawnmowers (owner: "ants and lawnmowers"): children of workspace.Toys["Ant Challenge"].Obstacles (empty between
+challenges; Atlas watches Obstacles.ChildRemoved with a task named "Lawnmower"); each is a danger zone of its size + 14 studs and a second one 0.7 s ahead along its velocity. NOT seen live and NOT tested (owner:
+no test): the obstacle shapes/names are unknown. SessionLog now records `perf` (worst frame of the last 60 s, stalls >= 0.5 s with times, memory, Lua memory) and `serverMessages` (ServerMessage / ReceiveAlert /
+ClientPrint events) and prints both in last-kick-<player>.txt, to see whether a kick follows a client freeze or a server message.
+Kick research 2026-12-16 (nothing found that explains the kick): 732 client scripts decompile (none unreadable now), only LocalPoppablePlants / TradeGui / ClientStatCache loop with remotes and none is a heartbeat;
+no anti-cheat string besides TeleportManager's kick; the server pushes ~100 ServerItemPackEvent, ~95 BeeAnimPlay, ~70 FlyingEntityMoveToPart events per second to the client while farming (normal load); a namecall
+hook saw no FireServer from game scripts in 45 s (the hook may not see how they call). Confound in the precise-off test: that run used the build WITH the zero-yield spin fix (a59cdce); every kick report came from
+builds without it and with precise on, so "precise" and "the spin freeze" cannot be told apart yet. Plan: Farm Precise Mark on now (build with the spin fix), Farm Precise (the effect hook) after ~1.5 h clean.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
