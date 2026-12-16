@@ -766,6 +766,19 @@ Changed 2026-12-16 (Quests tab): the "Check Every" slider and "Check Once Now" b
 from Defaults, AutoQuest looks at the givers every 15 s (`IDLE_CHECK`) and only while `autoquest.enabled` is on (that one switch stops every quest remote, per-giver switches do not matter then).
 Compiled and rebuilt identically; not looked at on screen. The kick test build (655c78b) keeps running in the owner's client.
 
+Changed 2026-12-16 (Priority Tokens + precise spin, cbade83 / a59cdce): Farm Settings > Priority Tokens is a multi-select (Modal, setting `autofarm.prioritytokens`, a set of names,
+atlasx block; Atlas's own key holds token picture ids). `Game/TokenKinds.lua`: names -> picture ids of workspace.Collectibles tokens (a part named "C" with FrontDecal): items by ItemPackages.Icon
+(Strawberry 1952740625, Blueberry 2028453802, Pineapple 1952796032, Sunflower Seed 1952682401, Treat 2028574353, Gumdrops 1838129169 ...), abilities from BeeAbilityDefs[name].Collectible ->
+Collectibles.GetVisuals (read once, farm thread; BeeAbilityDefs returns a FUNCTION that builds the table), groups "All Ability Tokens" (Honey Gift left out: its picture is the honey token) and
+"All Fruit & Treat Tokens". `Tokens.tier`: 2 urgent kind, 1 priority token, 0 other; `Tokens.nearest` takes the highest tier first, nearest within a tier. Checked live (read-only): 66 options,
+42 ability ids, tiering of the live tokens (6 of 72 priority with fruit + abilities chosen). Not seen live: the farmer actually going for a chosen token over nearer ones.
+PRECISE BUG (owner: "stops at the second precise target"): measured with a recorder on the owner's account (Pepper Patch, walk speed 70): the first two targets of a group were reached, the third
+(spawns 0.2-0.3 s later, often 20-30 studs away) in ~24% of targets was not; the character stood at speed 0 for ~1 s. A debug build showed `moved arrived=false why=cancelled switched=true`
+repeated hundreds of times in the same instant: collectTargets picked the far urgent target, the retarget check (`Tokens.nearest` without it, because it is marked visited) returned a NEARER plain
+token and `otherDistance + RETARGET_GAIN < remaining` switched away, the target was unmarked, picked again, ... a zero-yield spin (at most 40 per pass) until the crosshair expired. Fix: switch
+only to a higher tier, or the same tier and clearly nearer; plus a yield when nothing moved. After: 76 of 81 targets reached (94%) vs ~76%; the debug showed real moves, no spins. The same
+loop could be a cause of the freezes noted on 2026-12-13 (zero-yield passes whenever an urgent target was far and plain tokens near). Remaining misses: targets 30-60 studs away at spawn.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
