@@ -24,6 +24,7 @@ local Player = require("Game/Player")
 local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Tokens = require("Game/Tokens")
+local TokenKinds = require("Game/TokenKinds")
 local PreciseTargets = require("Game/PreciseTargets")
 local FarmState = require("Features/Farming/FarmState")
 local Binder = require("Features/Binder")
@@ -80,6 +81,27 @@ end
 local KINDS_TTL = 0.3
 local kindsCache, kindsAt = nil, 0
 
+-- Priority Tokens: the chosen names are turned into token picture ids when the
+-- selection changes (reads game data once; always on the farming thread).
+local prioritySignature = nil
+
+local function updatePriority()
+    local selected = Config.get("autofarm.prioritytokens")
+    local names = {}
+    for name, on in pairs(type(selected) == "table" and selected or {}) do
+        if on == true then
+            table.insert(names, name)
+        end
+    end
+    table.sort(names)
+    local signature = table.concat(names, "|")
+    if signature == prioritySignature then
+        return
+    end
+    prioritySignature = signature
+    Tokens.setPriority(TokenKinds.resolve(selected))
+end
+
 local function targetKinds()
     if kindsCache and os.clock() - kindsAt < KINDS_TTL then
         return kindsCache
@@ -95,6 +117,7 @@ local function targetKinds()
     end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true
+    updatePriority()
     kindsCache, kindsAt = kinds, os.clock()
     return kinds
 end
@@ -203,7 +226,6 @@ local function collectTargets(job, field, radiusOverride)
         -- Stop at once when the target is gone (picked up on the way or
         -- despawned), and switch when something much nearer or urgent shows
         -- up, so no time is spent walking to nothing.
-        local urgent = Tokens.URGENT[kind] == true
         local nextCheck = 0
         local switched = false
         local continue = function()
@@ -216,7 +238,7 @@ local function collectTargets(job, field, radiusOverride)
                 local other, otherDistance, otherKind = Tokens.nearest(kinds, field, here or position, radius)
                 if here and other and other ~= target then
                     local remaining = Vector3.new(target.Position.X - here.X, 0, target.Position.Z - here.Z).Magnitude
-                    if (Tokens.URGENT[otherKind] and not urgent) or otherDistance + RETARGET_GAIN < remaining then
+                    if Tokens.tier(other, otherKind) > Tokens.tier(target, kind) or otherDistance + RETARGET_GAIN < remaining then
                         switched = true
                         return false
                     end

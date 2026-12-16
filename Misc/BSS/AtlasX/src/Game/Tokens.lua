@@ -322,6 +322,46 @@ Tokens.Providers = {
     end,
 }
 
+-- Priority Tokens (Farming > Farm Settings): token pictures (asset ids, see
+-- Game/TokenKinds) the farmer takes before other tokens. Set by Autofarm from
+-- the setting; nil = no priority.
+local priorityIds = nil
+local priorityCache = setmetatable({}, { __mode = "k" }) -- token part -> true / false
+
+function Tokens.setPriority(ids)
+    priorityIds = ids
+    priorityCache = setmetatable({}, { __mode = "k" })
+end
+
+local function isPriority(part)
+    if not priorityIds then
+        return false
+    end
+    local cached = priorityCache[part]
+    if cached ~= nil then
+        return cached
+    end
+    local decal = part:FindFirstChild("FrontDecal")
+    local id = decal and string.match(decal.Texture, "%d+")
+    local result = id ~= nil and priorityIds[id] == true
+    if decal then
+        priorityCache[part] = result -- a token's picture does not change
+    end
+    return result
+end
+
+-- How much a target matters: 2 = urgent kind (about to land / expire), 1 =
+-- a token from Priority Tokens, 0 = anything else.
+function Tokens.tier(part, kind)
+    if Tokens.URGENT[kind] == true then
+        return 2
+    end
+    if kind == "tokens" and part and isPriority(part) then
+        return 1
+    end
+    return 0
+end
+
 -- Recently visited targets are skipped for a few seconds so the farmer does
 -- not walk to the same token repeatedly while it fades.
 local visited = setmetatable({}, { __mode = "k" })
@@ -369,7 +409,7 @@ end
 
 function Tokens.nearest(kinds, fieldName, origin, radius)
     local best, bestDistance, bestKind = nil, radius or math.huge, nil
-    local bestUrgent = false
+    local bestTier = -1
     -- the field's rectangle, read once (plus 2 studs of margin)
     local zone = Fields.zone(fieldName)
     if not zone then
@@ -381,7 +421,7 @@ function Tokens.nearest(kinds, fieldName, origin, radius)
     local maxRadius = radius or math.huge
     for _, kind in ipairs(kinds) do
         if Tokens.Providers[kind] then
-            local urgent = Tokens.URGENT[kind] == true
+            local kindTier = Tokens.URGENT[kind] == true and 2 or 0
             for _, part in ipairs(partsOfKind(kind)) do
                 if not recentlyVisited(part) then
                     local position = part.Position
@@ -389,14 +429,18 @@ function Tokens.nearest(kinds, fieldName, origin, radius)
                     if math.abs(inField.X) <= halfX and math.abs(inField.Z) <= halfZ and math.abs(inField.Y) < 40 then
                         local dx, dz = position.X - originX, position.Z - originZ
                         local distance = math.sqrt(dx * dx + dz * dz)
+                        local tier = kindTier
+                        if tier == 0 and priorityIds and kind == "tokens" and isPriority(part) then
+                            tier = 1
+                        end
                         local better
-                        if urgent ~= bestUrgent then
-                            better = urgent and distance <= maxRadius
+                        if tier ~= bestTier then
+                            better = tier > bestTier and distance <= maxRadius
                         else
                             better = distance < bestDistance
                         end
                         if better then
-                            best, bestDistance, bestKind, bestUrgent = part, distance, kind, urgent
+                            best, bestDistance, bestKind, bestTier = part, distance, kind, tier
                         end
                     end
                 end

@@ -80,6 +80,7 @@ return {
     "Game/RecordedRoutes",
     "Game/Remotes",
     "Game/Route",
+    "Game/TokenKinds",
     "Game/Tokens",
     "Game/Toys",
     "Game/WalkPath",

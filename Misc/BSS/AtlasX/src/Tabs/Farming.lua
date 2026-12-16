@@ -13,6 +13,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Env = require("Core/Env")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
+local TokenKinds = require("Game/TokenKinds")
 local Patterns = require("Features/Farming/Patterns")
 local Sprinklers = require("Features/Farming/Sprinklers")
 local Convert = require("Features/Farming/Convert")
@@ -101,7 +102,12 @@ return function(window)
     farmSettings:AddDropdown({ Text = "Field 2", Flag = "autofarm.field2", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
     farmSettings:AddDropdown({ Text = "Field 3", Flag = "autofarm.field3", Options = Fields.namesWithNone, Tooltip = "Used when Debug > Farm Multiple Fields is on" })
     farmSettings:AddSlider({ Text = "Field Interval", Flag = "autofarm.fieldinterval", Min = 1, Max = 60, Suffix = "m" })
-    farmSettings:AddMissing("Switch", "Priority Tokens")
+    farmSettings:AddModal({
+        Text = "Priority Tokens",
+        Flag = "autofarm.prioritytokens",
+        Options = TokenKinds.options(),
+        Tooltip = "Tokens picked up before all others (after falling coconuts and precise targets), nearest first. Choose abilities, fruit, treats or other items",
+    })
     farmSettings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
     farmSettings:AddSwitch({ Text = "Farm Balloons", Flag = "autofarm.farmballoons2", Tooltip = "Stand under your field balloons" })
     farmSettings:AddSwitch({ Text = "Farm Fires", Flag = "autofarm.farmflames" })
