@@ -244,8 +244,8 @@ local function collectTargets(job, field, radiusOverride)
             return true
         end
         -- Precise targets: the trip is timed. With Pace Precise Targets on, the farmer waits before
-        -- running so that distance / time stays at or under the game's own speed (+ the Precise Speed
-        -- Limit bonus) however fast the character runs; the log records what each chase looked like.
+        -- running so that distance / time stays at or under the game's own speed however fast the
+        -- character runs; the log records what each chase looked like.
         local chaseFrom
         if kind == "precise" then
             local here = Player.position()
@@ -253,7 +253,7 @@ local function collectTargets(job, field, radiusOverride)
                 chaseFrom = Vector3.new(target.Position.X - here.X, 0, target.Position.Z - here.Z).Magnitude
                 if Config.get("autofarm.precisepace") == true then
                     local gameSpeed = PlayerMods.gameWalkSpeed() or Speed.current() or 33
-                    local allowed = gameSpeed * (1 + math.clamp(tonumber(Config.get("vars.precisespeedbonus")) or 0, 0, 100) / 100)
+                    local allowed = gameSpeed -- pacing has no bonus of its own; the Precise Speed Limit is a separate cap on how fast you RUN
                     local running = math.max(Player.humanoid() and Player.humanoid().WalkSpeed or allowed, allowed)
                     local pause = chaseFrom / allowed - chaseFrom / running
                     local until_ = chosenAt + pause
