@@ -43,6 +43,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Fields = require("Game/Fields")
 local Player = require("Game/Player")
 local PreciseTargets = require("Game/PreciseTargets")
+local PreciseBuff = require("Game/PreciseBuff")
 
 local Tokens = {}
 
@@ -324,11 +325,18 @@ Tokens.Providers = {
         -- brown (144,119,87) = yours and not yet touched, violet (119,85,255) = a Precise Mark target,
         -- grey (100,99,92) = another player's, green (17,134,19) = touched, blue (90,61,255) = turned
         -- purple. Only the first two are walked to; a part shrinking away (size < 1) has been shot.
+        -- A violet (Precise Mark) target is left alone while the Precision buff is full (Game/PreciseBuff).
+        local skipMarks = PreciseBuff.skipMarks()
         return partsIn(workspace:FindFirstChild("Particles"), function(child)
-            return child.Name == "Crosshair" and Tokens.preciseOpen(child)
+            return child.Name == "Crosshair"
+                and Tokens.preciseOpen(child)
+                and not (skipMarks and colorNear(child.Color, PRECISE_MARK))
         end)
     end,
     precisemark = function()
+        if PreciseBuff.skipMarks() then
+            return {}
+        end
         return partsIn(workspace:FindFirstChild("Stations"), function(station)
             local sign = station:FindFirstChild("Sign")
             local decal = sign and sign:FindFirstChild("FrontDecal")

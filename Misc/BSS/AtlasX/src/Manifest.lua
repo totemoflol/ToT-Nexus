@@ -78,6 +78,7 @@ return {
     "Game/Monsters",
     "Game/Movement",
     "Game/Player",
+    "Game/PreciseBuff",
     "Game/PreciseLog",
     "Game/PreciseTargets",
     "Game/QuestData",

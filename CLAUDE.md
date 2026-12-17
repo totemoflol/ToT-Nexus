@@ -1033,6 +1033,21 @@ vars.precisespeedbonus is 100 (the slider's end = no limit; before, 100 still me
 33.35), tooltip says so. The live build still has the old clamp: with the game at 33.35 the cap is 66.7 until the next load. Kick record
 before this: 4 of the 7 kicked runs had precise on with the override at 70 and no cap (73 s / 20 / 28 / 20 min); the owner chose this.
 
+Changed 2026-12-17: Precise Refresh (Farm Settings, `autofarm.preciserefresh`, atlasx block, slider 0-60 s, default 30; owner: "it
+lasts 60 s, put it to max 60, not by percentage"). Atlas's farm loop (handler 288, `u4.Precision`) reads the Precision buff's tile
+when Farm Precise Mark is on: tile text "x10" and bar above 0.5 (a fixed value in the readable code, no slider found) -> a Precise
+Mark target is left alone, else it is walked to to refresh the buff. New `Game/PreciseBuff.lua`: `skipMarks()` = Farm Precise Mark on
+and the buff at x10 (>= 10) with MORE than the slider's seconds left (bar x 60 s); 60 = always farm (no read), 0 = only when the
+buff is gone or below x10. Used in `Tokens.Providers`: the `precisemark` provider (Stations with the mark decal) returns nothing
+while skipping, and the `precise` provider leaves out violet (Precise Mark) Crosshair parts; normal brown targets are still all
+touched (Atlas applies the buff check only to Mark targets; the owner did not ask for more). Unreadable (no module, no tile, no
+text) = marks farmed as before. `Hive.buffTile(iconId)` added (`buffFill` uses it). Read live (read-only, owner's account, game bridge):
+`Buffs.Get("Precision").Icon` = rbxassetid://8172818074; its tile in PlayerGui.ScreenGui.TileGrid has a TextLabel "Text" = "x10" and a
+"Bar" whose Size.Y.Scale fell steadily at -0.0167/s (32 samples, 0.972 -> 0.697 over 16.5 s): a full bar = 60.0 s. While farming
+all the time the bar stayed between 0.70 and 1.0 (x10 in every sample). Offline: stubbed buff tile checks (48 s left / 24 s / exactly
+30 s / x9 / no tile / no text / slider 60 / switch off; the reading is reused for 0.5 s). The new build was NOT loaded in the game
+(the owner's test was running) and the walk to or past a mark was not watched.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

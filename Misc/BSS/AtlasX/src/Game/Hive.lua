@@ -186,8 +186,8 @@ end
 -- is above 0.8 (Atlas handler 119 uses the same test). Icon: rbxassetid://5144723635.
 local BUBBLE_BLOAT_ICON = "5144723635"
 
--- The fill (0..1) of the buff tile whose picture has asset id `iconId`, or nil when no such buff is running.
-function Hive.buffFill(iconId)
+-- The buff tile whose picture has asset id `iconId`, or nil when no such buff is running.
+function Hive.buffTile(iconId)
     local gui = Player.get():FindFirstChild("PlayerGui")
     local screen = gui and gui:FindFirstChild("ScreenGui")
     local grid = screen and screen:FindFirstChild("TileGrid")
@@ -197,11 +197,20 @@ function Hive.buffFill(iconId)
     for _, tile in ipairs(grid:GetChildren()) do
         local icon = tile:FindFirstChild("Icon", true)
         if icon and string.find(tostring(icon.Image), iconId, 1, true) then
-            local bar = tile:FindFirstChild("Bar", true)
-            return bar and bar.Size.Y.Scale or 1
+            return tile
         end
     end
     return nil
+end
+
+-- The fill (0..1) of the buff tile whose picture has asset id `iconId`, or nil when no such buff is running.
+function Hive.buffFill(iconId)
+    local tile = Hive.buffTile(iconId)
+    if not tile then
+        return nil
+    end
+    local bar = tile:FindFirstChild("Bar", true)
+    return bar and bar.Size.Y.Scale or 1
 end
 
 function Hive.bubbleBloatFill()

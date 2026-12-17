@@ -1232,6 +1232,7 @@ return {
         farmprecise = true,
         precisepace = false, -- wait before running to a Precise target so distance / time stays within the game's own speed
         farmprecisemark = true,
+        preciserefresh = 30, -- Precise Refresh: Precise Marks are farmed when the Precision buff has this many seconds left or fewer (0-60; the buff lasts 60 s; Atlas's fixed rule is half)
         farmfuzzbombs = false,
         farmfireflies = false,
         farmblooms = false,
@@ -14223,8 +14224,8 @@ end
 -- is above 0.8 (Atlas handler 119 uses the same test). Icon: rbxassetid://5144723635.
 local BUBBLE_BLOAT_ICON = "5144723635"
 
--- The fill (0..1) of the buff tile whose picture has asset id `iconId`, or nil when no such buff is running.
-function Hive.buffFill(iconId)
+-- The buff tile whose picture has asset id `iconId`, or nil when no such buff is running.
+function Hive.buffTile(iconId)
     local gui = Player.get():FindFirstChild("PlayerGui")
     local screen = gui and gui:FindFirstChild("ScreenGui")
     local grid = screen and screen:FindFirstChild("TileGrid")
@@ -14234,11 +14235,20 @@ function Hive.buffFill(iconId)
     for _, tile in ipairs(grid:GetChildren()) do
         local icon = tile:FindFirstChild("Icon", true)
         if icon and string.find(tostring(icon.Image), iconId, 1, true) then
-            local bar = tile:FindFirstChild("Bar", true)
-            return bar and bar.Size.Y.Scale or 1
+            return tile
         end
     end
     return nil
+end
+
+-- The fill (0..1) of the buff tile whose picture has asset id `iconId`, or nil when no such buff is running.
+function Hive.buffFill(iconId)
+    local tile = Hive.buffTile(iconId)
+    if not tile then
+        return nil
+    end
+    local bar = tile:FindFirstChild("Bar", true)
+    return bar and bar.Size.Y.Scale or 1
 end
 
 function Hive.bubbleBloatFill()
@@ -15715,6 +15725,125 @@ end
 
 return Player
 end
+BUNDLED_MODULES["Game/PreciseBuff"] = function(...)
+--[[
+    Game/PreciseBuff.lua
+    The Precision buff (the Precise bee's boost) and whether Precise Marks need to be farmed.
+
+    Atlas (the farm loop, handler 288) reads the buff's tile in the buff bar when Farm Precise Mark is
+    on: with the tile reading "x10" and its bar above half (the buff lasts 60 s, so more than 30 s
+    left) a Precise Mark target is left alone; otherwise it is walked to, which refreshes the buff.
+    Atlas X does the same, with the time as a setting in seconds (autofarm.preciserefresh, 0-60):
+
+        refresh when the buff is missing, below x10, or has this many seconds left or fewer
+
+    At 60 a mark is always farmed (the buff never has more than 60 s left); at 0 only when the buff
+    has run out or dropped below x10.
+
+    The tile: PlayerGui.ScreenGui.TileGrid, one tile per buff (Game/Hive.buffTile). Its picture is the
+    buff's icon (ReplicatedStorage.Buffs: Buffs.Get("Precision").Icon); the stack count is a text
+    "x10" in the tile and the bar's height is the time left as a share of the 60 s. Anything that
+    cannot be read (no module, no tile, no text) counts as "needs refreshing": the marks are then
+    farmed as if this feature did not exist.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+
+local PreciseBuff = {}
+
+local BUFF_NAME = "Precision"
+local BUFF_SECONDS = 60 -- how long the buff lasts (a full bar)
+local MAX_STACKS = 10 -- "x10"
+local READ_TTL = 0.5 -- seconds a reading is reused (the target lists ask every frame)
+
+local iconId = nil -- digits of the buff's picture; false once the lookup failed
+local readAt, reading = -math.huge, nil
+local lastFresh = nil
+
+-- The picture id of the Precision buff, from the game's own Buffs module.
+local function resolveIcon()
+    if iconId ~= nil then
+        return iconId or nil
+    end
+    local buffs = GameModules.get("Buffs")
+    local ok, definition = pcall(function()
+        return buffs.Get(BUFF_NAME)
+    end)
+    local id = ok and type(definition) == "table" and definition.Icon and tostring(definition.Icon):match("%d+")
+    iconId = id or false
+    if not id then
+        Logger.warn("Precise Refresh: the game's Precision buff was not found; Precise Marks are always farmed")
+    end
+    return id
+end
+
+-- The stack count written in a buff tile ("x10" -> 10), or nil.
+local function stacksIn(tile)
+    for _, item in ipairs(tile:GetDescendants()) do
+        if item:IsA("TextLabel") or item:IsA("TextButton") then
+            local count = string.match(item.Text, "^%s*[xX]%s*(%d+)%s*$")
+            if count then
+                return tonumber(count)
+            end
+        end
+    end
+    return nil
+end
+
+-- { stacks = number|nil, left = seconds } of the running buff, or nil when it is not running or unreadable.
+function PreciseBuff.read()
+    local now = os.clock()
+    if now - readAt < READ_TTL then
+        return reading
+    end
+    readAt = now
+    reading = nil
+    local id = resolveIcon()
+    local tile = id and Hive.buffTile(id)
+    if tile then
+        local bar = tile:FindFirstChild("Bar", true)
+        local fill = bar and bar.Size.Y.Scale or 1
+        reading = { stacks = stacksIn(tile), left = math.clamp(fill, 0, 1) * BUFF_SECONDS }
+    end
+    return reading
+end
+
+-- True while Precise Marks can be left alone: Farm Precise Mark is on, the buff is at full stacks
+-- and has more than "Precise Refresh" seconds left.
+function PreciseBuff.skipMarks()
+    if Config.get("autofarm.farmprecisemark") ~= true then
+        return false
+    end
+    local threshold = tonumber(Config.get("autofarm.preciserefresh")) or 0
+    if threshold >= BUFF_SECONDS then
+        return false -- always refresh: nothing to read
+    end
+    local state = PreciseBuff.read()
+    local fresh = state ~= nil and state.stacks ~= nil and state.stacks >= MAX_STACKS and state.left > threshold
+    if fresh ~= lastFresh then
+        lastFresh = fresh
+        if state then
+            Logger.debug(
+                ("Precise buff: x%s, %d s left -> Precise Marks %s"):format(
+                    tostring(state.stacks or "?"),
+                    math.floor(state.left),
+                    fresh and "left alone" or "farmed"
+                )
+            )
+        else
+            Logger.debug("Precise buff: not running -> Precise Marks farmed")
+        end
+    end
+    return fresh
+end
+
+return PreciseBuff
+end
 BUNDLED_MODULES["Game/PreciseLog"] = function(...)
 --[[
     Game/PreciseLog.lua
@@ -16936,6 +17065,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Fields = require("Game/Fields")
 local Player = require("Game/Player")
 local PreciseTargets = require("Game/PreciseTargets")
+local PreciseBuff = require("Game/PreciseBuff")
 
 local Tokens = {}
 
@@ -17217,11 +17347,18 @@ Tokens.Providers = {
         -- brown (144,119,87) = yours and not yet touched, violet (119,85,255) = a Precise Mark target,
         -- grey (100,99,92) = another player's, green (17,134,19) = touched, blue (90,61,255) = turned
         -- purple. Only the first two are walked to; a part shrinking away (size < 1) has been shot.
+        -- A violet (Precise Mark) target is left alone while the Precision buff is full (Game/PreciseBuff).
+        local skipMarks = PreciseBuff.skipMarks()
         return partsIn(workspace:FindFirstChild("Particles"), function(child)
-            return child.Name == "Crosshair" and Tokens.preciseOpen(child)
+            return child.Name == "Crosshair"
+                and Tokens.preciseOpen(child)
+                and not (skipMarks and colorNear(child.Color, PRECISE_MARK))
         end)
     end,
     precisemark = function()
+        if PreciseBuff.skipMarks() then
+            return {}
+        end
         return partsIn(workspace:FindFirstChild("Stations"), function(station)
             local sign = station:FindFirstChild("Sign")
             local decal = sign and sign:FindFirstChild("FrontDecal")
@@ -19394,6 +19531,15 @@ return function(window)
     farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
     farmSettings:AddSwitch({ Text = "Pace Precise Targets", Flag = "autofarm.precisepace", Tooltip = "Before running to a Precise target, wait so that distance divided by time stays within the game's own walk speed, however fast you run (the walk speed override can stay at 70; the Precise Speed Limit is a separate cap on the running speed). Reaching targets faster than the server expects is suspected of getting accounts kicked" })
     farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
+    farmSettings:AddSlider({
+        Text = "Precise Refresh",
+        Flag = "autofarm.preciserefresh",
+        Min = 0,
+        Max = 60,
+        Step = 1,
+        Suffix = "s",
+        Tooltip = "Needs Farm Precise Mark. A Precise Mark is only walked to when the Precision buff is missing, below x10, or has this many seconds left or fewer (it lasts 60). At 60 marks are always farmed; at 0 only when the buff has run out",
+    })
     farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
     farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
     farmSettings:AddMissing("Switch", "Farm Duped Tokens")

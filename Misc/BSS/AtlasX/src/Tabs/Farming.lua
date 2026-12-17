@@ -109,6 +109,15 @@ return function(window)
     farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
     farmSettings:AddSwitch({ Text = "Pace Precise Targets", Flag = "autofarm.precisepace", Tooltip = "Before running to a Precise target, wait so that distance divided by time stays within the game's own walk speed, however fast you run (the walk speed override can stay at 70; the Precise Speed Limit is a separate cap on the running speed). Reaching targets faster than the server expects is suspected of getting accounts kicked" })
     farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
+    farmSettings:AddSlider({
+        Text = "Precise Refresh",
+        Flag = "autofarm.preciserefresh",
+        Min = 0,
+        Max = 60,
+        Step = 1,
+        Suffix = "s",
+        Tooltip = "Needs Farm Precise Mark. A Precise Mark is only walked to when the Precision buff is missing, below x10, or has this many seconds left or fewer (it lasts 60). At 60 marks are always farmed; at 0 only when the buff has run out",
+    })
     farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
     farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
     farmSettings:AddMissing("Switch", "Farm Duped Tokens")
