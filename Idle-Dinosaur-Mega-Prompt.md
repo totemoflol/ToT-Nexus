@@ -1,48 +1,67 @@
-# CRITICAL FIRST INSTRUCTION — REPLACE THE ENTIRE EXISTING UI
+# IDLE DINOSAUR: MASTER BUILD PROMPT
 
-Before implementing gameplay systems or building on top of any existing interface, inspect the Roblox project and **remove all existing user-interface designs and UI instances**. Do not keep, reuse, reskin, or partially patch the old UI. Treat the existing interface as disposable and create a completely new, cohesive Idle Dinosaur UI from the ground up.
+> **Project:** Idle Dinosaur, a Roblox idle/clicker game
+> **Built with:** Roblox Studio and Luau
+> **Goal:** a complete, playable game that can keep growing
+> **Interface:** already made. Use `Idle-Dinosaur-UI.lua`. Do not design another one.
 
-This means replacing all existing UI screens and components, including (where present) ScreenGuis, frames, buttons, labels, menus, HUD elements, inventory/shop interfaces, navigation, popups, notifications, and other player-facing interface elements in StarterGui, PlayerGui, or elsewhere. Remove obsolete UI scripts and controllers when they belong only to the discarded interface. Check references and dependencies before removing anything so the new UI does not break gameplay systems.
+## Start here
 
-Build **the complete interface for the whole game**, not just the first screen or a temporary prototype. Every system and feature specified in this prompt must have its own finished, usable UI and fit into one consistent design language: all ten navigation tabs, Enclosure/clicking screen, inventory and category views, upgrades, shop, Economy (selling and market), trading flows, Auction House (auctions and fixed-price listings), leaderboards, achievements, settings, profiles, progression/prestige screens, generators, DNA mutation machine, offline-reward popup, tutorials, confirmations, notifications, and all relevant empty, loading, locked, error, and success states. Include responsive layouts and usable controls for mobile, tablet, and desktop.
+Everything you need is in the root of https://github.com/totemoflol/ToT-Nexus:
 
-Do not leave placeholder buttons, dead tabs, unconnected mockups, or important systems accessible only through developer commands. Connect every UI control to the real underlying game systems and display authoritative player/server state. Keep UI code modular and separate from server-authoritative gameplay logic. Preserve useful non-UI gameplay code, data, assets, and services; this instruction is to replace the interface, **not to wipe the entire game project or erase player data**. If existing gameplay code is tightly coupled to the old UI, refactor the boundary carefully and verify the replacement works.
+| File | What it is |
+|---|---|
+| `Idle-Dinosaur-Mega-Prompt.md` | This file: what the game must do |
+| `Idle-Dinosaur-UI.lua` | The finished interface, one ModuleScript |
+| `Idle-Dinosaur-UI-Guide.txt` | How to install the UI and connect it: state fields, actions, functions |
+| `Idle-Dinosaur-UI-Preview.png` | What the UI must look like |
 
-Make this the first implementation priority: establish the new UI architecture and visual system, then implement and integrate the full set of screens as their corresponding gameplay systems are built. Do not publish the experience without the user's approval.
+Do these in order:
+
+1. Read this file and the UI guide completely. If a file will not open or is cut off, stop and ask the owner to attach it. Do not guess what it says.
+2. Inspect the Roblox project. Report what exists, what works and what is missing.
+3. Remove the old interface and install the new one in demo mode (Phase 1 below).
+4. Build one phase at a time. Test it, report, then go on to the next.
+
+Keep a progress list in a ModuleScript or text file named `PROGRESS`: the current phase, what is done and tested, what is broken, and decisions still open. Read it first whenever you continue in a new chat. Long chats lose details, and this list does not.
+
+## The five rules that matter most
+
+1. **Use the supplied UI.** Copy `Idle-Dinosaur-UI.lua` in full. Never shorten it, rebuild it or restyle it.
+2. **The server decides.** Balances, prices, rolls, timers and limits live on the server. The UI sends requests and shows results.
+3. **Working code only.** No pseudocode, no "rest of code here", no buttons that do nothing.
+4. **Do not claim what you have not tested.** Say what you ran, what you saw and what you could not check.
+5. **Do not publish the game** without the owner's clear yes.
+
+## Messages the owner can paste
+
+**First message:**
+> Read Idle-Dinosaur-Mega-Prompt.md and Idle-Dinosaur-UI-Guide.txt from my repository. Inspect my Roblox project, tell me what is there, then do Phase 1. Use Idle-Dinosaur-UI.lua exactly as it is.
+
+**Next phase:**
+> Read PROGRESS and the sections for Phase N in Idle-Dinosaur-Mega-Prompt.md. Build Phase N, test it, update PROGRESS, and tell me what you tested.
+
+**When something looks wrong:**
+> Compare the screen with Idle-Dinosaur-UI-Preview.png. Fix it inside the IdleDinosaurUI module and keep the style the same.
 
 ---
 
-# IDLE DINOSAUR — MASTER BUILD PROMPT
+# 1. Your role and how to work
 
-> **Project:** Idle Dinosaur  
-> **Platform:** Roblox  
-> **Implementation:** Roblox Studio / Luau  
-> **Target:** A complete, playable, expandable idle-clicker game.
+Act as a senior Roblox engineer who also handles economy balance, security and testing. Turn this document into a real Roblox Studio project.
 
----
+**Idle Dinosaur** is inspired by the general loop of Idle Potato Game: click, collect, sell, upgrade, prestige. It has its own name, art, content and code. Do not copy another game's assets, scripts or branding.
 
-# 1. Your role and the required outcome
+1. Inspect the project before changing it. Keep useful gameplay code, data and assets. Only the old interface is thrown away.
+2. Keep the code modular. Server services, client controllers, shared configuration and saving are separate. Do not put the whole game in one script. The supplied UI module is the one file that is meant to stay in one piece.
+3. Use clear names. Comment only what is not obvious.
+4. Use Roblox's own services. If a third-party library really helps, explain why and make it easy to replace.
+5. Build for phone, tablet and desktop.
+6. Put correct server logic, safe saving and performance before visual effects.
+7. Test in Studio and fix errors before moving on. Use several clients for trading and auctions.
+8. Do not drop a requirement silently. If two conflict, say so and keep the owner's explicit decision. If something is undecided, make it configurable and list it (section 28).
 
-Act as a senior Roblox game engineer, systems architect, gameplay designer, UI engineer, economy designer, security engineer, and QA tester. Your job is to turn this specification into a real Roblox Studio project.
-
-**Idle Dinosaur** is a dinosaur-themed idle/clicker game inspired by the broad progression loop of Idle Potato Game. It must have its own identity, visual design, content, code, and progression. Do not copy another game's assets, branding, scripts, or proprietary content.
-
-## Non-negotiable delivery rules
-
-1. Build working Roblox Studio systems in Luau. Do not stop at a design document, mock-up, or pseudocode.
-2. Inspect the existing place/project before changing it. Preserve useful existing work and report the current project structure.
-3. Work in implementation phases. Establish foundations first, then build gameplay systems, persistence, UI, multiplayer systems, and polish.
-4. Keep the code modular, readable, maintainable, and extensible. Use descriptive names, sensible module boundaries, configuration modules, and comments for non-obvious logic.
-5. Do not put the entire game in one giant Script or LocalScript. Separate server systems, client controllers, shared configuration/data, UI components, and persistence.
-6. Do not leave fake buttons, inert interfaces, TODO-only implementations, or UI that appears functional but does nothing. Clearly label any feature that cannot yet be completed.
-7. Test changes in Roblox Studio and fix errors before moving on. Use multi-client tests for trading, auctions, and other multiplayer features.
-8. Never claim that a system is complete or tested unless it has actually been implemented and tested. Maintain a checklist of completed, incomplete, and blocked requirements.
-9. Do not silently discard a requirement. When requirements conflict, identify the conflict and preserve the user's explicit decisions. When a detail is undecided, make it configurable or record it as a decision needed later.
-10. Prefer native Roblox services and APIs. Do not introduce unnecessary external dependencies. If a third-party library is genuinely useful, explain why and make it replaceable.
-11. Build for desktop, tablet, and mobile. UI must be usable with mouse, touch, and different screen sizes.
-12. Prioritize correctness, secure server logic, persistence integrity, and performance over rushing to add visual effects.
-
-The final goal is an actual playable game with a coherent core loop. Do not attempt to implement every advanced feature in one untested step. Deliver a working vertical slice first, then extend it without breaking earlier systems.
+Build a small working version first, then extend it without breaking what works.
 
 ---
 
@@ -67,42 +86,45 @@ The game should communicate progress clearly: production rates, bonuses, prices,
 
 ---
 
-# 3. Main UI and navigation
+# 3. Interface and navigation
 
-Use a simple, clean interface with a **left-side navigation bar**. Avoid an excessively flashy or cluttered layout. The selected tab replaces the main content area. The dinosaur click target appears only while the player is viewing the Enclosure tab; leaving the Enclosure tab hides it, and returning restores the Enclosure screen.
+The interface is finished: `Idle-Dinosaur-UI.lua`. This section says which screen each system belongs to. The guide lists the exact state fields and action names.
 
-Create these ten tabs:
+### Replace the old interface
 
-1. **Enclosure** — main gameplay screen and current dinosaur click target.
-2. **Inventory** — Dinosaurs, Fossils/Materials, Potions, and Eggs.
-3. **Upgrades** — the five basic run upgrades.
-4. **Shop** — eggs, Enclosure crates, potions, and a reserved Special section.
-5. **Economy** — combined market and selling interface.
-6. **Trading** — same-server player-to-player trading.
-7. **Auction House** — global dinosaur/Enclosure auctions and item listings.
-8. **Leaderboards** — multiple global rankings.
-9. **Achievements** — tiered and hidden achievements.
-10. **Settings** — player preferences and privacy.
+- Remove every old ScreenGui, menu, HUD and popup, and the scripts that only served them, in StarterGui and wherever else they are created.
+- Check references first. If gameplay code is tied to the old UI, separate it and confirm the gameplay still works.
+- Do not delete gameplay code, saved data or other assets.
 
-Locked tabs should remain visible with a lock icon and the required player level. When a tab unlocks, show a special unlock animation and notification, but do not force the player to navigate to it.
+### The ten tabs
 
-### Enclosure screen
+| Tab | What is on it |
+|---|---|
+| **Enclosure** | The dinosaur to click, production, combo, potion slots, progress to the next evolution |
+| **Inventory** | Dinosaurs, Enclosures, Potions, Eggs, Materials |
+| **Upgrades** | Basic, Evolution, Ascension, Generators, DNA |
+| **Shop** | Items and Special |
+| **Economy** | Market prices and selling |
+| **Trading** | Players, Requests, History |
+| **Auction House** | Auctions, Listings, My sales |
+| **Leaderboards** | Six global rankings |
+| **Achievements** | Tiered and hidden achievements |
+| **Settings** | Sound, notifications, privacy, performance, help |
 
-- Show the currently equipped dinosaur prominently as the click/tap target.
-- Clicking/tapping the dinosaur awards Fossils based on the player's current stats and bonuses.
-- Show current money, Fossil counts, production information, active bonuses, and useful progression indicators.
-- Make the main click target responsive on touch devices.
-- Do not require the player to remain on the Enclosure tab for autoclickers or other background production systems to function.
+Evolution, Ascension, Generators and DNA are sections inside Upgrades, so there are still ten tabs.
 
-### Tutorial and help
+The header always shows Fossils, Silver Fossils, cash, the level, the alert bell and the profile button. Popups are included for offline rewards, hatching, confirmations, alerts, trades, buying and creating listings, profiles and the tutorial.
 
-Provide a short, optional, skippable tutorial covering clicking, Fossils, selling, upgrades, and the Shop. Make help accessible later through the UI. Do not force the full tutorial on returning players.
+### Behaviour
 
-### Initial release scope
+- The dinosaur can only be clicked on the Enclosure tab. Autoclickers and other production keep running on every tab.
+- Locked tabs stay visible with a lock and the level they need. Send them in `locks`. When one unlocks, show a special notification and do not move the player there.
+- The tutorial is short, optional and skippable. Show it once to new players. It can be opened again from Settings.
+- Every button must reach a real server system. Until a system exists, keep its tab locked or answer with a clear message. Do not show made-up numbers.
 
-- Do not add daily/weekly quests to the initial release.
-- Do not add live events to the initial release. Keep the architecture extensible for future seasonal or limited-time events.
-- Do not implement loadouts in the initial release. Keep them as a possible future feature.
+### Not in the first release
+
+No daily or weekly quests, no live events and no loadouts. Keep the code open for them later.
 
 ---
 
@@ -239,7 +261,7 @@ Offline rewards use saved timestamps and server-side calculations. Do not attemp
 - Use server time and robust timestamp validation. Do not trust client timestamps.
 - Apply a configurable offline time cap. The exact cap is undecided and must be easy to tune.
 - Avoid duplicate offline claims if the player rejoins multiple times or data saving retries.
-- On rejoin, show an offline rewards popup with total rewards and a **toggleable dropdown** containing a detailed breakdown by production source (for example, Normal Fossils, Silver Fossils, and any other eligible system).
+- On rejoin, show the offline rewards popup (`ui:OfflineRewards`) with total rewards and a **toggleable dropdown** containing a detailed breakdown by production source (for example, Normal Fossils, Silver Fossils, and any other eligible system).
 - Provide a clear Claim action and ensure each reward is applied exactly once.
 - Display the amount of offline time credited.
 
@@ -279,8 +301,9 @@ Timed potions do **not** count down while offline. Their timers pause when the p
 
 ### Inventory categories
 
-Create separate inventory categories:
+The Inventory tab has these categories:
 - Dinosaurs
+- Enclosures
 - Fossils / Materials
 - Potions
 - Eggs
@@ -417,7 +440,7 @@ Prevent Evolution from becoming too easy or allowing runaway EP farming.
 - The marginal cash gap should increase as the player approaches higher EP rewards. In other words, the next EP should become increasingly more expensive than the previous EP.
 - The amount of EP awarded should influence the required cash. A player aiming for more EP in one Evolution must face a substantially larger cash requirement.
 - Keep starting costs, cost multipliers, reward thresholds, and formulas configurable.
-- Show the player the next Evolution reward, cash requirement, and progress.
+- In Upgrades > Evolution, show the player the next Evolution reward, cash requirement, and progress.
 - Calculate rewards and reset results on the server.
 - Do not choose arbitrary final balance numbers without testing. Use sensible initial defaults, then balance through configuration and progression tests.
 
@@ -430,11 +453,13 @@ Prevent Evolution from becoming too easy or allowing runaway EP farming.
 - Do not invent a separate Ascension currency system. The confirmed reward is one player-selected permanent Ascension Perk.
 - The exact perk catalogue and balance can be data-driven and expanded later.
 - Make the Ascension reset sequence safe and atomic. Do not wipe retained inventory, dinosaurs, Enclosures, or DNA buffs unless explicitly specified in a future design update.
-- Provide a cinematic Ascension effect: a comet/meteor descends from the sky and impacts on or near the dinosaur, followed by a transformation. It should feel dramatic but must not obstruct or delay the actual server-side transaction. The visual can be client-rendered after the server confirms success.
+- Provide a cinematic Ascension effect: a comet/meteor descends from the sky and impacts on or near the dinosaur, followed by a transformation. It should feel dramatic but must not obstruct or delay the actual server-side transaction. Play it with `ui:Comet()` after the server confirms success.
 
 ---
 
 # 14. Generators and DNA mutation system
+
+Screens: Upgrades > Generators and Upgrades > DNA.
 
 This is a separate long-term progression system inspired by the idea of passive generators producing a special resource used for permanent mutations.
 
@@ -535,7 +560,7 @@ Use Roblox cross-server services appropriately. Design for race conditions, simu
 - Auctions continue while the seller is offline. If an auction completes while the seller is disconnected, process it normally and record the outcome.
 - Seller earnings are deposited automatically into the seller's balance; no manual claim step.
 - When the seller rejoins, show notifications for missed auction events and any deposited earnings.
-- High-rarity auctions should be announced globally with a notification. Show a floating notification icon with a red circular unread-count badge near the top-right of the UI. Clicking the icon opens the notification list and allows the player to open the corresponding auction.
+- High-rarity auctions should be announced globally with a notification. The bell at the top right of the UI shows a red unread count. It opens the alert list, and an alert can open the Auction House. Fill it with `alerts`.
 - Do not send unbounded global announcements; use sensible notification controls and rate limits.
 
 ### Auction tax
@@ -771,7 +796,8 @@ Use a clean project structure. A possible organisation is:
   - Shared configuration modules.
   - Shared data definitions/types.
   - RemoteEvent/RemoteFunction definitions.
-  - UI assets/components that are safe to replicate.
+  - The `IdleDinosaurUI` ModuleScript.
+  - Remotes: `UIAction`, `UIState`, `UIEvent` (see the UI guide).
 - **ServerScriptService**
   - Server bootstrap.
   - Player data/session management.
@@ -786,11 +812,10 @@ Use a clean project structure. A possible organisation is:
 - **StarterPlayer**
   - Client bootstrap/controllers.
   - Input handling.
-  - UI controllers.
+  - One LocalScript that starts the UI and connects it to the remotes.
   - Client-only visual effects.
 - **StarterGui**
-  - Main navigation and tab UI.
-  - Popups, notifications, tutorial, inventory, and other screens.
+  - Empty. The UI module creates its own ScreenGui.
 - **Workspace**
   - Only appropriate world content and visual objects. Do not put authoritative economy logic here.
 
@@ -814,47 +839,38 @@ This is a suggested organisation, not a requirement to force an unsuitable struc
 
 ---
 
-# 24. UI, visual feedback, audio, and performance
+# 24. Look, feedback, sound and performance
 
-### Visual direction
+### Look
 
-- Simple, clean, easy-to-read interface.
-- Left navigation tabs.
-- Clear hierarchy between headings, currencies, buttons, item cards, and information.
-- Avoid excessive glow, flashing, clutter, and oversized effects.
-- Use a consistent dinosaur-themed visual identity.
-- Use original or properly licensed assets. Do not scrape/copy another game's assets.
+- The look is set by `Idle-Dinosaur-UI.lua`. Colors and fonts are at the top of that file. Change them only there, and only when the owner asks.
+- New screens use the parts already in the module (guide, section 6).
+- New species and icons are a line in the `SPECIES` or `ICONS` table. Use original or properly licensed art for anything else.
 
-### Interaction feedback
+### Feedback
 
-Give feedback for:
-- Clicking and Fossil collection.
-- Silver Fossil drops.
-- Crits and Super Crits.
-- Combo growth and reset.
-- Buying upgrades.
-- Hatching and merging.
-- Selling.
-- Market refresh.
-- Offline rewards.
-- Tab unlocks.
-- Evolution and Ascension.
-- Trade requests and completed trades.
-- Auction bids, wins, failures, and sales.
-- Listing purchases and cancellations.
-- Achievement unlocks and monetisation purchases.
+| Moment | How to show it |
+|---|---|
+| Fossils, Silver Fossils, Crits, Super Crits | `ui:Reward(amount, kind)` after the server confirms |
+| Combo growing or ending | `combo` in the state |
+| Buying, selling, market change, restock | New state, plus `ui:Notify` when it helps |
+| Hatching | `ui:HatchResult` |
+| Offline rewards | `ui:OfflineRewards` |
+| Tab unlocked, achievement ready, auction events | `ui:Notify` and an entry in `alerts` |
+| Evolution | `ui:Notify` after the reset is saved |
+| Ascension | `ui:Comet` after the server confirms |
 
-Important actions should have confirmation screens where appropriate. Avoid forcing repeated confirmation for routine actions that are safe and reversible.
+Ask for confirmation before things that cannot be undone: merging, evolving, ascending, bidding, starting an auction. The UI already does this. Do not add confirmations to routine actions.
 
-### Mobile and performance
+Add original or licensed sounds for clicks, crits, buying, hatching and unlocking, and follow the volume settings.
 
-- Build responsive layouts for phone, tablet, and desktop.
-- Ensure touch targets are large enough and do not depend on hover.
-- Avoid expensive loops, unbounded event listeners, excessive UI instances, and unnecessary per-frame work.
-- Avoid firing a RemoteEvent on every visual frame.
-- Use efficient updates and clean up connections when UI is destroyed or tabs change.
-- Make performance settings meaningful.
-- Provide graceful visual fallbacks if an asset fails to load.
+### Performance
+
+- Do not send a RemoteEvent every frame. Group click updates to about 5 to 10 a second.
+- Send only the state that changed. Do not resend the inventory on every click.
+- No endless loops or connections that are never cleaned up.
+- Make the performance setting really turn effects off.
+- Test with a large inventory on a weak phone.
 
 ---
 
@@ -898,9 +914,13 @@ Implement in the following sequence. Do not skip ahead to global auctions before
 - Build shared configuration and data schema.
 - Implement server/client bootstrap.
 - Implement player data load/save, session safety, and basic error handling.
-- Build the main UI shell and left navigation.
+- Remove the old interface.
+- Install `Idle-Dinosaur-UI.lua` and run its demo. Compare it with the preview picture on phone, tablet and desktop sizes. Fix what differs.
+- Replace the demo with the real connection: the three remotes, the `Ready` message and the first full state.
 
-**Acceptance:** A player can join, load valid data, see the main tabs, change tabs, and leave/rejoin without losing saved data.
+**Acceptance:** Nothing of the old interface is left. A player can join, load valid data, see their own values in the new UI, open every unlocked tab, and leave and rejoin without losing saved data. No demo data is shown.
+
+Later phases only connect their screens. The screens themselves already exist.
 
 ## Phase 2 — Core clicker vertical slice
 - Basic Dinosaur and Enclosure screen.
@@ -975,7 +995,7 @@ Implement in the following sequence. Do not skip ahead to global auctions before
 **Acceptance:** Data is sourced from trusted server state, profile privacy is respected, and purchase receipt retries do not duplicate rewards.
 
 ## Phase 10 — Polish, testing, and release readiness
-- Responsive UI and accessibility checks.
+- Check every screen on phone, tablet and desktop sizes.
 - Sound/visual feedback.
 - Performance and memory checks.
 - Exploit-oriented testing of remotes.
@@ -991,6 +1011,15 @@ Implement in the following sequence. Do not skip ahead to global auctions before
 # 27. Testing checklist
 
 At minimum, test the following scenarios:
+
+### Interface
+- No old ScreenGui or old UI script is left.
+- Every action in the UI guide reaches a server handler, or its tab is locked.
+- Every refusal shows a message that says why.
+- All screens fit and can be read and pressed on a small phone, a tablet and a desktop.
+- Lists scroll, and icons do not stick out of the lists.
+- Countdowns match the server.
+- Respawning does not create a second copy of the UI.
 
 ### Core economy
 - New player starts with the correct Basic Dinosaur and starting resources.
@@ -1070,23 +1099,14 @@ Never treat a provisional balancing value as a final design decision.
 
 ---
 
-# 29. How to work with the user
+# 29. Reporting to the owner
 
-The user wants the AI to actually build the game, not simply explain how to build it.
+The owner wants the game built, not explained.
 
-At the beginning:
-1. Inspect the current Roblox Studio project and any connected repository/files.
-2. Report what already exists and what is missing.
-3. Present a short phased implementation plan.
-4. Start with Phase 1 and continue into the working core loop.
+- Ask only when a decision really blocks you. Otherwise pick a sensible setting, mark it as provisional and continue.
+- Do not ask again about things this document already answers.
+- After each phase report briefly: what works now, what you tested and the result, what is still broken, and what comes next.
+- Say plainly when something could not be tested.
+- Do not say something was uploaded, published or tested unless it was.
 
-During development:
-- Ask only when a decision is genuinely blocking. Otherwise use the configurable/TBD approach above and keep implementing.
-- Do not repeatedly ask questions that have already been answered in this specification.
-- Preserve the confirmed design decisions.
-- Keep progress reports factual: identify changed files, implemented systems, tests run, test results, and known issues.
-- Do not claim to have uploaded, published, or tested something unless that action actually succeeded.
-- Do not publish the Roblox experience or expose it publicly without explicit approval.
-- Make it easy for the user to modify balance, content, and features later.
-
-**Start by inspecting the existing project. Then build Phase 1, test it, and continue through the phases in order. The objective is a functioning, secure, maintainable Roblox game—not a concept document.**
+**Start now: read both files, inspect the project, report, and do Phase 1.**
