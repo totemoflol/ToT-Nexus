@@ -1119,6 +1119,15 @@ running to each Precise target) was switched OFF live on the running test-20 bui
 nothing else to push. From the owner: apply settings and fixes in the running game directly where possible (the bundle cannot swap a running
 module; a code change still needs a reload) and push the same change to main. Test 20 therefore ran 4.8 min with pace on, then pace off.
 
+Kick test 20 RESULT 2026-12-17: KICKED at 15:43:15 after 1449 s (24.2 min) with Finish Precise Groups ON, Precise Refresh 60 (every target
+touched), speed 70 with no limit, pace on for 4.8 min and then off, Precise Convert 80; status "Farming Pepper Patch", no stalls (worst gap
+0.127 s), 991 targets walked (41/min), the last 40 chases all above the game's speed (60-65 studs/s implied against 37-42), fastest velocity
+75. So finishing groups does NOT prevent the kick: it came in the old range (1-28 min). Targets walked at the kicks of the high-rate runs
+at speed 70: 991 (test 20), 1069 (test 18), 1110 (test 15), about 850 / 1170 / 850 (the 20 / 28 / 20 min runs), 225 (5.6 min run, speed 60);
+the clean run of test 19 reached 1321 targets in 111 min at 11.8/min (Precise Refresh 20, pace on). Read: not a fixed count (1321 > 991) but
+many touches in a short time, or the speed on top of them; the capped runs survived 2400+ targets (one kicked at 2439 / 2528, one clean at
+2409). The only config that ran past 1 h at speed 70 without a cap: Precise Refresh 20. The owner's Atlas X was left as it was (no setting changed).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
