@@ -1077,6 +1077,16 @@ the shot took the bag from 83% to 60% / 56% twice, and it touched targets at eve
 report. Offline: 12 stubbed cases (50 s left skip, 19 s touch, 21 s skip, bag 82% touch, bag 79% skip, Convert off skip, x9, no tile,
 slider 60, marks only, both off). Not yet seen in the game with the real farmer.
 
+Kick test 18 RESULT 2026-12-17: KICKED at 13:17:43 after 1642 s (27.4 min since the 12:50:20 load; override 70 with no limit from
+12:53:24, so 24.3 min at 70) with Pace Precise Targets on, Precise Convert 80, Precise Refresh 20 (marks only in that build), status
+"Precise Convert: standing in a purple target", ping 65, no stalls (worst gap 0.089 s), 1069 Precise targets walked, 40 chases with 39
+above the game's speed (fastest implied 84 studs/s, game 49), no server message in the last 40 s. Uncapped 70 now has 8 kicks in about
+140 min on record (one per ~17 min); capped / no override 1 in ~170 min. The Atlas X reload at 13:19 (build 7c90c5d: Precise Refresh for
+all targets, "?" buttons, Console tab) ran in the already disconnected client (NetworkClient had no children), so that session file is
+not a real run; it was only a build check: 107 "Info" buttons were created in the window, tabs Home .. Debug, Console, Special were
+built, the Console tab has its ActionLog and OutputLog views, and the only warn line was the previous session's kick report.
+Nothing about the pressing of a "?" or the Console views was seen on screen.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
