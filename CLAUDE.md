@@ -1148,6 +1148,20 @@ or less, about one per 20 s. Finish Precise Groups matters for that: touching 2 
 Kick test 21 STARTED 2026-12-17 16:11:17 (build d0473b4): Precise Refresh 40, group rule on, pace off, speed 70 with no limit, Precise
 Convert 80. Owner: "I think it is just collecting too fast".
 
+Kick test 21 RESULT 2026-12-17: KICKED at 17:19:19 after 4084 s (68.1 min) with Precise Refresh 40, group rule on, pace off, speed 70 with
+no limit, Precise Convert 80: 1003 targets walked = 14.7 per minute, status "Farming Pepper Patch", ping 59, one 0.52 s stall at 16:16 and
+nothing else, no server message in the last 10 s, the last chases implied 34-73 studs/s against the game's 33-53. Targets walked at the
+kick, all at speed 70 with no limit: 991 (test 20, 41/min, 24 min), 1003 (test 21, 14.7/min, 68 min), 1069 (test 18), 1110 (test 15), about
+850 / 1170 / 850 (the 20 / 28 / 20 min runs): the same ~1000 whatever the rate. The only run that passed it: test 19, 1321 targets in 111 min
+(11.8/min, Refresh 20, pace on), clean when reloaded. Rolling-hour view: test 21 about 880 targets in its last hour, test 19 at most
+about 710 in any hour, 41/min runs 2400 per hour pace; capped / no-override runs reached 2400-2500 in an hour (one clean, two kicked at 2439
+and 2528). Working hypothesis: a limit of roughly 800-1000 touched targets per hour (or per visit to the server) when they are reached
+fast; the capped runs counted less because they were slow. NOT proven (one clean run above the limit, the server code is not visible).
+Where the touches come from at Refresh 40: about 3 groups = 9 per minute keep x10 (one complete group per 60 s is enough), the other
+~6 per minute are Precise Convert: with Precise At 80 the bag sits near 80% (Precise shots cut it from 83% to ~58%), so targets are touched
+all the time. Refresh 20 gave 11.8/min, Refresh 40 14.7/min: the slider has little effect while Precise Convert is on.
+TEST 22 STARTED 17:30:40 (build 3876577): Precise Refresh 30, group rule on, pace off, speed 70 with no limit, Precise Convert 80.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
