@@ -12,6 +12,7 @@ return {
     { Module = "Tabs/Combat", Name = "Combat" },
     { Module = "Tabs/Quests", Name = "Quests" },
     { Module = "Tabs/Planters", Name = "Planters" },
+    { Module = "Tabs/Hive", Name = "Hive" },
     { Module = "Tabs/Toys", Name = "Toys" },
     { Module = "Tabs/RBC", Name = "RBC" },
     { Module = "Tabs/Webhook", Name = "Webhook" },

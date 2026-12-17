@@ -1437,6 +1437,16 @@ return {
         targets = { ["Any Legendary"] = true, ["Any Mythic"] = true },
         requiregifted = false,
         maxuses = 25,
+        -- Hive tab: the plan and Auto Build Hive (Atlas X)
+        planmode = "Exact Positions", -- "Exact Positions" or "Bee Counts"
+        plancells = {}, -- { ["x,y"] = "PreciseBee" }: the bee wanted in a cell
+        plancounts = {}, -- { PreciseBee = 13 }: how many of a bee are wanted
+        autobuild = false, -- Auto Build Hive
+        rjbudget = 0, -- the most Royal Jelly Auto Build may use in total
+        rjused = 0, -- Royal Jelly used by Auto Build so far
+        buyrj = false, -- buy Royal Jelly when it runs out (only if the game sells it for in-game currency)
+        buybasic = true, -- buy Basic eggs for honey when it needs one
+        protect = "Epic", -- bees of this rarity or higher are never replaced (Epic keeps Epic, Legendary and Mythic bees safe)
     },
 
     misc = {
@@ -6491,6 +6501,369 @@ end
 
 return EggHatcher
 end
+BUNDLED_MODULES["Features/Hive/HiveBuilder"] = function(...)
+--[[
+    Features/Hive/HiveBuilder.lua
+    Auto Build Hive (Hive tab): makes the hive match the plan over time.
+
+    The plan (Game/HivePlan.lua) is "Exact Positions" (a bee for chosen cells) or "Bee Counts" (how
+    many of each bee). Each step is one of
+        hatch   a Basic egg into an empty cell that the plan needs filled
+                ConstructHiveCellFromEgg(x, y, "Basic", 1, false)
+        roll    Royal Jelly on a cell until it holds a bee the plan wants
+                ConstructHiveCellFromEgg(x, y, "RoyalJelly", 1, false)   (the call Atlas and the Bee Roller use)
+    It works in short batches as a Runner job, so the farmer goes back to farming in between and the
+    hive is built "over time".
+
+    Budget: hive.rjbudget is the most Royal Jelly the builder may use in total; hive.rjused counts
+    what it has used (Reset on the Hive tab). With Buy Royal Jelly on it buys more when it has none,
+    but ONLY when the game's own price list (ItemPackages.GetCost) offers "RoyalJelly" for honey or
+    for items you hold; otherwise it uses the Royal Jelly you already have. It never opens a Robux
+    purchase. Basic eggs are bought for honey when Buy Basic Eggs is on.
+
+    Safety: a bee that is gifted, or of the rarity chosen in "Protect Bees From" or above, is never
+    replaced; an unknown (event) bee counts as precious. The game's "are you sure?" prompts for rolling
+    legendary / mythic bees are switched off first, the same as the Bee Roller does.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Util = require("Core/Util")
+local Binder = require("Features/Binder")
+local Runner = require("Features/Runner")
+local Data = require("Game/Data")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+local HivePlan = require("Game/HivePlan")
+local Movement = require("Game/Movement")
+local Player = require("Game/Player")
+local Remotes = require("Game/Remotes")
+
+local HiveBuilder = {}
+
+local MAX_PER_BATCH = 25 -- actions before the farmer gets the character back
+local STEP_WAIT = 1.0 -- seconds between two actions
+local BATCH_PAUSE = 25 -- seconds the builder waits after a batch
+local DONE_PAUSE = 120 -- when the plan is met (the hive may change)
+local BLOCKED_PAUSE = 180 -- when it cannot go on (protected bee, no eggs, budget used)
+local NEAR_HIVE = 12 -- studs from the hive before it acts
+local CHECK_EVERY = 5 -- seconds between two looks at the hive when it is not running
+local ROYAL_JELLY = "RoyalJelly"
+local BASIC = "Basic"
+
+local statusText = "Off"
+local nextAt = 0
+local lastCheck, lastAction = -math.huge, nil
+local promptsOff = false
+
+function HiveBuilder.status()
+    return statusText
+end
+
+local function setStatus(text)
+    statusText = text
+    Runner.setStatus("Hive builder: " .. text)
+end
+
+-- ---------------------------------------------------------------------------
+-- the plan and the next action
+
+local function planParts()
+    return Config.get("hive.planmode"), Config.get("hive.plancells") or {}, Config.get("hive.plancounts") or {}
+end
+
+local function context()
+    return {
+        rank = function(beeType)
+            return HivePlan.rank(beeType, Data.rarityOf)
+        end,
+        protectRank = HivePlan.protectRank(Config.get("hive.protect")),
+        protectGifted = true,
+    }
+end
+
+function HiveBuilder.nextAction()
+    local mode, planCells, planCounts = planParts()
+    if next(planCells) == nil and next(planCounts) == nil then
+        return { kind = "blocked", reason = "the plan is empty" }
+    end
+    return HivePlan.nextAction(Hive.cells(), mode, planCells, planCounts, context())
+end
+
+-- ---------------------------------------------------------------------------
+-- stock, prices, budget
+
+local function itemCount(name)
+    local stats = GameModules.stats()
+    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs[name]) or 0
+end
+
+function HiveBuilder.royalJellyLeft()
+    local budget = tonumber(Config.get("hive.rjbudget")) or 0
+    local used = tonumber(Config.get("hive.rjused")) or 0
+    return math.max(budget - used, 0)
+end
+
+-- true when `price` ({ honey, materials = { { Type, Amount } } }) can be paid now
+local function affordable(price)
+    if Player.honey() < price.honey then
+        return false
+    end
+    for _, material in ipairs(price.materials) do
+        if itemCount(material.Type) < material.Amount then
+            return false
+        end
+    end
+    return true
+end
+
+local function waitForCount(name, above, seconds)
+    return Util.waitFor(function()
+        return itemCount(name) > above
+    end, seconds, 0.25)
+end
+
+-- Buys one `item` when the game lists a price for it and it can be paid. Returns true when the count went up.
+local function buy(item)
+    local price = GameModules.price(item, "Eggs")
+    if not price then
+        return false, "the game does not sell " .. item .. " for in-game currency"
+    end
+    if not affordable(price) then
+        return false, "cannot pay for " .. item .. " yet"
+    end
+    local before = itemCount(item)
+    local ok, err = Remotes.purchase(item, "Eggs", 1)
+    if not ok then
+        return false, "the purchase failed: " .. tostring(err)
+    end
+    if waitForCount(item, before, 3) then
+        return true
+    end
+    return false, "the purchase was not received"
+end
+
+local function disablePrompts()
+    if promptsOff then
+        return
+    end
+    promptsOff = true
+    for _, setting in ipairs({ "RollToLegendary", "RollToMythic", "RollToMutation", "RollToGifted" }) do
+        Remotes.setPlayerSetting(setting, false)
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- steps. Each returns "ok" (did something), or "stop", pause, text
+
+local function hatch(action)
+    if itemCount(BASIC) < 1 then
+        if Config.get("hive.buybasic") ~= true then
+            return "stop", BLOCKED_PAUSE, "no Basic eggs (Buy Basic Eggs is off)"
+        end
+        local bought, why = buy(BASIC)
+        if not bought then
+            return "stop", BLOCKED_PAUSE, "no Basic eggs: " .. tostring(why)
+        end
+    end
+    setStatus(("hatching a Basic egg at %d,%d"):format(action.x, action.y))
+    local ok, err = Remotes.event("ConstructHiveCellFromEgg", action.x, action.y, BASIC, 1, false)
+    if not ok then
+        return "stop", BLOCKED_PAUSE, "hatching failed: " .. tostring(err)
+    end
+    local filled = Util.waitFor(function()
+        local now = Hive.cellAt(action.x, action.y)
+        return now ~= nil and not Hive.isEmptyType(now.type)
+    end, 4, 0.25)
+    if not filled then
+        return "stop", BLOCKED_PAUSE, ("the egg at %d,%d did not hatch"):format(action.x, action.y)
+    end
+    Logger.success(("Hive builder: hatched a Basic egg at %d,%d"):format(action.x, action.y))
+    return "ok"
+end
+
+local function roll(action)
+    if HiveBuilder.royalJellyLeft() < 1 then
+        local budget = tonumber(Config.get("hive.rjbudget")) or 0
+        if budget <= 0 then
+            return "stop", BLOCKED_PAUSE, "the Royal Jelly budget is 0 (set one in Hive > Auto Build)"
+        end
+        return "stop", BLOCKED_PAUSE, ("the Royal Jelly budget is used up (%d of %d)"):format(
+            tonumber(Config.get("hive.rjused")) or 0,
+            budget
+        )
+    end
+    if itemCount(ROYAL_JELLY) < 1 then
+        if Config.get("hive.buyrj") ~= true then
+            return "stop", BLOCKED_PAUSE, "no Royal Jelly (Buy Royal Jelly is off)"
+        end
+        local bought, why = buy(ROYAL_JELLY)
+        if not bought then
+            return "stop", BLOCKED_PAUSE, "no Royal Jelly: " .. tostring(why)
+        end
+        Logger.info("Hive builder: bought a Royal Jelly")
+    end
+    disablePrompts()
+    local before = Hive.cellAt(action.x, action.y)
+    local jellyBefore = itemCount(ROYAL_JELLY)
+    setStatus(("Royal Jelly on %d,%d (%d left in the budget)"):format(action.x, action.y, HiveBuilder.royalJellyLeft()))
+    local ok, err = Remotes.event("ConstructHiveCellFromEgg", action.x, action.y, ROYAL_JELLY, 1, false)
+    if not ok then
+        return "stop", BLOCKED_PAUSE, "Royal Jelly failed: " .. tostring(err)
+    end
+    -- wait for the cell to change (a new bee, or the gifted flag)
+    Util.waitFor(function()
+        local now = Hive.cellAt(action.x, action.y)
+        return now ~= nil and before ~= nil and (now.type ~= before.type or now.gifted ~= before.gifted)
+    end, 3, 0.2)
+    local spent = math.max(jellyBefore - itemCount(ROYAL_JELLY), 0)
+    if spent < 1 then
+        spent = 1 -- the count has not caught up yet: the call went through, so it counts as one
+    end
+    Config.set("hive.rjused", (tonumber(Config.get("hive.rjused")) or 0) + spent)
+    local now = Hive.cellAt(action.x, action.y)
+    Logger.info(
+        ("Hive builder: Royal Jelly on %d,%d: %s -> %s (%d used)"):format(
+            action.x,
+            action.y,
+            before and before.type or "?",
+            now and now.type or "?",
+            tonumber(Config.get("hive.rjused")) or 0
+        )
+    )
+    return "ok"
+end
+
+-- ---------------------------------------------------------------------------
+-- the Runner job
+
+local function nearHive()
+    local position, hive = Player.position(), Player.hivePosition()
+    if not (position and hive) then
+        return true
+    end
+    return (Vector3.new(position.X, 0, position.Z) - Vector3.new(hive.X, 0, hive.Z)).Magnitude <= NEAR_HIVE
+end
+
+local function goToHive(job)
+    if nearHive() then
+        return true
+    end
+    local target = Player.hivePosition()
+    if not target then
+        return false
+    end
+    setStatus("going to the hive")
+    Movement.to(target, {
+        tolerance = 8,
+        label = "Hive builder",
+        shouldContinue = function()
+            return Runner.shouldContinue(job)
+        end,
+    })
+    return nearHive()
+end
+
+local function enabled()
+    return Config.get("hive.autobuild") == true
+end
+
+local function ready()
+    if not enabled() or Hive.owned() == nil or os.clock() < nextAt then
+        return false
+    end
+    if os.clock() - lastCheck >= CHECK_EVERY then
+        lastCheck = os.clock()
+        lastAction = HiveBuilder.nextAction()
+        if lastAction.kind == "done" then
+            statusText = "the hive matches the plan"
+            nextAt = os.clock() + DONE_PAUSE
+        elseif lastAction.kind == "blocked" then
+            statusText = "waiting: " .. tostring(lastAction.reason)
+            nextAt = os.clock() + BLOCKED_PAUSE
+        end
+    end
+    return lastAction ~= nil and (lastAction.kind == "hatch" or lastAction.kind == "roll")
+end
+
+local function run(job)
+    for _ = 1, MAX_PER_BATCH do
+        if not Runner.shouldContinue(job) then
+            return
+        end
+        local action = HiveBuilder.nextAction()
+        if action.kind == "done" then
+            setStatus("the hive matches the plan")
+            Logger.success("Hive builder: the hive matches the plan")
+            nextAt = os.clock() + DONE_PAUSE
+            lastAction = action
+            return
+        end
+        if action.kind == "blocked" then
+            setStatus("waiting: " .. tostring(action.reason))
+            Logger.info("Hive builder: " .. tostring(action.reason))
+            nextAt = os.clock() + BLOCKED_PAUSE
+            lastAction = action
+            return
+        end
+        if not goToHive(job) then
+            return
+        end
+        local result, pause, why
+        if action.kind == "hatch" then
+            result, pause, why = hatch(action)
+        else
+            result, pause, why = roll(action)
+        end
+        if result ~= "ok" then
+            setStatus("waiting: " .. tostring(why))
+            Logger.warn("Hive builder: " .. tostring(why))
+            nextAt = os.clock() + (pause or BLOCKED_PAUSE)
+            lastAction = nil
+            return
+        end
+        task.wait(STEP_WAIT)
+    end
+    setStatus("next batch soon")
+    nextAt = os.clock() + BATCH_PAUSE
+    lastAction = nil
+end
+
+function HiveBuilder.resetUsed()
+    Config.set("hive.rjused", 0)
+    nextAt = 0
+    lastCheck = -math.huge
+end
+
+function HiveBuilder.init()
+    Runner.register({
+        Name = "Hive builder",
+        Priority = 79, -- below the planters (80), above the hunter (70). No StuckWatch: it stands at the hive on purpose
+        Flag = "hive.autobuild",
+        Ready = ready,
+        Run = run,
+    })
+    Binder.toggle("hive.autobuild", function()
+        statusText = "starting"
+        nextAt = 0
+        lastCheck = -math.huge
+        promptsOff = false
+    end, function()
+        statusText = "Off"
+    end)
+    -- a changed plan or setting is looked at again at once
+    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.protect", "hive.rjbudget" }) do
+        Config.onChanged(flag, function()
+            nextAt = 0
+            lastCheck = -math.huge
+        end)
+    end
+end
+
+return HiveBuilder
+end
 BUNDLED_MODULES["Features/Hive/HiveSlots"] = function(...)
 --[[
     Features/Hive/HiveSlots.lua
@@ -11193,6 +11566,7 @@ return {
     "Features/Hive/HiveSlots",
     "Features/Hive/EggHatcher",
     "Features/Hive/BeeRoller",
+    "Features/Hive/HiveBuilder",
     "Features/Misc/AntiAfk",
     "Features/Misc/NavWarmup",
     "Features/Misc/PlayerMods",
@@ -12803,6 +13177,17 @@ function Data.beeTargetOptions()
     return options
 end
 
+-- Every bee type in the lists above, rarest last (for the Hive tab's pickers).
+function Data.allBeeTypes()
+    local list = {}
+    for _, rarity in ipairs(Data.RarityOrder) do
+        for _, bee in ipairs(Data.BeesByRarity[rarity]) do
+            table.insert(list, bee)
+        end
+    end
+    return list
+end
+
 function Data.rarityOf(beeType)
     for rarity, bees in pairs(Data.BeesByRarity) do
         if table.find(bees, beeType) then
@@ -14266,6 +14651,440 @@ function Hive.bubbleBloatFill()
 end
 
 return Hive
+end
+BUNDLED_MODULES["Game/HivePlan"] = function(...)
+--[[
+    Game/HivePlan.lua
+    The hive plan of Atlas X's Hive tab: what the hive should look like, how the hive compares to it,
+    what to do next to make it so, and the text a plan is exported and imported as. No Roblox calls:
+    it works on plain tables, so it can be checked offline.
+
+    A hive is 5 columns (x 1-5) by 10 rows (y 1-10) of cells. A cell, as Game/Hive.cells() gives it:
+        { x, y, type, locked, gifted }       type "" / "Empty" / "None" = no bee
+
+    Two kinds of plan (hive.planmode):
+        Exact Positions   a bee type for chosen cells:  { ["3,4"] = "PreciseBee" }
+        Bee Counts        how many of each bee type, anywhere:  { PreciseBee = 13 }
+    Both are kept at the same time, so switching the mode loses nothing.
+
+    HivePlan.evaluate  colours every cell:  match (green), missing (red), locked (grey), surplus or
+                       free (no colour). A cell is "missing" when it has no bee yet, or, with Exact
+                       Positions, when it has a bee other than the planned one.
+    HivePlan.nextAction  the one thing to do next: hatch a Basic egg into an empty cell, use Royal
+                       Jelly on a cell, nothing (done) or why it cannot go on (blocked).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua); this module needs no other module
+
+local HivePlan = {}
+
+HivePlan.COLUMNS = 5
+HivePlan.ROWS = 10
+HivePlan.MODE_EXACT = "Exact Positions"
+HivePlan.MODE_COUNTS = "Bee Counts"
+HivePlan.MAX_COUNT = 50
+HivePlan.VERSION = 1
+
+local RANKS = { Common = 1, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5 }
+HivePlan.UNKNOWN_RANK = 5 -- a bee the lists do not know (an event bee) is treated as precious
+
+-- "Protect Bees From": the lowest rarity that is never replaced; "Nothing" protects no rarity.
+HivePlan.PROTECT_OPTIONS = { "Nothing", "Epic", "Legendary", "Mythic" }
+local PROTECT_RANK = { Nothing = 6, Epic = 3, Legendary = 4, Mythic = 5 }
+
+function HivePlan.protectRank(name)
+    return PROTECT_RANK[name] or PROTECT_RANK.Epic
+end
+
+function HivePlan.key(x, y)
+    return tostring(x) .. "," .. tostring(y)
+end
+
+-- "3,4" -> 3, 4 (nil when it is not a cell of the hive).
+function HivePlan.parseKey(key)
+    local sx, sy = string.match(tostring(key), "^(%d+),(%d+)$")
+    local x, y = tonumber(sx), tonumber(sy)
+    if x and y and x >= 1 and x <= HivePlan.COLUMNS and y >= 1 and y <= HivePlan.ROWS then
+        return x, y
+    end
+    return nil
+end
+
+function HivePlan.isEmptyType(cellType)
+    return cellType == nil or cellType == "" or cellType == "Empty" or cellType == "None"
+end
+
+-- Bee types are CellType values such as "PreciseBee".
+function HivePlan.validBeeName(name)
+    return type(name) == "string" and #name >= 3 and #name <= 32 and string.match(name, "^%a[%w]*$") ~= nil
+end
+
+-- 1 (Common) .. 5 (Mythic); `rarityOf(type)` answers the rarity name or nil.
+function HivePlan.rank(beeType, rarityOf)
+    local rarity = rarityOf and rarityOf(beeType)
+    return rarity and RANKS[rarity] or HivePlan.UNKNOWN_RANK
+end
+
+local function copyCells(list)
+    local byKey = {}
+    for _, cell in ipairs(list) do
+        if cell.x and cell.y then
+            byKey[HivePlan.key(cell.x, cell.y)] = cell
+        end
+    end
+    return byKey
+end
+
+local function sortedPositions()
+    local keys = {}
+    for y = 1, HivePlan.ROWS do
+        for x = 1, HivePlan.COLUMNS do
+            table.insert(keys, { x = x, y = y, key = HivePlan.key(x, y) })
+        end
+    end
+    return keys
+end
+
+--[[
+    How the hive compares with the plan.
+        cells        the hive's cells
+        mode         HivePlan.MODE_EXACT or HivePlan.MODE_COUNTS
+        planCells    { ["x,y"] = beeType }
+        planCounts   { [beeType] = number }
+    Returns {
+        status   = { ["x,y"] = "match" | "missing" | "locked" | "surplus" | "free" },
+        owned    = { [beeType] = number }      bees in unlocked cells
+        wanted   = { [beeType] = number }      what the plan asks for
+        missing  = { [beeType] = number }      what is still lacking
+        wantedTotal, matchedTotal, empty, unlocked, bees
+    }
+]]
+function HivePlan.evaluate(cells, mode, planCells, planCounts)
+    planCells = planCells or {}
+    planCounts = planCounts or {}
+    local byKey = copyCells(cells)
+    local result = {
+        status = {},
+        owned = {},
+        wanted = {},
+        missing = {},
+        wantedTotal = 0,
+        matchedTotal = 0,
+        empty = 0,
+        unlocked = 0,
+        bees = 0,
+    }
+    local positions = sortedPositions()
+
+    -- what the hive holds
+    for _, position in ipairs(positions) do
+        local cell = byKey[position.key]
+        if cell and not cell.locked then
+            result.unlocked += 1
+            if HivePlan.isEmptyType(cell.type) then
+                result.empty += 1
+            else
+                result.bees += 1
+                result.owned[cell.type] = (result.owned[cell.type] or 0) + 1
+            end
+        end
+    end
+
+    if mode == HivePlan.MODE_EXACT then
+        for _, position in ipairs(positions) do
+            local want = planCells[position.key]
+            local cell = byKey[position.key]
+            local status
+            if want then
+                result.wanted[want] = (result.wanted[want] or 0) + 1
+                result.wantedTotal += 1
+            end
+            if not cell or cell.locked then
+                status = "locked"
+                if want then
+                    result.missing[want] = (result.missing[want] or 0) + 1
+                end
+            elseif HivePlan.isEmptyType(cell.type) then
+                status = "missing"
+                if want then
+                    result.missing[want] = (result.missing[want] or 0) + 1
+                end
+            elseif want and cell.type ~= want then
+                status = "missing"
+                result.missing[want] = (result.missing[want] or 0) + 1
+            elseif want then
+                status = "match"
+                result.matchedTotal += 1
+            else
+                status = "free"
+            end
+            result.status[position.key] = status
+        end
+    else
+        for beeType, amount in pairs(planCounts) do
+            if amount > 0 then
+                result.wanted[beeType] = amount
+                result.wantedTotal += amount
+            end
+        end
+        local used = {}
+        for _, position in ipairs(positions) do
+            local cell = byKey[position.key]
+            local status
+            if not cell or cell.locked then
+                status = "locked"
+            elseif HivePlan.isEmptyType(cell.type) then
+                status = "missing"
+            else
+                local want = result.wanted[cell.type]
+                if want then
+                    used[cell.type] = (used[cell.type] or 0) + 1
+                    if used[cell.type] <= want then
+                        status = "match"
+                        result.matchedTotal += 1
+                    else
+                        status = "surplus"
+                    end
+                else
+                    status = "free"
+                end
+            end
+            result.status[position.key] = status
+        end
+        for beeType, want in pairs(result.wanted) do
+            local lacking = want - math.min(want, result.owned[beeType] or 0)
+            if lacking > 0 then
+                result.missing[beeType] = lacking
+            end
+        end
+    end
+    return result
+end
+
+-- "PreciseBee x2, BuoyantBee x1" (largest first), or "" when nothing is missing.
+function HivePlan.describeMissing(missing, limit)
+    local list = {}
+    for beeType, amount in pairs(missing) do
+        table.insert(list, { type = beeType, amount = amount })
+    end
+    table.sort(list, function(a, b)
+        if a.amount ~= b.amount then
+            return a.amount > b.amount
+        end
+        return a.type < b.type
+    end)
+    local parts = {}
+    for index, entry in ipairs(list) do
+        if limit and index > limit then
+            table.insert(parts, ("+%d more"):format(#list - limit))
+            break
+        end
+        table.insert(parts, ("%s x%d"):format(entry.type, entry.amount))
+    end
+    return table.concat(parts, ", ")
+end
+
+--[[
+    The next step towards the plan. ctx:
+        rank          function(beeType) -> 1..5 (HivePlan.rank with the game's rarities)
+        protectRank   bees of this rank or higher are never replaced (HivePlan.protectRank)
+        protectGifted true (default): a gifted bee is never replaced
+    Returns one of
+        { kind = "done" }
+        { kind = "hatch", x, y }                  a Basic egg into this empty cell
+        { kind = "roll", x, y, accept = { [beeType] = true } }   Royal Jelly on this cell until it
+                                                  holds one of the accepted bees
+        { kind = "blocked", reason = text }
+]]
+function HivePlan.nextAction(cells, mode, planCells, planCounts, ctx)
+    planCells = planCells or {}
+    planCounts = planCounts or {}
+    local byKey = copyCells(cells)
+    local evaluation = HivePlan.evaluate(cells, mode, planCells, planCounts)
+    local protectRank = ctx.protectRank or PROTECT_RANK.Epic
+    local protectGifted = ctx.protectGifted ~= false
+
+    local function protected(cell)
+        if protectGifted and cell.gifted then
+            return true
+        end
+        return ctx.rank(cell.type) >= protectRank
+    end
+
+    local positions = sortedPositions()
+    local blockedReason = nil
+    local lockedPlanned = 0
+
+    if mode == HivePlan.MODE_EXACT then
+        -- every empty planned cell is hatched before any Royal Jelly is used (an egg is the cheap step)
+        local firstRoll = nil
+        for _, position in ipairs(positions) do
+            local want = planCells[position.key]
+            local cell = byKey[position.key]
+            if want then
+                if not cell or cell.locked then
+                    lockedPlanned += 1
+                elseif HivePlan.isEmptyType(cell.type) then
+                    return { kind = "hatch", x = position.x, y = position.y }
+                elseif cell.type ~= want then
+                    if protected(cell) then
+                        blockedReason = blockedReason
+                            or ("cell %s holds %s%s, which is protected"):format(position.key, cell.type, cell.gifted and " (gifted)" or "")
+                    elseif not firstRoll then
+                        firstRoll = { kind = "roll", x = position.x, y = position.y, accept = { [want] = true } }
+                    end
+                end
+            end
+        end
+        if firstRoll then
+            return firstRoll
+        end
+    else
+        local deficits, deficit = {}, 0
+        for beeType, amount in pairs(evaluation.missing) do
+            deficits[beeType] = true
+            deficit += amount
+        end
+        if deficit == 0 then
+            return { kind = "done" }
+        end
+        for _, position in ipairs(positions) do
+            local cell = byKey[position.key]
+            if cell and not cell.locked and HivePlan.isEmptyType(cell.type) then
+                return { kind = "hatch", x = position.x, y = position.y }
+            end
+        end
+        -- the weakest bees that the plan does not need are replaced first
+        local candidates = {}
+        for _, position in ipairs(positions) do
+            local status = evaluation.status[position.key]
+            local cell = byKey[position.key]
+            if cell and (status == "free" or status == "surplus") then
+                if protected(cell) then
+                    blockedReason = blockedReason
+                        or ("cell %s holds %s%s, which is protected"):format(position.key, cell.type, cell.gifted and " (gifted)" or "")
+                else
+                    table.insert(candidates, { x = position.x, y = position.y, rank = ctx.rank(cell.type) })
+                end
+            end
+        end
+        table.sort(candidates, function(a, b)
+            if a.rank ~= b.rank then
+                return a.rank < b.rank
+            end
+            if a.y ~= b.y then
+                return a.y < b.y
+            end
+            return a.x < b.x
+        end)
+        if candidates[1] then
+            return { kind = "roll", x = candidates[1].x, y = candidates[1].y, accept = deficits }
+        end
+        return {
+            kind = "blocked",
+            reason = blockedReason or "no bee is left that can be replaced (the rest match the plan)",
+        }
+    end
+
+    if blockedReason then
+        return { kind = "blocked", reason = blockedReason }
+    end
+    if lockedPlanned > 0 then
+        return {
+            kind = "blocked",
+            reason = ("%d planned cell(s) are still locked (buy more hive slots)"):format(lockedPlanned),
+        }
+    end
+    return { kind = "done" }
+end
+
+-- The current hive as a plan: the bee of every unlocked cell and the count of each bee.
+function HivePlan.snapshot(cells)
+    local planCells, planCounts = {}, {}
+    for _, cell in ipairs(cells) do
+        if not cell.locked and not HivePlan.isEmptyType(cell.type) and cell.x and cell.y then
+            planCells[HivePlan.key(cell.x, cell.y)] = cell.type
+            planCounts[cell.type] = (planCounts[cell.type] or 0) + 1
+        end
+    end
+    return planCells, planCounts
+end
+
+--[[
+    The text form of a plan (the caller JSON-encodes it):
+        { v = 1, mode = "exact" | "counts", cells = { ["3,4"] = "PreciseBee" }, counts = { PreciseBee = 13 } }
+]]
+function HivePlan.toData(mode, planCells, planCounts)
+    local cells, counts = {}, {}
+    for key, beeType in pairs(planCells or {}) do
+        cells[key] = beeType
+    end
+    for beeType, amount in pairs(planCounts or {}) do
+        counts[beeType] = amount
+    end
+    return {
+        v = HivePlan.VERSION,
+        mode = mode == HivePlan.MODE_COUNTS and "counts" or "exact",
+        cells = cells,
+        counts = counts,
+    }
+end
+
+--[[
+    Reads what toData wrote (after JSON-decoding), checking every entry.
+    Returns mode, cells, counts, notes  - or nil, errorText.
+    Entries that are not valid (a cell outside the hive, an odd bee name, a count outside 0-50) are
+    left out; `notes` says how many.
+]]
+function HivePlan.fromData(data)
+    if type(data) ~= "table" then
+        return nil, "not a hive plan"
+    end
+    if data.v ~= nil and data.v ~= HivePlan.VERSION then
+        return nil, "this plan is from a newer version"
+    end
+    local cells, counts, skipped = {}, {}, 0
+    if type(data.cells) == "table" then
+        for key, beeType in pairs(data.cells) do
+            local x, y = HivePlan.parseKey(key)
+            if x and HivePlan.validBeeName(beeType) then
+                cells[HivePlan.key(x, y)] = beeType
+            else
+                skipped += 1
+            end
+        end
+    end
+    if type(data.counts) == "table" then
+        for beeType, amount in pairs(data.counts) do
+            local number = tonumber(amount)
+            if HivePlan.validBeeName(beeType) and number and number >= 0 and number <= HivePlan.MAX_COUNT then
+                number = math.floor(number)
+                if number > 0 then
+                    counts[beeType] = number
+                end
+            else
+                skipped += 1
+            end
+        end
+    end
+    if next(cells) == nil and next(counts) == nil then
+        return nil, "the plan has no cells and no counts"
+    end
+    local mode = data.mode == "counts" and HivePlan.MODE_COUNTS or HivePlan.MODE_EXACT
+    local notes = skipped > 0 and ("%d invalid entr%s skipped"):format(skipped, skipped == 1 and "y" or "ies") or nil
+    return mode, cells, counts, notes
+end
+
+-- Short label for a cell: "PreciseBee" -> "Precis".
+function HivePlan.shortName(beeType, length)
+    if HivePlan.isEmptyType(beeType) then
+        return ""
+    end
+    local name = string.gsub(tostring(beeType), "Bee$", "")
+    return string.sub(name, 1, length or 6)
+end
+
+return HivePlan
 end
 BUNDLED_MODULES["Game/Input"] = function(...)
 --[[
@@ -20080,6 +20899,330 @@ return function(window)
     return tab
 end
 end
+BUNDLED_MODULES["Tabs/Hive"] = function(...)
+--[[
+    Tabs/Hive.lua
+    The Hive tab (Atlas X only): look at the hive, plan it, share the plan and let Atlas X build it.
+
+    Hive      every slot of the hive as a grid: green = as planned, red = missing (no bee, or not the
+              planned bee), grey = slot not unlocked yet. Press a cell to select it.
+    Plan      "Exact Positions": pick the bee for the selected cell. "Bee Counts": say how many of
+              each bee you want, wherever they sit. Both are kept, the mode chooses which one counts.
+    Auto Build  Features/Hive/HiveBuilder: hatches Basic eggs into empty cells and uses Royal Jelly
+              on cells until they hold what the plan wants, within a Royal Jelly budget.
+    Share     Export copies the plan as text, Import reads such text back.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Env = require("Core/Env")
+local Util = require("Core/Util")
+local Data = require("Game/Data")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+local HivePlan = require("Game/HivePlan")
+local Theme = require("UI/Theme")
+local HiveGrid = require("UI/HiveGrid")
+local HiveBuilder = require("Features/Hive/HiveBuilder")
+
+local NONE = "None"
+
+local function copy(map)
+    local result = {}
+    if type(map) == "table" then
+        for key, value in pairs(map) do
+            result[key] = value
+        end
+    end
+    return result
+end
+
+local function sortedCounts(counts)
+    local list = {}
+    for beeType, amount in pairs(counts) do
+        if amount > 0 then
+            table.insert(list, ("%s %d"):format(beeType, amount))
+        end
+    end
+    table.sort(list)
+    return list
+end
+
+return function(window)
+    local tab = window:AddTab({ Name = "Hive", Split = true })
+    local wide = Theme.Sizes.WideControlWidth
+    local selectedKey = nil
+    local syncing = false -- true while the Cell Bee dropdown is set from code
+
+    local function planParts()
+        return Config.get("hive.planmode"), copy(Config.get("hive.plancells")), copy(Config.get("hive.plancounts"))
+    end
+
+    local function savePlan(cells, counts)
+        Config.set("hive.plancells", cells)
+        Config.set("hive.plancounts", counts)
+    end
+
+    -- Hive ----------------------------------------------------------------------------------
+    local hive = tab:AddSection("Hive")
+    local statusLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
+    local grid
+    local refresh -- defined below
+    grid = HiveGrid.new(hive, {
+        OnSelect = function(x, y)
+            selectedKey = HivePlan.key(x, y)
+            refresh(true)
+        end,
+    })
+    hive:AddLabel({ Text = "Green: as planned. Red: missing. Grey: slot not unlocked. * = gifted", Sub = true })
+    local selectedLabel = hive:AddLabel({ Text = "Press a cell to select it", Sub = true })
+    local planLabel = hive:AddLabel({ Text = "Plan: -", Sub = true })
+    local missingLabel = hive:AddLabel({ Text = " ", Sub = true })
+
+    -- Plan -----------------------------------------------------------------------------------
+    local plan = tab:AddSection("Plan")
+    plan:AddDropdown({
+        Text = "Plan Mode",
+        Flag = "hive.planmode",
+        Options = { HivePlan.MODE_EXACT, HivePlan.MODE_COUNTS },
+        Width = wide,
+        Tooltip = "Exact Positions: each cell you chose must hold its bee. Bee Counts: you only say how many of each bee you want, in any cell. Both plans are kept; this picks which one is checked and built",
+    })
+    local beeOptions = { NONE }
+    for _, beeType in ipairs(Data.allBeeTypes()) do
+        table.insert(beeOptions, beeType)
+    end
+    local cellBee
+    cellBee = plan:AddDropdown({
+        Text = "Cell Bee",
+        Options = beeOptions,
+        Default = NONE,
+        Width = wide,
+        Tooltip = "The bee wanted in the selected cell (Exact Positions). None clears the cell from the plan. Select a cell on the grid first",
+        Callback = function(value)
+            if syncing then
+                return
+            end
+            if not selectedKey then
+                window:Notify("Hive", "Press a cell on the grid first", 3)
+                return
+            end
+            local _, cells, counts = planParts()
+            cells[selectedKey] = value ~= NONE and value or nil
+            savePlan(cells, counts)
+            refresh()
+        end,
+    })
+    plan:AddButton({
+        Text = "Use Current Hive As Plan",
+        Tooltip = "Makes the bees you have now the plan: every bee in its cell (Exact Positions) and how many of each (Bee Counts)",
+        Callback = function()
+            local cells, counts = HivePlan.snapshot(Hive.cells())
+            savePlan(cells, counts)
+            window:Notify("Hive", "The current hive is now the plan", 3)
+            refresh(true)
+        end,
+    })
+    plan:AddButton({
+        Text = "Clear Plan",
+        Tooltip = "Removes every planned cell and count",
+        Callback = function()
+            savePlan({}, {})
+            window:Notify("Hive", "The plan is empty", 3)
+            refresh(true)
+        end,
+    })
+    local countBee = plan:AddDropdown({
+        Text = "Count For",
+        Options = Data.allBeeTypes(),
+        Default = "PreciseBee",
+        Width = wide,
+        Tooltip = "The bee whose wanted count you set below (Bee Counts)",
+    })
+    local countAmount = plan:AddSlider({
+        Text = "Count",
+        Min = 0,
+        Max = HivePlan.MAX_COUNT,
+        Default = 1,
+        Tooltip = "How many of that bee you want. 0 removes it from the counts",
+    })
+    local countsLabel = plan:AddLabel({ Text = "Counts: none", Sub = true })
+    plan:AddButton({
+        Text = "Set Count",
+        Tooltip = "Saves the count for the chosen bee",
+        Callback = function()
+            local beeType, amount = countBee:Get(), math.floor(tonumber(countAmount:Get()) or 0)
+            if not HivePlan.validBeeName(beeType) then
+                return
+            end
+            local _, cells, counts = planParts()
+            counts[beeType] = amount > 0 and amount or nil
+            savePlan(cells, counts)
+            refresh()
+        end,
+    })
+
+    -- Auto Build (right) ---------------------------------------------------------------------
+    local build = tab:AddSection("Auto Build", true)
+    build:AddSwitch({
+        Text = "Auto Build Hive",
+        Flag = "hive.autobuild",
+        Tooltip = "Over time, hatches Basic eggs into empty cells that the plan needs and uses Royal Jelly on cells until they hold the planned bee. It works in short batches and goes back to farming in between. Needs a plan and a Royal Jelly budget",
+    })
+    build:AddTextbox({
+        Text = "Royal Jelly Budget",
+        Flag = "hive.rjbudget",
+        Numeric = true,
+        Min = 0,
+        Max = 100000,
+        Tooltip = "The most Royal Jelly Auto Build may use in total. 0 = none, it only hatches eggs. It uses the Royal Jelly you have and, with Buy Royal Jelly on, buys more",
+    })
+    local budgetLabel = build:AddLabel({ Text = "Royal Jelly: -", Sub = true })
+    build:AddSwitch({
+        Text = "Buy Royal Jelly",
+        Flag = "hive.buyrj",
+        Tooltip = "Buys Royal Jelly when you run out, but only if the game's own shop lists it for honey or items you hold. It never opens a Robux purchase. If the game does not sell it this way, Auto Build uses the Royal Jelly you already have",
+    })
+    build:AddSwitch({
+        Text = "Buy Basic Eggs",
+        Flag = "hive.buybasic",
+        Tooltip = "Buys a Basic egg for honey when an empty cell needs one",
+    })
+    build:AddDropdown({
+        Text = "Protect Bees From",
+        Flag = "hive.protect",
+        Options = HivePlan.PROTECT_OPTIONS,
+        Width = wide,
+        Tooltip = "Bees of this rarity or higher are never replaced by Royal Jelly (default Epic: Epic, Legendary and Mythic bees stay). Gifted bees and bees this version does not know (event bees) are never replaced either. Nothing = any non-gifted bee may be replaced. Lower it when a planned cell holds a bee you are happy to lose",
+    })
+    build:AddButton({
+        Text = "Reset Royal Jelly Used",
+        Tooltip = "Sets the used count back to 0, so the budget starts again",
+        Callback = function()
+            HiveBuilder.resetUsed()
+            refresh()
+        end,
+    })
+    local buildStatus = build:AddLabel({ Text = "Auto Build: off", Sub = true })
+
+    -- Share (right) ----------------------------------------------------------------------------
+    local share = tab:AddSection("Share", true)
+    local importBox
+    share:AddButton({
+        Text = "Export Plan",
+        Tooltip = "Copies the plan (both modes) as text. Without clipboard access in your executor the text is put in the box below",
+        Callback = function()
+            local mode, cells, counts = planParts()
+            local text = Util.jsonEncode(HivePlan.toData(mode, cells, counts))
+            if not text then
+                window:Notify("Hive", "Could not write the plan", 3)
+            elseif Env.setclipboard then
+                Env.setclipboard(text)
+                window:Notify("Hive", "Plan copied to the clipboard", 3)
+            else
+                importBox:Set(text)
+                window:Notify("Hive", "No clipboard here: the plan is in the box below", 4)
+            end
+        end,
+    })
+    importBox = share:AddTextbox({
+        Placeholder = "Paste a plan here",
+        Wide = true,
+    })
+    share:AddButton({
+        Text = "Import Plan",
+        Tooltip = "Replaces the plan with the pasted one. Cells outside the hive and odd bee names are skipped",
+        Callback = function()
+            local text = tostring(importBox:Get() or "")
+            local data = text ~= "" and Util.jsonDecode(text) or nil
+            local mode, cells, counts, notes = HivePlan.fromData(data)
+            if not mode then
+                window:Notify("Hive", "Import failed: " .. tostring(cells or "nothing was pasted"), 4)
+                return
+            end
+            Config.set("hive.planmode", mode)
+            savePlan(cells, counts)
+            importBox:Set("")
+            window:Notify("Hive", "Plan imported" .. (notes and (" (" .. notes .. ")") or ""), 4)
+            refresh(true)
+        end,
+    })
+
+    -- refresh --------------------------------------------------------------------------------------
+    refresh = function(syncDropdown)
+        local owned = Hive.owned()
+        local cells = owned and Hive.cells() or {}
+        local mode, planCells, planCounts = planParts()
+        local evaluation = HivePlan.evaluate(cells, mode, planCells, planCounts)
+        grid:Update(cells, evaluation.status, selectedKey)
+
+        if owned then
+            statusLabel:Set(
+                ("Slots unlocked: %d of %d | Bees: %d | Empty: %d"):format(
+                    evaluation.unlocked,
+                    HivePlan.COLUMNS * HivePlan.ROWS,
+                    evaluation.bees,
+                    evaluation.empty
+                )
+            )
+        else
+            statusLabel:Set("No hive claimed")
+        end
+
+        if evaluation.wantedTotal == 0 then
+            planLabel:Set("Plan (" .. mode .. "): empty")
+            missingLabel:Set("Pick a bee for a cell, set counts, or use the current hive as the plan")
+        else
+            planLabel:Set(("Plan (%s): %d of %d in place"):format(mode, evaluation.matchedTotal, evaluation.wantedTotal))
+            local missing = HivePlan.describeMissing(evaluation.missing, 6)
+            missingLabel:Set(missing ~= "" and ("Missing: " .. missing) or "Nothing is missing")
+        end
+
+        if selectedKey then
+            local cell
+            for _, entry in ipairs(cells) do
+                if HivePlan.key(entry.x, entry.y) == selectedKey then
+                    cell = entry
+                    break
+                end
+            end
+            local current = (not cell or cell.locked) and "locked" or (HivePlan.isEmptyType(cell.type) and "empty" or cell.type)
+            selectedLabel:Set(("Cell %s: %s | planned: %s"):format(selectedKey, current, planCells[selectedKey] or "nothing"))
+            if syncDropdown then
+                syncing = true
+                cellBee:Set(planCells[selectedKey] or NONE)
+                syncing = false
+            end
+        else
+            selectedLabel:Set("Press a cell to select it")
+        end
+
+        local list = sortedCounts(planCounts)
+        countsLabel:Set(#list > 0 and ("Counts: " .. table.concat(list, ", ")) or "Counts: none")
+
+        local stats = GameModules.stats()
+        local jelly = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.RoyalJelly) or 0
+        budgetLabel:Set(
+            ("Royal Jelly: %d owned | used %d of %d"):format(
+                jelly,
+                tonumber(Config.get("hive.rjused")) or 0,
+                tonumber(Config.get("hive.rjbudget")) or 0
+            )
+        )
+        buildStatus:Set("Auto Build: " .. HiveBuilder.status())
+    end
+
+    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.rjused" }) do
+        window.Maid:Give(Config.onChanged(flag, function()
+            refresh()
+        end))
+    end
+    tab:Loop("ui.hive", 1.5, refresh)
+
+    return tab
+end
+end
 BUNDLED_MODULES["Tabs/Home"] = function(...)
 --[[
     Tabs/Home.lua
@@ -20200,6 +21343,7 @@ return {
     { Module = "Tabs/Combat", Name = "Combat" },
     { Module = "Tabs/Quests", Name = "Quests" },
     { Module = "Tabs/Planters", Name = "Planters" },
+    { Module = "Tabs/Hive", Name = "Hive" },
     { Module = "Tabs/Toys", Name = "Toys" },
     { Module = "Tabs/RBC", Name = "RBC" },
     { Module = "Tabs/Webhook", Name = "Webhook" },
@@ -24105,6 +25249,122 @@ function Create.nextOrder()
 end
 
 return Create
+end
+BUNDLED_MODULES["UI/HiveGrid"] = function(...)
+--[[
+    UI/HiveGrid.lua
+    The hive as a grid for the Hive tab: 5 columns by 10 rows of cells (x 1-5, y 1-10), one button
+    each, showing the bee in it.
+
+        local grid = HiveGrid.new(section, { OnSelect = function(x, y) end })
+        grid:Update(cells, status, selectedKey)
+
+    Colours (status from HivePlan.evaluate):
+        green    the cell is as planned
+        red      missing: no bee, or (Exact Positions) not the planned bee
+        grey     the slot is not unlocked yet
+        plain    a bee that the plan does not mention
+    The selected cell has a white edge. Pressing a cell calls OnSelect(x, y).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Theme = require("UI/Theme")
+local Create = require("UI/Create")
+local HivePlan = require("Game/HivePlan")
+
+local HiveGrid = {}
+
+local CELL_HEIGHT = 26
+local GAP = 3
+local TEXT_SIZE = 11
+
+local COLORS = {
+    match = Color3.fromRGB(46, 125, 50),
+    missing = Color3.fromRGB(170, 45, 45),
+    locked = Color3.fromRGB(54, 54, 58),
+    surplus = Color3.fromRGB(150, 110, 40),
+}
+local SELECT_COLOR = Color3.fromRGB(255, 255, 255)
+
+function HiveGrid.new(section, options)
+    options = options or {}
+    local grid = { Buttons = {}, Selected = nil }
+    local rows, columns = HivePlan.ROWS, HivePlan.COLUMNS
+
+    local frame = Create("Frame", {
+        Name = "HiveGrid",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, rows * (CELL_HEIGHT + GAP)),
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    }, {
+        Create("UIGridLayout", {
+            CellSize = UDim2.new(1 / columns, -GAP, 0, CELL_HEIGHT),
+            CellPadding = UDim2.fromOffset(GAP, GAP),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            FillDirection = Enum.FillDirection.Horizontal,
+        }),
+    })
+    grid.Frame = frame
+
+    local maid = section.Window.Maid
+    for y = 1, rows do
+        for x = 1, columns do
+            local key = HivePlan.key(x, y)
+            local button = Create("TextButton", {
+                Name = "Cell_" .. key,
+                BackgroundColor3 = COLORS.locked,
+                Font = Theme.Fonts.Bold,
+                Text = "",
+                TextColor3 = Theme.Colors.Text,
+                TextSize = TEXT_SIZE,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                AutoButtonColor = false,
+                LayoutOrder = (y - 1) * columns + x,
+                Parent = frame,
+            }, { Create.corner(Theme.Sizes.Corner) })
+            local stroke = Create.stroke(SELECT_COLOR, 2)
+            stroke.Enabled = false
+            stroke.Parent = button
+            maid:Give(button.MouseButton1Click:Connect(function()
+                if options.OnSelect then
+                    options.OnSelect(x, y)
+                end
+            end))
+            grid.Buttons[key] = { Button = button, Stroke = stroke }
+        end
+    end
+
+    -- cells: Game/Hive.cells(); status: HivePlan.evaluate(...).status; selectedKey: "x,y" or nil
+    function grid:Update(cells, status, selectedKey)
+        local byKey = {}
+        for _, cell in ipairs(cells) do
+            if cell.x and cell.y then
+                byKey[HivePlan.key(cell.x, cell.y)] = cell
+            end
+        end
+        for key, entry in pairs(grid.Buttons) do
+            local cell = byKey[key]
+            local state = status[key] or "locked"
+            local text
+            if not cell or cell.locked then
+                text = "-"
+            elseif HivePlan.isEmptyType(cell.type) then
+                text = "empty"
+            else
+                text = HivePlan.shortName(cell.type, 6) .. (cell.gifted and "*" or "")
+            end
+            entry.Button.Text = text
+            entry.Button.BackgroundColor3 = COLORS[state] or Theme.Colors.Control
+            entry.Stroke.Enabled = key == selectedKey
+        end
+    end
+
+    return grid
+end
+
+return HiveGrid
 end
 BUNDLED_MODULES["UI/IconThemes"] = function(...)
 --[[

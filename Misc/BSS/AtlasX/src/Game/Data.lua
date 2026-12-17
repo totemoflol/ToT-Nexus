@@ -210,6 +210,17 @@ function Data.beeTargetOptions()
     return options
 end
 
+-- Every bee type in the lists above, rarest last (for the Hive tab's pickers).
+function Data.allBeeTypes()
+    local list = {}
+    for _, rarity in ipairs(Data.RarityOrder) do
+        for _, bee in ipairs(Data.BeesByRarity[rarity]) do
+            table.insert(list, bee)
+        end
+    end
+    return list
+end
+
 function Data.rarityOf(beeType)
     for rarity, bees in pairs(Data.BeesByRarity) do
         if table.find(bees, beeType) then

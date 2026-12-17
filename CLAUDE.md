@@ -1162,6 +1162,33 @@ Where the touches come from at Refresh 40: about 3 groups = 9 per minute keep x1
 all the time. Refresh 20 gave 11.8/min, Refresh 40 14.7/min: the slider has little effect while Precise Convert is on.
 TEST 22 STARTED 17:30:40 (build 3876577): Precise Refresh 30, group rule on, pace off, speed 70 with no limit, Precise Convert 80.
 
+Changed 2026-12-17 (owner: "add a Hive tab: check and customise the hive comp, all cells shown, missing ones red, choose bees, follow exact
+positions or just keep the numbers, export / import, a budget so it buys RJ and builds the hive over time"). New, all offline-checked only
+(the game bridge was disconnected, so nothing was run in Roblox and the tab was not seen on screen):
+- `Game/HivePlan.lua` (no Roblox calls): `evaluate(cells, mode, planCells, planCounts)` colours each of the 50 slots (match green, missing red
+  = no bee or, in Exact mode, not the planned bee, locked grey, surplus / free plain) and tallies owned / wanted / missing; `nextAction`
+  gives hatch (a Basic egg into an empty cell the plan needs; all hatches come before any roll), roll (Royal Jelly on a cell until it holds
+  an accepted bee) , done or blocked (with the reason); `snapshot`, `toData` / `fromData` (the export text `{v = 1, mode, cells, counts}`,
+  every entry checked, cells outside 5 x 10, odd bee names and counts outside 0-50 skipped and counted). Protection: gifted bees are
+  never replaced; bees of the rarity chosen in "Protect Bees From" or above are not (default Epic; an unknown event bee counts as Mythic).
+  Counts mode rolls the weakest unplanned bee first. 42 offline checks.
+- `Features/Hive/HiveBuilder.lua`: Runner job "Hive builder" (priority 79, no StuckWatch), flag `hive.autobuild`. Batches of up to 25
+  steps, 1 s apart, then 25 s pause (done: 120 s, blocked: 180 s); goes to the hive when it is more than 12 studs away; Basic egg =
+  `ConstructHiveCellFromEgg(x, y, "Basic", 1, false)`, Royal Jelly = the same call with "RoyalJelly" (what Atlas and the Bee Roller use);
+  first switches the game's "are you sure" roll prompts off like the Bee Roller. Budget: `hive.rjbudget` = the most RJ it may use in total,
+  `hive.rjused` the counter (Reset button), 0 = no rolling. `hive.buyrj` buys RJ only when `ItemPackages.GetCost("RoyalJelly", "Eggs")`
+  lists a price payable with honey or items held; if the game does not sell it that way it says so and uses the RJ owned: the Royal Jelly
+  price and category were NOT checked in the game (Atlas never buys it). `hive.buybasic` (default on) buys Basic eggs for honey. 15
+  offline scenarios (hatch first, roll until the plan, budget stop, buy, not sold, protected bee, budget 0, counts mode, walk to the hive).
+- `UI/HiveGrid.lua` (5 x 10 buttons, the bee's short name, * = gifted, white edge = selected) and `Tabs/Hive.lua` (after Planters in
+  `Tabs/Order.lua`): Hive (grid, status, selected cell, plan progress, missing list), Plan (Plan Mode, Cell Bee for the selected cell, Use
+  Current Hive As Plan, Clear Plan, Count For + Count + Set Count), Auto Build (switch, Royal Jelly Budget, owned / used, Buy Royal Jelly,
+  Buy Basic Eggs, Protect Bees From, Reset Royal Jelly Used, status), Share (Export Plan to the clipboard or the box, Import Plan from the
+  box). Settings (atlasx block): hive.planmode, plancells, plancounts, autobuild, rjbudget, rjused, buyrj, buybasic, protect.
+  The bee pickers list the 35 bee types of `Data.BeesByRarity` (`Data.allBeeTypes`); imports accept any valid bee name.
+  To check live next: the grid colours against the real hive, pressing cells, the Cell Bee dropdown sync, the import / export text, one
+  hatch and one Royal Jelly roll through the builder, and whether the roll works from anywhere or needs the hive (the builder walks there).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

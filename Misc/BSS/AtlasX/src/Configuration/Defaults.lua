@@ -250,6 +250,16 @@ return {
         targets = { ["Any Legendary"] = true, ["Any Mythic"] = true },
         requiregifted = false,
         maxuses = 25,
+        -- Hive tab: the plan and Auto Build Hive (Atlas X)
+        planmode = "Exact Positions", -- "Exact Positions" or "Bee Counts"
+        plancells = {}, -- { ["x,y"] = "PreciseBee" }: the bee wanted in a cell
+        plancounts = {}, -- { PreciseBee = 13 }: how many of a bee are wanted
+        autobuild = false, -- Auto Build Hive
+        rjbudget = 0, -- the most Royal Jelly Auto Build may use in total
+        rjused = 0, -- Royal Jelly used by Auto Build so far
+        buyrj = false, -- buy Royal Jelly when it runs out (only if the game sells it for in-game currency)
+        buybasic = true, -- buy Basic eggs for honey when it needs one
+        protect = "Epic", -- bees of this rarity or higher are never replaced (Epic keeps Epic, Legendary and Mythic bees safe)
     },
 
     misc = {
