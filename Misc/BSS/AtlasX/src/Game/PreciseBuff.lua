@@ -1,16 +1,19 @@
 --[[
     Game/PreciseBuff.lua
-    The Precision buff (the Precise bee's boost) and whether Precise Marks need to be farmed.
+    The Precision buff (the Precise bee's boost) and whether Precise targets need to be touched.
 
-    Atlas (the farm loop, handler 288) reads the buff's tile in the buff bar when Farm Precise Mark is
-    on: with the tile reading "x10" and its bar above half (the buff lasts 60 s, so more than 30 s
-    left) a Precise Mark target is left alone; otherwise it is walked to, which refreshes the buff.
-    Atlas X does the same, with the time as a setting in seconds (autofarm.preciserefresh, 0-60):
+    Atlas (the farm loop, handler 288) reads the buff's tile in the buff bar: with the tile reading
+    "x10" and its bar above half (the buff lasts 60 s, so more than 30 s left) a Precise Mark target
+    is left alone; otherwise it is walked to, which refreshes the buff. Atlas X does this for EVERY
+    Precise target (Farm Precise and Farm Precise Mark), with the time as a setting in seconds
+    (autofarm.preciserefresh, 0-60):
 
-        refresh when the buff is missing, below x10, or has this many seconds left or fewer
+        touch targets when the buff is missing, below x10, or has this many seconds left or fewer
 
-    At 60 a mark is always farmed (the buff never has more than 60 s left); at 0 only when the buff
-    has run out or dropped below x10.
+    At 60 targets are always touched (the buff never has more than 60 s left); at 0 only when the
+    buff has run out or dropped below x10. One exception: Precise Convert (convert.standInPrecise)
+    needs targets to be touched, so that a group turns purple and the bee's shot can hit the player;
+    while the bag is at or above Precise At (convert.standInPreciseAt) the buff does not matter.
 
     The tile: PlayerGui.ScreenGui.TileGrid, one tile per buff (Game/Hive.buffTile). Its picture is the
     buff's icon (ReplicatedStorage.Buffs: Buffs.Get("Precision").Icon); the stack count is a text
@@ -25,6 +28,7 @@ local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
+local Player = require("Game/Player")
 
 local PreciseBuff = {}
 
@@ -49,7 +53,7 @@ local function resolveIcon()
     local id = ok and type(definition) == "table" and definition.Icon and tostring(definition.Icon):match("%d+")
     iconId = id or false
     if not id then
-        Logger.warn("Precise Refresh: the game's Precision buff was not found; Precise Marks are always farmed")
+        Logger.warn("Precise Refresh: the game's Precision buff was not found; Precise targets are always touched")
     end
     return id
 end
@@ -85,15 +89,26 @@ function PreciseBuff.read()
     return reading
 end
 
--- True while Precise Marks can be left alone: Farm Precise Mark is on, the buff is at full stacks
--- and has more than "Precise Refresh" seconds left.
-function PreciseBuff.skipMarks()
-    if Config.get("autofarm.farmprecisemark") ~= true then
+-- Precise Convert wants targets touched: it is on and the bag is at Precise At or fuller.
+local function convertNeedsTargets()
+    return Config.get("convert.standInPrecise") == true
+        and Player.pollen() > 0
+        and Player.pollenPercent() >= (tonumber(Config.get("convert.standInPreciseAt")) or 100)
+end
+
+-- True while Precise targets (and marks) can be left alone: Farm Precise or Farm Precise Mark is on,
+-- the buff is at full stacks and has more than "Precise Refresh" seconds left, and Precise Convert
+-- does not need them.
+function PreciseBuff.skipTargets()
+    if Config.get("autofarm.farmprecise") ~= true and Config.get("autofarm.farmprecisemark") ~= true then
         return false
     end
     local threshold = tonumber(Config.get("autofarm.preciserefresh")) or 0
     if threshold >= BUFF_SECONDS then
-        return false -- always refresh: nothing to read
+        return false -- always touch: nothing to read
+    end
+    if convertNeedsTargets() then
+        return false
     end
     local state = PreciseBuff.read()
     local fresh = state ~= nil and state.stacks ~= nil and state.stacks >= MAX_STACKS and state.left > threshold
@@ -101,14 +116,14 @@ function PreciseBuff.skipMarks()
         lastFresh = fresh
         if state then
             Logger.debug(
-                ("Precise buff: x%s, %d s left -> Precise Marks %s"):format(
+                ("Precise buff: x%s, %d s left -> Precise targets %s"):format(
                     tostring(state.stacks or "?"),
                     math.floor(state.left),
-                    fresh and "left alone" or "farmed"
+                    fresh and "left alone" or "touched"
                 )
             )
         else
-            Logger.debug("Precise buff: not running -> Precise Marks farmed")
+            Logger.debug("Precise buff: not running -> Precise targets touched")
         end
     end
     return fresh

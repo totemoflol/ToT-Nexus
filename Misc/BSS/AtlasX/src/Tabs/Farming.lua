@@ -116,7 +116,7 @@ return function(window)
         Max = 60,
         Step = 1,
         Suffix = "s",
-        Tooltip = "Needs Farm Precise Mark. A Precise Mark is only walked to when the Precision buff is missing, below x10, or has this many seconds left or fewer (it lasts 60). At 60 marks are always farmed; at 0 only when the buff has run out",
+        Tooltip = "Precise targets and marks are only touched when the Precision buff is missing, below x10, or has this many seconds left or fewer (it lasts 60). At 60 they are always touched; at 0 only when the buff has run out. While Precise Convert needs them (the bag at Precise At or fuller) they are touched whatever the buff says",
     })
     farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
     farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })

@@ -325,16 +325,17 @@ Tokens.Providers = {
         -- brown (144,119,87) = yours and not yet touched, violet (119,85,255) = a Precise Mark target,
         -- grey (100,99,92) = another player's, green (17,134,19) = touched, blue (90,61,255) = turned
         -- purple. Only the first two are walked to; a part shrinking away (size < 1) has been shot.
-        -- A violet (Precise Mark) target is left alone while the Precision buff is full (Game/PreciseBuff).
-        local skipMarks = PreciseBuff.skipMarks()
+        -- Targets are left alone while the Precision buff has time left and Precise Convert does
+        -- not need them (Game/PreciseBuff, Farm Settings > Precise Refresh).
+        if PreciseBuff.skipTargets() then
+            return {}
+        end
         return partsIn(workspace:FindFirstChild("Particles"), function(child)
-            return child.Name == "Crosshair"
-                and Tokens.preciseOpen(child)
-                and not (skipMarks and colorNear(child.Color, PRECISE_MARK))
+            return child.Name == "Crosshair" and Tokens.preciseOpen(child)
         end)
     end,
     precisemark = function()
-        if PreciseBuff.skipMarks() then
+        if PreciseBuff.skipTargets() then
             return {}
         end
         return partsIn(workspace:FindFirstChild("Stations"), function(station)

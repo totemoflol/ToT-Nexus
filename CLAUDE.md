@@ -1066,6 +1066,17 @@ connection exists only while the Output view and the tab are open). Clear on Act
 floating Debug > Show Console shows); Clear on Output only hides older lines (its filter is the clear time). Compiled, linted and
 bundled (identical rebuild); NOT loaded in the game.
 
+Changed 2026-12-17 (owner: "it is still refreshing the precise buff when it is at ~50 s and the bag is not at the threshold for Precise
+Convert"): Precise Refresh now covers EVERY Precise target, not only Precise Marks (my first version followed Atlas's mark-only check
+and the owner meant the Farm Precise targets too). `PreciseBuff.skipMarks` became `PreciseBuff.skipTargets()`: Farm Precise or Farm
+Precise Mark on, the Precision buff at x10 with more than the slider's seconds left, and Precise Convert not needing targets (it is on
+and the bag is at `convert.standInPreciseAt` or fuller: touching is what turns a group purple for the bee's shot) -> `Tokens.Providers.precise`
+(all open Crosshair parts) and `precisemark` return nothing. Slider 60 = always touch. The tooltip says so. Live before the change
+(recorder on the running 65bcaf8 build, 13:13-13:15, bag 56-83%): the farmer stood in a purple target at 83% (Precise At 80, correct) and
+the shot took the bag from 83% to 60% / 56% twice, and it touched targets at every bag level while the buff was ~50 s: the owner's
+report. Offline: 12 stubbed cases (50 s left skip, 19 s touch, 21 s skip, bag 82% touch, bag 79% skip, Convert off skip, x9, no tile,
+slider 60, marks only, both off). Not yet seen in the game with the real farmer.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
