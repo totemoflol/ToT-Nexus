@@ -96,13 +96,17 @@ The interface is finished: `Idle-Dinosaur-UI.lua`. This section says which scree
 - Check references first. If gameplay code is tied to the old UI, separate it and confirm the gameplay still works.
 - Do not delete gameplay code, saved data or other assets.
 
-### The ten tabs
+### The fourteen tabs
 
 | Tab | What is on it |
 |---|---|
 | **Enclosure** | The dinosaur to click, production, combo, potion slots, progress to the next evolution |
 | **Inventory** | Dinosaurs, Enclosures, Potions, Eggs, Materials |
-| **Upgrades** | Basic, Evolution, Ascension, Generators, DNA |
+| **Upgrades** | The five basic run upgrades |
+| **Evolution** | Evolving, Evolution Points and their upgrades |
+| **Ascension** | Ascending and permanent perks |
+| **Generators** | Buying generators and collecting Dino Cells |
+| **DNA** | Mutation slots and the mutation machine |
 | **Shop** | Items and Special |
 | **Economy** | Market prices and selling |
 | **Trading** | Players, Requests, History |
@@ -111,7 +115,7 @@ The interface is finished: `Idle-Dinosaur-UI.lua`. This section says which scree
 | **Achievements** | Tiered and hidden achievements |
 | **Settings** | Sound, notifications, privacy, performance, help |
 
-Evolution, Ascension, Generators and DNA are sections inside Upgrades, so there are still ten tabs.
+Evolution, Ascension, Generators and DNA are separate tabs. Do not move them into Upgrades or combine them. The sidebar scrolls so that all tabs fit.
 
 The header always shows Fossils, Silver Fossils, cash, the level, the alert bell and the profile button. Popups are included for offline rewards, hatching, confirmations, alerts, trades, buying and creating listings, profiles and the tutorial.
 
@@ -440,7 +444,7 @@ Prevent Evolution from becoming too easy or allowing runaway EP farming.
 - The marginal cash gap should increase as the player approaches higher EP rewards. In other words, the next EP should become increasingly more expensive than the previous EP.
 - The amount of EP awarded should influence the required cash. A player aiming for more EP in one Evolution must face a substantially larger cash requirement.
 - Keep starting costs, cost multipliers, reward thresholds, and formulas configurable.
-- In Upgrades > Evolution, show the player the next Evolution reward, cash requirement, and progress.
+- In the Evolution tab, show the player the next Evolution reward, cash requirement, and progress.
 - Calculate rewards and reset results on the server.
 - Do not choose arbitrary final balance numbers without testing. Use sensible initial defaults, then balance through configuration and progression tests.
 
@@ -459,7 +463,7 @@ Prevent Evolution from becoming too easy or allowing runaway EP farming.
 
 # 14. Generators and DNA mutation system
 
-Screens: Upgrades > Generators and Upgrades > DNA.
+These are two separate tabs: Generators and DNA.
 
 This is a separate long-term progression system inspired by the idea of passive generators producing a special resource used for permanent mutations.
 

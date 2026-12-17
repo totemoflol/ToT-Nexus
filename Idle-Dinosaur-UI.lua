@@ -836,6 +836,10 @@ local TABS = {
 	{ id = "Enclosure", icon = "footprint" },
 	{ id = "Inventory", icon = "crate" },
 	{ id = "Upgrades", icon = "upgrades" },
+	{ id = "Evolution", icon = "evolve" },
+	{ id = "Ascension", icon = "comet" },
+	{ id = "Generators", icon = "generator" },
+	{ id = "DNA", icon = "dna" },
 	{ id = "Shop", icon = "bag" },
 	{ id = "Economy", icon = "market" },
 	{ id = "Trading", icon = "trade" },
@@ -1077,7 +1081,7 @@ function Pages.Enclosure(ui, body)
 	local evolveBar = bar(evolve, UDim2.fromOffset(16, 46), UDim2.new(1, -32, 0, 10), C.Iris)
 	local evolveText = label(evolve, "", 15, C.Muted, { Position = UDim2.fromOffset(16, 62), Size = UDim2.new(1, -32, 0, 20) })
 	evolve.Activated:Connect(function()
-		ui:Open("Upgrades", "Evolution")
+		ui:Open("Evolution")
 	end)
 
 	return function(state)
@@ -1247,67 +1251,61 @@ function Pages.Inventory(ui, body)
 end
 
 ------------------------------------------------------------------- Upgrades ----
+-- Five run upgrades. costs = { ["1"] = n, ["10"] = n, ["100"] = n, Max = n }
 function Pages.Upgrades(ui, body)
-	local bodies, select, current = segments(body, { "Basic", "Evolution", "Ascension", "Generators", "DNA" }, function()
-		ui:_draw()
-	end)
-	local draw = {}
-
-	-- Basic: five run upgrades with bulk buying. costs = { ["1"] = n, ["10"] = n, ["100"] = n, Max = n }
-	do
-		local holder = bodies.Basic
-		local amount = "1"
-		label(holder, "Reset when you evolve.", 17, C.Muted, { Position = UDim2.fromOffset(4, 6), Size = UDim2.new(0.5, 0, 0, 28) })
-		local bulk = frame(holder, UDim2.new(1, -316, 0, 0), UDim2.fromOffset(316, 42))
-		list(bulk, "x", 6)
-		local picks = {}
-		for index, choice in { "1", "10", "100", "Max" } do
-			picks[choice] = button(bulk, { name = "Bulk" .. choice, text = choice == "Max" and "Max" or "x" .. choice, textSize = 17, color = "moss", size = UDim2.fromOffset(74, 42), order = index, onClick = function()
-				amount = choice
-				ui:_draw()
-			end })
-		end
-		local scroll = scroller(holder, UDim2.fromOffset(0, 52), UDim2.new(1, 0, 1, -52), 10)
-		local sync = keyed(scroll, rowCard({
-			info = function(item)
-				return {
-					icon = item.icon, color = C.Amber, title = item.name, text = item.text,
-					chips = { { "Level " .. short(item.level), C.Amber }, { item.now .. "  >  " .. item.next, C.Leaf } },
-				}
-			end,
-			action = function(item)
-				local cost = item.costs and item.costs[amount] or item.cost
-				local enough = cost and cost > 0 and (ui.State.cash or 0) >= cost
-				return amount == "1" and "Buy" or (amount == "Max" and "Buy max" or "Buy x" .. amount), money(cost), enough and "leaf" or "stone"
-			end,
-			onClick = function(item)
-				ui:_act("BuyUpgrade", { id = item.id, amount = amount })
-			end,
-		}))
-		draw.Basic = function(state)
-			for choice, pick in picks do
-				pick.Set(nil, nil, choice == amount and "amber" or "moss")
-			end
-			sync(state.upgrades)
-		end
+	local amount = "1"
+	label(body, "Reset when you evolve.", 17, C.Muted, { Position = UDim2.fromOffset(4, 6), Size = UDim2.new(0.5, 0, 0, 28) })
+	local bulk = frame(body, UDim2.new(1, -316, 0, 0), UDim2.fromOffset(316, 42))
+	list(bulk, "x", 6)
+	local picks = {}
+	for index, choice in { "1", "10", "100", "Max" } do
+		picks[choice] = button(bulk, { name = "Bulk" .. choice, text = choice == "Max" and "Max" or "x" .. choice, textSize = 17, color = "moss", size = UDim2.fromOffset(74, 42), order = index, onClick = function()
+			amount = choice
+			ui:_draw()
+		end })
 	end
-
-	-- Evolution and Ascension share a banner + list layout
-	local function prestige(name, iconName, currency, onPress, rows)
-		local holder = bodies[name]
-		local banner = frame(holder, nil, UDim2.new(1, -14, 0, 118), hex("2A2650"), 18)
-		well(banner, iconName, 94, C.Iris)
-		local heading = title(banner, "", 24, C.Bone, { Position = UDim2.fromOffset(122, 12), Size = UDim2.new(1, -330, 0, 28) })
-		local text = label(banner, "", 16, hex("C9C1F2"), { Position = UDim2.fromOffset(122, 42), Size = UDim2.new(1, -330, 0, 22), TextTruncate = Enum.TextTruncate.AtEnd })
-		local progress = bar(banner, UDim2.fromOffset(122, 72), UDim2.new(1, -330, 0, 12), C.Iris)
-		local status = label(banner, "", 16, C.Bone, { Position = UDim2.fromOffset(122, 88), Size = UDim2.new(1, -330, 0, 22), FontFace = STRONG })
-		local go = button(banner, { name = name, text = name == "Evolution" and "Evolve" or "Ascend", sub = "", color = "iris", position = UDim2.new(1, -16, 0.5, 0), anchor = Vector2.new(1, 0.5), size = UDim2.fromOffset(176, 76), onClick = onPress })
-		local scroll = scroller(holder, UDim2.fromOffset(0, 130), UDim2.new(1, 0, 1, -130), 10)
-		local sync = keyed(scroll, rowCard(rows))
-		return { heading = heading, text = text, progress = progress, status = status, go = go, sync = sync, currency = currency }
+	local scroll = scroller(body, UDim2.fromOffset(0, 52), UDim2.new(1, 0, 1, -52), 10)
+	local sync = keyed(scroll, rowCard({
+		info = function(item)
+			return {
+				icon = item.icon, color = C.Amber, title = item.name, text = item.text,
+				chips = { { "Level " .. short(item.level), C.Amber }, { item.now .. "  >  " .. item.next, C.Leaf } },
+			}
+		end,
+		action = function(item)
+			local cost = item.costs and item.costs[amount] or item.cost
+			local enough = cost and cost > 0 and (ui.State.cash or 0) >= cost
+			return amount == "1" and "Buy" or (amount == "Max" and "Buy max" or "Buy x" .. amount), money(cost), enough and "leaf" or "stone"
+		end,
+		onClick = function(item)
+			ui:_act("BuyUpgrade", { id = item.id, amount = amount })
+		end,
+	}))
+	return function(state)
+		for choice, pick in picks do
+			pick.Set(nil, nil, choice == amount and "amber" or "moss")
+		end
+		sync(state.upgrades)
 	end
+end
 
-	local evolution = prestige("Evolution", "evolve", "EP", function()
+---------------------------------------------------------- Evolution ----
+-- Evolution and Ascension share a banner + list layout
+local function prestige(holder, name, iconName, onPress, rows)
+	local banner = frame(holder, nil, UDim2.new(1, -14, 0, 118), hex("2A2650"), 18)
+	well(banner, iconName, 94, C.Iris)
+	local heading = title(banner, "", 24, C.Bone, { Position = UDim2.fromOffset(122, 12), Size = UDim2.new(1, -330, 0, 28) })
+	local text = label(banner, "", 16, hex("C9C1F2"), { Position = UDim2.fromOffset(122, 42), Size = UDim2.new(1, -330, 0, 22), TextTruncate = Enum.TextTruncate.AtEnd })
+	local progress = bar(banner, UDim2.fromOffset(122, 72), UDim2.new(1, -330, 0, 12), C.Iris)
+	local status = label(banner, "", 16, C.Bone, { Position = UDim2.fromOffset(122, 88), Size = UDim2.new(1, -330, 0, 22), FontFace = STRONG })
+	local go = button(banner, { name = name, text = name == "Evolution" and "Evolve" or "Ascend", sub = "", color = "iris", position = UDim2.new(1, -16, 0.5, 0), anchor = Vector2.new(1, 0.5), size = UDim2.fromOffset(176, 76), onClick = onPress })
+	local scroll = scroller(holder, UDim2.fromOffset(0, 130), UDim2.new(1, 0, 1, -130), 10)
+	local sync = keyed(scroll, rowCard(rows))
+	return { heading = heading, text = text, progress = progress, status = status, go = go, sync = sync }
+end
+
+function Pages.Evolution(ui, body)
+	local evolution = prestige(body, "Evolution", "evolve", function()
 		local data = ui.State.evolution or {}
 		if (ui.State.cash or 0) < (data.cost or math.huge) then
 			ui:Notify("Not enough cash", "Evolving costs " .. money(data.cost) .. ".", "bad")
@@ -1337,7 +1335,7 @@ function Pages.Upgrades(ui, body)
 			ui:_act("BuyEvolutionUpgrade", { id = item.id })
 		end,
 	})
-	draw.Evolution = function(state)
+	return function(state)
 		local data = state.evolution or {}
 		evolution.heading.Text = short(data.points) .. " Evolution Points"
 		evolution.text.Text = string.format("Evolved %s times. Your next one gives %s EP.", short(data.count), short(data.reward))
@@ -1346,8 +1344,11 @@ function Pages.Upgrades(ui, body)
 		evolution.go.Set(nil, "+" .. short(data.reward) .. " EP", (state.cash or 0) >= (data.cost or math.huge) and "iris" or "stone")
 		evolution.sync(data.upgrades)
 	end
+end
 
-	local ascension = prestige("Ascension", "comet", "perk", function()
+---------------------------------------------------------- Ascension ----
+function Pages.Ascension(ui, body)
+	local ascension = prestige(body, "Ascension", "comet", function()
 		ui:Notify("Choose a perk", "Ascending gives you one permanent perk from the list below.", "info")
 	end, {
 		info = function(item)
@@ -1379,7 +1380,7 @@ function Pages.Upgrades(ui, body)
 			})
 		end,
 	})
-	draw.Ascension = function(state)
+	return function(state)
 		local data = state.ascension or {}
 		local ready = (data.have or 0) >= (data.need or math.huge)
 		ascension.heading.Text = ready and "Ready to ascend" or "Ascension"
@@ -1389,98 +1390,91 @@ function Pages.Upgrades(ui, body)
 		ascension.go.Set(nil, ready and "Pick a perk" or "Not ready", ready and "iris" or "stone")
 		ascension.sync(data.perks)
 	end
+end
 
-	-- Generators
-	do
-		local holder = bodies.Generators
-		local cells = chip(holder, "", C.Leaf, 0, C.Card)
-		cells.Size = UDim2.fromOffset(0, 42)
-		cells.TextSize = 18
-		button(holder, { name = "CollectAll", text = "Collect all", textSize = 18, color = "leaf", position = UDim2.new(1, -14, 0, 0), anchor = Vector2.new(1, 0), size = UDim2.fromOffset(168, 46), onClick = function()
-			ui:_act("CollectGenerators")
-		end })
-		local scroll = scroller(holder, UDim2.fromOffset(0, 56), UDim2.new(1, 0, 1, -56), 10)
-		local sync = keyed(scroll, rowCard({
-			info = function(item)
-				return {
-					icon = "generator", color = C.Leaf, title = item.name, text = "Makes 1 Dino Cell every " .. clock(item.seconds) .. ". 20% speed while offline.",
-					chips = { { "Owned " .. short(item.owned), C.Bone }, { "Ready " .. short(item.ready), (item.ready or 0) > 0 and C.Leaf or C.Muted }, item.owned > 0 and { "Next in " .. clock(left(item.nextAt)), C.Amber } or nil },
-				}
-			end,
-			action = function(item)
-				return "Buy", money(item.cost), (ui.State.cash or 0) >= item.cost and "leaf" or "stone"
-			end,
-			onClick = function(item)
-				ui:_act("BuyGenerator", { id = item.id })
-			end,
-		}))
-		draw.Generators = function(state)
-			local data = state.generators or {}
-			cells.Text = short(data.cells) .. " Dino Cells"
-			sync(data.list)
-		end
-	end
-
-	-- DNA
-	do
-		local holder = bodies.DNA
-		local slots = frame(holder, nil, UDim2.new(1, 0, 0, 216))
-		list(slots, "x", 10, Enum.HorizontalAlignment.Center)
-		local sync = keyed(slots, function(parent, slot)
-			local card = new("TextButton", { Name = "Slot", Text = "", AutoButtonColor = false, Size = UDim2.new(0.2, -8, 1, -6), BackgroundColor3 = C.Card }, parent)
-			corner(card, 18)
-			local edge = stroke(card, C.Card, 3)
-			local art = frame(card, UDim2.new(0.5, -38, 0, 18), UDim2.fromOffset(76, 76), C.Inset, 38)
-			local mark = icon(art, slot.locked and "lock" or "dna", 42, C.Faint)
-			local heading = title(card, "", 18, C.Bone, { Position = UDim2.fromOffset(8, 104), Size = UDim2.new(1, -16, 0, 24), TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd })
-			local grade = label(card, "", 16, C.Muted, { Position = UDim2.fromOffset(8, 128), Size = UDim2.new(1, -16, 0, 20), FontFace = STRONG, TextXAlignment = Enum.TextXAlignment.Center })
-			local text = label(card, "", 16, C.Muted, { Position = UDim2.fromOffset(10, 150), Size = UDim2.new(1, -20, 0, 44), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextXAlignment = Enum.TextXAlignment.Center })
-			local wasLocked = slot.locked
-			card.Activated:Connect(function()
-				ui:_act(slot.locked and "UnlockDnaSlot" or "SelectDnaSlot", { slot = slot.id })
-			end)
-			return card, function(latest)
-				slot = latest
-				if slot.locked ~= wasLocked then
-					wasLocked = slot.locked
-					mark:Destroy()
-					mark = icon(art, slot.locked and "lock" or "dna", 42, C.Faint)
-				end
-				local tint = slot.rarity and rarityOf(slot) or C.Faint
-				recolor(mark, tint)
-				edge.Color = slot.selected and C.Amber or C.Card
-				heading.Text = slot.locked and "Locked" or slot.name or "Empty slot"
-				grade.Text = slot.locked and (slot.unlock or "") or slot.rarity or ""
-				grade.TextColor3 = tint
-				text.Text = slot.locked and "Tap to unlock" or slot.text or "Roll a mutation to fill it."
-			end
-		end)
-		local panel = frame(holder, UDim2.fromOffset(0, 228), UDim2.new(1, 0, 1, -228), C.Card, 18)
-		title(panel, "Mutation machine", 22, C.Bone, { Position = UDim2.fromOffset(22, 18), Size = UDim2.new(1, -280, 0, 26) })
-		label(panel, "Rolls one permanent buff into the selected slot. It replaces what is there.", 17, C.Muted, { Position = UDim2.fromOffset(22, 46), Size = UDim2.new(1, -280, 0, 44), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
-		local odds = chipRow(panel, UDim2.fromOffset(22, 94), UDim2.new(1, -44, 0, 28))
-		local drawOdds = keyed(odds, function(parent, item)
-			local object = chip(parent, "", rarityOf(item))
-			return object, function(latest)
-				object.Text = latest.rarity .. " " .. latest.chance .. "%"
-			end
-		end)
-		local roll = button(panel, { name = "Roll", text = "Roll", sub = "", color = "leaf", position = UDim2.new(1, -20, 0, 16), anchor = Vector2.new(1, 0), size = UDim2.fromOffset(210, 70), onClick = function()
-			ui:_act("RollDna")
-		end })
-		draw.DNA = function(state)
-			local data = state.dna or {}
-			sync(data.slots)
-			drawOdds(data.odds)
-			local have = (state.generators or {}).cells or 0
-			roll.Set(nil, short(data.cost) .. " cells, have " .. short(have), have >= (data.cost or math.huge) and "leaf" or "stone")
-		end
-	end
-
-	select("Basic")
+--------------------------------------------------------- Generators ----
+function Pages.Generators(ui, body)
+	local cells = chip(body, "", C.Leaf, 0, C.Card)
+	cells.Size = UDim2.fromOffset(0, 42)
+	cells.TextSize = 18
+	button(body, { name = "CollectAll", text = "Collect all", textSize = 18, color = "leaf", position = UDim2.new(1, -14, 0, 0), anchor = Vector2.new(1, 0), size = UDim2.fromOffset(168, 46), onClick = function()
+		ui:_act("CollectGenerators")
+	end })
+	local scroll = scroller(body, UDim2.fromOffset(0, 56), UDim2.new(1, 0, 1, -56), 10)
+	local sync = keyed(scroll, rowCard({
+		info = function(item)
+			return {
+				icon = "generator", color = C.Leaf, title = item.name, text = "Makes 1 Dino Cell every " .. clock(item.seconds) .. ". 20% speed while offline.",
+				chips = { { "Owned " .. short(item.owned), C.Bone }, { "Ready " .. short(item.ready), (item.ready or 0) > 0 and C.Leaf or C.Muted }, item.owned > 0 and { "Next in " .. clock(left(item.nextAt)), C.Amber } or nil },
+			}
+		end,
+		action = function(item)
+			return "Buy", money(item.cost), (ui.State.cash or 0) >= item.cost and "leaf" or "stone"
+		end,
+		onClick = function(item)
+			ui:_act("BuyGenerator", { id = item.id })
+		end,
+	}))
 	return function(state)
-		draw[current()](state)
-	end, select
+		local data = state.generators or {}
+		cells.Text = short(data.cells) .. " Dino Cells"
+		sync(data.list)
+	end
+end
+
+---------------------------------------------------------------- DNA ----
+function Pages.DNA(ui, body)
+	local slots = frame(body, nil, UDim2.new(1, 0, 0, 216))
+	list(slots, "x", 10, Enum.HorizontalAlignment.Center)
+	local sync = keyed(slots, function(parent, slot)
+		local card = new("TextButton", { Name = "Slot", Text = "", AutoButtonColor = false, Size = UDim2.new(0.2, -8, 1, -6), BackgroundColor3 = C.Card }, parent)
+		corner(card, 18)
+		local edge = stroke(card, C.Card, 3)
+		local art = frame(card, UDim2.new(0.5, -38, 0, 18), UDim2.fromOffset(76, 76), C.Inset, 38)
+		local mark = icon(art, slot.locked and "lock" or "dna", 42, C.Faint)
+		local heading = title(card, "", 18, C.Bone, { Position = UDim2.fromOffset(8, 104), Size = UDim2.new(1, -16, 0, 24), TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd })
+		local grade = label(card, "", 16, C.Muted, { Position = UDim2.fromOffset(8, 128), Size = UDim2.new(1, -16, 0, 20), FontFace = STRONG, TextXAlignment = Enum.TextXAlignment.Center })
+		local text = label(card, "", 16, C.Muted, { Position = UDim2.fromOffset(10, 150), Size = UDim2.new(1, -20, 0, 44), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextXAlignment = Enum.TextXAlignment.Center })
+		local wasLocked = slot.locked
+		card.Activated:Connect(function()
+			ui:_act(slot.locked and "UnlockDnaSlot" or "SelectDnaSlot", { slot = slot.id })
+		end)
+		return card, function(latest)
+			slot = latest
+			if slot.locked ~= wasLocked then
+				wasLocked = slot.locked
+				mark:Destroy()
+				mark = icon(art, slot.locked and "lock" or "dna", 42, C.Faint)
+			end
+			local tint = slot.rarity and rarityOf(slot) or C.Faint
+			recolor(mark, tint)
+			edge.Color = slot.selected and C.Amber or C.Card
+			heading.Text = slot.locked and "Locked" or slot.name or "Empty slot"
+			grade.Text = slot.locked and (slot.unlock or "") or slot.rarity or ""
+			grade.TextColor3 = tint
+			text.Text = slot.locked and "Tap to unlock" or slot.text or "Roll a mutation to fill it."
+		end
+	end)
+	local panel = frame(body, UDim2.fromOffset(0, 228), UDim2.new(1, 0, 1, -228), C.Card, 18)
+	title(panel, "Mutation machine", 22, C.Bone, { Position = UDim2.fromOffset(22, 18), Size = UDim2.new(1, -280, 0, 26) })
+	label(panel, "Rolls one permanent buff into the selected slot. It replaces what is there.", 17, C.Muted, { Position = UDim2.fromOffset(22, 46), Size = UDim2.new(1, -280, 0, 44), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+	local odds = chipRow(panel, UDim2.fromOffset(22, 94), UDim2.new(1, -44, 0, 28))
+	local drawOdds = keyed(odds, function(parent, item)
+		local object = chip(parent, "", rarityOf(item))
+		return object, function(latest)
+			object.Text = latest.rarity .. " " .. latest.chance .. "%"
+		end
+	end)
+	local roll = button(panel, { name = "Roll", text = "Roll", sub = "", color = "leaf", position = UDim2.new(1, -20, 0, 16), anchor = Vector2.new(1, 0), size = UDim2.fromOffset(210, 70), onClick = function()
+		ui:_act("RollDna")
+	end })
+	return function(state)
+		local data = state.dna or {}
+		sync(data.slots)
+		drawOdds(data.odds)
+		local have = (state.generators or {}).cells or 0
+		roll.Set(nil, short(data.cost) .. " cells, have " .. short(have), have >= (data.cost or math.huge) and "leaf" or "stone")
+	end
 end
 
 ----------------------------------------------------------------------- Shop ----
@@ -2022,6 +2016,8 @@ end
 --------------------------------------------------------------------------------
 -- THE WINDOW: sidebar, header, popups
 --------------------------------------------------------------------------------
+local TAB_HEIGHT = 52
+
 function UI.new(options)
 	options = options or {}
 	local self = setmetatable({
@@ -2051,9 +2047,11 @@ function UI.new(options)
 	local side = frame(canvas, nil, nil, C.Panel, 22)
 	side.Name = "Sidebar"
 	stroke(side, C.Line, 2)
-	local nav = frame(side)
+	local nav = scroller(side, nil, nil, 5)
 	nav.Name = "Tabs"
-	list(nav, "y", 5)
+	nav.ScrollBarThickness = 4
+	nav.UIPadding.PaddingRight = UDim.new(0, 10)
+	self._nav = nav
 
 	local main = frame(canvas, nil, nil, C.Panel, 22)
 	main.Name = "Main"
@@ -2099,11 +2097,10 @@ function UI.new(options)
 		local entry
 		local made = button(nav, {
 			name = tab.id, text = tab.id, textSize = 17, icon = tab.icon, iconSize = 24, color = "moss", order = index,
-			size = UDim2.new(1, 0, 1 / #TABS, -5), onClick = function()
+			size = UDim2.new(1, 0, 0, TAB_HEIGHT), onClick = function()
 				self:Open(tab.id)
 			end,
 		})
-		new("UISizeConstraint", { MaxSize = Vector2.new(math.huge, 62) }, made.Object)
 		local need = label(made.Face, "", 14, C.Faint, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -9, 0, 0), Size = UDim2.new(0, 44, 1, 0), FontFace = STRONG, TextXAlignment = Enum.TextXAlignment.Right })
 		entry = { button = made, need = need, icon = tab.icon, locked = false }
 		tabs[tab.id] = entry
@@ -2180,7 +2177,7 @@ function UI.new(options)
 		local inset = GuiService.TopbarInset
 		local reserve = math.max(48, inset.Height / factor)
 		side.Position, side.Size = UDim2.fromOffset(10, 10), UDim2.fromOffset(sideWidth, h - 20)
-		nav.Position, nav.Size = UDim2.fromOffset(10, reserve), UDim2.new(1, -20, 1, -(reserve + 5))
+		nav.Position, nav.Size = UDim2.fromOffset(7, reserve), UDim2.new(1, -11, 1, -(reserve + 8))
 		main.Position, main.Size = UDim2.fromOffset(sideWidth + 20, 10), UDim2.fromOffset(w - sideWidth - 30, h - 20)
 		local shift = math.max(0, inset.Min.X / factor - (sideWidth + 34))
 		where.Position = UDim2.fromOffset(math.min(shift, 60), 0)
@@ -2237,7 +2234,7 @@ function UI:SetState(changes)
 	self:_syncTrade()
 end
 
--- ui:Open("Upgrades", "DNA")
+-- ui:Open("Auction House", "Listings")
 function UI:Open(id, section)
 	local need = (self.State.locks or {})[id]
 	if need and (self.State.level or 1) < need then
@@ -2260,6 +2257,19 @@ function UI:Open(id, section)
 	end
 	if section and page.select then
 		page.select(section)
+	end
+	-- bring its tab into view when something else opened the page
+	for index, tab in TABS do
+		if tab.id == id then
+			local scale = self._canvas.UIScale.Scale
+			local top, bottom = (index - 1) * (TAB_HEIGHT + 5) * scale, (index * (TAB_HEIGHT + 5) + 8) * scale
+			local y, high = self._nav.CanvasPosition.Y, self._nav.AbsoluteSize.Y
+			if top < y then
+				self._nav.CanvasPosition = Vector2.new(0, top)
+			elseif high > 0 and bottom > y + high then
+				self._nav.CanvasPosition = Vector2.new(0, bottom - high)
+			end
+		end
 	end
 	self._showHeading(id)
 	self._drawShell(self.State)

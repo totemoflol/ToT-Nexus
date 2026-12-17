@@ -136,6 +136,8 @@ cash, fossils, silver                 plain numbers, the UI shortens them
 perClick, perSecond
 critChance (12.5 means 12.5%), critMultiplier
 locks = { ["Auction House"] = 12 }    page name -> level needed
+    The 14 pages: Enclosure, Inventory, Upgrades, Evolution, Ascension, Generators,
+    DNA, Shop, Economy, Trading, "Auction House", Leaderboards, Achievements, Settings
 equipped = { name, species, rarity, bonus }
 combo = { count, multiplier, timeLeft }    timeLeft goes from 1 down to 0
 quickSlots = { { id, name, count, endsAt } }    no name = empty slot
@@ -192,12 +194,12 @@ Inventory       Equip, Unequip          kind, id
                 UsePotion, HatchEgg     kind, id
                 Merge                   id
 Upgrades        BuyUpgrade              id, amount ("1", "10", "100" or "Max")
-                Evolve                  {}
+Evolution       Evolve                  {}
                 BuyEvolutionUpgrade     id
-                Ascend                  perk
-                BuyGenerator            id
+Ascension       Ascend                  perk
+Generators      BuyGenerator            id
                 CollectGenerators       {}
-                SelectDnaSlot           slot
+DNA             SelectDnaSlot           slot
                 UnlockDnaSlot           slot
                 RollDna                 {}
 Shop            BuyShopItem             id
@@ -237,7 +239,7 @@ refuse it and refresh the listing. Never charge more than the player saw.
 6. FUNCTIONS
 ------------
 ui:SetState(changes)          merge new values and redraw
-ui:Open(page, section)        ui:Open("Upgrades", "DNA")
+ui:Open(page, section)        ui:Open("DNA")  or  ui:Open("Auction House", "Listings")
 ui:Reward(amount, kind)       floating number. kind: normal silver crit super auto
 ui:Notify(title, text, kind)  toast. kind: good bad info
 ui:OfflineRewards(data)       { seconds, capped, rows = { { icon, name, amount, detail, color } } }
@@ -264,7 +266,8 @@ and UI:Modal for popups.
   nowhere else. Amber = selected or main, green = buy or yes, red = no or loss,
   grey = cannot do this now, purple = evolution and special currency.
 - The layout is drawn for a wide phone and scaled to the screen. On tall screens
-  the sidebar shrinks to icons.
+  the sidebar shrinks to icons. The sidebar scrolls, because 14 tabs do not fit on
+  a phone.
 - Roblox does not clip rotated frames, and the icons use them. The scroller part
   hides an icon when it reaches the edge, so always put lists in scroller().
 - Lists keep their objects and update them (keyed). Do not clear and rebuild a
