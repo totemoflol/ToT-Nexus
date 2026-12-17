@@ -1087,6 +1087,20 @@ not a real run; it was only a build check: 107 "Info" buttons were created in th
 built, the Console tab has its ActionLog and OutputLog views, and the only warn line was the previous session's kick report.
 Nothing about the pressing of a "?" or the Console views was seen on screen.
 
+Changed 2026-12-17 (owner's kick theory and test): the owner thinks that TOUCHING TOO MANY Precise targets makes the server throw an
+error and kick him, and that Precise Refresh 20 s (fewer touches) helps. His first run with it (13:27 on, "running fine") has no kick
+yet. The numbers on record fit both ideas (kicks per hour of uncapped speed 70 vs capped, touch rate about 42/min in every run), so this
+is not decided. His test: the farmer finishes the three targets of one Precise token before it goes for another. New setting
+`autofarm.precisegroup` (atlasx block, default true, Farm Settings > Finish Precise Groups). `Game/Tokens.lua`: Crosshair parts are
+grouped without any hook by when they were first seen (the newest group takes a part while it has fewer than 3 parts and its last
+member was first seen at most 1.0 s earlier); `Tokens.lockGroup(part)` (called by `Autofarm.collectTargets` when it picks a precise
+target) locks that group: the `precise` provider then offers only the group's members that can still be touched (also when Precise
+Refresh would leave targets alone, since the first touch refreshes the buff), the lock ends when none is left or after 5 s (a target
+lives ~3 s). Offline only (the real Tokens module with fake Crosshair parts and a fake clock: two groups, lock, touch, buff skip while
+locked, expiry after 6 s, setting off, vanished members). Not loaded in the game: the owner said he will say when to reload. Grouping by
+first-seen time can merge or split groups when two Precise bees spawn at nearly the same time; the effect hook (FEID) would be exact but is
+not installed. The kick record's "targets walked" / uptime gives touches per minute to compare runs.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

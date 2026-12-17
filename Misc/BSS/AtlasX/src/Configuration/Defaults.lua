@@ -43,6 +43,7 @@ return {
         farmleaves = false,
         farmmarks = false,
         farmprecise = true,
+        precisegroup = true, -- Finish Precise Groups: the three targets of one Precise token are all touched before a target of another token is chosen (Atlas X)
         precisepace = false, -- wait before running to a Precise target so distance / time stays within the game's own speed
         farmprecisemark = true,
         preciserefresh = 30, -- Precise Refresh: Precise Marks are farmed when the Precision buff has this many seconds left or fewer (0-60; the buff lasts 60 s; Atlas's fixed rule is half)

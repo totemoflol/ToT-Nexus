@@ -213,6 +213,7 @@ local function collectTargets(job, field, radiusOverride)
         Tokens.markVisited(target)
         if kind == "precise" then
             Stats.increment("precisevisits")
+            Tokens.lockGroup(target) -- Finish Precise Groups: the other targets of its token come first
         end
         -- Stop at once when the target is gone (picked up on the way or
         -- despawned), and switch when something much nearer or urgent shows
@@ -478,6 +479,14 @@ function Autofarm.init()
     -- kicked run so far had it on, and the long clean runs (precise off 2 h 44 min, Precise Mark only
     -- 1 h 31 min) did not.
     PreciseTargets.setEnabled(false)
+
+    -- Finish Precise Groups follows its setting at once; switching it off lets go of a locked group.
+    Binder.watch("autofarm.precisegroup", function(finish)
+        Tokens.finishGroups = finish == true
+        if not Tokens.finishGroups then
+            Tokens.unlockGroup()
+        end
+    end)
 
     -- Ignore Honey Tokens follows its setting at once (not only on the next scan).
     Binder.watch("autofarm.ignorehoneytokens", function(ignore)

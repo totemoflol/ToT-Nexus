@@ -266,6 +266,87 @@ Tokens.comboAmount = 0
 -- on the ground so only the power tokens are picked up.
 Tokens.ignoreHoney = false
 
+--[[
+    Precise groups (Farming > Farm Settings > Finish Precise Groups, autofarm.precisegroup).
+    A Precise token makes three targets within about a second of each other. The groups are told
+    apart without any hook, by when each Crosshair part was first seen: a part joins the newest
+    group while that has fewer than GROUP_SIZE parts and its last member was first seen no more
+    than GROUP_GAP seconds ago, else it starts a new group.
+    With the setting on, the farmer LOCKS the group of the target it goes for (Tokens.lockGroup,
+    called by Autofarm): the "precise" provider then offers only that group's targets that can
+    still be touched, so all three are finished before any target of another token is chosen
+    (also when Precise Refresh would otherwise leave targets alone: the first touch refreshes the
+    buff, and the other two are still finished). The lock ends when no member is left to touch, or
+    after GROUP_LOCK_MAX seconds (a target lives about 3 s).
+]]
+local GROUP_SIZE = 3
+local GROUP_GAP = 1.0
+local GROUP_LOCK_MAX = 5
+local GROUPS_KEPT = 12
+
+Tokens.finishGroups = false -- follows autofarm.precisegroup (set by Autofarm)
+
+local groups = {} -- oldest first: { parts = { part ... }, at = when the newest member was first seen }
+local groupOf = setmetatable({}, { __mode = "k" }) -- part -> its group
+local lockedGroup, lockedAt = nil, 0
+
+local function assignGroup(part)
+    if groupOf[part] then
+        return
+    end
+    local now = os.clock()
+    local newest = groups[#groups]
+    if newest and #newest.parts < GROUP_SIZE and now - newest.at <= GROUP_GAP then
+        table.insert(newest.parts, part)
+        newest.at = now
+        groupOf[part] = newest
+        return
+    end
+    local group = { parts = { part }, at = now }
+    table.insert(groups, group)
+    groupOf[part] = group
+    if #groups > GROUPS_KEPT then
+        table.remove(groups, 1)
+    end
+end
+
+-- The targets of the locked group that can still be touched, or nil when nothing is locked.
+local function lockedMembers()
+    if not lockedGroup then
+        return nil
+    end
+    if os.clock() - lockedAt > GROUP_LOCK_MAX then
+        lockedGroup = nil
+        return nil
+    end
+    local live = {}
+    for _, part in ipairs(lockedGroup.parts) do
+        if part.Parent and Tokens.preciseOpen(part) then
+            table.insert(live, part)
+        end
+    end
+    if #live == 0 then
+        lockedGroup = nil
+        return nil
+    end
+    return live
+end
+
+-- The farmer goes for `part`: its group is finished before another one is started.
+function Tokens.lockGroup(part)
+    if not Tokens.finishGroups then
+        return
+    end
+    local group = groupOf[part]
+    if group and group ~= lockedGroup then
+        lockedGroup, lockedAt = group, os.clock()
+    end
+end
+
+function Tokens.unlockGroup()
+    lockedGroup = nil
+end
+
 Tokens.Providers = {
     tokens = function()
         if not Tokens.ignoreHoney then
@@ -325,14 +406,25 @@ Tokens.Providers = {
         -- brown (144,119,87) = yours and not yet touched, violet (119,85,255) = a Precise Mark target,
         -- grey (100,99,92) = another player's, green (17,134,19) = touched, blue (90,61,255) = turned
         -- purple. Only the first two are walked to; a part shrinking away (size < 1) has been shot.
-        -- Targets are left alone while the Precision buff has time left and Precise Convert does
-        -- not need them (Game/PreciseBuff, Farm Settings > Precise Refresh).
+        local open = partsIn(workspace:FindFirstChild("Particles"), function(child)
+            return child.Name == "Crosshair" and Tokens.preciseOpen(child)
+        end)
+        for _, part in ipairs(open) do
+            assignGroup(part)
+        end
+        -- Finish the group the farmer started (Finish Precise Groups) ...
+        if Tokens.finishGroups then
+            local members = lockedMembers()
+            if members then
+                return members
+            end
+        end
+        -- ... else leave targets alone while the Precision buff has time left and Precise Convert
+        -- does not need them (Game/PreciseBuff, Farm Settings > Precise Refresh).
         if PreciseBuff.skipTargets() then
             return {}
         end
-        return partsIn(workspace:FindFirstChild("Particles"), function(child)
-            return child.Name == "Crosshair" and Tokens.preciseOpen(child)
-        end)
+        return open
     end,
     precisemark = function()
         if PreciseBuff.skipTargets() then
