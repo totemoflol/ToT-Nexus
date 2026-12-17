@@ -8245,6 +8245,7 @@ local PlayerMods = {}
 -- reaches a Precise target; every kicked run had precise on with the override at 70 while the game's
 -- speed was 33-53 (suspected, not proven). Haste raises the game's speed and so the limit.
 local GUARD_AFTER = 2
+local NO_LIMIT = 100 -- vars.precisespeedbonus at this value (the slider's end) switches the limit off
 local guardUntil = 0
 
 local DEFAULT_WALKSPEED = 16
@@ -8284,13 +8285,16 @@ end
 
 -- The override `value` limited to the game's speed + the bonus while Precise targets are up.
 function PlayerMods.limited(value)
+    local bonus = math.clamp(tonumber(Config.get("vars.precisespeedbonus")) or 0, 0, 100)
+    if bonus >= NO_LIMIT then
+        return value -- the slider at its end: no limit at all (not even twice the game's speed)
+    end
     local now = os.clock()
     if Tokens.preciseAround() then
         guardUntil = now + GUARD_AFTER
     end
     local gameSpeed = gameValues.WalkSpeed
     if now < guardUntil and gameSpeed then
-        local bonus = math.clamp(tonumber(Config.get("vars.precisespeedbonus")) or 0, 0, 100)
         return math.min(value, gameSpeed * (1 + bonus / 100))
     end
     return value
@@ -18854,7 +18858,7 @@ return function(window, app)
         Max = 100,
         Step = 5,
         Suffix = "%",
-        Tooltip = "While one of your Precise targets is up, the walk speed is limited to the game's own speed (33 and up, more with Haste) plus this much. Running faster than the server expects at those targets is suspected of getting accounts kicked",
+        Tooltip = "While one of your Precise targets is up, the walk speed is limited to the game's own speed (33 and up, more with Haste) plus this much. 100% = no limit at all. Running faster than the server expects at those targets is suspected of getting accounts kicked",
     })
     -- [Atlas] tween speed is 1-12 (x10 studs/s, handler 186)
     movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })

@@ -1025,6 +1025,14 @@ Passive, outside the field, with another job running, with none left (one warnin
 Read live (read-only): the owner has Eggs.Gumdrops = 6039 (the stat key is right). NOT run in the game: no Gumdrops was used and the
 dropdown was not looked at. The running test build was not touched.
 
+Changed 2026-12-17 (owner: "put me at walkspeed 70 no limiters"): the running build (11e8b60, loaded 11:13:57; the owner had switched
+Pace Precise Targets on himself) was set live through Config: vars.precisespeedbonus 100, walkspeed 70 on, Dynamic Walk Speed off, Pace
+left on (his own switch; "no limiters" read as the speed cap). Per-frame check (Heartbeat, 12 s): WalkSpeed 70 on 99% of frames (the
+game's own writes only dip it for a frame; 0.3 changes/s). Code: `PlayerMods.limited` returns the override unchanged when
+vars.precisespeedbonus is 100 (the slider's end = no limit; before, 100 still meant at most twice the game's speed = 66.7 at the base
+33.35), tooltip says so. The live build still has the old clamp: with the game at 33.35 the cap is 66.7 until the next load. Kick record
+before this: 4 of the 7 kicked runs had precise on with the override at 70 and no cap (73 s / 20 / 28 / 20 min); the owner chose this.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
