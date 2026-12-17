@@ -1113,6 +1113,12 @@ walk speed 70 with no limit, Pace on, Precise Convert 80. If this run is also cl
 matters; if it is kicked in that range, the touch RATE (not finishing groups) is what counts, and Precise Refresh stays the answer.
 Build check at load: 108 "?" buttons and the Console views exist.
 
+Changed 2026-12-17 (owner: "set no delay per target, run it in my thing directly, still push"): Pace Precise Targets (the wait before
+running to each Precise target) was switched OFF live on the running test-20 build at 15:23:52 (run up 285 s, 197 targets = 41/min), through
+`AtlasX.Config.set("autofarm.precisepace", false)`: no code change and no reload. The default in `Defaults.lua` was already false, so there is
+nothing else to push. From the owner: apply settings and fixes in the running game directly where possible (the bundle cannot swap a running
+module; a code change still needs a reload) and push the same change to main. Test 20 therefore ran 4.8 min with pace on, then pace off.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
