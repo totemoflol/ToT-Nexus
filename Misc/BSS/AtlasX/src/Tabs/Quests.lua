@@ -66,7 +66,13 @@ return function(window)
     farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Width = wide })
     farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Width = wide })
     farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Width = wide })
-    farming:AddMissing("Dropdown", "Goo Method")
+    farming:AddDropdown({
+        Text = "Goo Method",
+        Flag = "autoquest.goomethod",
+        Options = { "Passive", "Gumdrops" },
+        Width = wide,
+        Tooltip = "How a Collect Goo quest task is finished. Passive: farm the field as usual and rely on gummy gear and bees (Gummy Boots, Gummy Bee ...), nothing is used up. Gumdrops: while the task needs goo and you stand in its field, a Gumdrops is dropped about every 2.5 s (needs Gumdrops in your inventory; Passive is used when you have none). Needs Farm Quests and Farm Goo",
+    })
     farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
     farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
     farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })

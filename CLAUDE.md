@@ -1010,6 +1010,21 @@ teleports to game.PlaceId 5 s after GuiService.ErrorMessageChanged; the autoexec
 (2) touch only part of the targets (a lower touch rate); (3) Precise Convert off while Farm Precise stays on (both kicked runs ended in
 its standing status). No config was changed after this kick: the owner's file still holds the test 16 settings.
 
+Changed 2026-12-17: Quests > Quest Settings > Goo Method (`autoquest.goomethod`, Atlas's own key, in AtlasFormat SAME; "Passive"
+or "Gumdrops"; Atlas X default "Passive" so nothing is used up unless chosen, Atlas's default.json has "Gumdrops"). Owner's rule:
+Gumdrops = drop Gumdrops when the quest needs goo; Passive = farm normally and rely on gummy gear / bees (Gummy Boots, Gummy Bee).
+From Atlas (handlers 130 and the quest state machine): a Collect Goo task with method Gumdrops sets a "goo quest" flag, and the item
+routine then uses "Gumdrops" while the farmer is in a field, at most every 2.5 s, through PlayerActivesCommand {Name = "Gumdrops"} (the
+same remote as Remotes.useItem; Atlas first checks the item is in the inventory, stats.Eggs.Gumdrops). `Features/Quests/QuestFarming.lua`:
+the plan of a Collect Goo task has `goo = true`; new loop `questfarming.gumdrops` (0.5 s, started with Farm Quests) calls
+`QuestFarming.dropStep()`: method Gumdrops + goo plan + Runner job "Autofarm" + the character inside the plan's field (3 studs margin)
++ 2.5 s since the last drop + Eggs.Gumdrops > 0; the quests are read again right before a drop (`update()`) so a finished task
+wastes none. No Gumdrops left -> one warning and passive farming. The Quests tab status line adds " - Gumdrops: N left" / " - passive".
+Needs Farm Quests and Farm Goo. Checked offline only (stubbed game modules, fake clock): drops at 0 / 2.5 / 5 / 7.5 s, none when
+Passive, outside the field, with another job running, with none left (one warning), for a pollen task, or after the task is done.
+Read live (read-only): the owner has Eggs.Gumdrops = 6039 (the stat key is right). NOT run in the game: no Gumdrops was used and the
+dropdown was not looked at. The running test build was not touched.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

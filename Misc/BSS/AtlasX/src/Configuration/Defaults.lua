@@ -144,6 +144,7 @@ return {
         farm = false, -- farm what the active quests ask for
         pollen = true, -- "Collect Pollen" tasks
         goo = true, -- "Collect Goo" tasks
+        goomethod = "Passive", -- how Collect Goo tasks are finished: "Passive" (farm normally, rely on gummy gear and bees) or "Gumdrops" (drop Gumdrops while the quest needs goo)
         mobs = true, -- "Defeat Monsters" tasks (farm the field they spawn in)
         tokens = true, -- "Collect Tokens" tasks with a field
         memorymatch = true, -- "Match Pairs" tasks

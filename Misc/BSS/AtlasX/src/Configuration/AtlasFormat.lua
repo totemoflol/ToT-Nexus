@@ -243,6 +243,7 @@ AtlasFormat.SAME = {
     "combat.killkingbeetle",
     "autoquest.pollen",
     "autoquest.goo",
+    "autoquest.goomethod",
     "autoquest.mobs",
     "autoquest.memorymatch",
     "autoquest.puffshrooms",
