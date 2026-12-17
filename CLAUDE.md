@@ -1128,6 +1128,26 @@ the clean run of test 19 reached 1321 targets in 111 min at 11.8/min (Precise Re
 many touches in a short time, or the speed on top of them; the capped runs survived 2400+ targets (one kicked at 2439 / 2528, one clean at
 2409). The only config that ran past 1 h at speed 70 without a cap: Precise Refresh 20. The owner's Atlas X was left as it was (no setting changed).
 
+Precise bee facts read from the game 2026-12-17 (owner: "see if you can find anything about it or logic about it"; decompile works on the
+Delta executor: `decompile(moduleScript)`, all 636 client scripts scanned). (1) NO client script sends a touch to the server: the only
+users of the target code are `LocalFX.LocalTargetPracticeBeam` (visuals), `LocalFX.PrecisionPopUp`, `ParticleTools.MakeCrosshairDisk`, and
+the definitions in `BeeAbilityDefs` / `BeeTypes`; the server decides a touch from the player's position. A target is a disk of radius 4.25
+(vertical -5..+20 above it, `isOnDisk`), lives `Config.TargetPracticeBeamDur` = 2.5 s, and the client shoots it (`Precise Shot` effect) when
+it is "Activated" and its age is >= 2.2 s. (2) `BeeAbilityDefs["Target Practice"]` (game text): the bee flies up and projects 3 targets,
+running on one ACTIVATES it. When ALL 3 are activated: all ability tokens in the field are collected and ONE stack of Precision is granted
+(+2% Super-Crit chance, Dur 60 s, MaxCombo 10, Buffs.Precision, icon 8172818074; a partial group gives no stack). After a few seconds every
+activated target creates a Focus token and is shot: pollen = 2x the bee's attack (+10% per level) from 29 flowers (more with Flame Heat);
+an unactivated target creates a Red Boost token. Standing on a target when it is shot collects all ability tokens and converts the bag
+(Precise Convert). Gifted Precise: only the farthest target activated -> a Precise Mark (+7% crit / super-crit, 3 stacks). The ability:
+UseCooldown 24 s, TryCooldown 6 s, Success 25%, its token (Collectibles "Target Practice") lasts 8 s. (3) The owner's hive has 13 Precise
+bees, all level 15, none gifted: enough for about 14 groups (42 targets) a minute, which is the touch rate seen in every kicked run.
+Each completed group = "collect all ability tokens in the field" + a Precision stack; each activated target = a Focus token + a shot
+over 29 flowers: heavy server work that scales with the touch rate; whether one of those paths throws and kicks is NOT known (the server
+code is not visible). (4) To hold x10 you only need ONE completed group per 60 s; Precise Refresh 40 means a group when the bar is at 40 s
+or less, about one per 20 s. Finish Precise Groups matters for that: touching 2 of 3 gives no stack.
+Kick test 21 STARTED 2026-12-17 16:11:17 (build d0473b4): Precise Refresh 40, group rule on, pace off, speed 70 with no limit, Precise
+Convert 80. Owner: "I think it is just collecting too fast".
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
