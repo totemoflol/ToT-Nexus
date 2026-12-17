@@ -1,3 +1,17 @@
+# CRITICAL FIRST INSTRUCTION — REPLACE THE ENTIRE EXISTING UI
+
+Before implementing gameplay systems or building on top of any existing interface, inspect the Roblox project and **remove all existing user-interface designs and UI instances**. Do not keep, reuse, reskin, or partially patch the old UI. Treat the existing interface as disposable and create a completely new, cohesive Idle Dinosaur UI from the ground up.
+
+This means replacing all existing UI screens and components, including (where present) ScreenGuis, frames, buttons, labels, menus, HUD elements, inventory/shop interfaces, navigation, popups, notifications, and other player-facing interface elements in StarterGui, PlayerGui, or elsewhere. Remove obsolete UI scripts and controllers when they belong only to the discarded interface. Check references and dependencies before removing anything so the new UI does not break gameplay systems.
+
+Build **the complete interface for the whole game**, not just the first screen or a temporary prototype. Every system and feature specified in this prompt must have its own finished, usable UI and fit into one consistent design language: all ten navigation tabs, Enclosure/clicking screen, inventory and category views, upgrades, shop, Economy (selling and market), trading flows, Auction House (auctions and fixed-price listings), leaderboards, achievements, settings, profiles, progression/prestige screens, generators, DNA mutation machine, offline-reward popup, tutorials, confirmations, notifications, and all relevant empty, loading, locked, error, and success states. Include responsive layouts and usable controls for mobile, tablet, and desktop.
+
+Do not leave placeholder buttons, dead tabs, unconnected mockups, or important systems accessible only through developer commands. Connect every UI control to the real underlying game systems and display authoritative player/server state. Keep UI code modular and separate from server-authoritative gameplay logic. Preserve useful non-UI gameplay code, data, assets, and services; this instruction is to replace the interface, **not to wipe the entire game project or erase player data**. If existing gameplay code is tightly coupled to the old UI, refactor the boundary carefully and verify the replacement works.
+
+Make this the first implementation priority: establish the new UI architecture and visual system, then implement and integrate the full set of screens as their corresponding gameplay systems are built. Do not publish the experience without the user's approval.
+
+---
+
 # IDLE DINOSAUR — MASTER BUILD PROMPT
 
 > **Project:** Idle Dinosaur  
