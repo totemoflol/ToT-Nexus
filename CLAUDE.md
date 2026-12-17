@@ -1101,6 +1101,18 @@ locked, expiry after 6 s, setting off, vanished members). Not loaded in the game
 first-seen time can merge or split groups when two Precise bees spawn at nearly the same time; the effect hook (FEID) would be exact but is
 not installed. The kick record's "targets walked" / uptime gives touches per minute to compare runs.
 
+Kick test 19 RESULT 2026-12-17: the run that started 13:27:31 (build d3333bd: Precise Refresh 20 s on ALL Precise targets and marks,
+Precise Convert at 80%, Pace on, walk speed 70 with NO limit, Farm Precise + Mark on) was still alive and clean at 15:18:47 = 1 h 51 min
+(ended by the owner's reload at 15:19:05, 6691 s, no kick). 1321 targets walked = 11.8 per minute, against about 42 per minute in every
+earlier run (-72%). Speed was not the reason it survived: fastest velocity 84, 29 of the last 40 chases above the game's speed, game speed
+37-76 with Haste. Earlier runs with the same speed 70 and no limit were kicked after 1.2 / 5.6 / 15 / 20 / 20 / 26 / 28 / 24 min.
+This supports the owner's theory (many Precise touches make the server fail / kick) over the speed theory; one clean run (6691 s) is
+still a single sample (the capped run was also clean for 58 min once, and the no-override run for 119 min with auto quest on).
+TEST 20 STARTED 15:19:05 (build 80d42f4): Precise Refresh 60 s (= every target touched again, about 42/min), Finish Precise Groups ON,
+walk speed 70 with no limit, Pace on, Precise Convert 80. If this run is also clean for well over the old 17-28 min, the group rule
+matters; if it is kicked in that range, the touch RATE (not finishing groups) is what counts, and Precise Refresh stays the answer.
+Build check at load: 108 "?" buttons and the Console views exist.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
