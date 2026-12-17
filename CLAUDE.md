@@ -1048,6 +1048,24 @@ all the time the bar stayed between 0.70 and 1.0 (x10 in every sample). Offline:
 30 s / x9 / no tile / no text / slider 60 / switch off; the reading is reused for 0.5 s). The new build was NOT loaded in the game
 (the owner's test was running) and the walk to or past a mark was not watched.
 
+Changed 2026-12-17 (owner: "put the precise thing to 20 seconds"; "if I turn on a feature it won't show the description, only when I
+press the ? icon"; "add a console tab with a console and Atlas X action logs"). (1) Live, running build: vars.walkspeedenabled on,
+walkspeed 70, Dynamic Walk Speed switched OFF (the owner had it on; it replaces the fixed speed, so 70 was not applied: WalkSpeed 50
+= the game's, then 70.00 after) and its multiplier 1.5 kept, autofarm.preciserefresh 20 (the default in code stays 30). (2) Descriptions:
+`Section:_register` no longer shows a tooltip on MouseEnter (a tap on a touch screen counts as hovering, so turning a switch on
+popped the description up). New `UI/Controls/Info.lua`: a round "?" button (18 px, was a 14 px "i" on switches only) on every
+control with a Tooltip: Switch (right edge), Slider (right of a shortened bar), Dropdown and Modal (inside the header, left of the
+chevron; the text row is shorter), Textbox (right end, input moved left), Button (inside, extra right padding). Pressing it shows
+the box (`Window:ShowTooltip(title, text, source)`), pressing the same "?" again hides it (`Window.TooltipSource`); the box still
+vanishes after 4 s. Relies on a nested GuiButton taking the press so the switch / dropdown under it is not toggled: NOT checked on
+screen. (3) Console tab (`Tabs/Console.lua`, last-but-one in `Tabs/Order.lua` with `Custom = true`, which Bootstrap now passes to
+`ReserveTab`; the tab has no columns): bar with "Actions" / "Output" and "Copy" / "Clear". Actions = every Atlas X log line
+(`UI/LogView.lua`, the Logger history + live) plus each change of `Runner.status()` as an "Action" line (digits ignored, repeats
+dropped); Output = the game's console (`LogService:GetLogHistory()` last 150 when the view opens, then `MessageOut` live; the
+connection exists only while the Output view and the tab are open). Clear on Actions also clears the Logger history (what the
+floating Debug > Show Console shows); Clear on Output only hides older lines (its filter is the clear time). Compiled, linted and
+bundled (identical rebuild); NOT loaded in the game.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

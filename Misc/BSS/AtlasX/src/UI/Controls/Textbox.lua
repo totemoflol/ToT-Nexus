@@ -19,6 +19,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Binding = require("UI/Binding")
+local Info = require("UI/Controls/Info")
 
 return function(section, options)
     local control = { Section = section }
@@ -55,8 +56,9 @@ return function(section, options)
         Name = "Input",
         BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, 0, 0, 0),
-        Size = hasLabel and UDim2.new(options.Wide and 0.65 or 0.45, 0, 1, 0) or UDim2.fromScale(1, 1),
+        Position = UDim2.new(1, -(Info.has(options) and Info.SIZE + 6 or 0), 0, 0),
+        Size = hasLabel and UDim2.new(options.Wide and 0.65 or 0.45, 0, 1, 0)
+            or UDim2.new(1, -(Info.has(options) and Info.SIZE + 6 or 0), 1, 0),
         Font = Theme.Fonts.Bold,
         PlaceholderText = options.Placeholder or "",
         PlaceholderColor3 = Theme.Colors.SubText,
@@ -119,7 +121,8 @@ return function(section, options)
         Binding.write(control, options, value)
     end))
 
-    section:_register(frame, options.Text or options.Placeholder, options.Tooltip)
+    Info.attach(section, frame, options, { Position = UDim2.new(1, -4, 0.5, 0) })
+    section:_register(frame, options.Text or options.Placeholder)
 
     function control:Set(newValue)
         apply(newValue)

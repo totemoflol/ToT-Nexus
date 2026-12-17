@@ -26,7 +26,7 @@ return function(section, options)
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     })
-    section:_register(label, options.Text, options.Tooltip)
+    section:_register(label, options.Text)
 
     local control = { Frame = label, Section = section }
 

@@ -19,6 +19,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Binding = require("UI/Binding")
+local Info = require("UI/Controls/Info")
 
 local function round(value, step)
     return math.floor(value / step + 0.5) * step
@@ -51,15 +52,18 @@ return function(section, options)
     })
     control.Frame = frame
 
+    -- a slider with a description is a little shorter: the "?" button sits to the right of the bar
+    local hasInfo = Info.has(options)
     local bar = Create("TextButton", {
         Name = "Bar",
         Text = "",
         AutoButtonColor = false,
         BackgroundColor3 = Theme.Colors.Control,
         ClipsDescendants = true,
-        Size = UDim2.fromScale(1, 1),
+        Size = hasInfo and UDim2.new(1, -(Info.SIZE + 6), 1, 0) or UDim2.fromScale(1, 1),
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
+    Info.attach(section, frame, options, { Position = UDim2.new(1, -2, 0.5, 0) })
     -- [Atlas shot] (52, 53, 57) bar with a (66, 67, 71) fill; the name and
     -- the value in grey GothamBold 14.
     local fill = Create("Frame", {
@@ -144,7 +148,7 @@ return function(section, options)
         end
     end))
 
-    section:_register(frame, options.Text, options.Tooltip)
+    section:_register(frame, options.Text)
 
     function control:Set(newValue)
         apply(newValue)

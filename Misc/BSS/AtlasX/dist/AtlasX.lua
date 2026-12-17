@@ -18636,7 +18636,7 @@ function Bootstrap.start(launcher)
 
     local entries = {}
     for _, entry in ipairs(TabOrder) do
-        local tab = window:ReserveTab({ Name = entry.Name, Split = entry.Split ~= false })
+        local tab = window:ReserveTab({ Name = entry.Name, Split = entry.Split ~= false, Custom = entry.Custom == true })
         table.insert(entries, { Module = entry.Module, Name = entry.Name, Tab = tab })
     end
 
@@ -19253,6 +19253,224 @@ return function(window, app)
     return tab
 end
 end
+BUNDLED_MODULES["Tabs/Console"] = function(...)
+--[[
+    Tabs/Console.lua
+    The Console tab: two views of what is going on.
+
+        Actions   what Atlas X does: its own log (every line it writes: tweens, walks,
+                  purchases, quests, bosses, warnings, errors) and every change of its status
+                  ("Farming Pepper Patch", "Converting honey" ...), newest at the bottom
+        Output    the game's console (LogService): prints, warnings and errors of the game and
+                  of other scripts; read when the view is open, nothing is recorded while it
+                  is closed
+
+    Copy puts the open view's text on the clipboard; Clear empties it (Actions also empties
+    the log that the Debug > Show Console window shows; Output only hides what was there).
+    This tab is separate from the floating console (Debug > Show Console).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Env = require("Core/Env")
+local Logger = require("Core/Logger")
+local Services = require("Core/Services")
+local Runner = require("Features/Runner")
+local Theme = require("UI/Theme")
+local Create = require("UI/Create")
+local LogView = require("UI/LogView")
+
+local ACTION_COLOR = Color3.fromRGB(120, 200, 255) -- a change of Atlas X's status
+local OUTPUT_INFO_COLOR = Color3.fromRGB(130, 190, 255)
+local OUTPUT_HISTORY = 150 -- lines of the game's log read when the Output view opens
+
+local function timeText(unix)
+    local ok, text = pcall(os.date, "%H:%M:%S", unix)
+    return ok and text or "--:--:--"
+end
+
+local function outputLevel(messageType)
+    if messageType == Enum.MessageType.MessageError then
+        return "Error"
+    elseif messageType == Enum.MessageType.MessageWarning then
+        return "Warn"
+    elseif messageType == Enum.MessageType.MessageInfo then
+        return "Info"
+    end
+    return "Output"
+end
+
+return function(window)
+    local tab = window:AddTab({ Name = "Console", Custom = true })
+    local maid = window.Maid
+
+    local colors = {}
+    for level, color in pairs(Logger.Colors) do
+        colors[level] = color
+    end
+    colors.Action = ACTION_COLOR
+    colors.Output = Logger.Colors.Info
+
+    -- the two views --------------------------------------------------------------------
+    local viewPosition = UDim2.fromOffset(6, 34)
+    local viewSize = UDim2.new(1, -12, 1, -40)
+    local actions = LogView.new(tab.Frame, { Name = "ActionLog", Position = viewPosition, Size = viewSize, Colors = colors })
+    local output = LogView.new(tab.Frame, {
+        Name = "OutputLog",
+        Position = viewPosition,
+        Size = viewSize,
+        Colors = {
+            Output = Logger.Colors.Info,
+            Info = OUTPUT_INFO_COLOR,
+            Warn = Logger.Colors.Warn,
+            Error = Logger.Colors.Error,
+        },
+    })
+    output.Frame.Visible = false
+
+    -- Actions: Atlas X's log, then every status change after it
+    for _, entry in ipairs(Logger.history()) do
+        actions:Add(entry)
+    end
+    maid:Give(Logger.subscribe(function(entry)
+        actions:Add(entry)
+    end))
+    -- a status that only changes in its numbers (a countdown) or repeats is one line
+    local lastShape = nil
+    maid:Give(Runner.onStatus(function(text)
+        local shape = string.gsub(tostring(text), "%d+", "#")
+        if text == "" or shape == lastShape then
+            return
+        end
+        lastShape = shape
+        actions:Add({ time = timeText(os.time()), level = "Action", message = tostring(text) })
+    end))
+
+    -- Output: the game's console, read only while this view is open
+    local current = "Actions"
+    local outputClearedAt = 0
+    local outputConnection = nil
+
+    local function outputEntry(item)
+        return {
+            time = timeText(item.timestamp),
+            level = outputLevel(item.messageType),
+            message = tostring(item.message),
+        }
+    end
+
+    local function stopOutput()
+        if outputConnection then
+            outputConnection:Disconnect()
+            outputConnection = nil
+        end
+    end
+
+    local function startOutput()
+        if outputConnection then
+            return
+        end
+        local entries = {}
+        local ok, history = pcall(function()
+            return Services.LogService:GetLogHistory()
+        end)
+        if ok and type(history) == "table" then
+            for index = math.max(1, #history - OUTPUT_HISTORY + 1), #history do
+                if history[index].timestamp >= outputClearedAt then
+                    table.insert(entries, outputEntry(history[index]))
+                end
+            end
+        end
+        output:SetEntries(entries)
+        outputConnection = Services.LogService.MessageOut:Connect(function(message, messageType)
+            output:Add(outputEntry({ message = message, messageType = messageType, timestamp = os.time() }))
+        end)
+    end
+
+    local function refreshOutput()
+        if current == "Output" and tab.Frame.Visible then
+            startOutput()
+        else
+            stopOutput()
+        end
+    end
+    maid:Give(tab.Frame:GetPropertyChangedSignal("Visible"):Connect(refreshOutput))
+    maid:Give(function()
+        stopOutput()
+    end)
+
+    -- the bar -------------------------------------------------------------------------------
+    local bar = Create("Frame", {
+        Name = "Bar",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(6, 6),
+        Size = UDim2.new(1, -12, 0, 22),
+        Parent = tab.Frame,
+    })
+
+    local function barButton(text, anchorRight, offset, width)
+        local button = Create("TextButton", {
+            Name = text,
+            AnchorPoint = Vector2.new(anchorRight and 1 or 0, 0),
+            Position = UDim2.new(anchorRight and 1 or 0, offset, 0, 0),
+            Size = UDim2.fromOffset(width or 62, 22),
+            BackgroundColor3 = Theme.Colors.Control,
+            Font = Theme.Fonts.Bold,
+            Text = text,
+            TextColor3 = Theme.Colors.SubText,
+            TextSize = Theme.Sizes.SmallTextSize + 1,
+            AutoButtonColor = false,
+            Parent = bar,
+        }, { Create.corner(Theme.Sizes.Corner) })
+        return button
+    end
+
+    local viewButtons = {
+        Actions = barButton("Actions", false, 0),
+        Output = barButton("Output", false, 68),
+    }
+    local function select(name)
+        current = name
+        actions.Frame.Visible = name == "Actions"
+        output.Frame.Visible = name == "Output"
+        for key, button in pairs(viewButtons) do
+            local on = key == name
+            button.BackgroundTransparency = on and 0 or 0.55
+            button.TextColor3 = on and Theme.Colors.Text or Theme.Colors.SubText
+        end
+        refreshOutput()
+    end
+    for key, button in pairs(viewButtons) do
+        maid:Give(button.MouseButton1Click:Connect(function()
+            select(key)
+        end))
+    end
+
+    local clearButton = barButton("Clear", true, 0)
+    local copyButton = barButton("Copy", true, -68)
+    maid:Give(clearButton.MouseButton1Click:Connect(function()
+        if current == "Actions" then
+            actions:Clear()
+            Logger.clear()
+        else
+            outputClearedAt = os.time()
+            output:Clear()
+        end
+    end))
+    maid:Give(copyButton.MouseButton1Click:Connect(function()
+        local view = current == "Actions" and actions or output
+        if Env.setclipboard then
+            Env.setclipboard(view:Text())
+            window:Notify("Console", "Copied to the clipboard")
+        else
+            window:Notify("Console", "Clipboard is not available in this executor")
+        end
+    end))
+
+    select("Actions")
+    return tab
+end
+end
 BUNDLED_MODULES["Tabs/Debug"] = function(...)
 --[[
     Tabs/Debug.lua
@@ -19864,6 +20082,7 @@ return {
     { Module = "Tabs/Webhook", Name = "Webhook" },
     { Module = "Tabs/Config", Name = "Config" },
     { Module = "Tabs/Debug", Name = "Debug" },
+    { Module = "Tabs/Console", Name = "Console", Custom = true }, -- no columns: the tab builds its own views
     { Module = "Tabs/Special", Name = "Special" },
 }
 end
@@ -22192,6 +22411,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Notify = require("UI/Notify")
+local Info = require("UI/Controls/Info")
 
 -- [Atlas] click ripple (handler 236 AddButton): a circle image that grows
 -- from the click point while fading from 0.5 to 1 transparency in 0.5 s.
@@ -22239,8 +22459,9 @@ return function(section, options, parent)
         Parent = parent or section.Box,
     }, {
         Create.corner(Theme.Sizes.Corner),
-        Create.padding(0, Theme.Sizes.ButtonPadding, 0, Theme.Sizes.ButtonPadding),
+        Create.padding(0, Theme.Sizes.ButtonPadding + (Info.has(options) and Info.SIZE + 2 or 0), 0, Theme.Sizes.ButtonPadding),
     })
+    Info.attach(section, button, options, { Position = UDim2.new(1, -(Theme.Sizes.ButtonPadding * 0.5 + 2), 0.5, 0) })
     Style.button(button)
     Style.shieldText(button) -- the accent gradient must not tint the label
     if options.Width then
@@ -22248,7 +22469,7 @@ return function(section, options, parent)
         button.AutomaticSize = Enum.AutomaticSize.None
         button.Size = UDim2.new(0, options.Width, 0, Theme.Sizes.ControlHeight)
     end
-    section:_register(button, options.Text, options.Tooltip)
+    section:_register(button, options.Text)
 
     local maid = section.Window.Maid
     maid:Give(button.MouseEnter:Connect(function()
@@ -22314,6 +22535,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Binding = require("UI/Binding")
+local Info = require("UI/Controls/Info")
 local Animate = require("UI/Animate")
 local Util = require("Core/Util")
 
@@ -22360,7 +22582,7 @@ return function(section, options)
         Name = "Content",
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(9, 0),
-        Size = UDim2.new(1, -37, 1, 0),
+        Size = UDim2.new(1, -37 - (Info.has(options) and Info.SIZE + 6 or 0), 1, 0),
         ClipsDescendants = true,
         Parent = header,
     }, { Create.list(0, Enum.FillDirection.Horizontal) })
@@ -22408,6 +22630,9 @@ return function(section, options)
             Parent = arrow,
         }, { Create.corner(1) })
     end
+
+    -- description: a "?" inside the header, left of the chevron (pressing it does not open the list)
+    Info.attach(section, header, options, { Position = UDim2.new(1, -26, 0.5, 0) })
 
     local panel = Create("Frame", {
         Name = "Panel",
@@ -22592,7 +22817,7 @@ return function(section, options)
         end
     end))
 
-    section:_register(frame, options.Text, options.Tooltip)
+    section:_register(frame, options.Text)
 
     function control:Set(newValue)
         apply(newValue)
@@ -22605,6 +22830,69 @@ return function(section, options)
 
     return control
 end
+end
+BUNDLED_MODULES["UI/Controls/Info"] = function(...)
+--[[
+    UI/Controls/Info.lua
+    The round "?" button on a control that has a description. It is the ONLY way a description
+    is shown: hovering or tapping the control itself (turning a switch on, dragging a slider)
+    shows nothing; pressing the "?" shows the description box (Window:ShowTooltip) and pressing
+    it again hides it.
+
+        Info.attach(section, parent, options, place)
+            parent   the control's frame; the button is a child of it
+            options  the control's options (Text, Tooltip)
+            place    { Position = UDim2, AnchorPoint = Vector2, ZIndex = number } (optional;
+                     default: right edge, centred, 12 px in)
+
+    Returns the button, or nil when the control has no description. `Info.SIZE` is the button's
+    width and height, so controls can leave room for it.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Theme = require("UI/Theme")
+local Create = require("UI/Create")
+
+local Info = {}
+
+Info.SIZE = 18 -- px; large enough to press on a touch screen
+
+function Info.has(options)
+    return options ~= nil and options.Tooltip ~= nil and options.Tooltip ~= ""
+end
+
+function Info.attach(section, parent, options, place)
+    if not Info.has(options) then
+        return nil
+    end
+    place = place or {}
+    local button = Create("TextButton", {
+        Name = "Info",
+        AnchorPoint = place.AnchorPoint or Vector2.new(1, 0.5),
+        Position = place.Position or UDim2.new(1, -12, 0.5, 0),
+        Size = UDim2.fromOffset(Info.SIZE, Info.SIZE),
+        BackgroundTransparency = 1,
+        Font = Theme.Fonts.Bold,
+        Text = "?",
+        TextColor3 = Theme.Colors.SubText,
+        TextSize = 12,
+        AutoButtonColor = false,
+        ZIndex = place.ZIndex or 3,
+        Parent = parent,
+    }, { Create.corner(Info.SIZE / 2), Create.stroke(Theme.Colors.SubText, 1) })
+    local window = section.Window
+    window.Maid:Give(button.MouseButton1Click:Connect(function()
+        if window.TooltipSource == button and window.Tooltip then
+            window:HideTooltip()
+        else
+            window:ShowTooltip(tostring(options.Text or ""), options.Tooltip, button)
+        end
+    end))
+    return button
+end
+
+return Info
 end
 BUNDLED_MODULES["UI/Controls/Label"] = function(...)
 --[[
@@ -22635,7 +22923,7 @@ return function(section, options)
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     })
-    section:_register(label, options.Text, options.Tooltip)
+    section:_register(label, options.Text)
 
     local control = { Frame = label, Section = section }
 
@@ -22822,7 +23110,7 @@ function Missing.build(section, kind, name, options)
     window.Maid:Give(frame.MouseButton1Click:Connect(function()
         window:Notify(tostring(name), options.Note or "This feature is not available yet.", 3)
     end))
-    section:_register(frame, text, options.Tooltip)
+    section:_register(frame, text)
     window:_trackMissing(frame)
     return { Frame = frame, Section = section, Missing = true }
 end
@@ -22848,6 +23136,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Binding = require("UI/Binding")
+local Info = require("UI/Controls/Info")
 local Util = require("Core/Util")
 
 return function(section, options)
@@ -22890,9 +23179,10 @@ return function(section, options)
         TextTransparency = 0.4,
         TextXAlignment = Enum.TextXAlignment.Right,
         Position = UDim2.new(0.6, 0, 0, 0),
-        Size = UDim2.new(0.4, -30, 1, 0),
+        Size = UDim2.new(0.4, -30 - (Info.has(options) and Info.SIZE + 6 or 0), 1, 0),
         Parent = button,
     })
+    Info.attach(section, button, options, { Position = UDim2.new(1, -26, 0.5, 0) })
     local chevron = Create("Frame", {
         Name = "Arrow",
         BackgroundTransparency = 1,
@@ -23078,7 +23368,7 @@ return function(section, options)
     end
 
     maid:Give(button.MouseButton1Click:Connect(openPicker))
-    section:_register(button, options.Text, options.Tooltip)
+    section:_register(button, options.Text)
 
     function control:Set(newValue)
         apply(newValue)
@@ -23156,6 +23446,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Binding = require("UI/Binding")
+local Info = require("UI/Controls/Info")
 
 local function round(value, step)
     return math.floor(value / step + 0.5) * step
@@ -23188,15 +23479,18 @@ return function(section, options)
     })
     control.Frame = frame
 
+    -- a slider with a description is a little shorter: the "?" button sits to the right of the bar
+    local hasInfo = Info.has(options)
     local bar = Create("TextButton", {
         Name = "Bar",
         Text = "",
         AutoButtonColor = false,
         BackgroundColor3 = Theme.Colors.Control,
         ClipsDescendants = true,
-        Size = UDim2.fromScale(1, 1),
+        Size = hasInfo and UDim2.new(1, -(Info.SIZE + 6), 1, 0) or UDim2.fromScale(1, 1),
         Parent = frame,
     }, { Create.corner(Theme.Sizes.Corner) })
+    Info.attach(section, frame, options, { Position = UDim2.new(1, -2, 0.5, 0) })
     -- [Atlas shot] (52, 53, 57) bar with a (66, 67, 71) fill; the name and
     -- the value in grey GothamBold 14.
     local fill = Create("Frame", {
@@ -23281,7 +23575,7 @@ return function(section, options)
         end
     end))
 
-    section:_register(frame, options.Text, options.Tooltip)
+    section:_register(frame, options.Text)
 
     function control:Set(newValue)
         apply(newValue)
@@ -23303,7 +23597,7 @@ BUNDLED_MODULES["UI/Controls/Switch"] = function(...)
     toggles: checkmark.Text = enabled and "✓" or ""), and the name after it.
     [Atlas shot] the box is 20 x 20, dark blue (the accent darkened), the
     name GothamMedium 14 in light grey; a toggle with a description has a
-    round "i" on the right that shows it.
+    round "?" on the right that shows it (the only way it is shown).
 
         section:AddSwitch({
             Text = "Autofarm",
@@ -23323,6 +23617,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Binding = require("UI/Binding")
+local Info = require("UI/Controls/Info")
 
 return function(section, options)
     local control = { Section = section }
@@ -23358,7 +23653,7 @@ return function(section, options)
         Parent = box,
     })
 
-    local hasInfo = options.Tooltip ~= nil and options.Tooltip ~= ""
+    local hasInfo = Info.has(options)
     local detailWidth = options.Detail and 62 or 0
     Create.text({
         Name = "Label",
@@ -23389,27 +23684,8 @@ return function(section, options)
         })
     end
 
-    if hasInfo then
-        -- [Atlas shot] round "i" button: shows the description (touch screens
-        -- have no hover).
-        local info = Create("TextButton", {
-            Name = "Info",
-            AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, -12, 0.5, 0),
-            Size = UDim2.fromOffset(14, 14),
-            BackgroundTransparency = 1,
-            Font = Theme.Fonts.Bold,
-            Text = "i",
-            TextColor3 = Theme.Colors.SubText,
-            TextSize = 11,
-            AutoButtonColor = false,
-            ZIndex = 2,
-            Parent = frame,
-        }, { Create.corner(7), Create.stroke(Theme.Colors.SubText, 1) })
-        section.Window.Maid:Give(info.MouseButton1Click:Connect(function()
-            section.Window:ShowTooltip(tostring(options.Text or ""), options.Tooltip)
-        end))
-    end
+    -- round "?" button on the right: the only way the description is shown
+    Info.attach(section, frame, options, { Position = UDim2.new(1, -12, 0.5, 0), ZIndex = 2 })
 
     local function render()
         checkmark.Text = value and Theme.CheckMark or ""
@@ -23430,7 +23706,7 @@ return function(section, options)
         Binding.write(control, options, value)
     end))
 
-    section:_register(frame, options.Text, options.Tooltip)
+    section:_register(frame, options.Text)
 
     function control:Set(newValue)
         apply(newValue)
@@ -23472,6 +23748,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Binding = require("UI/Binding")
+local Info = require("UI/Controls/Info")
 
 return function(section, options)
     local control = { Section = section }
@@ -23508,8 +23785,9 @@ return function(section, options)
         Name = "Input",
         BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, 0, 0, 0),
-        Size = hasLabel and UDim2.new(options.Wide and 0.65 or 0.45, 0, 1, 0) or UDim2.fromScale(1, 1),
+        Position = UDim2.new(1, -(Info.has(options) and Info.SIZE + 6 or 0), 0, 0),
+        Size = hasLabel and UDim2.new(options.Wide and 0.65 or 0.45, 0, 1, 0)
+            or UDim2.new(1, -(Info.has(options) and Info.SIZE + 6 or 0), 1, 0),
         Font = Theme.Fonts.Bold,
         PlaceholderText = options.Placeholder or "",
         PlaceholderColor3 = Theme.Colors.SubText,
@@ -23572,7 +23850,8 @@ return function(section, options)
         Binding.write(control, options, value)
     end))
 
-    section:_register(frame, options.Text or options.Placeholder, options.Tooltip)
+    Info.attach(section, frame, options, { Position = UDim2.new(1, -4, 0.5, 0) })
+    section:_register(frame, options.Text or options.Placeholder)
 
     function control:Set(newValue)
         apply(newValue)
@@ -24619,9 +24898,10 @@ end
 --[[
     [Atlas] tooltip (handler 233): a dark box in the bottom-right corner of
     the window with the control's name and its description. A new tooltip
-    replaces the old one; each disappears after 4 s.
+    replaces the old one; each disappears after 4 s. `source` (optional) is the
+    "?" button that asked for it, so that pressing it again hides the box.
 ]]
-function Window:ShowTooltip(title, text)
+function Window:ShowTooltip(title, text, source)
     if text == nil then
         title, text = "", title -- ShowTooltip(text)
     end
@@ -24668,12 +24948,14 @@ function Window:ShowTooltip(title, text)
         Parent = box,
     })
     self.Tooltip = box
+    self.TooltipSource = source
     task.delay(4, function()
         if box.Parent then
             box:Destroy()
         end
         if self.Tooltip == box then
             self.Tooltip = nil
+            self.TooltipSource = nil
         end
     end)
 end
@@ -24683,6 +24965,7 @@ function Window:HideTooltip()
         self.Tooltip:Destroy()
         self.Tooltip = nil
     end
+    self.TooltipSource = nil
 end
 
 -- Hides every control whose label does not contain `query`. [QoL] Tabs with
@@ -25199,14 +25482,10 @@ function Section:SetCollapsed(collapsed, temporary)
 end
 
 -- Registers a control for search and tooltips (used by UI/Controls/*).
-function Section:_register(frame, text, tooltip)
+function Section:_register(frame, text)
+    -- A description is shown only by the control's "?" button (UI/Controls/Info), never by
+    -- hovering or tapping the control: turning a switch on must not pop it up.
     table.insert(self.Window.Controls, { Text = tostring(text or ""), Frame = frame, Section = self })
-    if tooltip then
-        local window = self.Window
-        window.Maid:Give(frame.MouseEnter:Connect(function()
-            window:ShowTooltip(tostring(text or ""), tooltip)
-        end))
-    end
 end
 
 function Section:AddLabel(textOrOptions)
@@ -25264,6 +25543,135 @@ Library.Notify = Notify.show
 Library.Logger = Logger
 
 return Library
+end
+BUNDLED_MODULES["UI/LogView"] = function(...)
+--[[
+    UI/LogView.lua
+    A scrolling list of log lines: one wrapped TextLabel per line, coloured by level, following
+    the newest line while the view is at the bottom. Used by the Console tab; it has no source
+    of its own: the owner pushes entries in (view:Add) or replaces them (view:SetEntries).
+
+        local view = LogView.new(parent, {
+            Name = "ActionLog",
+            Position = UDim2.fromOffset(6, 34),
+            Size = UDim2.new(1, -12, 1, -40),
+            Colors = { Info = Color3 ... },     -- level -> text colour
+        })
+        view:Add({ time = "12:00:01", level = "Info", message = "..." })
+
+    An entry is { time, level, message }. Only the newest MAX_LINES lines are kept.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Theme = require("UI/Theme")
+local Create = require("UI/Create")
+
+local LogView = {}
+
+local MAX_LINES = 200
+local MAX_MESSAGE = 600 -- characters of one line; a stack trace does not need more
+
+function LogView.new(parent, options)
+    options = options or {}
+    local colors = options.Colors or {}
+    local frame = Create("Frame", {
+        Name = options.Name or "LogView",
+        BackgroundColor3 = Theme.Colors.Section,
+        Position = options.Position or UDim2.fromOffset(6, 6),
+        Size = options.Size or UDim2.new(1, -12, 1, -12),
+        Parent = parent,
+    }, { Create.corner(Theme.Sizes.Corner) })
+
+    local scroll = Create("ScrollingFrame", {
+        Name = "ScrollingFrame",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollBarThickness = 4,
+        ScrollBarImageColor3 = Theme.Colors.Stroke,
+        Parent = frame,
+    }, { Create.list(1), Create.padding(6, 8, 6, 8) })
+
+    local view = { Frame = frame, Entries = {} }
+    local labels = {}
+    local order = 0
+
+    local function nearBottom()
+        local maxScroll = scroll.AbsoluteCanvasSize.Y - scroll.AbsoluteWindowSize.Y
+        return maxScroll <= 0 or scroll.CanvasPosition.Y >= maxScroll - 30
+    end
+
+    local function lineText(entry)
+        return ("[%s] [%s] %s"):format(entry.time, entry.level, string.sub(entry.message, 1, MAX_MESSAGE))
+    end
+
+    local function push(entry, follow)
+        order += 1
+        table.insert(view.Entries, entry)
+        local label = Create.text({
+            Name = "Line",
+            Text = lineText(entry),
+            TextColor3 = colors[entry.level] or Theme.Colors.Text,
+            TextSize = 14, -- [Atlas] console lines: Ubuntu 14
+            TextWrapped = true,
+            Font = Theme.Fonts.Console,
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            LayoutOrder = order,
+            Parent = scroll,
+        })
+        table.insert(labels, label)
+        if #labels > MAX_LINES then
+            table.remove(labels, 1):Destroy()
+            table.remove(view.Entries, 1)
+        end
+        if follow then
+            task.defer(function()
+                scroll.CanvasPosition = Vector2.new(0, math.max(scroll.AbsoluteCanvasSize.Y, 0))
+            end)
+        end
+    end
+
+    -- Adds one line; the view scrolls along when it was at the bottom.
+    function view:Add(entry)
+        push(entry, nearBottom())
+    end
+
+    function view:Clear()
+        for _, label in ipairs(labels) do
+            label:Destroy()
+        end
+        table.clear(labels)
+        table.clear(view.Entries)
+    end
+
+    -- Replaces every line with `entries` (the newest MAX_LINES) and scrolls to the end.
+    function view:SetEntries(entries)
+        view:Clear()
+        local first = math.max(1, #entries - MAX_LINES + 1)
+        for index = first, #entries do
+            push(entries[index], false)
+        end
+        task.defer(function()
+            scroll.CanvasPosition = Vector2.new(0, math.max(scroll.AbsoluteCanvasSize.Y, 0))
+        end)
+    end
+
+    function view:Text()
+        local parts = {}
+        for _, entry in ipairs(view.Entries) do
+            table.insert(parts, lineText(entry))
+        end
+        return table.concat(parts, "\n")
+    end
+
+    return view
+end
+
+return LogView
 end
 BUNDLED_MODULES["UI/Logo"] = function(...)
 --[[

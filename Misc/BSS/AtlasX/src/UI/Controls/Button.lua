@@ -18,6 +18,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Notify = require("UI/Notify")
+local Info = require("UI/Controls/Info")
 
 -- [Atlas] click ripple (handler 236 AddButton): a circle image that grows
 -- from the click point while fading from 0.5 to 1 transparency in 0.5 s.
@@ -65,8 +66,9 @@ return function(section, options, parent)
         Parent = parent or section.Box,
     }, {
         Create.corner(Theme.Sizes.Corner),
-        Create.padding(0, Theme.Sizes.ButtonPadding, 0, Theme.Sizes.ButtonPadding),
+        Create.padding(0, Theme.Sizes.ButtonPadding + (Info.has(options) and Info.SIZE + 2 or 0), 0, Theme.Sizes.ButtonPadding),
     })
+    Info.attach(section, button, options, { Position = UDim2.new(1, -(Theme.Sizes.ButtonPadding * 0.5 + 2), 0.5, 0) })
     Style.button(button)
     Style.shieldText(button) -- the accent gradient must not tint the label
     if options.Width then
@@ -74,7 +76,7 @@ return function(section, options, parent)
         button.AutomaticSize = Enum.AutomaticSize.None
         button.Size = UDim2.new(0, options.Width, 0, Theme.Sizes.ControlHeight)
     end
-    section:_register(button, options.Text, options.Tooltip)
+    section:_register(button, options.Text)
 
     local maid = section.Window.Maid
     maid:Give(button.MouseEnter:Connect(function()

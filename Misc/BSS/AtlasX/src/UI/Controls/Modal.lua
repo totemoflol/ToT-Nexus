@@ -16,6 +16,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Binding = require("UI/Binding")
+local Info = require("UI/Controls/Info")
 local Util = require("Core/Util")
 
 return function(section, options)
@@ -58,9 +59,10 @@ return function(section, options)
         TextTransparency = 0.4,
         TextXAlignment = Enum.TextXAlignment.Right,
         Position = UDim2.new(0.6, 0, 0, 0),
-        Size = UDim2.new(0.4, -30, 1, 0),
+        Size = UDim2.new(0.4, -30 - (Info.has(options) and Info.SIZE + 6 or 0), 1, 0),
         Parent = button,
     })
+    Info.attach(section, button, options, { Position = UDim2.new(1, -26, 0.5, 0) })
     local chevron = Create("Frame", {
         Name = "Arrow",
         BackgroundTransparency = 1,
@@ -246,7 +248,7 @@ return function(section, options)
     end
 
     maid:Give(button.MouseButton1Click:Connect(openPicker))
-    section:_register(button, options.Text, options.Tooltip)
+    section:_register(button, options.Text)
 
     function control:Set(newValue)
         apply(newValue)

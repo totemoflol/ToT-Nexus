@@ -169,7 +169,7 @@ function Missing.build(section, kind, name, options)
     window.Maid:Give(frame.MouseButton1Click:Connect(function()
         window:Notify(tostring(name), options.Note or "This feature is not available yet.", 3)
     end))
-    section:_register(frame, text, options.Tooltip)
+    section:_register(frame, text)
     window:_trackMissing(frame)
     return { Frame = frame, Section = section, Missing = true }
 end

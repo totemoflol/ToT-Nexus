@@ -23,6 +23,7 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Binding = require("UI/Binding")
+local Info = require("UI/Controls/Info")
 local Animate = require("UI/Animate")
 local Util = require("Core/Util")
 
@@ -69,7 +70,7 @@ return function(section, options)
         Name = "Content",
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(9, 0),
-        Size = UDim2.new(1, -37, 1, 0),
+        Size = UDim2.new(1, -37 - (Info.has(options) and Info.SIZE + 6 or 0), 1, 0),
         ClipsDescendants = true,
         Parent = header,
     }, { Create.list(0, Enum.FillDirection.Horizontal) })
@@ -117,6 +118,9 @@ return function(section, options)
             Parent = arrow,
         }, { Create.corner(1) })
     end
+
+    -- description: a "?" inside the header, left of the chevron (pressing it does not open the list)
+    Info.attach(section, header, options, { Position = UDim2.new(1, -26, 0.5, 0) })
 
     local panel = Create("Frame", {
         Name = "Panel",
@@ -301,7 +305,7 @@ return function(section, options)
         end
     end))
 
-    section:_register(frame, options.Text, options.Tooltip)
+    section:_register(frame, options.Text)
 
     function control:Set(newValue)
         apply(newValue)

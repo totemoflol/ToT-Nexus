@@ -17,5 +17,6 @@ return {
     { Module = "Tabs/Webhook", Name = "Webhook" },
     { Module = "Tabs/Config", Name = "Config" },
     { Module = "Tabs/Debug", Name = "Debug" },
+    { Module = "Tabs/Console", Name = "Console", Custom = true }, -- no columns: the tab builds its own views
     { Module = "Tabs/Special", Name = "Special" },
 }

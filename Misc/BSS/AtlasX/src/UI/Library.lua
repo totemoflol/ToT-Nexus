@@ -747,9 +747,10 @@ end
 --[[
     [Atlas] tooltip (handler 233): a dark box in the bottom-right corner of
     the window with the control's name and its description. A new tooltip
-    replaces the old one; each disappears after 4 s.
+    replaces the old one; each disappears after 4 s. `source` (optional) is the
+    "?" button that asked for it, so that pressing it again hides the box.
 ]]
-function Window:ShowTooltip(title, text)
+function Window:ShowTooltip(title, text, source)
     if text == nil then
         title, text = "", title -- ShowTooltip(text)
     end
@@ -796,12 +797,14 @@ function Window:ShowTooltip(title, text)
         Parent = box,
     })
     self.Tooltip = box
+    self.TooltipSource = source
     task.delay(4, function()
         if box.Parent then
             box:Destroy()
         end
         if self.Tooltip == box then
             self.Tooltip = nil
+            self.TooltipSource = nil
         end
     end)
 end
@@ -811,6 +814,7 @@ function Window:HideTooltip()
         self.Tooltip:Destroy()
         self.Tooltip = nil
     end
+    self.TooltipSource = nil
 end
 
 -- Hides every control whose label does not contain `query`. [QoL] Tabs with
@@ -1327,14 +1331,10 @@ function Section:SetCollapsed(collapsed, temporary)
 end
 
 -- Registers a control for search and tooltips (used by UI/Controls/*).
-function Section:_register(frame, text, tooltip)
+function Section:_register(frame, text)
+    -- A description is shown only by the control's "?" button (UI/Controls/Info), never by
+    -- hovering or tapping the control: turning a switch on must not pop it up.
     table.insert(self.Window.Controls, { Text = tostring(text or ""), Frame = frame, Section = self })
-    if tooltip then
-        local window = self.Window
-        window.Maid:Give(frame.MouseEnter:Connect(function()
-            window:ShowTooltip(tostring(text or ""), tooltip)
-        end))
-    end
 end
 
 function Section:AddLabel(textOrOptions)
