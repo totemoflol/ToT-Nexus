@@ -1189,6 +1189,19 @@ positions or just keep the numbers, export / import, a budget so it buys RJ and 
   To check live next: the grid colours against the real hive, pressing cells, the Cell Bee dropdown sync, the import / export text, one
   hatch and one Royal Jelly roll through the builder, and whether the roll works from anywhere or needs the hive (the builder walks there).
 
+Changed 2026-12-18 (owner: "the pattern does not have to be perfect unless they toggled it: instead of Precise Precise Precise Tadpole they can
+roll the Tadpole on one cell and Precise on the rest, depending on what I selected"): the Hive tab's cell pattern is now followed cell by cell
+ONLY with the new switch Follow Exact Positions (`hive.strict`, default off, in Hive > Plan; part of the export text as `strict`). The mode
+"Exact Positions" is renamed "Cell Pattern" (`HivePlan.MODE_PATTERN`; `MODE_EXACT` stays as an alias; any planmode value other than "Bee Counts"
+is read as the pattern). Without strict, `HivePlan.evaluate` / `nextAction` count the bees the pattern asks for and let the PATTERN'S OWN cells
+hold them in any order: an exact match is kept first, any other pattern cell takes a bee that is still needed, an empty pattern cell is hatched
+first, then the weakest wrong bee of the pattern is rolled (accepting any bee still needed, so a Tadpole that lands in cell 2 satisfies the
+Tadpole and the rest take Precise). Cells the pattern does not mention are never hatched into or rolled. Protection is unchanged (gifted, and
+the rarity chosen in Protect Bees From or above, are never replaced; with the default Epic a wrongly placed Mythic is left alone, so swapping
+two Mythics under strict needs Protect Bees From = Nothing). Old exports without `strict` import as not strict. Offline: 61 plan checks and 20
+builder scenarios (the example Precise x3 + Tadpole from four Basic bees, the same under strict, a swapped pair, a locked pattern cell, cells
+outside the pattern untouched). Still not run in the game (the Superbia bridge needs the owner to sign in again).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

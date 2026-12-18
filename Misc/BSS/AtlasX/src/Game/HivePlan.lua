@@ -8,13 +8,18 @@
         { x, y, type, locked, gifted }       type "" / "Empty" / "None" = no bee
 
     Two kinds of plan (hive.planmode):
-        Exact Positions   a bee type for chosen cells:  { ["3,4"] = "PreciseBee" }
+        Cell Pattern      a bee type for chosen cells:  { ["3,4"] = "PreciseBee" }
         Bee Counts        how many of each bee type, anywhere:  { PreciseBee = 13 }
     Both are kept at the same time, so switching the mode loses nothing.
 
+    A cell pattern is followed cell by cell only when "Follow Exact Positions" (hive.strict, passed as
+    `strict`) is on. Otherwise it only has to come out right in NUMBERS inside the pattern's own cells:
+    a pattern of Precise, Precise, Precise, Tadpole is met by a Tadpole in any one of those four cells
+    and Precise in the other three. Cells the pattern does not mention are left alone.
+
     HivePlan.evaluate  colours every cell:  match (green), missing (red), locked (grey), surplus or
-                       free (no colour). A cell is "missing" when it has no bee yet, or, with Exact
-                       Positions, when it has a bee other than the planned one.
+                       free (no colour). A cell is "missing" when it has no bee yet, or when it has
+                       a bee the plan does not need there (strict: not the planned bee).
     HivePlan.nextAction  the one thing to do next: hatch a Basic egg into an empty cell, use Royal
                        Jelly on a cell, nothing (done) or why it cannot go on (blocked).
 ]]
@@ -25,7 +30,8 @@ local HivePlan = {}
 
 HivePlan.COLUMNS = 5
 HivePlan.ROWS = 10
-HivePlan.MODE_EXACT = "Exact Positions"
+HivePlan.MODE_PATTERN = "Cell Pattern"
+HivePlan.MODE_EXACT = HivePlan.MODE_PATTERN -- the earlier name of the same mode
 HivePlan.MODE_COUNTS = "Bee Counts"
 HivePlan.MAX_COUNT = 50
 HivePlan.VERSION = 1
@@ -90,12 +96,74 @@ local function sortedPositions()
     return keys
 end
 
+-- A cell pattern that need not be followed cell by cell: the bees the pattern asks for are counted,
+-- and the pattern's own cells may hold them in any order. Fills `result` (see evaluate).
+local function evaluateFlexible(byKey, positions, planCells, result)
+    local remaining = {}
+    for key, beeType in pairs(planCells) do
+        if byKey[key] ~= nil or HivePlan.parseKey(key) then
+            result.wanted[beeType] = (result.wanted[beeType] or 0) + 1
+            remaining[beeType] = (remaining[beeType] or 0) + 1
+            result.wantedTotal += 1
+        end
+    end
+    -- 1st pass: a cell that holds exactly the bee planned for it
+    for _, position in ipairs(positions) do
+        local want = planCells[position.key]
+        local cell = byKey[position.key]
+        if want then
+            if not cell or cell.locked then
+                result.status[position.key] = "locked"
+            elseif cell.type == want then
+                result.status[position.key] = "match"
+                remaining[want] -= 1
+                result.matchedTotal += 1
+            end
+        end
+    end
+    -- 2nd pass: the other cells of the pattern take any bee that is still needed
+    for _, position in ipairs(positions) do
+        local want = planCells[position.key]
+        local cell = byKey[position.key]
+        if want and result.status[position.key] == nil then
+            if HivePlan.isEmptyType(cell.type) then
+                result.status[position.key] = "missing"
+            elseif (remaining[cell.type] or 0) > 0 then
+                result.status[position.key] = "match"
+                remaining[cell.type] -= 1
+                result.matchedTotal += 1
+            else
+                result.status[position.key] = "missing"
+            end
+        end
+    end
+    -- cells outside the pattern
+    for _, position in ipairs(positions) do
+        if result.status[position.key] == nil then
+            local cell = byKey[position.key]
+            if not cell or cell.locked then
+                result.status[position.key] = "locked"
+            elseif HivePlan.isEmptyType(cell.type) then
+                result.status[position.key] = "missing"
+            else
+                result.status[position.key] = "free"
+            end
+        end
+    end
+    for beeType, amount in pairs(remaining) do
+        if amount > 0 then
+            result.missing[beeType] = amount
+        end
+    end
+end
+
 --[[
     How the hive compares with the plan.
         cells        the hive's cells
-        mode         HivePlan.MODE_EXACT or HivePlan.MODE_COUNTS
+        mode         HivePlan.MODE_PATTERN or HivePlan.MODE_COUNTS
         planCells    { ["x,y"] = beeType }
         planCounts   { [beeType] = number }
+        strict       true: a pattern is followed cell by cell; otherwise only in numbers
     Returns {
         status   = { ["x,y"] = "match" | "missing" | "locked" | "surplus" | "free" },
         owned    = { [beeType] = number }      bees in unlocked cells
@@ -104,7 +172,7 @@ end
         wantedTotal, matchedTotal, empty, unlocked, bees
     }
 ]]
-function HivePlan.evaluate(cells, mode, planCells, planCounts)
+function HivePlan.evaluate(cells, mode, planCells, planCounts, strict)
     planCells = planCells or {}
     planCounts = planCounts or {}
     local byKey = copyCells(cells)
@@ -135,7 +203,9 @@ function HivePlan.evaluate(cells, mode, planCells, planCounts)
         end
     end
 
-    if mode == HivePlan.MODE_EXACT then
+    if mode ~= HivePlan.MODE_COUNTS and strict ~= true then
+        evaluateFlexible(byKey, positions, planCells, result)
+    elseif mode ~= HivePlan.MODE_COUNTS then
         for _, position in ipairs(positions) do
             local want = planCells[position.key]
             local cell = byKey[position.key]
@@ -234,6 +304,7 @@ end
         rank          function(beeType) -> 1..5 (HivePlan.rank with the game's rarities)
         protectRank   bees of this rank or higher are never replaced (HivePlan.protectRank)
         protectGifted true (default): a gifted bee is never replaced
+        strict        true: a cell pattern is followed cell by cell; otherwise only in numbers
     Returns one of
         { kind = "done" }
         { kind = "hatch", x, y }                  a Basic egg into this empty cell
@@ -245,7 +316,7 @@ function HivePlan.nextAction(cells, mode, planCells, planCounts, ctx)
     planCells = planCells or {}
     planCounts = planCounts or {}
     local byKey = copyCells(cells)
-    local evaluation = HivePlan.evaluate(cells, mode, planCells, planCounts)
+    local evaluation = HivePlan.evaluate(cells, mode, planCells, planCounts, ctx.strict)
     local protectRank = ctx.protectRank or PROTECT_RANK.Epic
     local protectGifted = ctx.protectGifted ~= false
 
@@ -260,7 +331,61 @@ function HivePlan.nextAction(cells, mode, planCells, planCounts, ctx)
     local blockedReason = nil
     local lockedPlanned = 0
 
-    if mode == HivePlan.MODE_EXACT then
+    -- A cell pattern in numbers: hatch the empty cells of the pattern, then roll its wrong bees (the
+    -- weakest first) until the bees the pattern needs are all there, wherever in the pattern they sit.
+    if mode ~= HivePlan.MODE_COUNTS and ctx.strict ~= true then
+        if next(evaluation.missing) == nil then
+            return { kind = "done" }
+        end
+        local accept = {}
+        for beeType in pairs(evaluation.missing) do
+            accept[beeType] = true
+        end
+        for _, position in ipairs(positions) do
+            local cell = byKey[position.key]
+            if planCells[position.key] and cell and not cell.locked and HivePlan.isEmptyType(cell.type) then
+                return { kind = "hatch", x = position.x, y = position.y }
+            end
+        end
+        local candidates = {}
+        for _, position in ipairs(positions) do
+            local cell = byKey[position.key]
+            if planCells[position.key] and cell and evaluation.status[position.key] == "missing" then
+                if protected(cell) then
+                    blockedReason = blockedReason
+                        or ("cell %s holds %s%s, which is protected"):format(position.key, cell.type, cell.gifted and " (gifted)" or "")
+                else
+                    table.insert(candidates, { x = position.x, y = position.y, rank = ctx.rank(cell.type) })
+                end
+            elseif planCells[position.key] and (not cell or cell.locked) then
+                lockedPlanned += 1
+            end
+        end
+        table.sort(candidates, function(a, b)
+            if a.rank ~= b.rank then
+                return a.rank < b.rank
+            end
+            if a.y ~= b.y then
+                return a.y < b.y
+            end
+            return a.x < b.x
+        end)
+        if candidates[1] then
+            return { kind = "roll", x = candidates[1].x, y = candidates[1].y, accept = accept }
+        end
+        if blockedReason then
+            return { kind = "blocked", reason = blockedReason }
+        end
+        if lockedPlanned > 0 then
+            return {
+                kind = "blocked",
+                reason = ("%d planned cell(s) are still locked (buy more hive slots)"):format(lockedPlanned),
+            }
+        end
+        return { kind = "blocked", reason = "the pattern cannot be completed" }
+    end
+
+    if mode ~= HivePlan.MODE_COUNTS then
         -- every empty planned cell is hatched before any Royal Jelly is used (an egg is the cheap step)
         local firstRoll = nil
         for _, position in ipairs(positions) do
@@ -357,9 +482,10 @@ end
 
 --[[
     The text form of a plan (the caller JSON-encodes it):
-        { v = 1, mode = "exact" | "counts", cells = { ["3,4"] = "PreciseBee" }, counts = { PreciseBee = 13 } }
+        { v = 1, mode = "exact" | "counts", strict = false, cells = { ["3,4"] = "PreciseBee" }, counts = { PreciseBee = 13 } }
+    ("exact" is the Cell Pattern mode; `strict` is Follow Exact Positions.)
 ]]
-function HivePlan.toData(mode, planCells, planCounts)
+function HivePlan.toData(mode, planCells, planCounts, strict)
     local cells, counts = {}, {}
     for key, beeType in pairs(planCells or {}) do
         cells[key] = beeType
@@ -370,6 +496,7 @@ function HivePlan.toData(mode, planCells, planCounts)
     return {
         v = HivePlan.VERSION,
         mode = mode == HivePlan.MODE_COUNTS and "counts" or "exact",
+        strict = strict == true,
         cells = cells,
         counts = counts,
     }
@@ -377,7 +504,7 @@ end
 
 --[[
     Reads what toData wrote (after JSON-decoding), checking every entry.
-    Returns mode, cells, counts, notes  - or nil, errorText.
+    Returns mode, cells, counts, notes, strict  - or nil, errorText.
     Entries that are not valid (a cell outside the hive, an odd bee name, a count outside 0-50) are
     left out; `notes` says how many.
 ]]
@@ -415,9 +542,9 @@ function HivePlan.fromData(data)
     if next(cells) == nil and next(counts) == nil then
         return nil, "the plan has no cells and no counts"
     end
-    local mode = data.mode == "counts" and HivePlan.MODE_COUNTS or HivePlan.MODE_EXACT
+    local mode = data.mode == "counts" and HivePlan.MODE_COUNTS or HivePlan.MODE_PATTERN
     local notes = skipped > 0 and ("%d invalid entr%s skipped"):format(skipped, skipped == 1 and "y" or "ies") or nil
-    return mode, cells, counts, notes
+    return mode, cells, counts, notes, data.strict == true
 end
 
 -- Short label for a cell: "PreciseBee" -> "Precis".

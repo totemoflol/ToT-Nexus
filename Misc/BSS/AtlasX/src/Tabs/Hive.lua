@@ -4,8 +4,11 @@
 
     Hive      every slot of the hive as a grid: green = as planned, red = missing (no bee, or not the
               planned bee), grey = slot not unlocked yet. Press a cell to select it.
-    Plan      "Exact Positions": pick the bee for the selected cell. "Bee Counts": say how many of
-              each bee you want, wherever they sit. Both are kept, the mode chooses which one counts.
+    Plan      "Cell Pattern": pick the bee for the selected cell. It is followed cell by cell only with
+              Follow Exact Positions on; otherwise it only has to come out right in numbers, in the
+              pattern's own cells (Tadpole, Precise, Precise, Precise: the Tadpole may sit in any of
+              the four). "Bee Counts": say how many of each bee you want, wherever they sit. Both
+              are kept, the mode chooses which one counts.
     Auto Build  Features/Hive/HiveBuilder: hatches Basic eggs into empty cells and uses Royal Jelly
               on cells until they hold what the plan wants, within a Royal Jelly budget.
     Share     Export copies the plan as text, Import reads such text back.
@@ -57,6 +60,10 @@ return function(window)
         return Config.get("hive.planmode"), copy(Config.get("hive.plancells")), copy(Config.get("hive.plancounts"))
     end
 
+    local function strict()
+        return Config.get("hive.strict") == true
+    end
+
     local function savePlan(cells, counts)
         Config.set("hive.plancells", cells)
         Config.set("hive.plancounts", counts)
@@ -83,9 +90,14 @@ return function(window)
     plan:AddDropdown({
         Text = "Plan Mode",
         Flag = "hive.planmode",
-        Options = { HivePlan.MODE_EXACT, HivePlan.MODE_COUNTS },
+        Options = { HivePlan.MODE_PATTERN, HivePlan.MODE_COUNTS },
         Width = wide,
-        Tooltip = "Exact Positions: each cell you chose must hold its bee. Bee Counts: you only say how many of each bee you want, in any cell. Both plans are kept; this picks which one is checked and built",
+        Tooltip = "Cell Pattern: the bees you chose for cells. Bee Counts: you only say how many of each bee you want, in any cell. Both plans are kept; this picks which one is checked and built",
+    })
+    plan:AddSwitch({
+        Text = "Follow Exact Positions",
+        Flag = "hive.strict",
+        Tooltip = "On: every cell of the pattern must hold exactly its own bee. Off (default): the pattern only has to come out right in numbers inside its own cells, so Precise, Precise, Precise, Tadpole is met by a Tadpole in any one of those four cells and Precise in the rest; Auto Build then rolls whichever cell is weakest. Cells the pattern does not mention are never touched",
     })
     local beeOptions = { NONE }
     for _, beeType in ipairs(Data.allBeeTypes()) do
@@ -97,7 +109,7 @@ return function(window)
         Options = beeOptions,
         Default = NONE,
         Width = wide,
-        Tooltip = "The bee wanted in the selected cell (Exact Positions). None clears the cell from the plan. Select a cell on the grid first",
+        Tooltip = "The bee wanted in the selected cell (Cell Pattern). None clears the cell from the plan. Select a cell on the grid first",
         Callback = function(value)
             if syncing then
                 return
@@ -212,7 +224,7 @@ return function(window)
         Tooltip = "Copies the plan (both modes) as text. Without clipboard access in your executor the text is put in the box below",
         Callback = function()
             local mode, cells, counts = planParts()
-            local text = Util.jsonEncode(HivePlan.toData(mode, cells, counts))
+            local text = Util.jsonEncode(HivePlan.toData(mode, cells, counts, strict()))
             if not text then
                 window:Notify("Hive", "Could not write the plan", 3)
             elseif Env.setclipboard then
@@ -234,12 +246,13 @@ return function(window)
         Callback = function()
             local text = tostring(importBox:Get() or "")
             local data = text ~= "" and Util.jsonDecode(text) or nil
-            local mode, cells, counts, notes = HivePlan.fromData(data)
+            local mode, cells, counts, notes, strictPlan = HivePlan.fromData(data)
             if not mode then
                 window:Notify("Hive", "Import failed: " .. tostring(cells or "nothing was pasted"), 4)
                 return
             end
             Config.set("hive.planmode", mode)
+            Config.set("hive.strict", strictPlan == true)
             savePlan(cells, counts)
             importBox:Set("")
             window:Notify("Hive", "Plan imported" .. (notes and (" (" .. notes .. ")") or ""), 4)
@@ -252,7 +265,7 @@ return function(window)
         local owned = Hive.owned()
         local cells = owned and Hive.cells() or {}
         local mode, planCells, planCounts = planParts()
-        local evaluation = HivePlan.evaluate(cells, mode, planCells, planCounts)
+        local evaluation = HivePlan.evaluate(cells, mode, planCells, planCounts, strict())
         grid:Update(cells, evaluation.status, selectedKey)
 
         if owned then
@@ -311,7 +324,7 @@ return function(window)
         buildStatus:Set("Auto Build: " .. HiveBuilder.status())
     end
 
-    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.rjused" }) do
+    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.strict", "hive.rjused" }) do
         window.Maid:Give(Config.onChanged(flag, function()
             refresh()
         end))

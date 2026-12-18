@@ -2,8 +2,9 @@
     Features/Hive/HiveBuilder.lua
     Auto Build Hive (Hive tab): makes the hive match the plan over time.
 
-    The plan (Game/HivePlan.lua) is "Exact Positions" (a bee for chosen cells) or "Bee Counts" (how
-    many of each bee). Each step is one of
+    The plan (Game/HivePlan.lua) is a "Cell Pattern" (a bee for chosen cells) or "Bee Counts" (how
+    many of each bee). A pattern is followed cell by cell only with Follow Exact Positions (hive.strict);
+    otherwise Tadpole, Precise, Precise, Precise is met by a Tadpole in any one of those cells. Each step is one of
         hatch   a Basic egg into an empty cell that the plan needs filled
                 ConstructHiveCellFromEgg(x, y, "Basic", 1, false)
         roll    Royal Jelly on a cell until it holds a bee the plan wants
@@ -77,6 +78,7 @@ local function context()
         end,
         protectRank = HivePlan.protectRank(Config.get("hive.protect")),
         protectGifted = true,
+        strict = Config.get("hive.strict") == true,
     }
 end
 
@@ -350,7 +352,7 @@ function HiveBuilder.init()
         statusText = "Off"
     end)
     -- a changed plan or setting is looked at again at once
-    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.protect", "hive.rjbudget" }) do
+    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.strict", "hive.protect", "hive.rjbudget" }) do
         Config.onChanged(flag, function()
             nextAt = 0
             lastCheck = -math.huge

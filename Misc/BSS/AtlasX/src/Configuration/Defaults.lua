@@ -251,8 +251,9 @@ return {
         requiregifted = false,
         maxuses = 25,
         -- Hive tab: the plan and Auto Build Hive (Atlas X)
-        planmode = "Exact Positions", -- "Exact Positions" or "Bee Counts"
+        planmode = "Cell Pattern", -- "Cell Pattern" or "Bee Counts"
         plancells = {}, -- { ["x,y"] = "PreciseBee" }: the bee wanted in a cell
+        strict = false, -- Follow Exact Positions: a cell pattern is followed cell by cell (off: only in numbers, within the pattern's cells)
         plancounts = {}, -- { PreciseBee = 13 }: how many of a bee are wanted
         autobuild = false, -- Auto Build Hive
         rjbudget = 0, -- the most Royal Jelly Auto Build may use in total
