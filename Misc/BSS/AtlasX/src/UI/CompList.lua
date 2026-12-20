@@ -7,6 +7,7 @@
         local list = CompList.new(section)
         list:Set(rows)          -- rows from HiveComps.rows(comp, owned): { type, need, have, done, manual }
         list:SetSummary(have, need)   -- one more bar on top: "Comp progress"
+        list.OnSelect = function(row) end   -- called with the row of a bee type when its bar is pressed
 
     The bars are rebuilt only when the bees of the list change; every later Set just moves the fills.
 ]]
@@ -31,8 +32,10 @@ end
 CompList.displayName = displayName
 
 local function makeBar(parent, order)
-    local bar = Create("Frame", {
+    local bar = Create("TextButton", {
         Name = "CompBar",
+        Text = "",
+        AutoButtonColor = false,
         BackgroundColor3 = Theme.Colors.Control,
         ClipsDescendants = true,
         Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
@@ -115,13 +118,19 @@ function CompList.new(section)
             table.clear(list.Entries)
             for index, row in ipairs(rows) do
                 local entry = makeBar(frame, index)
-                entry.Type = row.type
+                entry.Row = row
+                entry.Bar.MouseButton1Click:Connect(function()
+                    if list.OnSelect then
+                        list.OnSelect(entry.Row)
+                    end
+                end)
                 table.insert(list.Entries, entry)
             end
             list.Signature = signature
         end
         for index, row in ipairs(rows) do
             local entry = list.Entries[index]
+            entry.Row = row
             paint(entry, displayName(row.type) .. (row.manual and MANUAL_NOTE or ""), row.have, row.need, row.done)
         end
     end

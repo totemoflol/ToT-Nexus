@@ -1221,6 +1221,15 @@ note, source line, the list, a status line, Start Building This Comp (sets `hive
 `hive.autobuild` = true; a Notify says to set a Royal Jelly Budget when it is 0) and Stop Building. Offline: the data (all names are bee types of
 `Data.BeesByRarity`, totals <= 50, manual bees not buildable), the row and progress maths and `matches` (17 checks). The tab was NOT run in Roblox.
 
+Changed 2026-12-20 (owner: "when players select a preset it does not auto start, it just loads it into the simulated hive comp, then they can edit
+it or start on it"): choosing a comp in Hive > Comps only LOADS it: `loadComp` (the dropdown's Callback, so it runs on a user choice, never at start-up)
+sets `hive.plancounts` to the comp's buildable bees and `hive.planmode` to Bee Counts, and PAUSES a running Auto Build (`hive.autobuild` off, said in
+the notice) so nothing is rolled for a plan the player has not looked at; it never turns Auto Build on. The list under the dropdown now shows the
+working plan (`hive.plancounts`, plus the chosen comp's event bees), so edits show at once; pressing a bar picks that bee in Plan > Count For and puts
+its count in the Count slider (change it, press Set Count). Buttons: Start Building (needs counts; switches the mode to Bee Counts and Auto Build on),
+Reset To Preset (loads the chosen comp again), Stop Building. The status line says Loaded: <comp>, Loaded from <comp>, edited, or Your own counts, plus
+progress and Auto Build state. `hive.comp` now starts as "Choose a comp" (no comp loaded). Compiled and rebuilt only; not run in the game.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
