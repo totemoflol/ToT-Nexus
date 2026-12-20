@@ -255,6 +255,7 @@ return {
         plancells = {}, -- { ["x,y"] = "PreciseBee" }: the bee wanted in a cell
         strict = false, -- Follow Exact Positions: a cell pattern is followed cell by cell (off: only in numbers, within the pattern's cells)
         plancounts = {}, -- { PreciseBee = 13 }: how many of a bee are wanted
+        comp = "Blue - Endgame, 24 Buoyant", -- the comp shown in the Hive tab's Comps section (Game/HiveComps)
         autobuild = false, -- Auto Build Hive
         rjbudget = 0, -- the most Royal Jelly Auto Build may use in total
         rjused = 0, -- Royal Jelly used by Auto Build so far

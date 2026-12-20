@@ -4,6 +4,10 @@
 
     Hive      every slot of the hive as a grid: green = as planned, red = missing (no bee, or not the
               planned bee), grey = slot not unlocked yet. Press a cell to select it.
+    Comps     ready-made hive compositions (Blue, Red, White, Mixed; Game/HiveComps). Pick one to see
+              the bees it needs as a list of have/need bars (a finished bee type turns green);
+              "Start Building This Comp" makes its counts the plan (Bee Counts) and switches Auto
+              Build on.
     Plan      "Cell Pattern": pick the bee for the selected cell. It is followed cell by cell only with
               Follow Exact Positions on; otherwise it only has to come out right in numbers, in the
               pattern's own cells (Tadpole, Precise, Precise, Precise: the Tadpole may sit in any of
@@ -23,8 +27,10 @@ local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local HivePlan = require("Game/HivePlan")
+local HiveComps = require("Game/HiveComps")
 local Theme = require("UI/Theme")
 local HiveGrid = require("UI/HiveGrid")
+local CompList = require("UI/CompList")
 local HiveBuilder = require("Features/Hive/HiveBuilder")
 
 local NONE = "None"
@@ -84,6 +90,50 @@ return function(window)
     local selectedLabel = hive:AddLabel({ Text = "Press a cell to select it", Sub = true })
     local planLabel = hive:AddLabel({ Text = "Plan: -", Sub = true })
     local missingLabel = hive:AddLabel({ Text = " ", Sub = true })
+
+    -- Comps ----------------------------------------------------------------------------------
+    local comps = tab:AddSection("Comps")
+    local function selectedComp()
+        return HiveComps.get(Config.get("hive.comp")) or HiveComps.list[1]
+    end
+    comps:AddDropdown({
+        Text = "Comp",
+        Flag = "hive.comp",
+        Options = HiveComps.names(),
+        Width = wide,
+        Tooltip = "Ready-made hive compositions from community guides, by colour and stage. The list below shows the bees the comp needs and how many you have. Counts marked sourced are the guide's; own mix means the guides name the bees but give no counts",
+    })
+    local compNote = comps:AddLabel({ Text = " ", Sub = true })
+    local compSource = comps:AddLabel({ Text = " ", Sub = true })
+    local compList = CompList.new(comps)
+    local compStatus = comps:AddLabel({ Text = " ", Sub = true })
+    comps:AddButton({
+        Text = "Start Building This Comp",
+        Tooltip = "Makes this comp's bee counts the plan (Bee Counts mode) and turns Auto Build on. Event bees in the list cannot be rolled and are left to you. Set a Royal Jelly Budget under Auto Build, or it only hatches eggs. Bees of the rarity chosen in Protect Bees From and above are never replaced",
+        Callback = function()
+            local comp = selectedComp()
+            local counts = copy(comp.bees)
+            Config.set("hive.planmode", HivePlan.MODE_COUNTS)
+            Config.set("hive.plancounts", counts)
+            Config.set("hive.autobuild", true)
+            local budget = tonumber(Config.get("hive.rjbudget")) or 0
+            window:Notify(
+                "Hive",
+                budget > 0 and ("Building: " .. comp.name) or ("Building: " .. comp.name .. ". Set a Royal Jelly Budget to let it roll"),
+                5
+            )
+            refresh(true)
+        end,
+    })
+    comps:AddButton({
+        Text = "Stop Building",
+        Tooltip = "Turns Auto Build off. The plan stays as it is",
+        Callback = function()
+            Config.set("hive.autobuild", false)
+            window:Notify("Hive", "Auto Build is off", 3)
+            refresh()
+        end,
+    })
 
     -- Plan -----------------------------------------------------------------------------------
     local plan = tab:AddSection("Plan")
@@ -309,6 +359,20 @@ return function(window)
             selectedLabel:Set("Press a cell to select it")
         end
 
+        -- the selected comp: its bees against the bees in the hive
+        local comp = selectedComp()
+        local rows = HiveComps.rows(comp, evaluation.owned)
+        compList:Set(rows)
+        local have, need = HiveComps.progress(comp, evaluation.owned)
+        compList:SetSummary(have, need)
+        compNote:Set(comp.note)
+        compSource:Set(("%s - %s, %s counts. Source: %s"):format(comp.color, comp.stage, comp.basis, comp.source))
+        local building = Config.get("hive.autobuild") == true and mode == HivePlan.MODE_COUNTS and HiveComps.matches(comp, planCounts)
+        compStatus:Set(
+            building and ("Building this comp: %d of %d bees in place (Auto Build: %s)"):format(have, need, HiveBuilder.status())
+                or "Not building this comp. Press Start Building This Comp"
+        )
+
         local list = sortedCounts(planCounts)
         countsLabel:Set(#list > 0 and ("Counts: " .. table.concat(list, ", ")) or "Counts: none")
 
@@ -324,7 +388,7 @@ return function(window)
         buildStatus:Set("Auto Build: " .. HiveBuilder.status())
     end
 
-    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.strict", "hive.rjused" }) do
+    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.strict", "hive.rjused", "hive.comp", "hive.autobuild" }) do
         window.Maid:Give(Config.onChanged(flag, function()
             refresh()
         end))

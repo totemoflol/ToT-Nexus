@@ -1202,6 +1202,25 @@ two Mythics under strict needs Protect Bees From = Nothing). Old exports without
 builder scenarios (the example Precise x3 + Tadpole from four Basic bees, the same under strict, a swapped pair, a locked pattern cell, cells
 outside the pattern untouched). Still not run in the game (the Superbia bridge needs the owner to sign in again).
 
+Changed 2026-12-20 (owner: "build some own hive comps, google blue hives, red hives and all the hives' best comp; a button to start building one; a
+list of the bees it needs with ?/? and green font + a progress bar when a bee type is done"): Hive tab > Comps. `Game/HiveComps.lua` holds 11 comps
+(Blue: Endgame 24 Buoyant, Endgame Diamond Mix, Digital Hive, Hand Boosting, Mid Game; Red: Endgame, Mythic Starter; White: Vector Core, Vector And
+Fuzzy; Mixed: One Of Each, Early Colour Cover), each `{ name, color, stage, basis, bees, manual, note, source }`. `bees` = what Auto Build can make
+(counts become the Bee Counts plan), `manual` = event / quest bees that are listed and counted in the progress but never built (Digital, Photon,
+Gummy, Tabby: their CellType names are the usual "<Name>Bee" and were not checked in the game). `basis`: "sourced" = counts as a guide gives them,
+"own mix" = the guides name the bees but not the counts (Blue Mid Game, Mixed Early Colour Cover). Numbers found by web search on 2026-12-20 (the
+pages themselves were blocked by the session's network allowlist, so these are search-result summaries): Blue endgame 24 Buoyant / 7 Tadpole / 1
+Diamond (fan wiki + a progression guide; solo variant 21 / 10); BSS Meta endgame 16 Buoyant / 7 Tadpole / 10 Diamond; BSGH Digital hive 15 Buoyant /
+7 Tadpole / 13 Diamond / 4 Music + 11 single bees; hand boosting 17 / 9 / 7; Red endgame (BSGH) 11 Precise / 12 Spicy / 11 Vector / 2 Tadpole / 2 Baby / 2
+Riley + 10 single bees (all gifted); Red starter 11 / 11 / 9; White 18-19 Vector / 7 Precise / 4-5 Baby + Honey, Carpenter, Digital, Photon, or 15+ Vector
+with 3 gifted Fuzzy; Mixed = one of each gifted bee except Rascal plus 5 spares (Tadpole / Precise / Buoyant), early mixed 3-4 Music, 3-4 Carpenter, 2-3
+Baby. The sources disagree in places (Fuzzy on the main hive or on alts, Diamond counts) and some are low-quality SEO pages: the comps are a
+starting point, not a verdict. Gifting is not done by Auto Build. `UI/CompList.lua`: a "Comp progress" bar and one bar per bee type with
+"have/need"; a finished type turns its name, count and bar green (the bars are rebuilt only when the comp changes). Tab: Comp dropdown (`hive.comp`),
+note, source line, the list, a status line, Start Building This Comp (sets `hive.planmode` = Bee Counts, `hive.plancounts` = the comp's buildable bees,
+`hive.autobuild` = true; a Notify says to set a Royal Jelly Budget when it is 0) and Stop Building. Offline: the data (all names are bee types of
+`Data.BeesByRarity`, totals <= 50, manual bees not buildable), the row and progress maths and `matches` (17 checks). The tab was NOT run in Roblox.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

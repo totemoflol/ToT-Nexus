@@ -1442,6 +1442,7 @@ return {
         plancells = {}, -- { ["x,y"] = "PreciseBee" }: the bee wanted in a cell
         strict = false, -- Follow Exact Positions: a cell pattern is followed cell by cell (off: only in numbers, within the pattern's cells)
         plancounts = {}, -- { PreciseBee = 13 }: how many of a bee are wanted
+        comp = "Blue - Endgame, 24 Buoyant", -- the comp shown in the Hive tab's Comps section (Game/HiveComps)
         autobuild = false, -- Auto Build Hive
         rjbudget = 0, -- the most Royal Jelly Auto Build may use in total
         rjused = 0, -- Royal Jelly used by Auto Build so far
@@ -14655,6 +14656,236 @@ end
 
 return Hive
 end
+BUNDLED_MODULES["Game/HiveComps"] = function(...)
+--[[
+    Game/HiveComps.lua
+    Ready-made hive compositions for the Hive tab (Comps section): a list of bees with how many of
+    each, by colour and stage. Pressing "Start Building This Comp" turns the counts into the plan and
+    switches Auto Build on (Features/Hive/HiveBuilder).
+
+    Where the numbers come from (community guides read on 2026-12-20; the game changes, check them):
+      "sourced"   the counts are the ones a guide gives, as far as its text could be read
+      "own mix"   the guides name the bees for that stage but give no counts; the counts are Atlas X's own split
+    A comp lists
+        bees      bees Auto Build can make (hatched / rolled with Royal Jelly): { BeeType = count }
+        manual    bees it cannot make (event, quest and gifted-only bees): { BeeType = count }; they are
+                  shown in the list and counted in its progress, never built
+    Gifting (the guides assume fully gifted hives) is not done by Auto Build.
+
+    Sources (all read as search-result summaries; the pages themselves could not be opened here):
+      bssmeta.org  Blue / Red hive builds and the hive meta page
+      bee-swarm-simulator-fanon.fandom.com  Hive:Blue Hive, Guide:Hive Colors, Hive:Mixed Hive
+      bluehiveguide.com  blue hive composition, bsstools.org  mixed hive guide
+      one red-hive guide on rosenberryrooms.com / ofzenandcomputing.com  for the BSGH red lists
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua); this module needs no other module
+
+local HiveComps = {}
+
+HiveComps.COLORS = { "Blue", "Red", "White", "Mixed" }
+local MAX_BEES = 50
+
+-- Order: Blue, Red, White, Mixed; inside a colour from the end of the game down to the start.
+HiveComps.list = {
+    {
+        name = "Blue - Endgame, 24 Buoyant",
+        color = "Blue",
+        stage = "Endgame",
+        basis = "sourced",
+        bees = { BuoyantBee = 24, TadpoleBee = 7, DiamondBee = 1 },
+        note = "The end-endgame blue hive of the fan wiki and a 2026 progression guide: 24 Buoyant, 7 Tadpole, 1 Diamond (a 21 Buoyant / 10 Tadpole variant is used by solo grinders). Meant for a fully gifted level 20 hive with a 5/5 Pop Star or Guiding amulet.",
+        source = "bee-swarm-simulator-fanon.fandom.com (Hive:Blue Hive), ofzenandcomputing.com progression guide",
+    },
+    {
+        name = "Blue - Endgame, Diamond Mix",
+        color = "Blue",
+        stage = "Endgame",
+        basis = "sourced",
+        bees = { BuoyantBee = 16, TadpoleBee = 7, DiamondBee = 10 },
+        note = "BSS Meta's endgame blue hive: 16 Buoyant, 7 Tadpole, 10 Diamond, for a setup with two Tadpole alts and one to three guiding alts. Diamonds take the place of some Buoyants.",
+        source = "bssmeta.org (hive meta, blue hive builds)",
+    },
+    {
+        name = "Blue - Digital Hive",
+        color = "Blue",
+        stage = "Endgame",
+        basis = "sourced",
+        bees = { BuoyantBee = 15, TadpoleBee = 7, DiamondBee = 13, MusicBee = 4 },
+        manual = { DigitalBee = 1 },
+        note = "The BSGH Digital Bee blue hive: 15 Buoyant, 7 Tadpole, 13 Diamond, 4 Music and one each of 11 other bees (the guide's list of those was not readable here; Digital Bee is the one it names). Digital Bee can replace a Buoyant once its blue drives are maxed.",
+        source = "bssmeta.org (blue hive builds)",
+    },
+    {
+        name = "Blue - Hand Boosting",
+        color = "Blue",
+        stage = "Late",
+        basis = "sourced",
+        bees = { BuoyantBee = 17, TadpoleBee = 9, DiamondBee = 7 },
+        manual = { DigitalBee = 1 },
+        note = "For players who boost by hand once they have Digital Bee: 17 Buoyant, 9 Tadpole, 7 Diamond. Guides agree on at least 18 Buoyant to 10 Tadpole as the old baseline.",
+        source = "bssmeta.org (blue hive builds)",
+    },
+    {
+        name = "Blue - Mid Game",
+        color = "Blue",
+        stage = "Mid",
+        basis = "own mix",
+        bees = { BubbleBee = 6, BuckoBee = 6, NinjaBee = 5, FrostyBee = 5, BumbleBee = 4, DiamondBee = 4 },
+        note = "Guides name Bumble, Frosty, Ninja and Bucko as the early blue core, with Bubble and Bucko as the two epics every mid-game blue hive builds around and Diamond as the filler that converts the most. They give no counts; this split of 30 bees is Atlas X's own. Swap in Buoyant and Tadpole as you get them.",
+        source = "roonby.com blue hive guide, bsstools / techwiser tier lists (bees only)",
+    },
+    {
+        name = "Red - Endgame",
+        color = "Red",
+        stage = "Endgame",
+        basis = "sourced",
+        bees = { PreciseBee = 11, SpicyBee = 12, VectorBee = 11, TadpoleBee = 2, BabyBee = 2, RileyBee = 2 },
+        note = "The BSGH red endgame hive: 11 Precise, 12 Spicy, 11 Vector, 2 Tadpole, 2 Baby, 2 Riley and one each of 10 other bees (all 50 gifted; level 20 or higher and a gifted Digital Bee). The 10 single bees were not readable here, so only the counted 40 are listed.",
+        source = "bssmeta.org (red hive builds), a BSGH-based red guide",
+    },
+    {
+        name = "Red - Mythic Starter",
+        color = "Red",
+        stage = "Mid",
+        basis = "sourced",
+        bees = { PreciseBee = 11, SpicyBee = 11, VectorBee = 9 },
+        note = "The starter red hive of the same guide: 11 Precise, 11 Spicy, 9 Vector. The hive-meta page describes the core as an even mix of about 11 each.",
+        source = "bssmeta.org (hive meta), a BSGH-based red guide",
+    },
+    {
+        name = "White - Vector Core",
+        color = "White",
+        stage = "Endgame",
+        basis = "sourced",
+        bees = { VectorBee = 18, PreciseBee = 7, BabyBee = 5, HoneyBee = 1, CarpenterBee = 1 },
+        manual = { DigitalBee = 1, PhotonBee = 1 },
+        note = "A 2026 white-hive guide: 18-19 Vector, 7 Precise (8 while learning), 4-5 Baby for Baby Love and one each of support bees such as Honey, Carpenter, Digital and Photon.",
+        source = "bee-swarm-simulator.wiki / bssmeta.org white hive guides",
+    },
+    {
+        name = "White - Vector And Fuzzy",
+        color = "White",
+        stage = "Late",
+        basis = "sourced",
+        bees = { VectorBee = 15, FuzzyBee = 3 },
+        note = "Another 2026 guide: at least 15 Vector and 3 gifted Fuzzy, because Vector's Triangulate is the white hive's strength. Opinions differ on Fuzzy (BSS Meta puts Fuzzy on alts, not the main hive).",
+        source = "bee-swarm-simulator.wiki white hive guide, bssmeta.org hive meta",
+    },
+    {
+        name = "Mixed - One Of Each",
+        color = "Mixed",
+        stage = "Late",
+        basis = "sourced",
+        bees = {
+            BumbleBee = 1, BomberBee = 1, BraveBee = 1, CoolBee = 1, HastyBee = 1, LookerBee = 1, RadBee = 1, StubbornBee = 1,
+            BubbleBee = 1, BuckoBee = 1, CommanderBee = 1, DemoBee = 1, ExhaustedBee = 1, FireBee = 1, FrostyBee = 1, HoneyBee = 1,
+            RageBee = 1, RileyBee = 1, ShockedBee = 1,
+            BabyBee = 1, CarpenterBee = 1, DemonBee = 1, DiamondBee = 1, LionBee = 1, MusicBee = 1, NinjaBee = 1, ShyBee = 1,
+            FuzzyBee = 1, SpicyBee = 1, VectorBee = 1,
+            BuoyantBee = 2, PreciseBee = 3, TadpoleBee = 3,
+        },
+        manual = { DigitalBee = 1, PhotonBee = 1, GummyBee = 1, TabbyBee = 1 },
+        note = "The fan wiki's mixed hive: one of each bee (gifted) except Rascal, whose red bomb pollen is weak, plus 5 spare slots for Tadpole (frogs), Precise (super-crits) or Buoyant (Balloon Blessing). Here the spares are 2 Tadpole, 2 Precise and 1 Buoyant on top of one each. Event bees are listed but cannot be rolled.",
+        source = "bee-swarm-simulator-fanon.fandom.com (Hive:Mixed Hive)",
+    },
+    {
+        name = "Mixed - Early Colour Cover",
+        color = "Mixed",
+        stage = "Early",
+        basis = "own mix",
+        bees = { MusicBee = 4, CarpenterBee = 3, BabyBee = 3, FrostyBee = 3, ShyBee = 3, NinjaBee = 3 },
+        note = "For about 25 slots: 3-4 Music (Focus and Melody), 3-4 Carpenter (pollen and honey marks), 2-4 Baby (Baby Love) and several Frosty, Shy and Ninja for colour coverage, as two mixed-hive guides describe it. The exact split of 19 bees is Atlas X's own.",
+        source = "bsstools.org mixed hive guide, eloboost24.eu hive guide",
+    },
+}
+
+local byName = {}
+for _, comp in ipairs(HiveComps.list) do
+    byName[comp.name] = comp
+end
+
+function HiveComps.get(name)
+    return byName[name]
+end
+
+function HiveComps.names()
+    local names = {}
+    for _, comp in ipairs(HiveComps.list) do
+        table.insert(names, comp.name)
+    end
+    return names
+end
+
+-- Bees in the comp, both kinds.
+function HiveComps.total(comp)
+    local total = 0
+    for _, amount in pairs(comp.bees) do
+        total += amount
+    end
+    for _, amount in pairs(comp.manual or {}) do
+        total += amount
+    end
+    return total
+end
+
+-- Rows for the list: { type, need, have, done, manual }, buildable bees first, most needed first.
+-- `owned` is { [beeType] = number } (HivePlan.evaluate(...).owned).
+function HiveComps.rows(comp, owned)
+    owned = owned or {}
+    local rows = {}
+    for beeType, need in pairs(comp.bees) do
+        local have = owned[beeType] or 0
+        table.insert(rows, { type = beeType, need = need, have = have, done = have >= need, manual = false })
+    end
+    for beeType, need in pairs(comp.manual or {}) do
+        local have = owned[beeType] or 0
+        table.insert(rows, { type = beeType, need = need, have = have, done = have >= need, manual = true })
+    end
+    table.sort(rows, function(a, b)
+        if a.manual ~= b.manual then
+            return not a.manual
+        end
+        if a.need ~= b.need then
+            return a.need > b.need
+        end
+        return a.type < b.type
+    end)
+    return rows
+end
+
+-- Bees placed towards the comp and bees it asks for: a bee beyond its count does not count twice.
+function HiveComps.progress(comp, owned)
+    local have, need = 0, 0
+    for _, row in ipairs(HiveComps.rows(comp, owned)) do
+        have += math.min(row.have, row.need)
+        need += row.need
+    end
+    return have, need
+end
+
+-- true when `counts` ({ [beeType] = number }) are exactly the comp's buildable bees
+function HiveComps.matches(comp, counts)
+    if type(counts) ~= "table" then
+        return false
+    end
+    for beeType, amount in pairs(comp.bees) do
+        if counts[beeType] ~= amount then
+            return false
+        end
+    end
+    for beeType in pairs(counts) do
+        if comp.bees[beeType] == nil then
+            return false
+        end
+    end
+    return true
+end
+
+HiveComps.MAX_BEES = MAX_BEES
+
+return HiveComps
+end
 BUNDLED_MODULES["Game/HivePlan"] = function(...)
 --[[
     Game/HivePlan.lua
@@ -21036,6 +21267,10 @@ BUNDLED_MODULES["Tabs/Hive"] = function(...)
 
     Hive      every slot of the hive as a grid: green = as planned, red = missing (no bee, or not the
               planned bee), grey = slot not unlocked yet. Press a cell to select it.
+    Comps     ready-made hive compositions (Blue, Red, White, Mixed; Game/HiveComps). Pick one to see
+              the bees it needs as a list of have/need bars (a finished bee type turns green);
+              "Start Building This Comp" makes its counts the plan (Bee Counts) and switches Auto
+              Build on.
     Plan      "Cell Pattern": pick the bee for the selected cell. It is followed cell by cell only with
               Follow Exact Positions on; otherwise it only has to come out right in numbers, in the
               pattern's own cells (Tadpole, Precise, Precise, Precise: the Tadpole may sit in any of
@@ -21055,8 +21290,10 @@ local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local HivePlan = require("Game/HivePlan")
+local HiveComps = require("Game/HiveComps")
 local Theme = require("UI/Theme")
 local HiveGrid = require("UI/HiveGrid")
+local CompList = require("UI/CompList")
 local HiveBuilder = require("Features/Hive/HiveBuilder")
 
 local NONE = "None"
@@ -21116,6 +21353,50 @@ return function(window)
     local selectedLabel = hive:AddLabel({ Text = "Press a cell to select it", Sub = true })
     local planLabel = hive:AddLabel({ Text = "Plan: -", Sub = true })
     local missingLabel = hive:AddLabel({ Text = " ", Sub = true })
+
+    -- Comps ----------------------------------------------------------------------------------
+    local comps = tab:AddSection("Comps")
+    local function selectedComp()
+        return HiveComps.get(Config.get("hive.comp")) or HiveComps.list[1]
+    end
+    comps:AddDropdown({
+        Text = "Comp",
+        Flag = "hive.comp",
+        Options = HiveComps.names(),
+        Width = wide,
+        Tooltip = "Ready-made hive compositions from community guides, by colour and stage. The list below shows the bees the comp needs and how many you have. Counts marked sourced are the guide's; own mix means the guides name the bees but give no counts",
+    })
+    local compNote = comps:AddLabel({ Text = " ", Sub = true })
+    local compSource = comps:AddLabel({ Text = " ", Sub = true })
+    local compList = CompList.new(comps)
+    local compStatus = comps:AddLabel({ Text = " ", Sub = true })
+    comps:AddButton({
+        Text = "Start Building This Comp",
+        Tooltip = "Makes this comp's bee counts the plan (Bee Counts mode) and turns Auto Build on. Event bees in the list cannot be rolled and are left to you. Set a Royal Jelly Budget under Auto Build, or it only hatches eggs. Bees of the rarity chosen in Protect Bees From and above are never replaced",
+        Callback = function()
+            local comp = selectedComp()
+            local counts = copy(comp.bees)
+            Config.set("hive.planmode", HivePlan.MODE_COUNTS)
+            Config.set("hive.plancounts", counts)
+            Config.set("hive.autobuild", true)
+            local budget = tonumber(Config.get("hive.rjbudget")) or 0
+            window:Notify(
+                "Hive",
+                budget > 0 and ("Building: " .. comp.name) or ("Building: " .. comp.name .. ". Set a Royal Jelly Budget to let it roll"),
+                5
+            )
+            refresh(true)
+        end,
+    })
+    comps:AddButton({
+        Text = "Stop Building",
+        Tooltip = "Turns Auto Build off. The plan stays as it is",
+        Callback = function()
+            Config.set("hive.autobuild", false)
+            window:Notify("Hive", "Auto Build is off", 3)
+            refresh()
+        end,
+    })
 
     -- Plan -----------------------------------------------------------------------------------
     local plan = tab:AddSection("Plan")
@@ -21341,6 +21622,20 @@ return function(window)
             selectedLabel:Set("Press a cell to select it")
         end
 
+        -- the selected comp: its bees against the bees in the hive
+        local comp = selectedComp()
+        local rows = HiveComps.rows(comp, evaluation.owned)
+        compList:Set(rows)
+        local have, need = HiveComps.progress(comp, evaluation.owned)
+        compList:SetSummary(have, need)
+        compNote:Set(comp.note)
+        compSource:Set(("%s - %s, %s counts. Source: %s"):format(comp.color, comp.stage, comp.basis, comp.source))
+        local building = Config.get("hive.autobuild") == true and mode == HivePlan.MODE_COUNTS and HiveComps.matches(comp, planCounts)
+        compStatus:Set(
+            building and ("Building this comp: %d of %d bees in place (Auto Build: %s)"):format(have, need, HiveBuilder.status())
+                or "Not building this comp. Press Start Building This Comp"
+        )
+
         local list = sortedCounts(planCounts)
         countsLabel:Set(#list > 0 and ("Counts: " .. table.concat(list, ", ")) or "Counts: none")
 
@@ -21356,7 +21651,7 @@ return function(window)
         buildStatus:Set("Auto Build: " .. HiveBuilder.status())
     end
 
-    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.strict", "hive.rjused" }) do
+    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.strict", "hive.rjused", "hive.comp", "hive.autobuild" }) do
         window.Maid:Give(Config.onChanged(flag, function()
             refresh()
         end))
@@ -23695,6 +23990,140 @@ function ClickBurst.release(holder, opened, theme)
 end
 
 return ClickBurst
+end
+BUNDLED_MODULES["UI/CompList"] = function(...)
+--[[
+    UI/CompList.lua
+    The list of bees a hive comp needs (Hive tab > Comps): one bar per bee type with its name on the
+    left and "have/need" on the right. The bar fills as bees are found; a bee type that is complete
+    turns its name, its count and its bar green.
+
+        local list = CompList.new(section)
+        list:Set(rows)          -- rows from HiveComps.rows(comp, owned): { type, need, have, done, manual }
+        list:SetSummary(have, need)   -- one more bar on top: "Comp progress"
+
+    The bars are rebuilt only when the bees of the list change; every later Set just moves the fills.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Theme = require("UI/Theme")
+local Create = require("UI/Create")
+
+local CompList = {}
+
+local DONE_TEXT = Color3.fromRGB(110, 220, 130) -- the colour of a finished bee type's name and count
+local DONE_FILL = Color3.fromRGB(46, 125, 50)
+local MANUAL_NOTE = " (event)"
+
+-- "PreciseBee" -> "Precise Bee"
+local function displayName(beeType)
+    local name = string.gsub(tostring(beeType), "Bee$", "")
+    name = string.gsub(name, "(%l)(%u)", "%1 %2")
+    return name .. " Bee"
+end
+CompList.displayName = displayName
+
+local function makeBar(parent, order)
+    local bar = Create("Frame", {
+        Name = "CompBar",
+        BackgroundColor3 = Theme.Colors.Control,
+        ClipsDescendants = true,
+        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
+        LayoutOrder = order,
+        Parent = parent,
+    }, { Create.corner(Theme.Sizes.Corner) })
+    local fill = Create("Frame", {
+        Name = "Indicator",
+        BorderSizePixel = 0,
+        BackgroundColor3 = Theme.Colors.SliderFill,
+        Size = UDim2.fromScale(0, 1),
+        Parent = bar,
+    }, { Create.corner(Theme.Sizes.Corner) })
+    local name = Create.text({
+        Name = "Label",
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(9, 0),
+        Size = UDim2.new(1, -78, 1, 0),
+        ZIndex = 2,
+        Parent = bar,
+    })
+    local count = Create.text({
+        Name = "Count",
+        Font = Theme.Fonts.Bold,
+        TextSize = Theme.Sizes.TextSize,
+        TextColor3 = Theme.Colors.SubText,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -9, 0, 0),
+        Size = UDim2.new(0, 68, 1, 0),
+        ZIndex = 2,
+        Parent = bar,
+    })
+    return { Bar = bar, Fill = fill, Name = name, Count = count }
+end
+
+local function paint(entry, text, have, need, done)
+    entry.Name.Text = text
+    entry.Count.Text = ("%d/%d"):format(have, need)
+    entry.Fill.Size = UDim2.fromScale(need > 0 and math.clamp(have / need, 0, 1) or 0, 1)
+    entry.Fill.BackgroundColor3 = done and DONE_FILL or Theme.Colors.SliderFill
+    entry.Name.TextColor3 = done and DONE_TEXT or Theme.Colors.SubText
+    entry.Count.TextColor3 = done and DONE_TEXT or Theme.Colors.SubText
+end
+
+function CompList.new(section)
+    local list = { Entries = {}, Signature = nil }
+    local frame = Create("Frame", {
+        Name = "CompList",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    }, { Create.list(3) })
+    list.Frame = frame
+
+    local summary = makeBar(frame, 0)
+    list.Summary = summary
+    paint(summary, "Comp progress", 0, 0, false)
+
+    function list:SetSummary(have, need)
+        paint(summary, "Comp progress", have, need, need > 0 and have >= need)
+    end
+
+    -- rows: HiveComps.rows(comp, owned)
+    function list:Set(rows)
+        local parts = {}
+        for _, row in ipairs(rows) do
+            table.insert(parts, row.type .. ":" .. row.need .. (row.manual and "m" or ""))
+        end
+        local signature = table.concat(parts, ",")
+        if signature ~= list.Signature then
+            for _, entry in ipairs(list.Entries) do
+                entry.Bar:Destroy()
+            end
+            table.clear(list.Entries)
+            for index, row in ipairs(rows) do
+                local entry = makeBar(frame, index)
+                entry.Type = row.type
+                table.insert(list.Entries, entry)
+            end
+            list.Signature = signature
+        end
+        for index, row in ipairs(rows) do
+            local entry = list.Entries[index]
+            paint(entry, displayName(row.type) .. (row.manual and MANUAL_NOTE or ""), row.have, row.need, row.done)
+        end
+    end
+
+    return list
+end
+
+return CompList
 end
 BUNDLED_MODULES["UI/Console"] = function(...)
 --[[
