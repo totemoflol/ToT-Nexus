@@ -56,6 +56,7 @@ local OUTLINE_STEP = 4 -- studs between the heights of an outline
 local OUTLINE_SLOPE = 1.5 -- studs up or down per stud along the line, onto and off an obstacle
 local OUTLINE_SLACK = 3 -- a straightened leg may pass at most this far above the outline
 local OUTLINE_ROUNDS = 16
+local MERGE_GAP = 28 -- obstacles closer together than this are crossed in one go, without a dip
 local SIDE_ROOM = 4.5 -- studs between the line and an obstacle's side when going round it
 local SIDE_MAX = 150 -- an obstacle reaching further sideways than this is not gone round
 
@@ -426,6 +427,18 @@ local function outlineRoute(a, b, params, budget, trace)
             high[i] = math.max(lift[i], lift[math.max(i - 1, 0)], lift[math.min(i + 1, count)])
         end
         high[0], high[count] = 0, 0
+        local last = nil -- the last lifted sample
+        for i = 1, count - 1 do
+            if high[i] > 0 then
+                if last and i - last > 1 and (i - last) * step <= MERGE_GAP then
+                    local y = math.min(high[last], high[i])
+                    for k = last + 1, i - 1 do
+                        high[k] = y
+                    end
+                end
+                last = i
+            end
+        end
         for i = 1, count - 1 do
             high[i] = math.max(high[i], high[i - 1] - drop)
         end
