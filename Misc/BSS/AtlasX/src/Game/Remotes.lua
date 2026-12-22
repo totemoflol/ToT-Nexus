@@ -65,7 +65,34 @@ local function remember(name, first)
     end
 end
 
--- Returns (ok, result). Never throws.
+-- The game's own client writes the reply to a hatch or jelly roll into its stat cache and recolours
+-- the gates (which decide from that cache which doors are solid). Without this a hive that just grew
+-- is still locked out of the next zone until a rejoin.
+local function mirrorHive(item, left, success, honeycomb, discovered, uses)
+    if not success then
+        return
+    end
+    local GameModules = require("Game/GameModules")
+    local cache = GameModules.get("ClientStatCache")
+    if not cache or type(cache.Set) ~= "function" then
+        return
+    end
+    local function set(key, value)
+        if value ~= nil then
+            pcall(cache.Set, cache, key, value)
+        end
+    end
+    set({ "Eggs", item }, left)
+    set("Honeycomb", type(honeycomb) == "table" and honeycomb or nil)
+    set("DiscoveredBees", discovered)
+    set({ "Totals", "EggUses" }, uses)
+    local gates = GameModules.get("GateManager")
+    if gates and type(gates.UpdateGateColors) == "function" then
+        pcall(gates.UpdateGateColors)
+    end
+end
+
+-- Returns (ok, result, ...). Never throws.
 function Remotes.event(name, ...)
     remember(name, (...))
     local remote = Remotes.find(name)
@@ -80,9 +107,13 @@ function Remotes.event(name, ...)
         end)
         return ok, err
     end
-    return pcall(function()
+    local reply = table.pack(pcall(function()
         return remote:InvokeServer(table.unpack(args, 1, args.n))
-    end)
+    end))
+    if name == "ConstructHiveCellFromEgg" and reply[1] then
+        pcall(mirrorHive, args[3], table.unpack(reply, 2, reply.n))
+    end
+    return table.unpack(reply, 1, reply.n)
 end
 
 -- Uses an inventory item ("Gumdrops", "Sprinkler Builder", "Micro-Converter" ...).

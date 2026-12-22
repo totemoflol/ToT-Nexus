@@ -1256,6 +1256,11 @@ children; seen 1 connected, 0 lost); Auto Progression does nothing and marks no 
 after the loss and retries 5 times. Quest farming skipped a bee-gated zone check (sent an 8-bee hive to Pineapple Patch): a task whose field
 needs more bees is now passed over. Offline tests only so far.
 
+Changed 2026-12-22 (seen live on BJDHC1: 11 bees in the hive, ClientStatCache still 8 after hatching through the remote; `GateManager.
+UpdateGateColors` decides which gate doors are solid from that cache): `Remotes.event("ConstructHiveCellFromEgg", ...)` now applies the reply
+(eggs left, success, honeycomb, discovered bees, egg uses) to ClientStatCache and recolours the gates, as the game's BeePopUp does; this covers
+Auto Progression, the Hive builder, the egg hatcher and the bee roller. Offline test with a stub; the first live hatch with it is still to check.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
