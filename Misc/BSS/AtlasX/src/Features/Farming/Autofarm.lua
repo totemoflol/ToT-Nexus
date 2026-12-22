@@ -437,7 +437,7 @@ local function standFarm(job, field)
                 continue -- back to the spot
             end
         end
-        if Movement.distance(here, plan.position) > STAND_SLACK and os.clock() >= retryAt then
+        if Movement.distanceTo(plan.position) > STAND_SLACK and os.clock() >= retryAt then
             Stand.release()
             Runner.setStatus("Standing: going back to the spot in " .. field)
             local reached, why = Movement.to(plan.position, {
