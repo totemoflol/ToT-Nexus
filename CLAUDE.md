@@ -1288,6 +1288,17 @@ Count / Set Count), the Bee Counts mode (old count plans are laid into cells onc
 next-action tests pass. Live (BJDHC1, firesignal presses): cell positions, picker, yellow change, comp load,
 Copy My Hive, Clear; not looked at on screen, nothing built, the count-plan migration not run.
 
+Changed 2026-12-22 (owner: conversion walks into fences; tween should fly straight and outline what is in the way; stand still
+and jump near mobs). (1) Cause found live: an interrupted walk's MoveTo order stayed set, so after the flight to the hive the
+character walked back towards the old token, into a fence, and was flown back again. `Movement` now drops the walk order around
+every flight and when a walk is given up. (2) `Game/Route.lua` `outlineRoute`: the straight line, lifted only where a leg is
+blocked (surface of the blocking part), ramps of 1.5, short gaps crossed in one go, a step aside round single obstacles when
+shorter; the old whole-trip planner is the fallback. (3) Avoid Mobs: `Movement.hold`, walks with options.dodge (Autofarm's
+in-field walks) stand still while it jumps. Checked live (BJDHC1): a forced and a natural conversion stayed on the hive pad;
+16 planned trips had no blocked leg (read-only check; a few were flown), some up to about 20% longer than the old arc; near a
+Ladybug the farmer stood (speed 0) and jumped but was STILL hit about once a second, so dodging by standing is not proven to
+help. The 0.1 s jump check was not measured.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

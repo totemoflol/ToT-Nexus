@@ -3405,7 +3405,7 @@ end
 
 function MobAvoidance.init()
     Binder.toggle("combat.avoidmobs", function()
-        TaskManager:Loop("combat.avoidmobs", 0.2, step)
+        TaskManager:Loop("combat.avoidmobs", 0.1, step) -- soon after landing: jump again
     end, function()
         TaskManager:Cancel("combat.avoidmobs")
     end)
