@@ -6969,8 +6969,8 @@ local held = { name = nil, back = 0 } -- the collector held and how far in front
 
 -- How far behind the field centre to stand so the hit lands around the centre: 0 for a
 -- collector that hits all around. The game's stamp names give the shape: "Line5" is five
--- flowers (4 studs each) in front, "Lance" (Tide Popper) sends waves a long way, and
--- LookDirProjection (Dark Scythe, Gummyballer) aims that many studs ahead.
+-- flowers (4 studs apart) from the one stood on forward, "Lance" (Tide Popper) sends waves
+-- a long way, and LookDirProjection (Dark Scythe, Gummyballer) aims that many studs ahead.
 local function reachBack(info)
     if type(info) ~= "table" then
         return 0
@@ -6988,7 +6988,8 @@ local function reachBack(info)
     end
     local length = tonumber(string.match(stamp, "^Line(%d+)$"))
     if length then
-        return length * 2 -- the middle of the line lands on the centre
+        -- measured: a Line5 takes the flower stood on and the four in front (0-16 studs)
+        return (length - 1) * 2 -- the middle of the line lands on the centre
     end
     return 0 -- Circle, Square, Ring, Petal, Point: around the character
 end
