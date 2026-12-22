@@ -13707,8 +13707,9 @@ Data.RoboMobs = {
 
 -- Auto Progression route in Atlas's format (config.toys.route; see
 -- Features/Progression/Route.lua). Used when the config has no route.
--- This is Atlas's default route, as the owner gave it (2026-12-22). Item
--- names are Bee Swarm shop names; prices come from the game (ItemPackages).
+-- This is Atlas's default route, as the owner gave it (2026-12-22), without its
+-- codes that need the game's group (the owner's choice). Item names are Bee
+-- Swarm shop names; prices come from the game (ItemPackages).
 Data.DefaultRoute = {
     {
         Type = "Codes",
@@ -13719,9 +13720,6 @@ Data.DefaultRoute = {
             "WalmartToys", "Luther", "Dysentery", "Jumpstart",
         },
     },
-    { Type = "Codes", Group = true, Data = "777" },
-    { Type = "Codes", Group = true, Data = "ClubBean", Bees = 15 },
-    { Type = "Codes", Group = true, Data = { "15MMembers", "FOURtunate" } },
     { Type = "Present", Data = { "Black Bear", "Robo Bear", "Bucko Bee", "Science Bear", "Spirit Bear" } },
     { Type = "Field", Data = { "Dandelion Field", "Bamboo Field", "Pineapple Patch", "Pine Tree Forest" } },
     { Type = "Event Bee", Data = { "Tabby", "Cobalt", "Festive" } },

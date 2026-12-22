@@ -1274,6 +1274,9 @@ Dangerous Fields"): two deaths in one field within 4 min (health below 60 before
 tasks, "Farm best field" and the chosen field then use the best safe field (no Spider / Mantis / Scorpion / Werewolf fields, no Stump).
 Bug run with a small hive is not worth it (turned off for that account).
 
+Changed 2026-12-22 (owner: "don't put codes that need to be in group"): the default route no longer holds any group-only code (777, ClubBean,
+15MMembers, FOURtunate removed, the first two from the owner's own route). Imported routes with "Group" steps still redeem them for members.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
