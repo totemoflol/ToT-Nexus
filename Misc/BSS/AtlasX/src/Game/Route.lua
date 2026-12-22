@@ -58,7 +58,8 @@ local OUTLINE_SLACK = 3 -- a straightened leg may pass at most this far above th
 local OUTLINE_ROUNDS = 16
 local MERGE_GAP = 28 -- obstacles closer together than this are crossed in one go, without a dip
 local SIDE_ROOM = 4.5 -- studs between the line and an obstacle's side when going round it
-local SIDE_MAX = 150 -- an obstacle reaching further sideways than this is not gone round
+local SIDE_MAX = 90 -- a part reaching further sideways than this (ground, platforms) is not gone round
+local SIDE_WHEN_CLIMB_OVER = 12 -- a step aside is tried where going over needs this much climb
 
 -- Folders whose contents move or are only effects.
 local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
@@ -503,11 +504,11 @@ local function outlineRoute(a, b, params, budget, trace)
     local kind = "over"
     local i = 1
     while i < count do
-        if heights[i] - lineY(i * step) <= AROUND_WHEN_CLIMB_OVER then
+        if heights[i] - lineY(i * step) <= SIDE_WHEN_CLIMB_OVER then
             i += 1
         else
             local first = i
-            while i < count and heights[i] - lineY(i * step) > AROUND_WHEN_CLIMB_OVER do
+            while i < count and heights[i] - lineY(i * step) > SIDE_WHEN_CLIMB_OVER do
                 i += 1
             end
             local near, far, left, right = math.huge, -math.huge, math.huge, -math.huge
@@ -515,8 +516,10 @@ local function outlineRoute(a, b, params, budget, trace)
                 if blocker.i >= first - 3 and blocker.i <= i + 3 and not blocker.part:IsA("Terrain") then
                     local _, low, high = partBounds(blocker.part, a, direction)
                     local _, sideLow, sideHigh = partBounds(blocker.part, a, side)
-                    near, far = math.min(near, low), math.max(far, high)
-                    left, right = math.min(left, sideLow), math.max(right, sideHigh)
+                    if sideHigh - sideLow <= SIDE_MAX then -- the ground itself is not gone round
+                        near, far = math.min(near, low), math.max(far, high)
+                        left, right = math.min(left, sideLow), math.max(right, sideHigh)
+                    end
                 end
             end
             local offsets = {}
