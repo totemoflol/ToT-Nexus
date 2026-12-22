@@ -404,7 +404,6 @@ local function standFarm(job, field)
             and Autofarm.currentField() == field
     end
     local retryAt = 0
-    FarmState.standing = true
     while go() do
         local plan = Stand.plan(field)
         local here = Player.position()
@@ -507,7 +506,6 @@ function Autofarm.run(job)
 
     if Config.get("autofarm.stand") == true then
         local ok, err = pcall(standFarm, job, field)
-        FarmState.standing = false
         Stand.release()
         if not ok then
             error(err, 0)

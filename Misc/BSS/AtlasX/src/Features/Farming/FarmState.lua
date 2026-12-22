@@ -22,9 +22,8 @@ local noConvert = {} -- source -> true
 -- swing, so fresh flames are left alone.
 FarmState.stopDig = false
 
--- Set by Autofarm while Stand and Face holds its spot, and by Face Settings while it has
--- something to turn toward (Stand and Face then does not turn the character itself).
-FarmState.standing = false
+-- Set by Face Settings while it has something to turn toward (Stand and Face then leaves the
+-- turning to it).
 FarmState.faceTarget = false
 
 function FarmState.setOverride(source, field, priority, reason)

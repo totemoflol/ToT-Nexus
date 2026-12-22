@@ -211,8 +211,8 @@ local function chooseTarget(field, origin)
         end
     end
 
-    -- Stand and Face has its own facing: the centre is not a target then.
-    if not best and Config.get("face.center") and not FarmState.standing then
+    -- Stand and Face chooses its own facing: the centre is not a target then (not even on the way).
+    if not best and Config.get("face.center") and not Config.get("autofarm.stand") then
         local center = Fields.center(field)
         if center and flat(center, origin) > MIN_DISTANCE then
             best = { d = flat(center, origin), position = center }

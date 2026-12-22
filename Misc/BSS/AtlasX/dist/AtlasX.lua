@@ -4733,7 +4733,6 @@ local function standFarm(job, field)
             and Autofarm.currentField() == field
     end
     local retryAt = 0
-    FarmState.standing = true
     while go() do
         local plan = Stand.plan(field)
         local here = Player.position()
@@ -4836,7 +4835,6 @@ function Autofarm.run(job)
 
     if Config.get("autofarm.stand") == true then
         local ok, err = pcall(standFarm, job, field)
-        FarmState.standing = false
         Stand.release()
         if not ok then
             error(err, 0)
@@ -5784,8 +5782,8 @@ local function chooseTarget(field, origin)
         end
     end
 
-    -- Stand and Face has its own facing: the centre is not a target then.
-    if not best and Config.get("face.center") and not FarmState.standing then
+    -- Stand and Face chooses its own facing: the centre is not a target then (not even on the way).
+    if not best and Config.get("face.center") and not Config.get("autofarm.stand") then
         local center = Fields.center(field)
         if center and flat(center, origin) > MIN_DISTANCE then
             best = { d = flat(center, origin), position = center }
@@ -5919,9 +5917,8 @@ local noConvert = {} -- source -> true
 -- swing, so fresh flames are left alone.
 FarmState.stopDig = false
 
--- Set by Autofarm while Stand and Face holds its spot, and by Face Settings while it has
--- something to turn toward (Stand and Face then does not turn the character itself).
-FarmState.standing = false
+-- Set by Face Settings while it has something to turn toward (Stand and Face then leaves the
+-- turning to it).
 FarmState.faceTarget = false
 
 function FarmState.setOverride(source, field, priority, reason)
