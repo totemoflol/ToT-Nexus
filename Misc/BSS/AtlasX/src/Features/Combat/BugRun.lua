@@ -17,8 +17,9 @@
 
     There is no time setting: it fights until the mob is dead. Only a safety
     cap (FIGHT_CAP, 5 minutes, like the bosses) keeps a mob that never spawns
-    or never dies from holding the character for ever. Stronger mobs go first
-    (Werewolf, Spider, Scorpion, Mantis, Rhino Beetle, Ladybug); when several
+    or never dies from holding the character for ever. Weaker mobs go first
+    (Ladybug, Rhino Beetle, Mantis, Scorpion, Spider, Werewolf), so a small
+    hive gets the easy kills before one that may drive it off; when several
     spawners of one mob are ready the nearest goes first. Spawners behind a
     bee gate the hive cannot pass are left out. A spawner that could not be
     reached or did not go down is left alone for RETRY_AFTER seconds.
@@ -88,11 +89,12 @@ local function leaveAsTooStrong(spawner)
     retryAt[spawner.Name] = os.clock() + TOO_STRONG_RETRY
 end
 
--- The strongest switched-on mob with a ready spawner, and that spawner (the
+-- The weakest switched-on mob with a ready spawner, and that spawner (the
 -- nearest one when several are ready). Returns typeName, spawner or nil.
 function BugRun.next()
     local here = Player.position()
-    for _, typeName in ipairs(Bugs.Types) do
+    for index = #Bugs.Types, 1, -1 do -- Bugs.Types is strongest first
+        local typeName = Bugs.Types[index]
         if wanted(typeName) then
             local best, bestDistance = nil, math.huge
             for _, spawner in ipairs(Bugs.spawners(typeName)) do
