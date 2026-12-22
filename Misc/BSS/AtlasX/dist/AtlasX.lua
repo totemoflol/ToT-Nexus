@@ -3143,7 +3143,7 @@ local function diedAt(typeName, spawner)
         return false
     end
     leaveAsTooStrong(spawner)
-    Logger.warn(("Monsters: died going for %s (%s); leaving it until the hive is bigger"):format(typeName, spawner.Name))
+    Logger.warn(("Monsters: died going for %s (%s); trying again with more bees or in %d min"):format(typeName, spawner.Name, TOO_STRONG_RETRY // 60))
     return true
 end
 
@@ -3192,7 +3192,7 @@ local function hunt(job)
         end
         if healthShare() < HEALTH_FLEE and Player.alive() then
             leaveAsTooStrong(spawner)
-            Logger.warn(("Monsters: health is low, leaving %s (%s) until the hive is bigger"):format(typeName, spawner.Name))
+            Logger.warn(("Monsters: health is low, leaving %s (%s); trying again with more bees or in %d min"):format(typeName, spawner.Name, TOO_STRONG_RETRY // 60))
             return
         end
         Input.jump() -- ignored in the air, so this jumps again on each landing
