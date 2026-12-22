@@ -222,6 +222,7 @@ return {
     toys = {
         enabled = true, -- master switch for dispensers, toys and boosters
         list = {}, -- the toys to use; Atlas has one toggle per toy (Toys tab)
+        onlyneeded = true, -- with Auto Progression, skip dispensers the route has no use for
         usebooster = false, -- also use field boosters
         boosters = {
             ["Blue Field Booster"] = true,

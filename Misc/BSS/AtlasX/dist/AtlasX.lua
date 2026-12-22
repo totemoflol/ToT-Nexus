@@ -1560,6 +1560,7 @@ return {
     toys = {
         enabled = true, -- master switch for dispensers, toys and boosters
         list = {}, -- the toys to use; Atlas has one toggle per toy (Toys tab)
+        onlyneeded = true, -- with Auto Progression, skip dispensers the route has no use for
         usebooster = false, -- also use field boosters
         boosters = {
             ["Blue Field Booster"] = true,
@@ -10753,6 +10754,39 @@ local function purchaseStep(step)
     return "done"
 end
 
+local NEEDED_SECONDS = 30
+local neededAt, neededSet = -math.huge, nil
+
+-- Materials the rest of the route is short of ({ Type = true }, Blender ingredients included), or
+-- nil when it cannot be told. Kept NEEDED_SECONDS: it prices every item of the route.
+function AutoProgression.materialsNeeded()
+    if os.clock() - neededAt < NEEDED_SECONDS then
+        return neededSet
+    end
+    local stats = GameModules.stats()
+    if type(stats) ~= "table" then
+        return nil
+    end
+    local required = {}
+    for _, step in ipairs(AutoProgression.route()) do
+        if step.Type == "Purchase" then
+            for _, item in ipairs(Route.dataList(step.Data)) do
+                local category = not progress.skipped[item] and AutoProgression.category(item)
+                local name = category and gameName(item, category)
+                if name and not AutoProgression.owns(stats, item, category)
+                    and not (Config.get("progression.skipworse") and AutoProgression.isNoBetter(name, category)) then
+                    local price = GameModules.price(name, category)
+                    for _, material in ipairs(price and price.materials or {}) do
+                        required[material.Type] = (required[material.Type] or 0) + material.Amount
+                    end
+                end
+            end
+        end
+    end
+    neededAt, neededSet = os.clock(), Blender.shortages(required, stats)
+    return neededSet
+end
+
 local HATCH_PER_PASS = 12 -- empty cells filled in one pass
 local BETTER_EGGS = { "Mythic", "Diamond", "Gold", "Silver" } -- held eggs, used before a Basic egg
 
@@ -11097,6 +11131,7 @@ function AutoProgression.init()
     Config.onChanged("progression.route", function()
         lastLogged = nil
         currentIndex = nil
+        neededAt = -math.huge
     end)
 end
 
@@ -11218,6 +11253,32 @@ local function plan(stats, material, amount, depth)
     end
     local need = (tonumber(shortIngredient.Amount) or 1) - have(stats, shortIngredient.Type)
     return plan(stats, shortIngredient.Type, need, depth + 1)
+end
+
+--[[
+    What `required` ({ Type = amount }) is short of, as a set ({ Type = true }):
+    the materials not on hand and, for craftable ones, what their recipes are
+    short of in turn (DEPTH levels).
+]]
+function Blender.shortages(required, stats)
+    local left, short = {}, {}
+    local function take(material: string, amount: number, depth: number)
+        local onHand: number = left[material] or have(stats, material)
+        local used = math.min(onHand, amount)
+        left[material] = onHand - used
+        if amount <= used then
+            return
+        end
+        short[material] = true
+        local info = depth < DEPTH and recipe(material)
+        for _, ingredient in ipairs(info and info.Ingredients or {}) do
+            take(ingredient.Type, (amount - used) * (tonumber(ingredient.Amount) or 1), depth + 1)
+        end
+    end
+    for material, amount in pairs(required) do
+        take(material, amount, 1)
+    end
+    return short
 end
 
 --[[
@@ -12803,6 +12864,10 @@ BUNDLED_MODULES["Features/Toys/Dispensers"] = function(...)
     (Game/Toys.lua). Next-use times are stored in
     AtlasX/cache/toys-<player>.json so a rejoin does not re-visit toys that
     were just used.
+
+    Left out: toys the player cannot use or reach (Toys.blockedReason), ones
+    the game keeps sending the character back from, and with Auto Progression
+    (and toys.onlyneeded) the ones the route has no use for.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -12816,14 +12881,28 @@ local Runner = require("Features/Runner")
 local Data = require("Game/Data")
 local Player = require("Game/Player")
 local Toys = require("Game/Toys")
+local Hive = require("Game/Hive")
+local AutoProgression = require("Features/Progression/AutoProgression")
 
 local Dispensers = {}
 
 local NOT_READY_RETRY = 5 * 60
 local MISSING_RETRY = 30 * 60
+local SKIP_SECONDS = 10 -- a skip decision is kept this long (Ready is asked many times a second)
+local SENT_BACK_SECONDS = 3600 -- after two "sent back"s, unless the hive grows first
+
+-- What the item dispensers give: claimed for Auto Progression only while the route is short of it.
+local GIVES = {
+    ["Treat Dispenser"] = "Treat",
+    ["Blueberry Dispenser"] = "Blueberry",
+    ["Strawberry Dispenser"] = "Strawberry",
+    ["Coconut Dispenser"] = "Coconut",
+}
 
 local nextUse = {} -- toy name -> os.time()
 local failures = {} -- toy name -> trips that failed in a row
+local sentBack = {} -- toy name -> { count, bees, at }
+local skipped = {} -- toy name -> { at, reason }
 
 -- Seconds to leave a toy alone after `count` failed trips in a row.
 local function retryDelay(count)
@@ -12863,14 +12942,59 @@ local function selectedToys()
     return list
 end
 
-local function nextDueToy()
-    local now = os.time()
-    for _, name in ipairs(selectedToys()) do
-        if (nextUse[name] or 0) <= now then
-            return name
-        end
+local function sentBackReason(name)
+    local entry = sentBack[name]
+    if not entry or entry.count < 2 then
+        return nil
+    end
+    if Hive.beeCount() > entry.bees or os.time() - entry.at > SENT_BACK_SECONDS then
+        sentBack[name] = nil
+        return nil
+    end
+    return "the game sends you back from there"
+end
+
+local function unneededReason(name)
+    if not (Config.get("progression.enabled") and Config.get("toys.onlyneeded")) then
+        return nil
+    end
+    if name == "Free Robo Pass Dispenser" then
+        return "Atlas X has no Robo Bear challenge"
+    elseif name == "Free Ant Pass Dispenser" then
+        return Config.get("ant.enabled") ~= true and "the Ant Challenge is off" or nil
+    end
+    local item = GIVES[name]
+    local short = item and AutoProgression.materialsNeeded()
+    if short and not short[item] then
+        return "nothing left in the route needs " .. item
     end
     return nil
+end
+
+-- Why `name` is not claimed now, or nil. From the job only (it reads game modules).
+local function skipReason(name)
+    local entry = skipped[name]
+    if entry and os.clock() - entry.at < SKIP_SECONDS then
+        return entry.reason
+    end
+    local reason = Toys.blockedReason(name) or sentBackReason(name) or unneededReason(name)
+    if reason and not (entry and entry.reason == reason) then
+        Logger.info(("Toys: leaving out %s (%s)"):format(name, reason))
+    end
+    skipped[name] = { at = os.clock(), reason = reason }
+    return reason
+end
+
+local function nextDueToy()
+    local now = os.time()
+    local due = nil
+    for _, name in ipairs(selectedToys()) do
+        -- every due toy is checked, so the tab can say why one is left out
+        if (nextUse[name] or 0) <= now and not skipReason(name) and not due then
+            due = name
+        end
+    end
+    return due
 end
 
 function Dispensers.run(job)
@@ -12885,9 +13009,15 @@ function Dispensers.run(job)
     local now = os.time()
     if ok then
         failures[name] = nil
+        sentBack[name] = nil
         nextUse[name] = now + Data.toyCooldown(name)
         Logger.info("Used " .. name)
     elseif reason == "could not reach" then
+        if string.find(tostring(why), "sent back", 1, true) or why == "zone locked" then
+            local entry = sentBack[name] or { count = 0 }
+            entry.count, entry.bees, entry.at = entry.count + 1, Hive.beeCount(), now
+            sentBack[name], skipped[name] = entry, nil
+        end
         failures[name] = (failures[name] or 0) + 1
         local wait = retryDelay(failures[name])
         nextUse[name] = now + wait
@@ -12915,7 +13045,12 @@ function Dispensers.describe()
     local now = os.time()
     for _, name in ipairs(selectedToys()) do
         local remaining = (nextUse[name] or 0) - now
-        table.insert(lines, name .. ": " .. (remaining > 0 and Util.formatDuration(remaining) or "ready"))
+        local skip = skipped[name] -- what the job found; nothing is read from the game here
+        if skip and skip.reason then
+            table.insert(lines, name .. ": skipped, " .. skip.reason)
+        else
+            table.insert(lines, name .. ": " .. (remaining > 0 and Util.formatDuration(remaining) or "ready"))
+        end
     end
     if #lines == 0 then
         return "No toys selected (or Toys is off)"
@@ -20520,6 +20655,10 @@ BUNDLED_MODULES["Game/Toys"] = function(...)
     Activate (E) button ("Claiming ... Platform.Position ...
     pressActivateButton"). Atlas X does the same and falls back to the
     ToyEvent remote only when the toy has no platform.
+
+    Whether a toy can be used is the game's own rule: each toy holds a
+    Requirements module (a StatReqs list such as "Have 20 Bees" or "Join the
+    Group"). Toys behind a gate also need that gate's (workspace.Gates).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -20528,8 +20667,66 @@ local Movement = require("Game/Movement")
 local Input = require("Game/Input")
 local Remotes = require("Game/Remotes")
 local Logger = require("Core/Logger")
+local GameModules = require("Game/GameModules")
 
 local Toys = {}
+
+-- Toys that stand beyond a gate (two gates are called "Red HQ Gate": one open one is enough).
+local BEHIND_GATE = {
+    ["Strawberry Dispenser"] = "Red HQ Gate",
+    ["Treat Dispenser"] = "10 Bee Gate",
+    ["Coconut Dispenser"] = "35 Bee Gate",
+}
+-- Toys Atlas X has no way to get to.
+local NO_ROUTE = {
+    ["Glue Dispenser"] = "it is in the Gummy Bear's lair, which Atlas X cannot reach",
+}
+
+-- The first of `instance`'s Requirements the player does not meet (the game's text), or nil.
+local function unmetRequirement(instance)
+    local module = instance and instance:FindFirstChild("Requirements")
+    local statReqs = GameModules.get("StatReqs")
+    local stats = GameModules.stats()
+    if not (module and statReqs and type(statReqs.Check) == "function" and stats) then
+        return nil -- cannot tell: the trip will
+    end
+    local ok, requirements = pcall(require, module)
+    if not ok or type(requirements) ~= "table" then
+        return nil
+    end
+    for _, requirement in ipairs(requirements) do
+        local checked, met = pcall(statReqs.Check, stats, { requirement })
+        if checked and met == false then
+            local described, text = pcall(statReqs.Description, requirement)
+            return described and type(text) == "string" and text or tostring(requirement.Type)
+        end
+    end
+    return nil
+end
+
+--[[
+    Why `name` cannot be used or reached (a short text), or nil. It reads game
+    modules, so call it from a job, never while the window is being built.
+]]
+function Toys.blockedReason(name)
+    if NO_ROUTE[name] then
+        return NO_ROUTE[name]
+    end
+    local reason = unmetRequirement(Toys.get(name))
+    local gateName = BEHIND_GATE[name]
+    if reason or not gateName then
+        return reason
+    end
+    local gates = workspace:FindFirstChild("Gates")
+    local found, open = false, false
+    for _, gate in ipairs(gates and gates:GetChildren() or {}) do
+        if gate.Name == gateName then
+            found = true
+            open = open or unmetRequirement(gate) == nil
+        end
+    end
+    return found and not open and ("behind the " .. gateName) or nil
+end
 
 function Toys.get(name)
     local toys = workspace:FindFirstChild("Toys")
@@ -23788,6 +23985,11 @@ return function(window)
     toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
     toys:AddMissing("Dropdown", "Booster Field Blacklist")
     toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
+    toys:AddSwitch({
+        Text = "Only What Progression Needs",
+        Flag = "toys.onlyneeded",
+        Tooltip = "With Auto Progression on, skip dispensers the route has no use for. Ones you cannot use or reach are always skipped",
+    })
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
 

@@ -116,6 +116,32 @@ local function plan(stats, material, amount, depth)
 end
 
 --[[
+    What `required` ({ Type = amount }) is short of, as a set ({ Type = true }):
+    the materials not on hand and, for craftable ones, what their recipes are
+    short of in turn (DEPTH levels).
+]]
+function Blender.shortages(required, stats)
+    local left, short = {}, {}
+    local function take(material: string, amount: number, depth: number)
+        local onHand: number = left[material] or have(stats, material)
+        local used = math.min(onHand, amount)
+        left[material] = onHand - used
+        if amount <= used then
+            return
+        end
+        short[material] = true
+        local info = depth < DEPTH and recipe(material)
+        for _, ingredient in ipairs(info and info.Ingredients or {}) do
+            take(ingredient.Type, (amount - used) * (tonumber(ingredient.Amount) or 1), depth + 1)
+        end
+    end
+    for material, amount in pairs(required) do
+        take(material, amount, 1)
+    end
+    return short
+end
+
+--[[
     Asks for `amount` of `material` to be crafted. Returns true when it can
     be done (an order will be placed, or one is running), false, reason when
     not (not craftable, ingredients out of reach).

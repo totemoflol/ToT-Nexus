@@ -93,6 +93,11 @@ return function(window)
     toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
     toys:AddMissing("Dropdown", "Booster Field Blacklist")
     toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
+    toys:AddSwitch({
+        Text = "Only What Progression Needs",
+        Flag = "toys.onlyneeded",
+        Tooltip = "With Auto Progression on, skip dispensers the route has no use for. Ones you cannot use or reach are always skipped",
+    })
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
 

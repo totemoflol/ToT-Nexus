@@ -8,6 +8,10 @@
     (Game/Toys.lua). Next-use times are stored in
     AtlasX/cache/toys-<player>.json so a rejoin does not re-visit toys that
     were just used.
+
+    Left out: toys the player cannot use or reach (Toys.blockedReason), ones
+    the game keeps sending the character back from, and with Auto Progression
+    (and toys.onlyneeded) the ones the route has no use for.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -21,14 +25,28 @@ local Runner = require("Features/Runner")
 local Data = require("Game/Data")
 local Player = require("Game/Player")
 local Toys = require("Game/Toys")
+local Hive = require("Game/Hive")
+local AutoProgression = require("Features/Progression/AutoProgression")
 
 local Dispensers = {}
 
 local NOT_READY_RETRY = 5 * 60
 local MISSING_RETRY = 30 * 60
+local SKIP_SECONDS = 10 -- a skip decision is kept this long (Ready is asked many times a second)
+local SENT_BACK_SECONDS = 3600 -- after two "sent back"s, unless the hive grows first
+
+-- What the item dispensers give: claimed for Auto Progression only while the route is short of it.
+local GIVES = {
+    ["Treat Dispenser"] = "Treat",
+    ["Blueberry Dispenser"] = "Blueberry",
+    ["Strawberry Dispenser"] = "Strawberry",
+    ["Coconut Dispenser"] = "Coconut",
+}
 
 local nextUse = {} -- toy name -> os.time()
 local failures = {} -- toy name -> trips that failed in a row
+local sentBack = {} -- toy name -> { count, bees, at }
+local skipped = {} -- toy name -> { at, reason }
 
 -- Seconds to leave a toy alone after `count` failed trips in a row.
 local function retryDelay(count)
@@ -68,14 +86,59 @@ local function selectedToys()
     return list
 end
 
-local function nextDueToy()
-    local now = os.time()
-    for _, name in ipairs(selectedToys()) do
-        if (nextUse[name] or 0) <= now then
-            return name
-        end
+local function sentBackReason(name)
+    local entry = sentBack[name]
+    if not entry or entry.count < 2 then
+        return nil
+    end
+    if Hive.beeCount() > entry.bees or os.time() - entry.at > SENT_BACK_SECONDS then
+        sentBack[name] = nil
+        return nil
+    end
+    return "the game sends you back from there"
+end
+
+local function unneededReason(name)
+    if not (Config.get("progression.enabled") and Config.get("toys.onlyneeded")) then
+        return nil
+    end
+    if name == "Free Robo Pass Dispenser" then
+        return "Atlas X has no Robo Bear challenge"
+    elseif name == "Free Ant Pass Dispenser" then
+        return Config.get("ant.enabled") ~= true and "the Ant Challenge is off" or nil
+    end
+    local item = GIVES[name]
+    local short = item and AutoProgression.materialsNeeded()
+    if short and not short[item] then
+        return "nothing left in the route needs " .. item
     end
     return nil
+end
+
+-- Why `name` is not claimed now, or nil. From the job only (it reads game modules).
+local function skipReason(name)
+    local entry = skipped[name]
+    if entry and os.clock() - entry.at < SKIP_SECONDS then
+        return entry.reason
+    end
+    local reason = Toys.blockedReason(name) or sentBackReason(name) or unneededReason(name)
+    if reason and not (entry and entry.reason == reason) then
+        Logger.info(("Toys: leaving out %s (%s)"):format(name, reason))
+    end
+    skipped[name] = { at = os.clock(), reason = reason }
+    return reason
+end
+
+local function nextDueToy()
+    local now = os.time()
+    local due = nil
+    for _, name in ipairs(selectedToys()) do
+        -- every due toy is checked, so the tab can say why one is left out
+        if (nextUse[name] or 0) <= now and not skipReason(name) and not due then
+            due = name
+        end
+    end
+    return due
 end
 
 function Dispensers.run(job)
@@ -90,9 +153,15 @@ function Dispensers.run(job)
     local now = os.time()
     if ok then
         failures[name] = nil
+        sentBack[name] = nil
         nextUse[name] = now + Data.toyCooldown(name)
         Logger.info("Used " .. name)
     elseif reason == "could not reach" then
+        if string.find(tostring(why), "sent back", 1, true) or why == "zone locked" then
+            local entry = sentBack[name] or { count = 0 }
+            entry.count, entry.bees, entry.at = entry.count + 1, Hive.beeCount(), now
+            sentBack[name], skipped[name] = entry, nil
+        end
         failures[name] = (failures[name] or 0) + 1
         local wait = retryDelay(failures[name])
         nextUse[name] = now + wait
@@ -120,7 +189,12 @@ function Dispensers.describe()
     local now = os.time()
     for _, name in ipairs(selectedToys()) do
         local remaining = (nextUse[name] or 0) - now
-        table.insert(lines, name .. ": " .. (remaining > 0 and Util.formatDuration(remaining) or "ready"))
+        local skip = skipped[name] -- what the job found; nothing is read from the game here
+        if skip and skip.reason then
+            table.insert(lines, name .. ": skipped, " .. skip.reason)
+        else
+            table.insert(lines, name .. ": " .. (remaining > 0 and Util.formatDuration(remaining) or "ready"))
+        end
     end
     if #lines == 0 then
         return "No toys selected (or Toys is off)"

@@ -6,6 +6,10 @@
     Activate (E) button ("Claiming ... Platform.Position ...
     pressActivateButton"). Atlas X does the same and falls back to the
     ToyEvent remote only when the toy has no platform.
+
+    Whether a toy can be used is the game's own rule: each toy holds a
+    Requirements module (a StatReqs list such as "Have 20 Bees" or "Join the
+    Group"). Toys behind a gate also need that gate's (workspace.Gates).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -14,8 +18,66 @@ local Movement = require("Game/Movement")
 local Input = require("Game/Input")
 local Remotes = require("Game/Remotes")
 local Logger = require("Core/Logger")
+local GameModules = require("Game/GameModules")
 
 local Toys = {}
+
+-- Toys that stand beyond a gate (two gates are called "Red HQ Gate": one open one is enough).
+local BEHIND_GATE = {
+    ["Strawberry Dispenser"] = "Red HQ Gate",
+    ["Treat Dispenser"] = "10 Bee Gate",
+    ["Coconut Dispenser"] = "35 Bee Gate",
+}
+-- Toys Atlas X has no way to get to.
+local NO_ROUTE = {
+    ["Glue Dispenser"] = "it is in the Gummy Bear's lair, which Atlas X cannot reach",
+}
+
+-- The first of `instance`'s Requirements the player does not meet (the game's text), or nil.
+local function unmetRequirement(instance)
+    local module = instance and instance:FindFirstChild("Requirements")
+    local statReqs = GameModules.get("StatReqs")
+    local stats = GameModules.stats()
+    if not (module and statReqs and type(statReqs.Check) == "function" and stats) then
+        return nil -- cannot tell: the trip will
+    end
+    local ok, requirements = pcall(require, module)
+    if not ok or type(requirements) ~= "table" then
+        return nil
+    end
+    for _, requirement in ipairs(requirements) do
+        local checked, met = pcall(statReqs.Check, stats, { requirement })
+        if checked and met == false then
+            local described, text = pcall(statReqs.Description, requirement)
+            return described and type(text) == "string" and text or tostring(requirement.Type)
+        end
+    end
+    return nil
+end
+
+--[[
+    Why `name` cannot be used or reached (a short text), or nil. It reads game
+    modules, so call it from a job, never while the window is being built.
+]]
+function Toys.blockedReason(name)
+    if NO_ROUTE[name] then
+        return NO_ROUTE[name]
+    end
+    local reason = unmetRequirement(Toys.get(name))
+    local gateName = BEHIND_GATE[name]
+    if reason or not gateName then
+        return reason
+    end
+    local gates = workspace:FindFirstChild("Gates")
+    local found, open = false, false
+    for _, gate in ipairs(gates and gates:GetChildren() or {}) do
+        if gate.Name == gateName then
+            found = true
+            open = open or unmetRequirement(gate) == nil
+        end
+    end
+    return found and not open and ("behind the " .. gateName) or nil
+end
 
 function Toys.get(name)
     local toys = workspace:FindFirstChild("Toys")

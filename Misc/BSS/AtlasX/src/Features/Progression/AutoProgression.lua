@@ -468,6 +468,39 @@ local function purchaseStep(step)
     return "done"
 end
 
+local NEEDED_SECONDS = 30
+local neededAt, neededSet = -math.huge, nil
+
+-- Materials the rest of the route is short of ({ Type = true }, Blender ingredients included), or
+-- nil when it cannot be told. Kept NEEDED_SECONDS: it prices every item of the route.
+function AutoProgression.materialsNeeded()
+    if os.clock() - neededAt < NEEDED_SECONDS then
+        return neededSet
+    end
+    local stats = GameModules.stats()
+    if type(stats) ~= "table" then
+        return nil
+    end
+    local required = {}
+    for _, step in ipairs(AutoProgression.route()) do
+        if step.Type == "Purchase" then
+            for _, item in ipairs(Route.dataList(step.Data)) do
+                local category = not progress.skipped[item] and AutoProgression.category(item)
+                local name = category and gameName(item, category)
+                if name and not AutoProgression.owns(stats, item, category)
+                    and not (Config.get("progression.skipworse") and AutoProgression.isNoBetter(name, category)) then
+                    local price = GameModules.price(name, category)
+                    for _, material in ipairs(price and price.materials or {}) do
+                        required[material.Type] = (required[material.Type] or 0) + material.Amount
+                    end
+                end
+            end
+        end
+    end
+    neededAt, neededSet = os.clock(), Blender.shortages(required, stats)
+    return neededSet
+end
+
 local HATCH_PER_PASS = 12 -- empty cells filled in one pass
 local BETTER_EGGS = { "Mythic", "Diamond", "Gold", "Silver" } -- held eggs, used before a Basic egg
 
@@ -812,6 +845,7 @@ function AutoProgression.init()
     Config.onChanged("progression.route", function()
         lastLogged = nil
         currentIndex = nil
+        neededAt = -math.huge
     end)
 end
 
