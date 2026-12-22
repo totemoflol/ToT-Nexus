@@ -745,14 +745,14 @@ function AutoProgression.cycle()
         if result ~= "done" then
             if field and Config.get("autofarm.field1") ~= field then
                 Logger.info("Auto Progression: farming " .. field)
-                Config.set("autofarm.field1", field)
+                Config.setLocal("autofarm.field1", field) -- this account's own
             end
             return index
         end
     end
     if field and Config.get("autofarm.field1") ~= field then
         Logger.info("Auto Progression: farming " .. field)
-        Config.set("autofarm.field1", field)
+        Config.setLocal("autofarm.field1", field) -- this account's own
     end
     if beesIndex then
         currentIndex = beesIndex

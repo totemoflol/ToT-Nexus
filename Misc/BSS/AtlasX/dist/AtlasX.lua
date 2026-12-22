@@ -621,6 +621,10 @@ BUNDLED_MODULES["Configuration/ConfigManager"] = function(...)
     once from the "atlasx" block of the config that script had loaded; its
     other settings are not taken over.
 
+    Several tabs (game windows) using the same config stay in step: every SYNC_EVERY seconds, and before
+    each save, the file is read and only the settings another tab changed in it are taken over.
+    Settings that are a tab's own (PER_TAB, and anything set with Config.setLocal) stay that way.
+
     Saving is blocked until Atlas X has finished loading (Pass 5 config
     protection): a crash or force-stop during startup can never leave a
     half-written config behind. Before each write the previous file is kept
@@ -643,6 +647,9 @@ local BACKUP_FOLDER = Info.Folder .. "/backups"
 local SHARED_FOLDER = "atlas" -- the other script's folder: read once for the first start, never written
 Config.DEFAULT_NAME = "Atlas X" -- used when the player has no autoload
 local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one write
+local SYNC_EVERY = 15 -- seconds between looks at the config file for another tab's changes
+-- each tab's own, never taken over from another tab: what it is looking at, and what it has used up
+local PER_TAB = { ["ui.lasttab"] = true, ["ui.folders"] = true, ["hive.rjused"] = true, ["sprouts.left"] = true }
 
 local data = Util.deepCopy(Defaults)
 local base = {} -- the Atlas file the settings came from (Atlas-only keys are written back)
@@ -652,6 +659,10 @@ local currentName = Config.DEFAULT_NAME
 local autosave = true
 local saveScheduled = false
 local destroyed = false
+local seen = nil -- the config file's text as this tab last read or wrote it
+local shared = nil -- the settings that text holds
+local localOnly = {} -- path -> true: set by a feature for this tab alone (Config.setLocal)
+local syncing = false -- the sync loop is running
 
 -------------------------------------------------------------------------------
 -- Values
@@ -683,9 +694,22 @@ function Config.set(path, value)
     if Util.valuesEqual(old, value) then
         return
     end
+    localOnly[path] = nil
     Util.setPath(data, path, Util.deepCopy(value))
     notify(path, value)
     Config.scheduleSave()
+end
+
+-- A change a feature makes for this tab's own account (the field its bee count allows): applied
+-- here, but neither written to the file nor handed to other tabs.
+function Config.setLocal(path, value)
+    local old = Util.getPath(data, path)
+    if Util.valuesEqual(old, value) then
+        return
+    end
+    localOnly[path] = true
+    Util.setPath(data, path, Util.deepCopy(value))
+    notify(path, value)
 end
 
 -- Toggles a key inside a set setting ("toys.list", "Wealth Clock", true).
@@ -813,50 +837,6 @@ local function writeConfigFile(name, json)
     return FileSystem.write(path, json, false)
 end
 
--- Writes the current settings to the active config.
-function Config.save(force)
-    if destroyed then
-        return false, "unloaded"
-    end
-    if not Pacer.isComplete() and not force then
-        return false, "still loading" -- Pass 5 config protection
-    end
-    if not FileSystem.available() then
-        return false, "file API unavailable"
-    end
-    local json, err = Config.encode()
-    if not json then
-        return false, err
-    end
-    local ok, writeErr = writeConfigFile(currentName, json)
-    if not ok then
-        Logger.warn("Config save failed: " .. tostring(writeErr))
-    end
-    return ok, writeErr
-end
-
-function Config.scheduleSave()
-    if not autosave or saveScheduled or destroyed then
-        return
-    end
-    saveScheduled = true
-    task.delay(SAVE_DELAY, function()
-        saveScheduled = false
-        if destroyed or not autosave then
-            return
-        end
-        if Pacer.isComplete() then
-            Config.save()
-        else
-            Pacer.onComplete(Config.scheduleSave)
-        end
-    end)
-end
-
-function Config.setAutosave(enabled)
-    autosave = enabled
-end
-
 -- Replaces all settings with `values` (Atlas X schema) merged over the defaults.
 -- Older Atlas X versions saved vars.tweenspeed in studs/s (default 70).
 -- Atlas's scale is 1-12 and Atlas never keeps a value above 12 unless
@@ -889,6 +869,157 @@ local function migrateConvertWait(values)
     if seconds > 0 then
         convert.timeToWait = seconds
     end
+end
+
+-- The settings a config file's text holds, the same way Config.load reads them. Also returns the
+-- decoded file. nil when it cannot be read (half written by another tab: look again later).
+local function parseSettings(text)
+    local decoded = Util.jsonDecode(text)
+    if type(decoded) ~= "table" then
+        return nil
+    end
+    if type(decoded.settings) == "table" and decoded.version ~= nil then
+        decoded = decoded.settings
+    end
+    local values = Util.deepCopy(AtlasFormat.decode(decoded))
+    migrateConvertWait(values)
+    local merged = Util.merge(Defaults, values)
+    migrateTweenSpeed(merged)
+    return merged, decoded
+end
+
+-- Takes over the settings that differ between what this tab last saw in the file and `theirs`,
+-- and tells the listeners of exactly those. Returns their paths.
+local function takeOver(theirs)
+    local before = Util.deepCopy(data)
+    local changed = {}
+    local function take(category, key, value)
+        data[category] = data[category] or {}
+        if not Util.valuesEqual(data[category][key], value) then
+            data[category][key] = Util.deepCopy(value)
+            table.insert(changed, category .. "." .. key)
+        end
+        localOnly[category .. "." .. key] = nil
+    end
+    for category, values in pairs(theirs) do
+        if type(values) == "table" then
+            local old = shared and shared[category] or {}
+            for key, value in pairs(values) do
+                if not PER_TAB[category .. "." .. tostring(key)] and not Util.valuesEqual(old[key], value) then
+                    take(category, key, value)
+                    if category == "sprouts" and key == "amount" then
+                        take(category, "left", value) -- a new number of sprouts starts its own count
+                    end
+                end
+            end
+        end
+    end
+    if #changed > 0 then
+        for path, callbacks in pairs(listeners) do
+            local value = Util.getPath(data, path)
+            if not Util.valuesEqual(Util.getPath(before, path), value) then
+                for _, callback in ipairs(callbacks) do
+                    task.spawn(callback, value, path)
+                end
+            end
+        end
+        for _, path in ipairs(changed) do
+            for _, callback in ipairs(anyListeners) do
+                task.spawn(callback, Util.getPath(data, path), path)
+            end
+        end
+    end
+    return changed
+end
+
+-- Looks at the current config's file and applies what another tab changed in it since this tab
+-- last looked. An unchanged file costs one read. Returns the changed paths.
+function Config.sync()
+    if destroyed or not FileSystem.available() then
+        return {}
+    end
+    local path = profilePath(currentName)
+    if not FileSystem.exists(path) then
+        return {}
+    end
+    local ok, text = FileSystem.read(path)
+    if not ok or text == seen then
+        return {}
+    end
+    local theirs, decoded = parseSettings(text)
+    if not theirs then
+        return {}
+    end
+    local changed = takeOver(theirs)
+    shared, seen = theirs, text
+    base = AtlasFormat.isLegacy(decoded) and {} or Util.deepCopy(decoded)
+    if #changed > 0 then
+        table.sort(changed)
+        Logger.info("Config changed in another tab: " .. table.concat(changed, ", "))
+    end
+    return changed
+end
+
+-- What goes into the file: the settings, with this tab's local ones left as the file has them.
+local function forFile()
+    if next(localOnly) == nil then
+        return data
+    end
+    local copy = Util.deepCopy(data)
+    for path in pairs(localOnly) do
+        local category, key = string.match(path, "^([^%.]+)%.(.+)$")
+        if category and copy[category] and shared and shared[category] then
+            copy[category][key] = Util.deepCopy(shared[category][key])
+        end
+    end
+    return copy
+end
+
+-- Writes the current settings to the active config.
+function Config.save(force)
+    if destroyed then
+        return false, "unloaded"
+    end
+    if not Pacer.isComplete() and not force then
+        return false, "still loading" -- Pass 5 config protection
+    end
+    if not FileSystem.available() then
+        return false, "file API unavailable"
+    end
+    Config.sync() -- first take over what other tabs wrote, so this write does not undo it
+    local json, err = Util.jsonEncode(AtlasFormat.encode(forFile(), base))
+    if not json then
+        return false, err
+    end
+    local ok, writeErr = writeConfigFile(currentName, json)
+    if ok then
+        shared, seen = parseSettings(json) or shared, json
+    else
+        Logger.warn("Config save failed: " .. tostring(writeErr))
+    end
+    return ok, writeErr
+end
+
+function Config.scheduleSave()
+    if not autosave or saveScheduled or destroyed then
+        return
+    end
+    saveScheduled = true
+    task.delay(SAVE_DELAY, function()
+        saveScheduled = false
+        if destroyed or not autosave then
+            return
+        end
+        if Pacer.isComplete() then
+            Config.save()
+        else
+            Pacer.onComplete(Config.scheduleSave)
+        end
+    end)
+end
+
+function Config.setAutosave(enabled)
+    autosave = enabled
 end
 
 function Config.apply(values)
@@ -947,6 +1078,8 @@ function Config.load(name)
     end
     currentName = cleanName
     applyFile(decoded)
+    shared, seen = Util.deepCopy(data), nil
+    localOnly = {}
     return true
 end
 
@@ -1050,6 +1183,8 @@ function Config.rename(name, newName)
 end
 
 function Config.resetToDefaults()
+    Config.sync() -- take other tabs' changes first, so the save cannot bring them back over the reset
+    localOnly = {}
     Config.apply({})
     Config.scheduleSave()
 end
@@ -1144,6 +1279,21 @@ end
 function Config.initialize(playerName)
     destroyed = false
     FileSystem.ensureFolder(AtlasFormat.Folder)
+    if not syncing then
+        syncing = true
+        task.spawn(function()
+            while not destroyed do
+                task.wait(SYNC_EVERY)
+                if not destroyed and Pacer.isComplete() then
+                    local ok, err = pcall(Config.sync)
+                    if not ok then
+                        Logger.warn("Config sync failed: " .. tostring(err))
+                    end
+                end
+            end
+            syncing = false
+        end)
+    end
     local name = Config.getAutoload(playerName) or Config.DEFAULT_NAME
     if Config.exists(name) or FileSystem.exists(backupPath(name)) then
         local ok, err = Config.load(name)
@@ -1163,6 +1313,7 @@ function Config.initialize(playerName)
     else
         Logger.info("New config " .. name)
     end
+    shared, seen = Util.deepCopy(data), nil
     -- Write the new config once startup has finished, so it can be listed,
     -- loaded again and autoloaded even if no setting is changed.
     Pacer.onComplete(function()
@@ -10236,14 +10387,14 @@ function AutoProgression.cycle()
         if result ~= "done" then
             if field and Config.get("autofarm.field1") ~= field then
                 Logger.info("Auto Progression: farming " .. field)
-                Config.set("autofarm.field1", field)
+                Config.setLocal("autofarm.field1", field) -- this account's own
             end
             return index
         end
     end
     if field and Config.get("autofarm.field1") ~= field then
         Logger.info("Auto Progression: farming " .. field)
-        Config.set("autofarm.field1", field)
+        Config.setLocal("autofarm.field1", field) -- this account's own
     end
     if beesIndex then
         currentIndex = beesIndex

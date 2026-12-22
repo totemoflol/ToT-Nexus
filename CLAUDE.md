@@ -1261,6 +1261,13 @@ UpdateGateColors` decides which gate doors are solid from that cache): `Remotes.
 (eggs left, success, honeycomb, discovered bees, egg uses) to ClientStatCache and recolours the gates, as the game's BeePopUp does; this covers
 Auto Progression, the Hive builder, the egg hatcher and the bee roller. Offline test with a stub; the first live hatch with it is still to check.
 
+Changed 2026-12-22 (owner: tabs running at once should update each other after ~20 s, applying only differences): `ConfigManager` keeps the
+file text and the settings it holds as last seen. `Config.sync()` (every 15 s, and before every save) reads the current config, and when the text
+changed applies only the settings that differ from what was last seen, telling only those listeners; so a tab's save no longer undoes another's
+change. Per tab, never taken over: ui.lasttab, ui.folders, hive.rjused, sprouts.left (restarts when sprouts.amount changes). `Config.setLocal`
+(Auto Progression's autofarm.field1) applies in that tab only and leaves the file's value. Tabs must use the same config and the same executor
+workspace folder. Offline: two-instance simulation, 13 checks.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
