@@ -31,7 +31,7 @@ return function(window)
     bosses:AddSwitch({ Text = "Kill Tunnel Bear", Flag = "combat.killtunnelbear" })
 
     local monsters = tab:AddSection("Monsters", false, true)
-    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "Jump when a chasing monster gets close" })
+    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "While a chasing monster is close: stand still and jump" })
 
     -- Bug Run: strongest bugs first, each with the time until it spawns
     -- (Game/Bugs.lua reads the spawner timers like the boss timers).

@@ -157,6 +157,7 @@ local function standInPurple(job)
             Movement.to(best.Position, {
                 mode = "Walk",
                 avoid = false, -- a few studs inside the field: no route planning
+                dodge = true,
                 tolerance = 1.5,
                 timeout = 1.2,
                 shouldContinue = function()
@@ -282,6 +283,7 @@ local function collectTargets(job, field, radiusOverride)
         local arrived = Movement.to(target.Position, {
             mode = "Walk",
             avoid = false, -- token hops inside the field: no route planning
+            dodge = true,
             fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
             tolerance = 2,
             timeout = 3,
@@ -436,6 +438,7 @@ function Autofarm.run(job)
                 local reached, why = Movement.to(target, {
                     mode = moveMode,
                     avoid = false, -- inside the field: open ground, no route planning per hop
+                    dodge = true,
                     fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
                     tolerance = 3,
                     timeout = 5,

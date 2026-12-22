@@ -9,15 +9,15 @@
     returns the waypoints to fly through instead:
 
       * direct   the straight line is free: { to }
-      * over     the line is blocked: a flight path that follows the ground and
-                 the tops of what is in the way at CLEARANCE studs above it,
-                 pulled tight (the shortest path above the sampled heights,
-                 an upper convex hull), then checked leg by leg with a
-                 character-sized Blockcast; a blocked leg adds the hit's
-                 height to the samples and the route is rebuilt
-      * around   when going over means a big climb, detours beside the
-                 obstacle are tried (offsets either side of the first hit),
-                 each flown with the same over-route; the shortest wins
+      * over     the straight line is flown, and only where something is in
+                 the way the path rises onto it, follows its surface
+                 CLEARANCE studs above and comes back down to the line
+      * around   where rising would be a big climb, a step beside the obstacle
+                 and back to the line is taken instead, if that is shorter
+    Every leg is checked with a character-sized Blockcast. When no such
+    outline can be made (a goal walled in), the older whole-trip planner is
+    tried: one arc over everything, or a detour by a point beside the first
+    obstacle.
 
     What counts as an obstacle: any collidable part (Terrain included) whose
     largest side is at least MIN_OBSTACLE_SIZE studs. The character, other
@@ -52,6 +52,12 @@ local REFINE_ROUNDS = 4
 local CACHE_SECONDS = 600
 local CACHE_LIMIT = 48
 local SLICE_SECONDS = 0.004 -- planning work per frame before it yields
+local OUTLINE_STEP = 4 -- studs between the heights of an outline
+local OUTLINE_SLOPE = 1.5 -- studs up or down per stud along the line, onto and off an obstacle
+local OUTLINE_SLACK = 3 -- a straightened leg may pass at most this far above the outline
+local OUTLINE_ROUNDS = 16
+local SIDE_ROOM = 4.5 -- studs between the line and an obstacle's side when going round it
+local SIDE_MAX = 150 -- an obstacle reaching further sideways than this is not gone round
 
 -- Folders whose contents move or are only effects.
 local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
@@ -119,8 +125,10 @@ local function makeBudget(yieldFn)
     return budget
 end
 
--- First obstacle between a and b for the character-sized box, or nil.
-local function firstHit(a, b, params, budget)
+-- First obstacle between a and b for the character-sized box, or nil. A hit
+-- next to an end of the leg is the ground that end rests on and is skipped;
+-- freeStart / freeEnd = false turns that off for an end in mid-flight.
+local function firstHit(a, b, params, budget, freeStart, freeEnd)
     local cur = a
     for _ = 1, 24 do
         local rem = b - cur
@@ -138,8 +146,8 @@ local function firstHit(a, b, params, budget)
             end
             cur += direction * length
         elseif isObstacle(hit.Instance)
-            and (hit.Position - a).Magnitude > END_GRACE
-            and (hit.Position - b).Magnitude > END_GRACE then
+            and (freeStart == false or (hit.Position - a).Magnitude > END_GRACE)
+            and (freeEnd == false or (hit.Position - b).Magnitude > END_GRACE) then
             return hit
         else
             cur = hit.Position + direction * 2 -- a small thing: step past it
@@ -318,6 +326,228 @@ local function overRoute(a, b, params, budget, trace)
     return nil
 end
 
+-- Checks a path leg by leg; returns the first hit, or nil when it is clear.
+local function pathHit(a, waypoints, params, budget)
+    local previous = a
+    for index, waypoint in ipairs(waypoints) do
+        local hit = firstHit(previous, waypoint, params, budget, index == 1, index == #waypoints)
+        if hit or budget.cancelled then
+            return hit
+        end
+        previous = waypoint
+    end
+    return nil
+end
+
+-- The straight line with the obstacles outlined (see the header). Returns the
+-- waypoints (a excluded, b included) and "over" or "around", or nil.
+local function outlineRoute(a, b, params, budget, trace)
+    local flat = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+    local total = flat.Magnitude
+    if total < 2 * OUTLINE_STEP then
+        return nil
+    end
+    local direction = flat / total
+    local side = Vector3.new(-direction.Z, 0, direction.X)
+    local yTop = math.max(a.Y, b.Y) + MAX_CLIMB
+    local down = Vector3.new(0, math.min(a.Y, b.Y) - 80 - yTop, 0)
+    local count = math.max(2, math.ceil(total / OUTLINE_STEP))
+    local step = total / count
+
+    local function lineY(d)
+        return a.Y + (b.Y - a.Y) * d / total
+    end
+    local function at(d, y, offset)
+        offset = offset or 0
+        return Vector3.new(a.X + direction.X * d + side.X * offset, y, a.Z + direction.Z * d + side.Z * offset)
+    end
+
+    local lift = {} -- [sample] studs the path must be above the straight line there
+    for i = 0, count do
+        lift[i] = 0
+    end
+    local function raise(i, y)
+        local by = y - lineY(i * step)
+        if i > 0 and i < count and by > lift[i] then
+            lift[i] = by
+            return true
+        end
+        return false
+    end
+
+    local only = RaycastParams.new()
+    only.FilterType = Enum.RaycastFilterType.Include
+    local blockers = {} -- { part, i }: what was in the way, and where
+
+    -- Lifts the path over `part`, following its surface from the hit both ways.
+    local function outline(part, d)
+        only.FilterDescendantsInstances = { part }
+        local centre = math.clamp(math.floor(d / step + 0.5), 1, count - 1)
+        blockers[#blockers + 1] = { part = part, i = centre }
+        local changed = false
+        for _, way in ipairs({ 1, -1 }) do
+            local i, misses = way == 1 and centre or centre - 1, 0
+            while i > 0 and i < count and misses < 2 do
+                local top
+                for _, offset in ipairs({ 0, SIDE_PROBE, -SIDE_PROBE }) do
+                    budget.tick()
+                    local hit = workspace:Raycast(at(i * step, yTop, offset), down, only)
+                    if hit and (not top or hit.Position.Y > top) then
+                        top = hit.Position.Y
+                    end
+                end
+                if top and top + CLEARANCE > lineY(i * step) then
+                    misses = 0
+                    changed = raise(i, top + CLEARANCE) or changed
+                else
+                    misses += 1
+                end
+                if budget.cancelled then
+                    return false
+                end
+                i += way
+            end
+        end
+        if not changed and not part:IsA("Terrain") then
+            -- thinner than the sample step, or hit from the side: its own top, at the spot
+            local top = partBounds(part, a, direction)
+            for i = centre - 1, centre + 1 do
+                changed = raise(i, top + CLEARANCE) or changed
+            end
+        end
+        return changed
+    end
+
+    -- Waypoints for the lifted line: ramps onto and off each obstacle, straightened.
+    local function build()
+        local high = {}
+        local drop = OUTLINE_SLOPE * step
+        for i = 0, count do -- the box is wider than one sample
+            high[i] = math.max(lift[i], lift[math.max(i - 1, 0)], lift[math.min(i + 1, count)])
+        end
+        high[0], high[count] = 0, 0
+        for i = 1, count - 1 do
+            high[i] = math.max(high[i], high[i - 1] - drop)
+        end
+        for i = count - 1, 1, -1 do
+            high[i] = math.max(high[i], high[i + 1] - drop)
+        end
+        for i = 0, count do
+            high[i] += lineY(i * step)
+        end
+        local waypoints, from = {}, 0
+        while from < count do
+            local best = from + 1
+            for to = from + 2, count do
+                local fits = true
+                for k = from + 1, to - 1 do
+                    local y = high[from] + (high[to] - high[from]) * (k - from) / (to - from)
+                    if y < high[k] - 0.05 or y > high[k] + OUTLINE_SLACK then
+                        fits = false
+                        break
+                    end
+                end
+                if not fits then
+                    break
+                end
+                best = to
+            end
+            waypoints[#waypoints + 1] = at(best * step, high[best])
+            from = best
+        end
+        waypoints[#waypoints] = b
+        return waypoints, high
+    end
+
+    local path, heights
+    for _ = 1, OUTLINE_ROUNDS do
+        path, heights = build()
+        local hit = pathHit(a, path, params, budget)
+        if budget.cancelled then
+            return nil
+        end
+        if not hit then
+            break
+        end
+        if trace then
+            trace(("outline: blocked at (%d,%d,%d) by %s"):format(hit.Position.X, hit.Position.Y, hit.Position.Z, hit.Instance:GetFullName()))
+        end
+        if not outline(hit.Instance, (hit.Position - a):Dot(direction)) then
+            return nil
+        end
+        path = nil
+    end
+    if not path then
+        return nil
+    end
+    for i = 1, count - 1 do
+        if heights[i] > yTop then
+            return nil
+        end
+    end
+
+    -- Where going over is a big climb, try going round that stretch and back to the line.
+    local kind = "over"
+    local i = 1
+    while i < count do
+        if heights[i] - lineY(i * step) <= AROUND_WHEN_CLIMB_OVER then
+            i += 1
+        else
+            local first = i
+            while i < count and heights[i] - lineY(i * step) > AROUND_WHEN_CLIMB_OVER do
+                i += 1
+            end
+            local near, far, left, right = math.huge, -math.huge, math.huge, -math.huge
+            for _, blocker in ipairs(blockers) do
+                if blocker.i >= first - 3 and blocker.i <= i + 3 and not blocker.part:IsA("Terrain") then
+                    local _, low, high = partBounds(blocker.part, a, direction)
+                    local _, sideLow, sideHigh = partBounds(blocker.part, a, side)
+                    near, far = math.min(near, low), math.max(far, high)
+                    left, right = math.min(left, sideLow), math.max(right, sideHigh)
+                end
+            end
+            local offsets = {}
+            for _, offset in ipairs({ left - SIDE_ROOM, right + SIDE_ROOM }) do
+                if math.abs(offset) <= SIDE_MAX then
+                    offsets[#offsets + 1] = offset
+                end
+            end
+            table.sort(offsets, function(p, q)
+                return math.abs(p) < math.abs(q)
+            end)
+            for _, offset in ipairs(offsets) do
+                local leave = math.clamp(near - math.abs(offset) - 2, 0, total)
+                local back = math.clamp(far + math.abs(offset) + 2, 0, total)
+                local around, placed = {}, false
+                local function detour()
+                    if not placed then
+                        placed = true
+                        around[#around + 1] = at(leave, lineY(leave))
+                        local q1, q2 = math.clamp(near - 3, 0, total), math.clamp(far + 3, 0, total)
+                        around[#around + 1] = at(q1, lineY(q1), offset)
+                        around[#around + 1] = at(q2, lineY(q2), offset)
+                        around[#around + 1] = at(back, lineY(back))
+                    end
+                end
+                for _, waypoint in ipairs(path) do
+                    local d = (waypoint - a):Dot(direction)
+                    if d < leave then
+                        around[#around + 1] = waypoint
+                    elseif d > back or waypoint == b then
+                        detour()
+                        around[#around + 1] = waypoint
+                    end
+                end
+                if pathLength(a, around) < pathLength(a, path) and not pathHit(a, around, params, budget) and not budget.cancelled then
+                    path, kind = around, "around"
+                    break
+                end
+            end
+        end
+    end
+    return path, kind
+end
+
 local function roundedKey(from, to)
     local function r(v)
         return math.floor(v / 8 + 0.5)
@@ -361,6 +591,19 @@ function Route.plan(from, to, options)
     local cached = cache[key]
     if cached and os.clock() - cached.time < CACHE_SECONDS then
         return table.clone(cached.waypoints), cached.info
+    end
+
+    local outlined, outlinedKind = outlineRoute(from, to, params, budget, options.trace)
+    if budget.cancelled then
+        return nil, "cancelled"
+    end
+    if outlined then
+        local info = { kind = outlinedKind, length = pathLength(from, outlined), direct = straight, hit = hit.Instance:GetFullName() }
+        store(key, table.clone(outlined), info)
+        return outlined, info
+    end
+    if options.trace then
+        options.trace("no outline, trying the whole-trip planner")
     end
 
     local best, bestLength = overRoute(from, to, params, budget, options.trace)

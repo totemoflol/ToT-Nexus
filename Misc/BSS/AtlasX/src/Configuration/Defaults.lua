@@ -97,7 +97,7 @@ return {
     },
 
     combat = {
-        avoidmobs = false, -- jump to dodge monsters that get close
+        avoidmobs = false, -- stand still and jump while a chasing monster is close
         killvicious = false,
         viciousmin = 1,
         viciousmax = 12,

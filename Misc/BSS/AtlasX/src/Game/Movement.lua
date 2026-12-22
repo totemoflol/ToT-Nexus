@@ -168,6 +168,19 @@ local function setNoclip(enabled)
     end
 end
 
+-- Drops the humanoid's walk order. A MoveTo stays set for up to 8 s: after a flight the
+-- character walked back towards the token it had been walking to (into fences, then the
+-- flight was repeated). Seen live on the way to the hive.
+local function haltWalk()
+    local humanoid = Player.humanoid()
+    local root = Player.root()
+    if humanoid and root then
+        pcall(function()
+            humanoid:MoveTo(root.Position)
+        end)
+    end
+end
+
 -- [Atlas] handler 271 (stop): remove the movers, collisions back on, Freefall.
 local function clearTween()
     local hadMovers = noclipConnection ~= nil
@@ -175,6 +188,7 @@ local function clearTween()
     setNoclip(false)
     if hadMovers then
         humanoidState(Enum.HumanoidStateType.Freefall)
+        haltWalk()
     end
 end
 
@@ -192,6 +206,18 @@ end
 
 function Movement.isCurrent(token)
     return token == generation
+end
+
+-- Avoid Mobs: walks that ask for it (options.dodge) stand still until this passes, so the
+-- jumps dodge the attack instead of the character walking into the monster.
+local heldUntil = 0
+
+function Movement.hold(seconds)
+    heldUntil = math.max(heldUntil, os.clock() + seconds)
+end
+
+function Movement.held()
+    return os.clock() < heldUntil
 end
 
 -- [Atlas] handler 186: vars.tweenspeed is clamped to 1-12 (unless
@@ -243,6 +269,7 @@ local function glide(token, target, options, speed)
         return false, "no character"
     end
     clearMovers(root)
+    haltWalk()
     local attachment = root:FindFirstChild("RootAttachment")
     if not attachment then
         attachment = Instance.new("Attachment")
@@ -481,6 +508,17 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
             return false, "sent back by the game", position
         end
         lastPosition = position
+        if options.dodge and Movement.held() then
+            haltWalk()
+            local since = os.clock()
+            while Movement.held() and Movement.isCurrent(token) and Player.alive()
+                and (not options.shouldContinue or options.shouldContinue()) do
+                task.wait(0.05)
+            end
+            deadline += os.clock() - since
+            lastCheck, lastIssue = os.clock(), 0
+            continue
+        end
         -- Fell off a ramp or ledge on a leg that was not meant to go down.
         if startY - position.Y > 7 and target.Y > startY - 4 then
             return false, "stuck", position
@@ -979,6 +1017,9 @@ function Movement.to(target, options)
     local ok, reason, sentTo
     if mode == "Walk" then
         ok, reason, sentTo = walkTo(token, target, options)
+        if not ok and Movement.isCurrent(token) then
+            haltWalk() -- given up or interrupted: the walk order must not stay
+        end
         if reason == "sent back by the game" then
             options.fallbackTween = nil -- the game said no; flying there would be sent back too
         end
