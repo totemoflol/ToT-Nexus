@@ -92,7 +92,8 @@ end
 
 -- The time left in a label's text. The game writes it with or without the
 -- boss name in front ("Coconut Crab: 19:55:30", "4:05"), so only the last
--- h:mm:ss / m:ss group is kept. Returns seconds, or nil when none is found.
+-- h:mm:ss / m:ss group is kept; under a minute it writes seconds ("19s").
+-- Returns seconds, or nil when none is found.
 local function secondsLeft(text)
     -- d:hh:mm:ss ("Coconut Crab: 1:06:35:54" = 1 day 6 h 35 m 54 s), h:mm:ss or m:ss: the longest
     -- clock at the end of the text, else the first one in it.
@@ -100,7 +101,7 @@ local function secondsLeft(text)
         or string.match(text, "(%d+:%d%d)%s*$") or string.match(text, "(%d+:%d%d:%d%d:%d%d)")
         or string.match(text, "(%d+:%d%d:%d%d)") or string.match(text, "(%d+:%d%d)")
     if not clock then
-        return nil
+        return tonumber(string.match(text, "(%d+)s%s*$"))
     end
     local parts = {}
     for part in string.gmatch(clock, "%d+") do

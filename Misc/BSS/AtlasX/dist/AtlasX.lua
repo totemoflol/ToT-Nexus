@@ -2967,7 +2967,8 @@ BUNDLED_MODULES["Features/Combat/BugRun"] = function(...)
     farming carries on.
 
     Health: a new fight starts only with HEALTH_START of it left, and below
-    HEALTH_FLEE the fight is left for later (farming meanwhile heals).
+    HEALTH_FLEE the fight is left (that spawner for DIED_RETRY: too strong
+    for now); farming meanwhile heals.
 
     There is no time setting: it fights until the mob is dead. Only a safety
     cap (FIGHT_CAP, 5 minutes, like the bosses) keeps a mob that never spawns
@@ -2975,8 +2976,7 @@ BUNDLED_MODULES["Features/Combat/BugRun"] = function(...)
     (Werewolf, Spider, Scorpion, Mantis, Rhino Beetle, Ladybug); when several
     spawners of one mob are ready the nearest goes first. Spawners behind a
     bee gate the hive cannot pass are left out. A spawner that could not be
-    reached or did not go down is left alone for RETRY_AFTER seconds, one
-    that killed the player for DIED_RETRY.
+    reached or did not go down is left alone for RETRY_AFTER seconds.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -2998,8 +2998,8 @@ local RETRY_AFTER = 90
 local DIED_RETRY = 600 -- s; a mob that killed the player is too strong for now
 local FIGHT_CAP = 300 -- s; safety only, not a setting
 local SPAWN_WAIT = 5 -- s without a mob before stepping onto the spawner to wake it
-local HEALTH_START = 0.6 -- a fight begins only with this share of health
-local HEALTH_FLEE = 0.3 -- ...and is left below this one
+local HEALTH_START = 0.8 -- a fight begins only with this share of health
+local HEALTH_FLEE = 0.4 -- ...and is left below this one
 local LOOT_RADIUS = 30 -- studs round where the mob died
 local LOOT_SECONDS = 8 -- most spent picking up
 local LOOT_APPEAR = 1.5 -- the drops take a moment to show
@@ -3178,8 +3178,8 @@ local function hunt(job)
             })
         end
         if healthShare() < HEALTH_FLEE and Player.alive() then
-            retryAt[spawner.Name] = os.clock() + RETRY_AFTER
-            Logger.warn(("Monsters: health is low, leaving %s (%s) for now"):format(typeName, spawner.Name))
+            retryAt[spawner.Name] = os.clock() + DIED_RETRY -- too strong for now
+            Logger.warn(("Monsters: health is low, leaving %s (%s) for %d min"):format(typeName, spawner.Name, DIED_RETRY // 60))
             return
         end
         Input.jump() -- ignored in the air, so this jumps again on each landing
@@ -13857,7 +13857,8 @@ end
 
 -- The time left in a label's text. The game writes it with or without the
 -- boss name in front ("Coconut Crab: 19:55:30", "4:05"), so only the last
--- h:mm:ss / m:ss group is kept. Returns seconds, or nil when none is found.
+-- h:mm:ss / m:ss group is kept; under a minute it writes seconds ("19s").
+-- Returns seconds, or nil when none is found.
 local function secondsLeft(text)
     -- d:hh:mm:ss ("Coconut Crab: 1:06:35:54" = 1 day 6 h 35 m 54 s), h:mm:ss or m:ss: the longest
     -- clock at the end of the text, else the first one in it.
@@ -13865,7 +13866,7 @@ local function secondsLeft(text)
         or string.match(text, "(%d+:%d%d)%s*$") or string.match(text, "(%d+:%d%d:%d%d:%d%d)")
         or string.match(text, "(%d+:%d%d:%d%d)") or string.match(text, "(%d+:%d%d)")
     if not clock then
-        return nil
+        return tonumber(string.match(text, "(%d+)s%s*$"))
     end
     local parts = {}
     for part in string.gmatch(clock, "%d+") do
