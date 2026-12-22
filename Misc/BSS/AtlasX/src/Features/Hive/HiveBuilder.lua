@@ -237,6 +237,9 @@ end
 -- ---------------------------------------------------------------------------
 -- the Runner job
 
+HiveBuilder.itemCount = itemCount
+HiveBuilder.buy = buy
+
 local function nearHive()
     local position, hive = Player.position(), Player.hivePosition()
     if not (position and hive) then

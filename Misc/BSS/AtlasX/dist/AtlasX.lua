@@ -1435,7 +1435,7 @@ return {
     },
 
     combat = {
-        avoidmobs = false, -- stand still and jump while a chasing monster is close
+        avoidmobs = true, -- a bug in the field: go to the middle and jump until it is dead
         killvicious = false,
         viciousmin = 1,
         viciousmax = 12,
@@ -1500,6 +1500,9 @@ return {
         enabled = false, -- Auto Progression: buy the route in order
         route = {}, -- Atlas route format, stored as Atlas toys.route (empty = Data.DefaultRoute); import/export in the Quests tab
         equip = true, -- put on a bought collector or accessory when it is an upgrade for its slot
+        nobasic = true, -- a Royal Jelly on every plain Basic Bee (bought when the honey is there)
+        giftedbasic = true, -- later, roll one cell until it holds a Gifted Basic Bee
+        giftedbasicbees = 35, -- ...starting at this many bees (and only on honey above 10M)
         keephoney = 0, -- never spend below this much honey
         skipworse = true, -- do not buy gear that is no better than what is worn
         bestfield = false, -- farm the best field the bee count allows
@@ -3368,47 +3371,130 @@ end
 BUNDLED_MODULES["Features/Combat/MobAvoidance"] = function(...)
 --[[
     Features/Combat/MobAvoidance.lua
-    While a monster that is chasing the player is close (Atlas
-    `combat.avoidmobs`): the farmer stands still and jumps. Jumping makes
-    most monster attacks miss; walking on meanwhile often ran into the
-    monster. Only the farming walks stop (Movement options.dodge): boss, bug
-    and challenge fights move on their own.
+    `combat.avoidmobs`: a bug in the field being farmed. The farmer stops
+    farming, goes to the middle of the field and jumps until it is dead (the
+    bees do the killing; jumping makes most attacks miss). Walking on while
+    jumping often ran into the monster.
+
+    Only the field bugs (Game/Bugs.lua types) count: one that is chasing the
+    player, or one standing inside the field. Bosses, the Vicious Bee and the
+    Ant Challenge have their own features.
+
+    Used by Autofarm: threat(field) is cheap enough to ask while walking,
+    fight(field, continue) does the standing and jumping.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local TaskManager = require("Core/TaskManager")
-local Binder = require("Features/Binder")
-local Player = require("Game/Player")
-local Monsters = require("Game/Monsters")
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Bugs = require("Game/Bugs")
+local Fields = require("Game/Fields")
 local Input = require("Game/Input")
+local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
+local Player = require("Game/Player")
 
 local MobAvoidance = {}
 
-local DANGER_RADIUS = 14
-local HOLD_SECONDS = 0.7 -- renewed every step while the monster stays close
+local FIELD_MARGIN = 10 -- studs round the field that still count as in it
+local CENTRE_RADIUS = 6 -- studs from the middle that count as there
+local CHASE_RADIUS = 60 -- a chasing bug farther off than this is not waited for
+local GIVE_UP = 45 -- seconds of one fight (too high a level to hit, or stuck somewhere)
+local IGNORE_SECONDS = 90 -- a bug given up on is left alone this long
+local CHECK_EVERY = 0.2
 
-local function step()
-    local position = Player.position()
-    if not position then
-        return
-    end
-    for _, monster in ipairs(Monsters.near(position, DANGER_RADIUS)) do
-        if Monsters.isTargetingPlayer(monster) then
-            Movement.hold(HOLD_SECONDS)
-            Input.jump()
-            return
+local ignored = setmetatable({}, { __mode = "k" }) -- monster -> os.clock() until which it is left alone
+local lastCheck, lastField, lastAnswer = -math.huge, nil, false
+
+local function isFieldBug(monster)
+    for _, typeName in ipairs(Bugs.Types) do
+        if string.sub(monster.Name, 1, #typeName) == typeName then
+            return true
         end
     end
+    return false
 end
 
-function MobAvoidance.init()
-    Binder.toggle("combat.avoidmobs", function()
-        TaskManager:Loop("combat.avoidmobs", 0.1, step) -- soon after landing: jump again
-    end, function()
-        TaskManager:Cancel("combat.avoidmobs")
-    end)
+-- The field bugs the player should deal with now.
+function MobAvoidance.threats(field)
+    local found = {}
+    local position = Player.position()
+    if not position then
+        return found
+    end
+    for _, monster in ipairs(Monsters.all()) do
+        if isFieldBug(monster) and (ignored[monster] or 0) < os.clock() then
+            local at = Monsters.position(monster)
+            if at and ((Monsters.isTargetingPlayer(monster) and (at - position).Magnitude <= CHASE_RADIUS)
+                or Fields.contains(field, at, FIELD_MARGIN)) then
+                table.insert(found, monster)
+            end
+        end
+    end
+    return found
+end
+
+-- True when a fight is due (asked often: the answer is kept for CHECK_EVERY).
+function MobAvoidance.threat(field)
+    if not Config.get("combat.avoidmobs") then
+        return false
+    end
+    if field ~= lastField or os.clock() - lastCheck >= CHECK_EVERY then
+        lastField, lastCheck = field, os.clock()
+        lastAnswer = #MobAvoidance.threats(field) > 0
+    end
+    return lastAnswer
+end
+
+local function fromCentre(centre)
+    local position = Player.position()
+    if not position then
+        return 0
+    end
+    return (Vector3.new(position.X, 0, position.Z) - Vector3.new(centre.X, 0, centre.Z)).Magnitude
+end
+
+-- Goes to the middle of the field and jumps until no bug is left (or GIVE_UP).
+-- `continue` returns false when the caller has to stop.
+function MobAvoidance.fight(field, continue)
+    local centre = Fields.center(field)
+    if not centre then
+        return
+    end
+    local started = os.clock()
+    local function goToCentre()
+        if fromCentre(centre) <= CENTRE_RADIUS then
+            return
+        end
+        Movement.to(centre + Vector3.new(0, 3, 0), {
+            mode = Config.get("autofarm.movement"),
+            avoid = false,
+            fallbackTween = false,
+            tolerance = CENTRE_RADIUS - 2,
+            timeout = 6,
+            shouldContinue = continue,
+        })
+    end
+    local threats = MobAvoidance.threats(field)
+    local lastLook = os.clock()
+    while #threats > 0 and continue() and Config.get("combat.avoidmobs") and Player.alive() do
+        if os.clock() - started > GIVE_UP then
+            for _, monster in ipairs(threats) do
+                ignored[monster] = os.clock() + IGNORE_SECONDS
+            end
+            Logger.warn(("Avoid Mobs: %s is still alive after %d s, farming on"):format(threats[1].Name, GIVE_UP))
+            break
+        end
+        goToCentre()
+        Input.jump() -- ignored while in the air, so this jumps again on each landing
+        task.wait(0.05)
+        if os.clock() - lastLook >= CHECK_EVERY then
+            lastLook = os.clock()
+            threats = MobAvoidance.threats(field)
+        end
+    end
+    lastCheck = -math.huge
 end
 
 return MobAvoidance
@@ -4104,6 +4190,7 @@ local Stats = require("Features/Home/Stats")
 local PreciseLog = require("Game/PreciseLog")
 local Speed = require("Game/Speed")
 local PlayerMods = require("Features/Misc/PlayerMods")
+local MobAvoidance = require("Features/Combat/MobAvoidance")
 
 local Autofarm = {}
 
@@ -4228,7 +4315,6 @@ local function standInPurple(job)
             Movement.to(best.Position, {
                 mode = "Walk",
                 avoid = false, -- a few studs inside the field: no route planning
-                dodge = true,
                 tolerance = 1.5,
                 timeout = 1.2,
                 shouldContinue = function()
@@ -4274,6 +4360,15 @@ local function collectTargets(job, field, radiusOverride)
         if not Runner.shouldContinue(job) then
             return false
         end
+        -- a bug in the field comes first (Avoid Mobs)
+        if not radiusOverride and MobAvoidance.threat(field) then
+            Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+            MobAvoidance.fight(field, function()
+                return Runner.shouldContinue(job)
+            end)
+            Runner.setStatus("Farming " .. field)
+            continue
+        end
         if not radiusOverride and preciseConvertActive() and standInPurple(job) then
             continue
         end
@@ -4298,6 +4393,10 @@ local function collectTargets(job, field, radiusOverride)
         local chosenAt = os.clock()
         local continue = function()
             if not Runner.shouldContinue(job) or not Tokens.available(target, kind) then
+                return false
+            end
+            if not radiusOverride and MobAvoidance.threat(field) then
+                switched = true -- come back for this one after the fight
                 return false
             end
             if os.clock() >= nextCheck then
@@ -4354,7 +4453,6 @@ local function collectTargets(job, field, radiusOverride)
         local arrived = Movement.to(target.Position, {
             mode = "Walk",
             avoid = false, -- token hops inside the field: no route planning
-            dodge = true,
             fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
             tolerance = 2,
             timeout = 3,
@@ -4500,6 +4598,11 @@ function Autofarm.run(job)
             if not collectTargets(job, field) then
                 return
             end
+            if MobAvoidance.threat(field) then -- collectTargets looks only when something is to be collected
+                Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+                MobAvoidance.fight(field, continue)
+                Runner.setStatus("Farming " .. field)
+            end
             local key = pointKey(target)
             local skip = (unreachable[key] or 0) > os.clock() -- stuck lately: on to the next point
             if not skip then
@@ -4509,12 +4612,11 @@ function Autofarm.run(job)
                 local reached, why = Movement.to(target, {
                     mode = moveMode,
                     avoid = false, -- inside the field: open ground, no route planning per hop
-                    dodge = true,
                     fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
                     tolerance = 3,
                     timeout = 5,
                     shouldContinue = function()
-                        if not continue() then
+                        if not continue() or MobAvoidance.threat(field) then
                             return false
                         end
                         if #kinds > 0 and os.clock() >= nextLook then
@@ -6547,6 +6649,238 @@ end
 
 return Sprouts
 end
+BUNDLED_MODULES["Features/Hive/BasicBees"] = function(...)
+--[[
+    Features/Hive/BasicBees.lua
+    Part of Auto Progression: no plain Basic Bees in the hive, and later one
+    Gifted Basic Bee (Game/BasicPlan.lua decides what to do next).
+
+      progression.nobasic          a Royal Jelly on every plain Basic Bee
+      progression.giftedbasic      roll one cell until it holds a Gifted Basic
+      progression.giftedbasicbees  ...starting at this many bees
+
+    Royal Jelly and eggs already owned are used first. Royal Jelly for the
+    Basic Bees is bought when the honey is there (keeping Keep Honey). For the
+    Gifted Basic roll nothing is bought that would take the honey under
+    ROLL_RESERVE: it takes hundreds of tries on average, so it runs only on
+    spare honey (the recovered Atlas worker uses the same 10M line).
+
+    It is a Runner job: it goes to the hive, does a batch and hands back.
+    It does nothing while Auto Build Hive is on (the plan decides then).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Util = require("Core/Util")
+local Runner = require("Features/Runner")
+local HiveBuilder = require("Features/Hive/HiveBuilder")
+local BasicPlan = require("Game/BasicPlan")
+local Data = require("Game/Data")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+local Movement = require("Game/Movement")
+local Player = require("Game/Player")
+local Remotes = require("Game/Remotes")
+
+local BasicBees = {}
+
+local ROYAL_JELLY, BASIC = "RoyalJelly", "Basic"
+local ROLL_RESERVE = 10000000 -- honey the Gifted Basic roll leaves alone
+local STEP_WAIT = 0.7 -- seconds between two uses
+local MAX_PER_BATCH = 60
+local CHECK_EVERY = 10
+local RETRY_PAUSE = 180 -- after a use the game did not accept
+local NEAR_HIVE = 12
+
+local nextAt, lastCheck = 0, -math.huge
+local pending = nil -- the action found by ready()
+local rollCell = nil
+local startedRolling = false
+
+local function options()
+    local rolling = Config.get("progression.giftedbasic") == true
+        and Hive.beeCount() >= (tonumber(Config.get("progression.giftedbasicbees")) or 35)
+    return {
+        replace = Config.get("progression.nobasic") == true,
+        gifted = rolling,
+        rarityOf = Data.rarityOf,
+        rollCell = rollCell,
+    }
+end
+
+-- true when the item is owned, or can be bought now within what the step may spend
+local function canGet(item, rolling)
+    if HiveBuilder.itemCount(item) >= 1 then
+        return true
+    end
+    local price = GameModules.price(item, "Eggs")
+    if not price or #price.materials > 0 then
+        return false
+    end
+    local keep = math.max(tonumber(Config.get("progression.keephoney")) or 0, 0)
+    if rolling then
+        keep = math.max(keep, ROLL_RESERVE)
+    end
+    return Player.honey() - price.honey >= keep
+end
+
+local function possible()
+    local action = BasicPlan.next(Hive.cells(), options())
+    if not action then
+        return nil
+    end
+    local item = action.kind == "jelly" and ROYAL_JELLY or BASIC
+    if not canGet(item, action.rolling) then
+        return nil
+    end
+    action.item = item
+    return action
+end
+
+local function nearHive()
+    local position, hive = Player.position(), Player.hivePosition()
+    if not (position and hive) then
+        return true
+    end
+    return (Vector3.new(position.X, 0, position.Z) - Vector3.new(hive.X, 0, hive.Z)).Magnitude <= NEAR_HIVE
+end
+
+local function goToHive(job)
+    if nearHive() then
+        return true
+    end
+    local target = Player.hivePosition()
+    if not target then
+        return false
+    end
+    Runner.setStatus("Basic bees: going to the hive")
+    Movement.to(target, {
+        tolerance = 8,
+        label = "Basic bees",
+        shouldContinue = function()
+            return Runner.shouldContinue(job)
+        end,
+    })
+    return nearHive()
+end
+
+local function use(action)
+    if HiveBuilder.itemCount(action.item) < 1 then
+        local bought, why = HiveBuilder.buy(action.item)
+        if not bought then
+            return false, why
+        end
+    end
+    local before = Hive.cellAt(action.x, action.y)
+    local ok, err = Remotes.event("ConstructHiveCellFromEgg", action.x, action.y, action.item, 1, false)
+    if not ok then
+        return false, tostring(err)
+    end
+    local changed = Util.waitFor(function()
+        local now = Hive.cellAt(action.x, action.y)
+        return now ~= nil and before ~= nil and (now.type ~= before.type or now.gifted ~= before.gifted)
+    end, 3, 0.2)
+    -- an egg can give the same bee again (not on a Basic Bee); a jelly on a Basic Bee must change it
+    if not changed and action.kind == "jelly" then
+        return false, "the Royal Jelly changed nothing"
+    end
+    local now = Hive.cellAt(action.x, action.y)
+    Logger.info(("Basic bees: %s on %d,%d: %s -> %s%s"):format(
+        action.kind == "jelly" and "Royal Jelly" or "Basic egg", action.x, action.y,
+        before and before.type or "?", now and now.type or "?", now and now.gifted and " (gifted)" or ""))
+    return true
+end
+
+local function enabled()
+    return Config.get("progression.enabled") == true and Config.get("hive.autobuild") ~= true
+end
+
+local function ready()
+    if not enabled() or Hive.owned() == nil or os.clock() < nextAt then
+        return false
+    end
+    if os.clock() - lastCheck >= CHECK_EVERY then
+        lastCheck = os.clock()
+        pending = possible()
+    end
+    return pending ~= nil
+end
+
+local function run(job)
+    pending = nil
+    for _ = 1, MAX_PER_BATCH do
+        if not Runner.shouldContinue(job) or not enabled() then
+            return
+        end
+        local action = possible()
+        if not action then
+            break
+        end
+        if not goToHive(job) then
+            break
+        end
+        Runner.setStatus(action.rolling and "Basic bees: rolling for a Gifted Basic Bee"
+            or "Basic bees: Royal Jelly on a Basic Bee")
+        local ok, why = use(action)
+        if not ok then
+            Logger.warn("Basic bees: " .. tostring(why))
+            nextAt = os.clock() + RETRY_PAUSE
+            return
+        end
+        if action.rolling then
+            startedRolling = true
+            rollCell = { x = action.x, y = action.y }
+            if BasicPlan.hasGiftedBasic(Hive.cells()) then
+                Logger.success("Basic bees: got a Gifted Basic Bee")
+                rollCell, startedRolling = nil, false
+                break
+            end
+        end
+        task.wait(STEP_WAIT)
+    end
+    lastCheck = os.clock() - CHECK_EVERY + 2 -- look again shortly
+end
+
+-- One line for the Progression section ("" when there is nothing to say).
+function BasicBees.status()
+    if not enabled() then
+        return ""
+    end
+    local plain = 0
+    for _, cell in ipairs(Hive.cells()) do
+        if not cell.locked and cell.type == "BasicBee" and not cell.gifted then
+            plain += 1
+        end
+    end
+    local parts = {}
+    if plain > 0 and Config.get("progression.nobasic") == true then
+        table.insert(parts, ("%d Basic Bees to change"):format(plain))
+    end
+    if startedRolling then
+        table.insert(parts, "rolling for a Gifted Basic")
+    end
+    return table.concat(parts, ", ")
+end
+
+function BasicBees.init()
+    Runner.register({
+        Name = "Basic bees",
+        Priority = 78, -- below the hive builder (79), above the hunter (70). No StuckWatch: it stands at the hive on purpose
+        Flag = "progression.enabled",
+        Ready = ready,
+        Run = run,
+    })
+    for _, flag in ipairs({ "progression.enabled", "progression.nobasic", "progression.giftedbasic", "progression.giftedbasicbees" }) do
+        Config.onChanged(flag, function()
+            nextAt, lastCheck, pending = 0, -math.huge, nil
+        end)
+    end
+end
+
+return BasicBees
+end
 BUNDLED_MODULES["Features/Hive/BeeRoller"] = function(...)
 --[[
     Features/Hive/BeeRoller.lua
@@ -6554,8 +6888,8 @@ BUNDLED_MODULES["Features/Hive/BeeRoller"] = function(...)
 
       Royal Jelly   uses Royal Jelly on one cell until the bee matches a
                     target (bee type or "Any <rarity>"), optionally gifted.
-      Gifted Basic  uses Basic Eggs on one cell until it holds a gifted
-                    Basic Bee.
+      Gifted Basic  uses Basic Eggs on one cell (a Royal Jelly while it holds
+                    a plain Basic Bee) until it holds a gifted Basic Bee.
 
     Before rolling, the game's "are you sure?" prompts for replacing
     legendary / mythic / gifted bees are switched off with
@@ -6631,7 +6965,8 @@ local function step()
     end
 
     local mode = Config.get("hive.rollermode")
-    local item = mode == "Gifted Basic" and "Basic" or "RoyalJelly"
+    -- for a Gifted Basic the two alternate: the game takes no Basic egg on a Basic Bee
+    local item = (mode == "Gifted Basic" and cell.type ~= "BasicBee") and "Basic" or "RoyalJelly"
     local beforeType = cell.type
     local ok, err = Remotes.event("ConstructHiveCellFromEgg", x, y, item, 1, false)
     if not ok then
@@ -7028,6 +7363,9 @@ end
 
 -- ---------------------------------------------------------------------------
 -- the Runner job
+
+HiveBuilder.itemCount = itemCount
+HiveBuilder.buy = buy
 
 local function nearHive()
     local position, hive = Player.position(), Player.hivePosition()
@@ -12010,6 +12348,7 @@ return {
     "Features/Hive/EggHatcher",
     "Features/Hive/BeeRoller",
     "Features/Hive/HiveBuilder",
+    "Features/Hive/BasicBees",
     "Features/Misc/AntiAfk",
     "Features/Misc/NavWarmup",
     "Features/Misc/PlayerMods",
@@ -13156,6 +13495,114 @@ end
 BakedRoutes.helpers = { w = w, j = j, c = c, g = g, r = r }
 
 return BakedRoutes
+end
+BUNDLED_MODULES["Game/BasicPlan"] = function(...)
+--[[
+    Game/BasicPlan.lua
+    What to do next about Basic Bees. Plain data in, one action out.
+
+      * A plain (not gifted) Basic Bee gets a Royal Jelly. Royal Jelly never
+        gives a Basic Bee, so one is enough to make it a better bee.
+      * One Gifted Basic Bee, when asked for: on one cell, a Basic egg while it
+        holds another bee and a Royal Jelly while it holds a plain Basic Bee,
+        until the Basic Bee that comes out is gifted. The game does not take a
+        Basic egg on a Basic Bee, so the two alternate (the recovered Atlas
+        worker does the same).
+
+    Gifted bees and Legendary, Mythic or unknown (event) bees are never touched.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua); this module needs none
+
+local BasicPlan = {}
+
+-- Rarities whose bee may be given up for the Gifted Basic roll.
+local SPARE = { Common = 1, Rare = 2, Epic = 3 }
+
+local function emptyType(beeType)
+    return beeType == nil or beeType == "" or beeType == "Empty" or beeType == "None"
+end
+
+local function usable(cell)
+    return not cell.locked and not emptyType(cell.type)
+end
+
+local function plainBasic(cell)
+    return usable(cell) and cell.type == "BasicBee" and not cell.gifted
+end
+
+function BasicPlan.hasGiftedBasic(cells)
+    for _, cell in ipairs(cells) do
+        if usable(cell) and cell.type == "BasicBee" and cell.gifted then
+            return true
+        end
+    end
+    return false
+end
+
+local function spare(cell, rarityOf)
+    return usable(cell) and not cell.gifted and SPARE[rarityOf(cell.type) or ""] ~= nil
+end
+
+-- The bee to give up: the lowest rarity, and of those the kind there is most of.
+local function cheapest(cells, rarityOf)
+    local count = {}
+    for _, cell in ipairs(cells) do
+        if usable(cell) then
+            count[cell.type] = (count[cell.type] or 0) + 1
+        end
+    end
+    local best, bestRank
+    for _, cell in ipairs(cells) do
+        if spare(cell, rarityOf) then
+            local rank = SPARE[rarityOf(cell.type)] * 100 - count[cell.type]
+            if not bestRank or rank < bestRank then
+                best, bestRank = cell, rank
+            end
+        end
+    end
+    return best
+end
+
+--[[
+    BasicPlan.next(cells, options)
+      cells            { { x, y, type, gifted, locked }, ... }
+      options.replace  give plain Basic Bees a Royal Jelly
+      options.gifted   roll for a Gifted Basic Bee (the caller says when)
+      options.rarityOf function(beeType) -> "Common" | "Rare" | ... | nil
+      options.rollCell { x, y } of the cell the roll used last
+    Returns { kind = "jelly" | "egg", x, y, rolling } or nil (nothing to do).
+]]
+function BasicPlan.next(cells, options)
+    local rolling = options.gifted == true and not BasicPlan.hasGiftedBasic(cells)
+    if rolling or options.replace then
+        for _, cell in ipairs(cells) do
+            if plainBasic(cell) then
+                return { kind = "jelly", x = cell.x, y = cell.y, rolling = rolling }
+            end
+        end
+    end
+    if not rolling then
+        return nil
+    end
+    local target
+    local last = options.rollCell
+    if last then
+        for _, cell in ipairs(cells) do
+            if cell.x == last.x and cell.y == last.y and spare(cell, options.rarityOf) then
+                target = cell
+                break
+            end
+        end
+    end
+    target = target or cheapest(cells, options.rarityOf)
+    if not target then
+        return nil
+    end
+    return { kind = "egg", x = target.x, y = target.y, rolling = true }
+end
+
+return BasicPlan
 end
 BUNDLED_MODULES["Game/Bosses"] = function(...)
 --[[
@@ -16535,18 +16982,6 @@ function Movement.isCurrent(token)
     return token == generation
 end
 
--- Avoid Mobs: walks that ask for it (options.dodge) stand still until this passes, so the
--- jumps dodge the attack instead of the character walking into the monster.
-local heldUntil = 0
-
-function Movement.hold(seconds)
-    heldUntil = math.max(heldUntil, os.clock() + seconds)
-end
-
-function Movement.held()
-    return os.clock() < heldUntil
-end
-
 -- [Atlas] handler 186: vars.tweenspeed is clamped to 1-12 (unless
 -- _G.unlocktween is true) and the speed is tweenspeed * 10 studs/s.
 function Movement.tweenSpeed()
@@ -16588,12 +17023,12 @@ function Movement.caveWaypoint(from, to)
     return zone.Position + Vector3.new(0, bees >= 25 and -148 or 60, 0)
 end
 
--- One straight AlignPosition move (Atlas handler 17 / 186).
--- Returns ok, reason, extra (extra: where the game sent the character).
-local function glide(token, target, options, speed)
+-- Puts the movers on the root part and takes the walk order and collisions off.
+-- Returns the AlignPosition, or nil without a character.
+local function startMovers(speed, position)
     local root = Player.root()
     if not root then
-        return false, "no character"
+        return nil
     end
     clearMovers(root)
     haltWalk()
@@ -16611,7 +17046,7 @@ local function glide(token, target, options, speed)
     align.Responsiveness = 200
     align.MaxForce = math.huge
     align.MaxVelocity = speed
-    align.Position = target
+    align.Position = position or root.Position
     align.Parent = root
     local orientation = Instance.new("AlignOrientation")
     orientation.Name = "AtlasXFacing"
@@ -16622,31 +17057,55 @@ local function glide(token, target, options, speed)
     orientation.Parent = root
     setNoclip(true)
     humanoidState(Enum.HumanoidStateType.Physics)
+    return align
+end
 
+-- Why a flight has to end now, or nil.
+local function flightStop(token, options, align)
+    if not Movement.isCurrent(token) then
+        return "cancelled"
+    end
+    if not Player.alive() then
+        return "character died"
+    end
+    if options.shouldContinue and not options.shouldContinue() then
+        return "cancelled"
+    end
+    if not Player.root() or not align.Parent then
+        return "mover removed"
+    end
+    return nil
+end
+
+local function landFlight(target, options)
+    clearTween()
+    local root = Player.root()
+    if root ~= nil and distance(root.Position, target) <= (options.tolerance or 6) then
+        return true
+    end
+    return false, "timed out"
+end
+
+-- One straight AlignPosition move (Atlas handler 17 / 186).
+-- Returns ok, reason, extra (extra: where the game sent the character).
+local function glide(token, target, options, speed)
+    local align = startMovers(speed, target)
+    if not align then
+        return false, "no character"
+    end
+    local root = Player.root()
     local deadline = os.clock() + (root.Position - target).Magnitude / speed * 1.5 + 3
     local settled = false
     local lastPosition = root.Position
     local lastRemaining = (lastPosition - target).Magnitude
     local lastTime = os.clock()
     while os.clock() < deadline do
-        if not Movement.isCurrent(token) then
+        local why = flightStop(token, options, align)
+        if why then
             clearTween()
-            return false, "cancelled"
+            return false, why
         end
-        if not Player.alive() then
-            clearTween()
-            return false, "character died"
-        end
-        if options.shouldContinue and not options.shouldContinue() then
-            clearTween()
-            return false, "cancelled"
-        end
-        root = Player.root()
-        if not root or not align.Parent then
-            clearTween()
-            return false, "mover removed"
-        end
-        local position = root.Position
+        local position = Player.root().Position
         local remaining = (position - target).Magnitude
         local now = os.clock()
         local jump = (position - lastPosition).Magnitude
@@ -16666,12 +17125,99 @@ local function glide(token, target, options, speed)
         end
         task.wait()
     end
-    clearTween()
-    root = Player.root()
-    if root ~= nil and distance(root.Position, target) <= (options.tolerance or 6) then
-        return true
+    return landFlight(target, options)
+end
+
+--[[
+    One flight along a whole route (Game/Route.lua), without stopping at its
+    points: the AlignPosition's target runs along the path at the tween speed
+    just ahead of the character, so corners are rounded by about half that lead
+    and the speed stays even. Flying point by point slowed down and restarted
+    the movers at every waypoint (choppy, and it cut corners into the obstacle).
+]]
+local LEAD_MIN = 1.5 -- studs the target is always ahead of the character
+local LEAD_SECONDS = 0.05 -- ...and at most this much flying time ahead
+
+local function followPath(token, points, options, speed)
+    local root = Player.root()
+    if not root then
+        return false, "no character"
     end
-    return false, "timed out"
+    local path, at = { root.Position }, { 0 } -- points and the distance along the path to each
+    for _, point in ipairs(points) do
+        local length = (point - path[#path]).Magnitude
+        if length > 0.05 then
+            table.insert(at, at[#at] + length)
+            table.insert(path, point)
+        end
+    end
+    local target = points[#points]
+    if #path < 3 then
+        return glide(token, target, options, speed)
+    end
+    local total = at[#at]
+    local function pointAt(s, from)
+        local i = from
+        while i < #path - 1 and at[i + 1] < s do
+            i += 1
+        end
+        local span = at[i + 1] - at[i]
+        return path[i]:Lerp(path[i + 1], math.clamp((s - at[i]) / span, 0, 1))
+    end
+
+    local align = startMovers(speed)
+    if not align then
+        return false, "no character"
+    end
+    local leadMax = math.max(3, speed * LEAD_SECONDS)
+    local segment, progress, carrot = 1, 0, 0
+    local deadline = os.clock() + total / speed * 1.5 + 3
+    local settled = false
+    local lastPosition = root.Position
+    local lastTime = os.clock()
+    while os.clock() < deadline do
+        local why = flightStop(token, options, align)
+        if why then
+            clearTween()
+            return false, why
+        end
+        local position = Player.root().Position
+        local now = os.clock()
+        local dt = now - lastTime
+        if (position - lastPosition).Magnitude >= SENT_BACK_JUMP + speed * 1.25 * dt then
+            clearTween()
+            return false, "sent back by the game", position
+        end
+        lastPosition, lastTime = position, now
+        -- how far along the path the character is (never backwards)
+        local bestDistance, bestAt, bestSegment = math.huge, progress, segment
+        for i = segment, math.min(segment + 3, #path - 1) do
+            local a, b = path[i], path[i + 1]
+            local ab = b - a
+            local t = math.clamp((position - a):Dot(ab) / ab:Dot(ab), 0, 1)
+            local d = (a + ab * t - position).Magnitude
+            if d < bestDistance - 0.01 then
+                bestDistance, bestAt, bestSegment = d, at[i] + (at[i + 1] - at[i]) * t, i
+            end
+        end
+        if bestAt > progress then
+            progress, segment = bestAt, bestSegment
+        end
+        carrot = math.min(total, math.max(carrot + speed * dt, progress + LEAD_MIN), progress + leadMax)
+        align.Position = pointAt(carrot, segment)
+        local remaining = (position - target).Magnitude
+        if carrot >= total and remaining <= ARRIVE_DISTANCE then
+            if not settled then
+                settled = true
+                humanoidState(Enum.HumanoidStateType.Freefall) -- [Atlas] within 4 studs
+            end
+            if remaining <= 1 or options.keepMoving then
+                break
+            end
+        end
+        task.wait()
+    end
+    return landFlight(target, options)
 end
 
 -- Obstacle-aware flight (Game/Route.lua): open space is flown straight, an
@@ -16774,13 +17320,8 @@ local function tweenTo(token, target, options)
     if not Movement.isCurrent(token) then
         return false, "cancelled"
     end
-    if points then
-        for index = 1, #points - 1 do
-            local ok, reason, extra = glide(token, points[index], { shouldContinue = options.shouldContinue, tolerance = 10, keepMoving = true }, speed)
-            if not ok and reason ~= "timed out" then
-                return false, reason .. " (route waypoint)", extra
-            end
-        end
+    if points and #points > 1 then
+        return followPath(token, points, options, speed)
     end
     return glide(token, target, options, speed)
 end
@@ -16835,17 +17376,6 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
             return false, "sent back by the game", position
         end
         lastPosition = position
-        if options.dodge and Movement.held() then
-            haltWalk()
-            local since = os.clock()
-            while Movement.held() and Movement.isCurrent(token) and Player.alive()
-                and (not options.shouldContinue or options.shouldContinue()) do
-                task.wait(0.05)
-            end
-            deadline += os.clock() - since
-            lastCheck, lastIssue = os.clock(), 0
-            continue
-        end
         -- Fell off a ramp or ledge on a leg that was not meant to go down.
         if startY - position.Y > 7 and target.Y > startY - 4 then
             return false, "stuck", position
@@ -18202,14 +18732,15 @@ BUNDLED_MODULES["Game/Route"] = function(...)
 
       * direct   the straight line is free: { to }
       * over     the straight line is flown, and only where something is in
-                 the way the path rises onto it, follows its surface
-                 CLEARANCE studs above and comes back down to the line
+                 the way the path rises over it (a taut string CLEARANCE
+                 studs above its tops) and comes back down to the line
       * around   where rising would be a big climb, a step beside the obstacle
                  and back to the line is taken instead, if that is shorter
     Every leg is checked with a character-sized Blockcast. When no such
-    outline can be made (a goal walled in), the older whole-trip planner is
-    tried: one arc over everything, or a detour by a point beside the first
-    obstacle.
+    outline can be made (a goal walled in), or it comes out much longer than
+    the straight line, the whole-trip planner is tried too (one arc over
+    everything, or a detour by a point beside the first obstacle) and the
+    shortest of them is flown.
 
     What counts as an obstacle: any collidable part (Terrain included) whose
     largest side is at least MIN_OBSTACLE_SIZE studs. The character, other
@@ -18229,7 +18760,7 @@ local Players = game:GetService("Players")
 
 -- Tunables ------------------------------------------------------------------
 local BOX = Vector3.new(5, 4, 5) -- the swept shape (root height +-2 keeps the ground out of it)
-local CLEARANCE = 7 -- root height above a surface it flies over (feet + margin)
+local CLEARANCE = 5 -- root height above a surface it flies over (feet ~2 above it)
 local SAMPLE_STEP = 10 -- studs between height samples along the line
 local SIDE_PROBE = 3 -- studs either side of the line that are sampled too
 local FREE_ZONE = 12 -- studs next to the start and goal that are not sampled
@@ -18246,12 +18777,12 @@ local CACHE_LIMIT = 48
 local SLICE_SECONDS = 0.004 -- planning work per frame before it yields
 local OUTLINE_STEP = 4 -- studs between the heights of an outline
 local OUTLINE_SLOPE = 1.5 -- studs up or down per stud along the line, onto and off an obstacle
-local OUTLINE_SLACK = 3 -- a straightened leg may pass at most this far above the outline
 local OUTLINE_ROUNDS = 16
 local MERGE_GAP = 28 -- obstacles closer together than this are crossed in one go, without a dip
-local SIDE_ROOM = 4.5 -- studs between the line and an obstacle's side when going round it
+local SIDE_ROOM = 3.5 -- studs between the line and an obstacle's side when going round it
 local SIDE_MAX = 90 -- a part reaching further sideways than this (ground, platforms) is not gone round
-local SIDE_WHEN_CLIMB_OVER = 12 -- a step aside is tried where going over needs this much climb
+local SIDE_WHEN_CLIMB_OVER = 6 -- a step aside is tried where going over needs this much climb
+local ARC_WHEN_LONGER = 1.12 -- an outline this much longer than the straight line is compared with the arcs
 
 -- Folders whose contents move or are only effects.
 local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
@@ -18612,56 +19143,51 @@ local function outlineRoute(a, b, params, budget, trace)
         return changed
     end
 
-    -- Waypoints for the lifted line: ramps onto and off each obstacle, straightened.
+    -- Waypoints for the lifted line. Where nothing is in the way it is the straight line; over
+    -- each stretch that has to be lifted (with its ramps, and short gaps) it is the taut string
+    -- over the heights: it touches the tops it has to and nothing else, so no stairs or dips.
     local function build()
         local high = {}
-        local drop = OUTLINE_SLOPE * step
         for i = 0, count do -- the box is wider than one sample
             high[i] = math.max(lift[i], lift[math.max(i - 1, 0)], lift[math.min(i + 1, count)])
         end
         high[0], high[count] = 0, 0
-        local last = nil -- the last lifted sample
-        for i = 1, count - 1 do
+        local runs = {} -- { from, to } samples, ramps included
+        local i = 1
+        while i < count do
             if high[i] > 0 then
-                if last and i - last > 1 and (i - last) * step <= MERGE_GAP then
-                    local y = math.min(high[last], high[i])
-                    for k = last + 1, i - 1 do
-                        high[k] = y
-                    end
+                local first = i
+                while i + 1 < count and high[i + 1] > 0 do
+                    i += 1
                 end
-                last = i
+                local from = math.max(first - math.ceil(high[first] / (OUTLINE_SLOPE * step)), 0)
+                local to = math.min(i + math.ceil(high[i] / (OUTLINE_SLOPE * step)), count)
+                local previous = runs[#runs]
+                if previous and (from - previous.to) * step <= MERGE_GAP then
+                    previous.to = math.max(previous.to, to)
+                else
+                    runs[#runs + 1] = { from = from, to = to }
+                end
+            end
+            i += 1
+        end
+        local waypoints = {}
+        for _, run in ipairs(runs) do
+            local points = {}
+            for k = run.from, run.to do
+                points[#points + 1] = { k * step, (k == run.from or k == run.to) and 0 or high[k] }
+            end
+            for index, point in ipairs(upperHull(points)) do
+                if point[1] > 0.01 and (index > 1 or run.from > 0) then
+                    waypoints[#waypoints + 1] = at(point[1], lineY(point[1]) + point[2])
+                end
             end
         end
-        for i = 1, count - 1 do
-            high[i] = math.max(high[i], high[i - 1] - drop)
+        if #waypoints > 0 and (waypoints[#waypoints] - b).Magnitude < step then
+            waypoints[#waypoints] = b
+        else
+            waypoints[#waypoints + 1] = b
         end
-        for i = count - 1, 1, -1 do
-            high[i] = math.max(high[i], high[i + 1] - drop)
-        end
-        for i = 0, count do
-            high[i] += lineY(i * step)
-        end
-        local waypoints, from = {}, 0
-        while from < count do
-            local best = from + 1
-            for to = from + 2, count do
-                local fits = true
-                for k = from + 1, to - 1 do
-                    local y = high[from] + (high[to] - high[from]) * (k - from) / (to - from)
-                    if y < high[k] - 0.05 or y > high[k] + OUTLINE_SLACK then
-                        fits = false
-                        break
-                    end
-                end
-                if not fits then
-                    break
-                end
-                best = to
-            end
-            waypoints[#waypoints + 1] = at(best * step, high[best])
-            from = best
-        end
-        waypoints[#waypoints] = b
         return waypoints, high
     end
 
@@ -18687,7 +19213,7 @@ local function outlineRoute(a, b, params, budget, trace)
         return nil
     end
     for i = 1, count - 1 do
-        if heights[i] > yTop then
+        if lineY(i * step) + heights[i] > yTop then
             return nil
         end
     end
@@ -18696,11 +19222,11 @@ local function outlineRoute(a, b, params, budget, trace)
     local kind = "over"
     local i = 1
     while i < count do
-        if heights[i] - lineY(i * step) <= SIDE_WHEN_CLIMB_OVER then
+        if heights[i] <= SIDE_WHEN_CLIMB_OVER then
             i += 1
         else
             local first = i
-            while i < count and heights[i] - lineY(i * step) > SIDE_WHEN_CLIMB_OVER do
+            while i < count and heights[i] > SIDE_WHEN_CLIMB_OVER do
                 i += 1
             end
             local near, far, left, right = math.huge, -math.huge, math.huge, -math.huge
@@ -18805,13 +19331,14 @@ function Route.plan(from, to, options)
     if budget.cancelled then
         return nil, "cancelled"
     end
-    if outlined then
-        local info = { kind = outlinedKind, length = pathLength(from, outlined), direct = straight, hit = hit.Instance:GetFullName() }
+    local outlinedLength = outlined and pathLength(from, outlined)
+    if outlined and outlinedLength <= straight * ARC_WHEN_LONGER then
+        local info = { kind = outlinedKind, length = outlinedLength, direct = straight, hit = hit.Instance:GetFullName() }
         store(key, table.clone(outlined), info)
         return outlined, info
     end
     if options.trace then
-        options.trace("no outline, trying the whole-trip planner")
+        options.trace(outlined and "outline is long, comparing the arcs" or "no outline, trying the whole-trip planner")
     end
 
     local best, bestLength = overRoute(from, to, params, budget, options.trace)
@@ -18858,6 +19385,9 @@ function Route.plan(from, to, options)
                 end
             end
         end
+    end
+    if outlined and (not bestLength or outlinedLength <= bestLength) then
+        best, bestLength, kind = outlined, outlinedLength, outlinedKind
     end
     if not best then
         return nil, "no route"
@@ -21056,7 +21586,7 @@ return function(window)
     bosses:AddSwitch({ Text = "Kill Tunnel Bear", Flag = "combat.killtunnelbear" })
 
     local monsters = tab:AddSection("Monsters", false, true)
-    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "While a chasing monster is close: stand still and jump" })
+    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: go to the middle of the field and jump until it is dead" })
 
     -- Bug Run: strongest bugs first, each with the time until it spawns
     -- (Game/Bugs.lua reads the spawner timers like the boss timers).
@@ -23134,6 +23664,9 @@ return function(window)
         end,
     })
     -- Atlas X
+    progression:AddSwitch({ Text = "No Basic Bees", Flag = "progression.nobasic", Tooltip = "A Royal Jelly on every plain Basic Bee, bought when the honey is there (250k each). Gifted Basic Bees are left alone" })
+    progression:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
+    progression:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
     progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
     progression:AddSwitch({
         Text = "Farm Best Field",

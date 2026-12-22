@@ -10,14 +10,15 @@
 
       * direct   the straight line is free: { to }
       * over     the straight line is flown, and only where something is in
-                 the way the path rises onto it, follows its surface
-                 CLEARANCE studs above and comes back down to the line
+                 the way the path rises over it (a taut string CLEARANCE
+                 studs above its tops) and comes back down to the line
       * around   where rising would be a big climb, a step beside the obstacle
                  and back to the line is taken instead, if that is shorter
     Every leg is checked with a character-sized Blockcast. When no such
-    outline can be made (a goal walled in), the older whole-trip planner is
-    tried: one arc over everything, or a detour by a point beside the first
-    obstacle.
+    outline can be made (a goal walled in), or it comes out much longer than
+    the straight line, the whole-trip planner is tried too (one arc over
+    everything, or a detour by a point beside the first obstacle) and the
+    shortest of them is flown.
 
     What counts as an obstacle: any collidable part (Terrain included) whose
     largest side is at least MIN_OBSTACLE_SIZE studs. The character, other
@@ -37,7 +38,7 @@ local Players = game:GetService("Players")
 
 -- Tunables ------------------------------------------------------------------
 local BOX = Vector3.new(5, 4, 5) -- the swept shape (root height +-2 keeps the ground out of it)
-local CLEARANCE = 7 -- root height above a surface it flies over (feet + margin)
+local CLEARANCE = 5 -- root height above a surface it flies over (feet ~2 above it)
 local SAMPLE_STEP = 10 -- studs between height samples along the line
 local SIDE_PROBE = 3 -- studs either side of the line that are sampled too
 local FREE_ZONE = 12 -- studs next to the start and goal that are not sampled
@@ -54,12 +55,12 @@ local CACHE_LIMIT = 48
 local SLICE_SECONDS = 0.004 -- planning work per frame before it yields
 local OUTLINE_STEP = 4 -- studs between the heights of an outline
 local OUTLINE_SLOPE = 1.5 -- studs up or down per stud along the line, onto and off an obstacle
-local OUTLINE_SLACK = 3 -- a straightened leg may pass at most this far above the outline
 local OUTLINE_ROUNDS = 16
 local MERGE_GAP = 28 -- obstacles closer together than this are crossed in one go, without a dip
-local SIDE_ROOM = 4.5 -- studs between the line and an obstacle's side when going round it
+local SIDE_ROOM = 3.5 -- studs between the line and an obstacle's side when going round it
 local SIDE_MAX = 90 -- a part reaching further sideways than this (ground, platforms) is not gone round
-local SIDE_WHEN_CLIMB_OVER = 12 -- a step aside is tried where going over needs this much climb
+local SIDE_WHEN_CLIMB_OVER = 6 -- a step aside is tried where going over needs this much climb
+local ARC_WHEN_LONGER = 1.12 -- an outline this much longer than the straight line is compared with the arcs
 
 -- Folders whose contents move or are only effects.
 local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
@@ -420,56 +421,51 @@ local function outlineRoute(a, b, params, budget, trace)
         return changed
     end
 
-    -- Waypoints for the lifted line: ramps onto and off each obstacle, straightened.
+    -- Waypoints for the lifted line. Where nothing is in the way it is the straight line; over
+    -- each stretch that has to be lifted (with its ramps, and short gaps) it is the taut string
+    -- over the heights: it touches the tops it has to and nothing else, so no stairs or dips.
     local function build()
         local high = {}
-        local drop = OUTLINE_SLOPE * step
         for i = 0, count do -- the box is wider than one sample
             high[i] = math.max(lift[i], lift[math.max(i - 1, 0)], lift[math.min(i + 1, count)])
         end
         high[0], high[count] = 0, 0
-        local last = nil -- the last lifted sample
-        for i = 1, count - 1 do
+        local runs = {} -- { from, to } samples, ramps included
+        local i = 1
+        while i < count do
             if high[i] > 0 then
-                if last and i - last > 1 and (i - last) * step <= MERGE_GAP then
-                    local y = math.min(high[last], high[i])
-                    for k = last + 1, i - 1 do
-                        high[k] = y
-                    end
+                local first = i
+                while i + 1 < count and high[i + 1] > 0 do
+                    i += 1
                 end
-                last = i
+                local from = math.max(first - math.ceil(high[first] / (OUTLINE_SLOPE * step)), 0)
+                local to = math.min(i + math.ceil(high[i] / (OUTLINE_SLOPE * step)), count)
+                local previous = runs[#runs]
+                if previous and (from - previous.to) * step <= MERGE_GAP then
+                    previous.to = math.max(previous.to, to)
+                else
+                    runs[#runs + 1] = { from = from, to = to }
+                end
+            end
+            i += 1
+        end
+        local waypoints = {}
+        for _, run in ipairs(runs) do
+            local points = {}
+            for k = run.from, run.to do
+                points[#points + 1] = { k * step, (k == run.from or k == run.to) and 0 or high[k] }
+            end
+            for index, point in ipairs(upperHull(points)) do
+                if point[1] > 0.01 and (index > 1 or run.from > 0) then
+                    waypoints[#waypoints + 1] = at(point[1], lineY(point[1]) + point[2])
+                end
             end
         end
-        for i = 1, count - 1 do
-            high[i] = math.max(high[i], high[i - 1] - drop)
+        if #waypoints > 0 and (waypoints[#waypoints] - b).Magnitude < step then
+            waypoints[#waypoints] = b
+        else
+            waypoints[#waypoints + 1] = b
         end
-        for i = count - 1, 1, -1 do
-            high[i] = math.max(high[i], high[i + 1] - drop)
-        end
-        for i = 0, count do
-            high[i] += lineY(i * step)
-        end
-        local waypoints, from = {}, 0
-        while from < count do
-            local best = from + 1
-            for to = from + 2, count do
-                local fits = true
-                for k = from + 1, to - 1 do
-                    local y = high[from] + (high[to] - high[from]) * (k - from) / (to - from)
-                    if y < high[k] - 0.05 or y > high[k] + OUTLINE_SLACK then
-                        fits = false
-                        break
-                    end
-                end
-                if not fits then
-                    break
-                end
-                best = to
-            end
-            waypoints[#waypoints + 1] = at(best * step, high[best])
-            from = best
-        end
-        waypoints[#waypoints] = b
         return waypoints, high
     end
 
@@ -495,7 +491,7 @@ local function outlineRoute(a, b, params, budget, trace)
         return nil
     end
     for i = 1, count - 1 do
-        if heights[i] > yTop then
+        if lineY(i * step) + heights[i] > yTop then
             return nil
         end
     end
@@ -504,11 +500,11 @@ local function outlineRoute(a, b, params, budget, trace)
     local kind = "over"
     local i = 1
     while i < count do
-        if heights[i] - lineY(i * step) <= SIDE_WHEN_CLIMB_OVER then
+        if heights[i] <= SIDE_WHEN_CLIMB_OVER then
             i += 1
         else
             local first = i
-            while i < count and heights[i] - lineY(i * step) > SIDE_WHEN_CLIMB_OVER do
+            while i < count and heights[i] > SIDE_WHEN_CLIMB_OVER do
                 i += 1
             end
             local near, far, left, right = math.huge, -math.huge, math.huge, -math.huge
@@ -613,13 +609,14 @@ function Route.plan(from, to, options)
     if budget.cancelled then
         return nil, "cancelled"
     end
-    if outlined then
-        local info = { kind = outlinedKind, length = pathLength(from, outlined), direct = straight, hit = hit.Instance:GetFullName() }
+    local outlinedLength = outlined and pathLength(from, outlined)
+    if outlined and outlinedLength <= straight * ARC_WHEN_LONGER then
+        local info = { kind = outlinedKind, length = outlinedLength, direct = straight, hit = hit.Instance:GetFullName() }
         store(key, table.clone(outlined), info)
         return outlined, info
     end
     if options.trace then
-        options.trace("no outline, trying the whole-trip planner")
+        options.trace(outlined and "outline is long, comparing the arcs" or "no outline, trying the whole-trip planner")
     end
 
     local best, bestLength = overRoute(from, to, params, budget, options.trace)
@@ -666,6 +663,9 @@ function Route.plan(from, to, options)
                 end
             end
         end
+    end
+    if outlined and (not bestLength or outlinedLength <= bestLength) then
+        best, bestLength, kind = outlined, outlinedLength, outlinedKind
     end
     if not best then
         return nil, "no route"

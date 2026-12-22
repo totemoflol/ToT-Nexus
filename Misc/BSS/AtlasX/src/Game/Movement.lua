@@ -208,18 +208,6 @@ function Movement.isCurrent(token)
     return token == generation
 end
 
--- Avoid Mobs: walks that ask for it (options.dodge) stand still until this passes, so the
--- jumps dodge the attack instead of the character walking into the monster.
-local heldUntil = 0
-
-function Movement.hold(seconds)
-    heldUntil = math.max(heldUntil, os.clock() + seconds)
-end
-
-function Movement.held()
-    return os.clock() < heldUntil
-end
-
 -- [Atlas] handler 186: vars.tweenspeed is clamped to 1-12 (unless
 -- _G.unlocktween is true) and the speed is tweenspeed * 10 studs/s.
 function Movement.tweenSpeed()
@@ -261,12 +249,12 @@ function Movement.caveWaypoint(from, to)
     return zone.Position + Vector3.new(0, bees >= 25 and -148 or 60, 0)
 end
 
--- One straight AlignPosition move (Atlas handler 17 / 186).
--- Returns ok, reason, extra (extra: where the game sent the character).
-local function glide(token, target, options, speed)
+-- Puts the movers on the root part and takes the walk order and collisions off.
+-- Returns the AlignPosition, or nil without a character.
+local function startMovers(speed, position)
     local root = Player.root()
     if not root then
-        return false, "no character"
+        return nil
     end
     clearMovers(root)
     haltWalk()
@@ -284,7 +272,7 @@ local function glide(token, target, options, speed)
     align.Responsiveness = 200
     align.MaxForce = math.huge
     align.MaxVelocity = speed
-    align.Position = target
+    align.Position = position or root.Position
     align.Parent = root
     local orientation = Instance.new("AlignOrientation")
     orientation.Name = "AtlasXFacing"
@@ -295,31 +283,55 @@ local function glide(token, target, options, speed)
     orientation.Parent = root
     setNoclip(true)
     humanoidState(Enum.HumanoidStateType.Physics)
+    return align
+end
 
+-- Why a flight has to end now, or nil.
+local function flightStop(token, options, align)
+    if not Movement.isCurrent(token) then
+        return "cancelled"
+    end
+    if not Player.alive() then
+        return "character died"
+    end
+    if options.shouldContinue and not options.shouldContinue() then
+        return "cancelled"
+    end
+    if not Player.root() or not align.Parent then
+        return "mover removed"
+    end
+    return nil
+end
+
+local function landFlight(target, options)
+    clearTween()
+    local root = Player.root()
+    if root ~= nil and distance(root.Position, target) <= (options.tolerance or 6) then
+        return true
+    end
+    return false, "timed out"
+end
+
+-- One straight AlignPosition move (Atlas handler 17 / 186).
+-- Returns ok, reason, extra (extra: where the game sent the character).
+local function glide(token, target, options, speed)
+    local align = startMovers(speed, target)
+    if not align then
+        return false, "no character"
+    end
+    local root = Player.root()
     local deadline = os.clock() + (root.Position - target).Magnitude / speed * 1.5 + 3
     local settled = false
     local lastPosition = root.Position
     local lastRemaining = (lastPosition - target).Magnitude
     local lastTime = os.clock()
     while os.clock() < deadline do
-        if not Movement.isCurrent(token) then
+        local why = flightStop(token, options, align)
+        if why then
             clearTween()
-            return false, "cancelled"
+            return false, why
         end
-        if not Player.alive() then
-            clearTween()
-            return false, "character died"
-        end
-        if options.shouldContinue and not options.shouldContinue() then
-            clearTween()
-            return false, "cancelled"
-        end
-        root = Player.root()
-        if not root or not align.Parent then
-            clearTween()
-            return false, "mover removed"
-        end
-        local position = root.Position
+        local position = Player.root().Position
         local remaining = (position - target).Magnitude
         local now = os.clock()
         local jump = (position - lastPosition).Magnitude
@@ -339,12 +351,99 @@ local function glide(token, target, options, speed)
         end
         task.wait()
     end
-    clearTween()
-    root = Player.root()
-    if root ~= nil and distance(root.Position, target) <= (options.tolerance or 6) then
-        return true
+    return landFlight(target, options)
+end
+
+--[[
+    One flight along a whole route (Game/Route.lua), without stopping at its
+    points: the AlignPosition's target runs along the path at the tween speed
+    just ahead of the character, so corners are rounded by about half that lead
+    and the speed stays even. Flying point by point slowed down and restarted
+    the movers at every waypoint (choppy, and it cut corners into the obstacle).
+]]
+local LEAD_MIN = 1.5 -- studs the target is always ahead of the character
+local LEAD_SECONDS = 0.05 -- ...and at most this much flying time ahead
+
+local function followPath(token, points, options, speed)
+    local root = Player.root()
+    if not root then
+        return false, "no character"
     end
-    return false, "timed out"
+    local path, at = { root.Position }, { 0 } -- points and the distance along the path to each
+    for _, point in ipairs(points) do
+        local length = (point - path[#path]).Magnitude
+        if length > 0.05 then
+            table.insert(at, at[#at] + length)
+            table.insert(path, point)
+        end
+    end
+    local target = points[#points]
+    if #path < 3 then
+        return glide(token, target, options, speed)
+    end
+    local total = at[#at]
+    local function pointAt(s, from)
+        local i = from
+        while i < #path - 1 and at[i + 1] < s do
+            i += 1
+        end
+        local span = at[i + 1] - at[i]
+        return path[i]:Lerp(path[i + 1], math.clamp((s - at[i]) / span, 0, 1))
+    end
+
+    local align = startMovers(speed)
+    if not align then
+        return false, "no character"
+    end
+    local leadMax = math.max(3, speed * LEAD_SECONDS)
+    local segment, progress, carrot = 1, 0, 0
+    local deadline = os.clock() + total / speed * 1.5 + 3
+    local settled = false
+    local lastPosition = root.Position
+    local lastTime = os.clock()
+    while os.clock() < deadline do
+        local why = flightStop(token, options, align)
+        if why then
+            clearTween()
+            return false, why
+        end
+        local position = Player.root().Position
+        local now = os.clock()
+        local dt = now - lastTime
+        if (position - lastPosition).Magnitude >= SENT_BACK_JUMP + speed * 1.25 * dt then
+            clearTween()
+            return false, "sent back by the game", position
+        end
+        lastPosition, lastTime = position, now
+        -- how far along the path the character is (never backwards)
+        local bestDistance, bestAt, bestSegment = math.huge, progress, segment
+        for i = segment, math.min(segment + 3, #path - 1) do
+            local a, b = path[i], path[i + 1]
+            local ab = b - a
+            local t = math.clamp((position - a):Dot(ab) / ab:Dot(ab), 0, 1)
+            local d = (a + ab * t - position).Magnitude
+            if d < bestDistance - 0.01 then
+                bestDistance, bestAt, bestSegment = d, at[i] + (at[i + 1] - at[i]) * t, i
+            end
+        end
+        if bestAt > progress then
+            progress, segment = bestAt, bestSegment
+        end
+        carrot = math.min(total, math.max(carrot + speed * dt, progress + LEAD_MIN), progress + leadMax)
+        align.Position = pointAt(carrot, segment)
+        local remaining = (position - target).Magnitude
+        if carrot >= total and remaining <= ARRIVE_DISTANCE then
+            if not settled then
+                settled = true
+                humanoidState(Enum.HumanoidStateType.Freefall) -- [Atlas] within 4 studs
+            end
+            if remaining <= 1 or options.keepMoving then
+                break
+            end
+        end
+        task.wait()
+    end
+    return landFlight(target, options)
 end
 
 -- Obstacle-aware flight (Game/Route.lua): open space is flown straight, an
@@ -447,13 +546,8 @@ local function tweenTo(token, target, options)
     if not Movement.isCurrent(token) then
         return false, "cancelled"
     end
-    if points then
-        for index = 1, #points - 1 do
-            local ok, reason, extra = glide(token, points[index], { shouldContinue = options.shouldContinue, tolerance = 10, keepMoving = true }, speed)
-            if not ok and reason ~= "timed out" then
-                return false, reason .. " (route waypoint)", extra
-            end
-        end
+    if points and #points > 1 then
+        return followPath(token, points, options, speed)
     end
     return glide(token, target, options, speed)
 end
@@ -508,17 +602,6 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
             return false, "sent back by the game", position
         end
         lastPosition = position
-        if options.dodge and Movement.held() then
-            haltWalk()
-            local since = os.clock()
-            while Movement.held() and Movement.isCurrent(token) and Player.alive()
-                and (not options.shouldContinue or options.shouldContinue()) do
-                task.wait(0.05)
-            end
-            deadline += os.clock() - since
-            lastCheck, lastIssue = os.clock(), 0
-            continue
-        end
         -- Fell off a ramp or ledge on a leg that was not meant to go down.
         if startY - position.Y > 7 and target.Y > startY - 4 then
             return false, "stuck", position

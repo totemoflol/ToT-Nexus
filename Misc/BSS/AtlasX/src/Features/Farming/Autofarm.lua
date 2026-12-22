@@ -33,6 +33,7 @@ local Stats = require("Features/Home/Stats")
 local PreciseLog = require("Game/PreciseLog")
 local Speed = require("Game/Speed")
 local PlayerMods = require("Features/Misc/PlayerMods")
+local MobAvoidance = require("Features/Combat/MobAvoidance")
 
 local Autofarm = {}
 
@@ -157,7 +158,6 @@ local function standInPurple(job)
             Movement.to(best.Position, {
                 mode = "Walk",
                 avoid = false, -- a few studs inside the field: no route planning
-                dodge = true,
                 tolerance = 1.5,
                 timeout = 1.2,
                 shouldContinue = function()
@@ -203,6 +203,15 @@ local function collectTargets(job, field, radiusOverride)
         if not Runner.shouldContinue(job) then
             return false
         end
+        -- a bug in the field comes first (Avoid Mobs)
+        if not radiusOverride and MobAvoidance.threat(field) then
+            Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+            MobAvoidance.fight(field, function()
+                return Runner.shouldContinue(job)
+            end)
+            Runner.setStatus("Farming " .. field)
+            continue
+        end
         if not radiusOverride and preciseConvertActive() and standInPurple(job) then
             continue
         end
@@ -227,6 +236,10 @@ local function collectTargets(job, field, radiusOverride)
         local chosenAt = os.clock()
         local continue = function()
             if not Runner.shouldContinue(job) or not Tokens.available(target, kind) then
+                return false
+            end
+            if not radiusOverride and MobAvoidance.threat(field) then
+                switched = true -- come back for this one after the fight
                 return false
             end
             if os.clock() >= nextCheck then
@@ -283,7 +296,6 @@ local function collectTargets(job, field, radiusOverride)
         local arrived = Movement.to(target.Position, {
             mode = "Walk",
             avoid = false, -- token hops inside the field: no route planning
-            dodge = true,
             fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
             tolerance = 2,
             timeout = 3,
@@ -429,6 +441,11 @@ function Autofarm.run(job)
             if not collectTargets(job, field) then
                 return
             end
+            if MobAvoidance.threat(field) then -- collectTargets looks only when something is to be collected
+                Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+                MobAvoidance.fight(field, continue)
+                Runner.setStatus("Farming " .. field)
+            end
             local key = pointKey(target)
             local skip = (unreachable[key] or 0) > os.clock() -- stuck lately: on to the next point
             if not skip then
@@ -438,12 +455,11 @@ function Autofarm.run(job)
                 local reached, why = Movement.to(target, {
                     mode = moveMode,
                     avoid = false, -- inside the field: open ground, no route planning per hop
-                    dodge = true,
                     fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
                     tolerance = 3,
                     timeout = 5,
                     shouldContinue = function()
-                        if not continue() then
+                        if not continue() or MobAvoidance.threat(field) then
                             return false
                         end
                         if #kinds > 0 and os.clock() >= nextLook then

@@ -97,7 +97,7 @@ return {
     },
 
     combat = {
-        avoidmobs = false, -- stand still and jump while a chasing monster is close
+        avoidmobs = true, -- a bug in the field: go to the middle and jump until it is dead
         killvicious = false,
         viciousmin = 1,
         viciousmax = 12,
@@ -162,6 +162,9 @@ return {
         enabled = false, -- Auto Progression: buy the route in order
         route = {}, -- Atlas route format, stored as Atlas toys.route (empty = Data.DefaultRoute); import/export in the Quests tab
         equip = true, -- put on a bought collector or accessory when it is an upgrade for its slot
+        nobasic = true, -- a Royal Jelly on every plain Basic Bee (bought when the honey is there)
+        giftedbasic = true, -- later, roll one cell until it holds a Gifted Basic Bee
+        giftedbasicbees = 35, -- ...starting at this many bees (and only on honey above 10M)
         keephoney = 0, -- never spend below this much honey
         skipworse = true, -- do not buy gear that is no better than what is worn
         bestfield = false, -- farm the best field the bee count allows

@@ -4,8 +4,8 @@
 
       Royal Jelly   uses Royal Jelly on one cell until the bee matches a
                     target (bee type or "Any <rarity>"), optionally gifted.
-      Gifted Basic  uses Basic Eggs on one cell until it holds a gifted
-                    Basic Bee.
+      Gifted Basic  uses Basic Eggs on one cell (a Royal Jelly while it holds
+                    a plain Basic Bee) until it holds a gifted Basic Bee.
 
     Before rolling, the game's "are you sure?" prompts for replacing
     legendary / mythic / gifted bees are switched off with
@@ -81,7 +81,8 @@ local function step()
     end
 
     local mode = Config.get("hive.rollermode")
-    local item = mode == "Gifted Basic" and "Basic" or "RoyalJelly"
+    -- for a Gifted Basic the two alternate: the game takes no Basic egg on a Basic Bee
+    local item = (mode == "Gifted Basic" and cell.type ~= "BasicBee") and "Basic" or "RoyalJelly"
     local beforeType = cell.type
     local ok, err = Remotes.event("ConstructHiveCellFromEgg", x, y, item, 1, false)
     if not ok then
