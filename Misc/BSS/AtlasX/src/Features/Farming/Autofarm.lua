@@ -26,6 +26,7 @@ local Tokens = require("Game/Tokens")
 local TokenKinds = require("Game/TokenKinds")
 local PreciseTargets = require("Game/PreciseTargets")
 local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
 local Stats = require("Features/Home/Stats")
@@ -42,15 +43,17 @@ local RETARGET_GAIN = 6 -- switch to a new target this many studs nearer than th
 -- The field Autofarm would farm, leaving out one override source (the Coconut
 -- Crab rule asks what the field is without its own override).
 function Autofarm.chosenField(exceptSource)
-    local override = FarmState.override(exceptSource)
-    if override and Fields.farmable(override) then
-        return override
+    local field = FarmState.override(exceptSource)
+    if not (field and Fields.farmable(field)) then
+        field = Config.get("autofarm.field1")
+        if not (field and field ~= "None" and field ~= "" and Fields.farmable(field)) then
+            return nil
+        end
     end
-    local field = Config.get("autofarm.field1")
-    if field and field ~= "None" and field ~= "" and Fields.farmable(field) then
-        return field
+    if Safety.avoided(field) then
+        return Safety.substitute(field) -- the player keeps dying there
     end
-    return nil
+    return field
 end
 
 function Autofarm.currentField()

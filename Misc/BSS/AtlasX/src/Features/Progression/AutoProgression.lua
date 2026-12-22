@@ -48,6 +48,7 @@ local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Route = require("Features/Progression/Route")
 local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
@@ -773,7 +774,8 @@ local function updateField()
     end
     local color = Config.get("progression.fieldcolor")
     local bees = Hive.beeCount()
-    local field = Data.bestField(color ~= "Any" and color or nil, bees) or Data.bestField(nil, bees)
+    local field = Data.bestField(color ~= "Any" and color or nil, bees, Safety.avoided)
+        or Data.bestField(nil, bees, Safety.avoided)
     if field then
         FarmState.setOverride("progression", field, FIELD_PRIORITY, ("best field for %d bees"):format(bees))
     end

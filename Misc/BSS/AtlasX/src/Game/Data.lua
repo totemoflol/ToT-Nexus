@@ -262,12 +262,12 @@ Data.FieldInfo = {
 }
 
 -- Best field of a colour ("White", "Red", "Blue", or nil for any) that the
--- player can enter with `bees` bees.
-function Data.bestField(color, bees)
+-- player can enter with `bees` bees; `skip(field)` leaves fields out.
+function Data.bestField(color, bees, skip)
     local best, bestBees = nil, -1
     for _, field in ipairs(Data.Fields) do
         local info = Data.FieldInfo[field]
-        if info and info.bees <= (bees or 0) and (color == nil or info.color == color) then
+        if info and info.bees <= (bees or 0) and (color == nil or info.color == color) and not (skip and skip(field)) then
             if info.bees > bestBees then
                 best, bestBees = field, info.bees
             end

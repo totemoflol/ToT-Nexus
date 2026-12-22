@@ -1268,6 +1268,12 @@ change. Per tab, never taken over: ui.lasttab, ui.folders, hive.rjused, sprouts.
 (Auto Progression's autofarm.field1) applies in that tab only and leaves the file's value. Tabs must use the same config and the same executor
 workspace folder. Offline: two-instance simulation, 13 checks.
 
+Changed 2026-12-22 (seen live: a level 4 Mantis and level 5 Rhino Beetle in Pineapple Patch killed an 11-bee account every few seconds, and Bug
+Run on Rhino Beetles held it for minutes and killed it): `Features/Farming/Safety.lua` (`autofarm.leavedanger`, default on, Farming tab "Leave
+Dangerous Fields"): two deaths in one field within 4 min (health below 60 before dying, so resets do not count) avoid it for 15 min; quest
+tasks, "Farm best field" and the chosen field then use the best safe field (no Spider / Mantis / Scorpion / Werewolf fields, no Stump).
+Bug run with a small hive is not worth it (turned off for that account).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

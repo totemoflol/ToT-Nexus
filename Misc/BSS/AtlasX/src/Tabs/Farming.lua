@@ -83,6 +83,11 @@ return function(window)
     farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
     farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing your collector (scythe, rake ...) the whole time this is on" })
+    farm:AddSwitch({
+        Text = "Leave Dangerous Fields",
+        Flag = "autofarm.leavedanger",
+        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again",
+    })
 
     -- Atlas autofarm.* keys
     local farmSettings = tab:AddSection("Farm Settings", false, true)

@@ -28,6 +28,7 @@ local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local Hive = require("Game/Hive")
@@ -53,7 +54,7 @@ local warnedEmpty = nil -- label of the task the "out of Gumdrops" warning was g
 -- A field behind a bee gate only sends a smaller hive back.
 local function enterable(name, bees)
     local info = Data.FieldInfo[name]
-    return not info or info.bees <= bees
+    return (not info or info.bees <= bees) and not Safety.avoided(name)
 end
 
 local function colorField(color, bees)
@@ -62,7 +63,7 @@ local function colorField(color, bees)
     if chosen and chosen ~= "Auto" and Fields.zone(chosen) and enterable(chosen, bees) then
         return chosen
     end
-    return Data.bestField(color, bees) or Data.bestField(nil, bees)
+    return Data.bestField(color, bees, Safety.avoided) or Data.bestField(nil, bees, Safety.avoided)
 end
 
 local function validField(name)
@@ -97,7 +98,7 @@ function QuestFarming.actionFor(questTask, bees)
             if string.find(monster, prefix, 1, true) then
                 for _, field in ipairs(fields) do
                     local info = Data.FieldInfo[field]
-                    if Fields.zone(field) and (not info or info.bees <= bees) then
+                    if Fields.zone(field) and (not info or info.bees <= bees) and not Safety.avoided(field) then
                         return { action = "field", field = field }
                     end
                 end

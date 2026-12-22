@@ -1366,6 +1366,7 @@ return {
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
         farmbadges = false, -- collect finished badges and farm the field of the closest one
+        leavedanger = true, -- leave a field for a while after dying there twice (monsters too strong)
         prioritytokens = {}, -- names from Game/TokenKinds picked before other tokens (a set, like quest givers)
         ignorehoneytokens = false, -- Atlas key: skip plain honey tokens, take only the power ones
         farmbubbles = true,
@@ -4089,6 +4090,7 @@ local Tokens = require("Game/Tokens")
 local TokenKinds = require("Game/TokenKinds")
 local PreciseTargets = require("Game/PreciseTargets")
 local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
 local Stats = require("Features/Home/Stats")
@@ -4105,15 +4107,17 @@ local RETARGET_GAIN = 6 -- switch to a new target this many studs nearer than th
 -- The field Autofarm would farm, leaving out one override source (the Coconut
 -- Crab rule asks what the field is without its own override).
 function Autofarm.chosenField(exceptSource)
-    local override = FarmState.override(exceptSource)
-    if override and Fields.farmable(override) then
-        return override
+    local field = FarmState.override(exceptSource)
+    if not (field and Fields.farmable(field)) then
+        field = Config.get("autofarm.field1")
+        if not (field and field ~= "None" and field ~= "" and Fields.farmable(field)) then
+            return nil
+        end
     end
-    local field = Config.get("autofarm.field1")
-    if field and field ~= "None" and field ~= "" and Fields.farmable(field) then
-        return field
+    if Safety.avoided(field) then
+        return Safety.substitute(field) -- the player keeps dying there
     end
-    return nil
+    return field
 end
 
 function Autofarm.currentField()
@@ -5783,6 +5787,113 @@ function Patterns.deleteCustom(name)
 end
 
 return Patterns
+end
+BUNDLED_MODULES["Features/Farming/Safety"] = function(...)
+--[[
+    Features/Farming/Safety.lua
+    Leaves a field the hive is too weak for (`autofarm.leavedanger`). Monsters there can kill a small
+    account in seconds, over and over. After DEATHS deaths in one field within WINDOW seconds the field
+    is avoided for AVOID seconds: quest tasks for it are passed over, "Farm best field" skips it, and if
+    it is the chosen field the best other one is farmed instead. Then it is tried again.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Binder = require("Features/Binder")
+local Data = require("Game/Data")
+local Fields = require("Game/Fields")
+local Hive = require("Game/Hive")
+local Player = require("Game/Player")
+
+local Safety = {}
+
+local DEATHS = 2
+local WINDOW = 240
+local AVOID = 900
+local HURT_BELOW = 60 -- a death after being this hurt is a monster's; a reset goes from full health to none
+
+local recent = {} -- field -> times of the last deaths there
+local avoidUntil = {} -- field -> os.clock() until which it is left alone
+
+-- Records a death in `field`; true when that makes the field avoided.
+function Safety.note(field, now)
+    local list = recent[field] or {}
+    recent[field] = list
+    table.insert(list, now)
+    while list[1] and now - list[1] > WINDOW do
+        table.remove(list, 1)
+    end
+    if #list < DEATHS then
+        return false
+    end
+    recent[field] = nil
+    avoidUntil[field] = now + AVOID
+    return true
+end
+
+function Safety.avoided(field)
+    if not Config.get("autofarm.leavedanger") then
+        return false
+    end
+    return (avoidUntil[field] or 0) > os.clock()
+end
+
+-- Not worth fleeing into: fields whose monsters kill a small hive just as fast.
+local STRONG_MONSTERS = { "Spider", "Mantis", "Scorpion", "Werewolf" }
+
+local function risky(field)
+    if Safety.avoided(field) or field == "Stump Field" then
+        return true
+    end
+    for _, monster in ipairs(STRONG_MONSTERS) do
+        if table.find(Data.MonsterFields[monster] or {}, field) then
+            return true
+        end
+    end
+    return false
+end
+
+-- The field to farm instead of an avoided one: the best safe one the bee count allows.
+function Safety.substitute(field)
+    local bees = Hive.beeCount()
+    return Data.bestField(nil, bees, risky) or Data.bestField(nil, bees, Safety.avoided) or field
+end
+
+function Safety.clear()
+    recent = {}
+    avoidUntil = {}
+end
+
+local lastField, lastHealth, dead = nil, 100, false
+
+local function watch()
+    local humanoid = Player.humanoid()
+    local health = humanoid and humanoid.Health or 0
+    if health > 0 then
+        dead = false
+        lastHealth = health
+        local position = Player.position()
+        lastField = position and Fields.at(position) or nil
+    elseif not dead then
+        dead = true
+        if lastField and lastHealth < HURT_BELOW and Safety.note(lastField, os.clock()) then
+            Logger.warn(("Died %d times in %s; leaving it for %d minutes"):format(DEATHS, lastField, AVOID // 60))
+        end
+    end
+end
+
+function Safety.init()
+    Binder.toggle("autofarm.leavedanger", function()
+        TaskManager:Loop("autofarm.leavedanger", 0.25, watch)
+    end, function()
+        TaskManager:Cancel("autofarm.leavedanger")
+    end, { automation = false })
+end
+
+return Safety
 end
 BUNDLED_MODULES["Features/Farming/Sprinklers"] = function(...)
 --[[
@@ -9690,6 +9801,7 @@ local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Route = require("Features/Progression/Route")
 local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
@@ -10415,7 +10527,8 @@ local function updateField()
     end
     local color = Config.get("progression.fieldcolor")
     local bees = Hive.beeCount()
-    local field = Data.bestField(color ~= "Any" and color or nil, bees) or Data.bestField(nil, bees)
+    local field = Data.bestField(color ~= "Any" and color or nil, bees, Safety.avoided)
+        or Data.bestField(nil, bees, Safety.avoided)
     if field then
         FarmState.setOverride("progression", field, FIELD_PRIORITY, ("best field for %d bees"):format(bees))
     end
@@ -11595,6 +11708,7 @@ local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local Hive = require("Game/Hive")
@@ -11620,7 +11734,7 @@ local warnedEmpty = nil -- label of the task the "out of Gumdrops" warning was g
 -- A field behind a bee gate only sends a smaller hive back.
 local function enterable(name, bees)
     local info = Data.FieldInfo[name]
-    return not info or info.bees <= bees
+    return (not info or info.bees <= bees) and not Safety.avoided(name)
 end
 
 local function colorField(color, bees)
@@ -11629,7 +11743,7 @@ local function colorField(color, bees)
     if chosen and chosen ~= "Auto" and Fields.zone(chosen) and enterable(chosen, bees) then
         return chosen
     end
-    return Data.bestField(color, bees) or Data.bestField(nil, bees)
+    return Data.bestField(color, bees, Safety.avoided) or Data.bestField(nil, bees, Safety.avoided)
 end
 
 local function validField(name)
@@ -11664,7 +11778,7 @@ function QuestFarming.actionFor(questTask, bees)
             if string.find(monster, prefix, 1, true) then
                 for _, field in ipairs(fields) do
                     local info = Data.FieldInfo[field]
-                    if Fields.zone(field) and (not info or info.bees <= bees) then
+                    if Fields.zone(field) and (not info or info.bees <= bees) and not Safety.avoided(field) then
                         return { action = "field", field = field }
                     end
                 end
@@ -11847,6 +11961,7 @@ return {
     "Features/Farming/Autofarm",
     "Features/Farming/Face",
     "Features/Farming/AutoDig",
+    "Features/Farming/Safety",
     "Features/Farming/Sprouts",
     "Features/Farming/Badges",
     "Features/Toys/Dispensers",
@@ -13535,12 +13650,12 @@ Data.FieldInfo = {
 }
 
 -- Best field of a colour ("White", "Red", "Blue", or nil for any) that the
--- player can enter with `bees` bees.
-function Data.bestField(color, bees)
+-- player can enter with `bees` bees; `skip(field)` leaves fields out.
+function Data.bestField(color, bees, skip)
     local best, bestBees = nil, -1
     for _, field in ipairs(Data.Fields) do
         local info = Data.FieldInfo[field]
-        if info and info.bees <= (bees or 0) and (color == nil or info.color == color) then
+        if info and info.bees <= (bees or 0) and (color == nil or info.color == color) and not (skip and skip(field)) then
             if info.bees > bestBees then
                 best, bestBees = field, info.bees
             end
@@ -21384,6 +21499,11 @@ return function(window)
     farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
     farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing your collector (scythe, rake ...) the whole time this is on" })
+    farm:AddSwitch({
+        Text = "Leave Dangerous Fields",
+        Flag = "autofarm.leavedanger",
+        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again",
+    })
 
     -- Atlas autofarm.* keys
     local farmSettings = tab:AddSection("Farm Settings", false, true)
