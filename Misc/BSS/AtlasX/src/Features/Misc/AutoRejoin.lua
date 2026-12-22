@@ -7,15 +7,22 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 
 local AutoRejoin = {}
 
+-- Loads Atlas X again in the server rejoined (executors that keep a script across a teleport).
+local RELOAD = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Misc/BSS/AtlasX/dist/AtlasX.lua"))()'
+
 local function rejoin()
     Logger.warn("Disconnected - rejoining in 5 s")
     task.wait(5)
+    if Env.queueOnTeleport then
+        pcall(Env.queueOnTeleport, "task.wait(8) " .. RELOAD)
+    end
     local ok, err = pcall(function()
         Services.TeleportService:Teleport(game.PlaceId, Services.Players.LocalPlayer)
     end)

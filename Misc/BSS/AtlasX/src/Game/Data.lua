@@ -310,9 +310,18 @@ Data.RoboMobs = {
 -- This is Atlas's default route, as the owner gave it (2026-12-22). Item
 -- names are Bee Swarm shop names; prices come from the game (ItemPackages).
 Data.DefaultRoute = {
-    { Type = "Codes", Data = { "38217", "BeesBuzz123", "BopMaster", "Connoisseur", "Crawlers", "Nectar", "Roof", "Wax" } },
+    {
+        Type = "Codes",
+        Data = {
+            "38217", "BeesBuzz123", "BopMaster", "Connoisseur", "Crawlers", "Nectar", "Roof", "Wax",
+            -- added 2026-12-22 from code lists (they disagree on which still work; a dead code does nothing)
+            "Summer", "Cubly", "Buzz", "Wink", "ThreeBeeVee", "DiscordMillion", "LatePresents", "Marshmallow",
+            "WalmartToys", "Luther", "Dysentery", "Jumpstart",
+        },
+    },
     { Type = "Codes", Group = true, Data = "777" },
     { Type = "Codes", Group = true, Data = "ClubBean", Bees = 15 },
+    { Type = "Codes", Group = true, Data = { "15MMembers", "FOURtunate" } },
     { Type = "Present", Data = { "Black Bear", "Robo Bear", "Bucko Bee", "Science Bear", "Spirit Bear" } },
     { Type = "Field", Data = { "Dandelion Field", "Bamboo Field", "Pineapple Patch", "Pine Tree Forest" } },
     { Type = "Event Bee", Data = { "Tabby", "Cobalt", "Festive" } },

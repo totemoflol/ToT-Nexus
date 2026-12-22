@@ -1349,6 +1349,7 @@ return {
         route = {}, -- Atlas route format, stored as Atlas toys.route (empty = Data.DefaultRoute); import/export in the Quests tab
         equip = true, -- put on a bought collector or accessory when it is an upgrade for its slot
         keephoney = 0, -- never spend below this much honey
+        skipworse = true, -- do not buy gear that is no better than what is worn
         bestfield = false, -- farm the best field the bee count allows
         fieldcolor = "Any", -- colour preference for bestfield
         interval = 20, -- seconds between purchase checks
@@ -7567,15 +7568,22 @@ BUNDLED_MODULES["Features/Misc/AutoRejoin"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 
 local AutoRejoin = {}
 
+-- Loads Atlas X again in the server rejoined (executors that keep a script across a teleport).
+local RELOAD = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Misc/BSS/AtlasX/dist/AtlasX.lua"))()'
+
 local function rejoin()
     Logger.warn("Disconnected - rejoining in 5 s")
     task.wait(5)
+    if Env.queueOnTeleport then
+        pcall(Env.queueOnTeleport, "task.wait(8) " .. RELOAD)
+    end
     local ok, err = pcall(function()
         Services.TeleportService:Teleport(game.PlaceId, Services.Players.LocalPlayer)
     end)
@@ -9758,6 +9766,36 @@ function AutoProgression.isUpgrade(name, category, equippedBefore)
     return false
 end
 
+--[[
+    True when `item` would be no better than what is worn now, so buying it only wastes honey
+    (a Backpack while a Canister is on). Only said when both can be compared: the same accessory
+    slot with a shop cost each, or a collector / sprinkler with a shop price each.
+]]
+function AutoProgression.isNoBetter(name, category)
+    local stats = GameModules.stats()
+    if type(stats) ~= "table" then
+        return false
+    end
+    if category == "Accessory" then
+        local info = accessoryInfo(name)
+        if not info or type(info.Slot) ~= "string" or type(stats.EquippedAccessories) ~= "table" then
+            return false
+        end
+        local equipped = stats.EquippedAccessories[info.Slot]
+        local current = equipped and equipped ~= "" and accessoryInfo(equipped)
+        return current and tonumber(current.Cost) ~= nil and tonumber(info.Cost) ~= nil
+            and tonumber(current.Cost) >= tonumber(info.Cost) or false
+    elseif category == "Collector" or category == "Sprinkler" then
+        local equipped = category == "Collector" and stats.EquippedCollector or stats.EquippedSprinkler
+        if not equipped or equipped == "" or equipped == "None" then
+            return false
+        end
+        local new, current = GameModules.price(name, category), GameModules.price(equipped, category)
+        return new ~= nil and current ~= nil and current.honey > 0 and current.honey >= new.honey
+    end
+    return false
+end
+
 -- What is worn in the slot `name` would take (accessory) or as the collector.
 function AutoProgression.wornIn(name, category)
     local stats = GameModules.stats()
@@ -9867,7 +9905,8 @@ local function purchaseStep(step)
                 Config.set("progression.enabled", false) -- Atlas turns the toggle off
                 return "stop"
             end
-            if not AutoProgression.owns(stats, item, category) then
+            if not AutoProgression.owns(stats, item, category)
+                and not (Config.get("progression.skipworse") and AutoProgression.isNoBetter(gameName(item, category), category)) then
                 local result, message, missing = buyItem(item, category)
                 if result == "missing" and step.Craft and not craftRequested then
                     -- [Atlas] "Craft": true makes the Blender produce what the item lacks.
@@ -9902,30 +9941,66 @@ local function purchaseStep(step)
     return "done"
 end
 
+local HATCH_PER_PASS = 12 -- empty cells filled in one pass
+local BETTER_EGGS = { "Mythic", "Diamond", "Gold", "Silver" } -- held eggs, used before a Basic egg
+
+local function heldEgg()
+    local stats = GameModules.stats()
+    local eggs = stats and type(stats.Eggs) == "table" and stats.Eggs or {}
+    for _, name in ipairs(BETTER_EGGS) do
+        if (tonumber(eggs[name]) or 0) > 0 then
+            return name
+        end
+    end
+    return (tonumber(eggs.Basic) or 0) > 0 and "Basic" or nil
+end
+
+-- Fills empty cells (better held eggs first, then Basic eggs bought with honey).
+-- Returns the number hatched and, when it stopped for honey, the egg's price.
+local function fillCells(target)
+    local hatched = 0
+    while hatched < HATCH_PER_PASS and Hive.beeCount() < target do
+        local cell = Hive.emptyCells()[1]
+        if not cell then
+            break
+        end
+        local egg = heldEgg()
+        if not egg then
+            local cost = GameModules.cost("Basic", "Eggs")
+            if cost and honeyBudget() < cost then
+                return hatched, cost
+            end
+            Remotes.purchase("Basic", "Eggs", 1)
+            task.wait(0.8)
+            egg = "Basic"
+        end
+        Remotes.event("ConstructHiveCellFromEgg", cell.x, cell.y, egg, 1, false)
+        local filled = Util.waitFor(function()
+            local now = Hive.cellAt(cell.x, cell.y)
+            return now ~= nil and not Hive.isEmptyType(now.type)
+        end, 3, 0.2)
+        if not filled then
+            break -- not accepted (no egg after all): try again next pass
+        end
+        hatched += 1
+        Logger.success(("Auto Progression: hatched a %s egg (%d bees)"):format(egg, Hive.beeCount()))
+    end
+    return hatched
+end
+
 local function beesStep(step)
     local target = tonumber(step.Data) or 0
     if Hive.beeCount() >= target then
         return "done"
     end
-    local empty = Hive.emptyCells()
-    if #empty > 0 then
-        local stats = GameModules.stats()
-        local eggs = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.Basic) or 0
-        if eggs < 1 then
-            local cost = GameModules.cost("Basic", "Eggs")
-            if cost and honeyBudget() < cost then
-                setStatus(("Saving for a basic egg (%s honey)"):format(Util.formatNumber(cost)))
-                logOnce("Auto Progression: " .. statusText)
-                return "wait"
-            end
-            Logger.info("Buying basic eggs")
-            Remotes.purchase("Basic", "Eggs", 1)
-            task.wait(1)
+    if #Hive.emptyCells() > 0 then
+        local hatched, price = fillCells(target)
+        if price then
+            setStatus(("Saving for a basic egg (%s honey)"):format(Util.formatNumber(price)))
+            logOnce("Auto Progression: " .. statusText)
+            return "wait"
         end
-        local cell = empty[1]
-        Remotes.event("ConstructHiveCellFromEgg", cell.x, cell.y, "Basic", 1, false)
-        task.wait(1.5)
-        setStatus(("Hatching basic eggs (%d/%d bees)"):format(Hive.beeCount(), target))
+        setStatus(("Hatching eggs (%d/%d bees)"):format(Hive.beeCount(), target))
         return "busy"
     end
     local owned = Hive.unlockedCount()
@@ -13323,9 +13398,18 @@ Data.RoboMobs = {
 -- This is Atlas's default route, as the owner gave it (2026-12-22). Item
 -- names are Bee Swarm shop names; prices come from the game (ItemPackages).
 Data.DefaultRoute = {
-    { Type = "Codes", Data = { "38217", "BeesBuzz123", "BopMaster", "Connoisseur", "Crawlers", "Nectar", "Roof", "Wax" } },
+    {
+        Type = "Codes",
+        Data = {
+            "38217", "BeesBuzz123", "BopMaster", "Connoisseur", "Crawlers", "Nectar", "Roof", "Wax",
+            -- added 2026-12-22 from code lists (they disagree on which still work; a dead code does nothing)
+            "Summer", "Cubly", "Buzz", "Wink", "ThreeBeeVee", "DiscordMillion", "LatePresents", "Marshmallow",
+            "WalmartToys", "Luther", "Dysentery", "Jumpstart",
+        },
+    },
     { Type = "Codes", Group = true, Data = "777" },
     { Type = "Codes", Group = true, Data = "ClubBean", Bees = 15 },
+    { Type = "Codes", Group = true, Data = { "15MMembers", "FOURtunate" } },
     { Type = "Present", Data = { "Black Bear", "Robo Bear", "Bucko Bee", "Science Bear", "Spirit Bear" } },
     { Type = "Field", Data = { "Dandelion Field", "Bamboo Field", "Pineapple Patch", "Pine Tree Forest" } },
     { Type = "Event Bee", Data = { "Tabby", "Cobalt", "Festive" } },

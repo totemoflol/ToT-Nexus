@@ -162,6 +162,7 @@ return {
         route = {}, -- Atlas route format, stored as Atlas toys.route (empty = Data.DefaultRoute); import/export in the Quests tab
         equip = true, -- put on a bought collector or accessory when it is an upgrade for its slot
         keephoney = 0, -- never spend below this much honey
+        skipworse = true, -- do not buy gear that is no better than what is worn
         bestfield = false, -- farm the best field the bee count allows
         fieldcolor = "Any", -- colour preference for bestfield
         interval = 20, -- seconds between purchase checks

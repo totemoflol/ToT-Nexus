@@ -1241,6 +1241,15 @@ Offline: the route passes Route.validate, all 53 items have a shop category; stu
 happen at 1 bee, group codes skipped for a non-member and redeemed for a member, unaffordable event bees block nothing). Not run with
 Auto Progression on in the game.
 
+Changed 2026-12-22 (owner: "make it super efficient, update codes, then farm this account to max"): (1) Auto Progression's bee step fills up
+to 12 empty cells per pass and uses held Mythic / Diamond / Gold / Silver eggs before Basic ones (`fillCells`). (2) `progression.skipworse`
+(default on): a route item that is no better than what is worn (same accessory slot and shop cost not higher; collector / sprinkler shop price
+not higher) is not bought (`AutoProgression.isNoBetter`), e.g. no Backpack over a Canister. (3) Codes: Summer, Cubly, Buzz, Wink,
+ThreeBeeVee, DiscordMillion, LatePresents, Marshmallow, WalmartToys, Luther, Dysentery, Jumpstart added to the default route's first step and
+15MMembers, FOURtunate as group codes (from code lists that disagree; a dead code does nothing). (4) Auto Rejoin queues a reload of Atlas X
+(`Env.queueOnTeleport`) before teleporting. Offline: simulation of the account's state (8 bees, a Gold egg, Canister worn). The second
+account in use (BJDHC1, not the owner's main) got its own config "BJDHC1" (autoload) so the shared "Atlas X" config is not changed.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
