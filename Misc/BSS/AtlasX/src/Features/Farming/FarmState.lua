@@ -18,6 +18,11 @@ local FarmState = {}
 local overrides = {} -- source -> { field, priority, reason }
 local noConvert = {} -- source -> true
 
+-- Extra target kinds (Tokens kinds) and token names (Game/TokenKinds) a quest wants farmed
+-- while its task is being done (Quest Settings: Farm Blooms, Farm Rage Tokens).
+FarmState.questKinds = {} -- kind -> true
+FarmState.questTokens = {} -- token name -> true
+
 -- Set by Face Settings (Face Refresh): while true the collector does not
 -- swing, so fresh flames are left alone.
 FarmState.stopDig = false

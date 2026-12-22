@@ -30,6 +30,7 @@ local Binder = require("Features/Binder")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
+local Bugs = require("Game/Bugs")
 local Fields = require("Game/Fields")
 local Hive = require("Game/Hive")
 local Player = require("Game/Player")
@@ -46,7 +47,7 @@ local GUMDROP_INTERVAL = 2.5 -- seconds between two Gumdrops while a Collect Goo
 local GUMDROP_LOOP = 0.5 -- how often the drop check runs
 local FIELD_MARGIN = 3 -- studs outside the field edge that still count as "in the field"
 local current = nil -- { quest, task, action, field, label }
-local wants = { memorymatch = false, puffshrooms = false, ants = false }
+local wants = { memorymatch = false, puffshrooms = false, ants = false, windshrine = false }
 local lastProblem = nil
 local lastGumdrop = -math.huge
 local warnedEmpty = nil -- label of the task the "out of Gumdrops" warning was given for
@@ -68,6 +69,54 @@ end
 
 local function validField(name)
     return Fields.farmable(name) and name or nil
+end
+
+local function sameColor(a, b)
+    return math.abs(a.R - b.R) + math.abs(a.G - b.G) + math.abs(a.B - b.B) < 0.03
+end
+
+-- The enterable field with the most Bloom plants dropping petals of `color` (a PetalTypes name;
+-- unknown names count every bloom). Each plant's "Petal" part has the petal colour.
+local function bloomField(color, bees)
+    local types = GameModules.get("PetalTypes")
+    local wanted = types and type(color) == "string" and types[color] and types[color].Color or nil
+    local happenings = workspace:FindFirstChild("Happenings")
+    local plants = happenings and happenings:FindFirstChild("PoppablePlants")
+    local fields = Fields.names()
+    local best, bestCount, count = nil, 0, {}
+    for _, plant in ipairs(plants and plants:GetChildren() or {}) do
+        local petal = plant:FindFirstChild("Petal")
+        if petal and petal:IsA("BasePart") and (not wanted or sameColor(petal.Color, wanted)) then
+            for _, field in ipairs(fields) do
+                if Fields.contains(field, petal.Position, 8) and enterable(field, bees) then
+                    count[field] = (count[field] or 0) + 1
+                    if count[field] > bestCount then
+                        best, bestCount = field, count[field]
+                    end
+                    break
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- Rage tokens come out while bees fight: an enterable field with a bug ready, weakest bugs
+-- first so the fight is one the hive can win.
+local function rageField(bees)
+    for index = #Bugs.Types, 1, -1 do
+        local typeName = Bugs.Types[index]
+        for _, field in ipairs(Data.MonsterFields[typeName] or {}) do
+            if Fields.zone(field) and enterable(field, bees) then
+                for _, spawner in ipairs(Bugs.spawners(typeName)) do
+                    if Fields.contains(field, spawner.Position, 20) and Bugs.isReady(spawner) then
+                        return field
+                    end
+                end
+            end
+        end
+    end
+    return nil
 end
 
 -- What to do for one task, or nil when this feature does not handle it.
@@ -104,6 +153,28 @@ function QuestFarming.actionFor(questTask, bees)
                 end
             end
         end
+    elseif taskType == "Collect Tokens" and questTask.Tag == "Rage" and Config.get("autoquest.ragetokens") then
+        local field = rageField(bees)
+        if field then
+            return { action = "field", field = field, rage = true }
+        end
+    elseif taskType == "Have Total" and type(questTask.Tag) == "table" and questTask.Tag[1] == "Petals"
+        and Config.get("autoquest.blooms") then
+        -- { "Petals", "Caught", colour } or { "Petals", "Caught", "InByColor", field, colour }
+        local field, color = nil, questTask.Tag[3]
+        if color == "InByColor" then
+            field = validField(questTask.Tag[4])
+            if not (field and enterable(field, bees)) then
+                return nil
+            end
+        else
+            field = bloomField(color, bees)
+        end
+        if field then
+            return { action = "field", field = field, blooms = true }
+        end
+    elseif taskType == "Donate To Wind Shrine" and Config.get("autoquest.windshrine") then
+        return { action = "windshrine" }
     elseif taskType == "Collect Tokens" and Config.get("autoquest.tokens") then
         local field = validField(questTask.Zone)
         if field and enterable(field, bees) then
@@ -118,7 +189,11 @@ function QuestFarming.actionFor(questTask, bees)
 end
 
 local function describe(quest, questTask)
-    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or ""
+    local tag = questTask.Tag
+    if type(tag) == "table" then
+        tag = tag[1] == "Petals" and (tostring(tag[3] == "InByColor" and tag[5] or tag[3]) .. " petals") or nil
+    end
+    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or tag or ""
     local percent = math.floor((questTask.Progress or 0) * 100)
     return ("%s: %s %s (%d%%)"):format(quest.Name, tostring(questTask.Type), tostring(detail), percent)
 end
@@ -152,6 +227,17 @@ local function apply(plan)
     wants.memorymatch = plan ~= nil and plan.action == "memorymatch"
     wants.puffshrooms = plan ~= nil and plan.action == "puffshrooms"
     wants.ants = plan ~= nil and plan.action == "ants"
+    wants.windshrine = plan ~= nil and plan.action == "windshrine"
+    table.clear(FarmState.questKinds)
+    table.clear(FarmState.questTokens)
+    if plan and plan.blooms then
+        FarmState.questKinds.blooms = true
+        FarmState.questKinds.petals = true
+    end
+    if plan and plan.rage then
+        FarmState.questKinds.tokens = true
+        FarmState.questTokens.Rage = true
+    end
     if plan and plan.action == "field" then
         FarmState.setOverride("quest", plan.field, OVERRIDE_PRIORITY, plan.label)
     else

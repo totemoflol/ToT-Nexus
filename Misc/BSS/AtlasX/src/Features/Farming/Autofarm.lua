@@ -74,11 +74,15 @@ local prioritySignature = nil
 
 local function updatePriority()
     local selected = Config.get("autofarm.prioritytokens")
-    local names = {}
+    local chosen = table.clone(FarmState.questTokens)
     for name, on in pairs(type(selected) == "table" and selected or {}) do
         if on == true then
-            table.insert(names, name)
+            chosen[name] = true
         end
+    end
+    local names = {}
+    for name in pairs(chosen) do
+        table.insert(names, name)
     end
     table.sort(names)
     local signature = table.concat(names, "|")
@@ -86,7 +90,7 @@ local function updatePriority()
         return
     end
     prioritySignature = signature
-    Tokens.setPriority(TokenKinds.resolve(selected))
+    Tokens.setPriority(TokenKinds.resolve(chosen))
 end
 
 local function targetKinds()
@@ -106,6 +110,11 @@ local function targetKinds()
     if Config.get("convert.coconut") == true and not Config.get("autofarm.farmcoconuts")
         and Player.pollenPercent() >= (tonumber(Config.get("convert.coconutAt")) or 85) then
         table.insert(kinds, "coconuts")
+    end
+    for kind in pairs(FarmState.questKinds) do
+        if not table.find(kinds, kind) then
+            table.insert(kinds, kind)
+        end
     end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true

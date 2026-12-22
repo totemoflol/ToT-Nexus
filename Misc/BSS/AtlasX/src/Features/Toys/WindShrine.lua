@@ -15,6 +15,7 @@ local Runner = require("Features/Runner")
 local Movement = require("Game/Movement")
 local Remotes = require("Game/Remotes")
 local GameModules = require("Game/GameModules")
+local QuestFarming = require("Features/Quests/QuestFarming")
 
 local WindShrine = {}
 
@@ -90,7 +91,9 @@ function WindShrine.init()
         StuckWatch = true,
         Flag = "toys.windshrine",
         Ready = function()
-            return Config.get("toys.windshrine") == true and os.clock() >= nextDonation
+            -- Quest Settings > Do Wind Shrine asks for it while a donation task is active
+            return (Config.get("toys.windshrine") == true or QuestFarming.wants("windshrine"))
+                and os.clock() >= nextDonation
         end,
         Run = WindShrine.donate,
     })

@@ -296,6 +296,9 @@ AtlasFormat.SAME = {
     "autoquest.memorymatch",
     "autoquest.puffshrooms",
     "autoquest.ants",
+    "autoquest.ragetokens",
+    "autoquest.blooms",
+    "autoquest.windshrine",
     "toys.enabled",
     "vars.walkspeedenabled",
     "sprouts.collect",
@@ -1509,6 +1512,9 @@ return {
         whitefield = "Auto", -- field for white pollen tasks ("Auto" = best for bee count)
         redfield = "Auto",
         bluefield = "Auto",
+        ragetokens = false,
+        blooms = false,
+        windshrine = false,
     },
 
     progression = {
@@ -4437,11 +4443,15 @@ local prioritySignature = nil
 
 local function updatePriority()
     local selected = Config.get("autofarm.prioritytokens")
-    local names = {}
+    local chosen = table.clone(FarmState.questTokens)
     for name, on in pairs(type(selected) == "table" and selected or {}) do
         if on == true then
-            table.insert(names, name)
+            chosen[name] = true
         end
+    end
+    local names = {}
+    for name in pairs(chosen) do
+        table.insert(names, name)
     end
     table.sort(names)
     local signature = table.concat(names, "|")
@@ -4449,7 +4459,7 @@ local function updatePriority()
         return
     end
     prioritySignature = signature
-    Tokens.setPriority(TokenKinds.resolve(selected))
+    Tokens.setPriority(TokenKinds.resolve(chosen))
 end
 
 local function targetKinds()
@@ -4469,6 +4479,11 @@ local function targetKinds()
     if Config.get("convert.coconut") == true and not Config.get("autofarm.farmcoconuts")
         and Player.pollenPercent() >= (tonumber(Config.get("convert.coconutAt")) or 85) then
         table.insert(kinds, "coconuts")
+    end
+    for kind in pairs(FarmState.questKinds) do
+        if not table.find(kinds, kind) then
+            table.insert(kinds, kind)
+        end
     end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true
@@ -5946,6 +5961,11 @@ local FarmState = {}
 
 local overrides = {} -- source -> { field, priority, reason }
 local noConvert = {} -- source -> true
+
+-- Extra target kinds (Tokens kinds) and token names (Game/TokenKinds) a quest wants farmed
+-- while its task is being done (Quest Settings: Farm Blooms, Farm Rage Tokens).
+FarmState.questKinds = {} -- kind -> true
+FarmState.questTokens = {} -- token name -> true
 
 -- Set by Face Settings (Face Refresh): while true the collector does not
 -- swing, so fresh flames are left alone.
@@ -12484,8 +12504,13 @@ local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
 local GameModules = require("Game/GameModules")
+local Toys = require("Game/Toys")
 
 local AutoQuest = {}
+
+-- Givers that stand behind a gate (the gate's own requirements must be met).
+local GIVER_GATES = { ["Dapper Bear"] = "Dapper Shop" }
+local gateNoted = {} -- npc -> true once the log said why it is left out
 
 local PRIORITY = 83 -- between planters (80) and the wind shrine (85)
 local ARRIVE_WITHIN = 14 -- studs from the giver's platform before a remote is sent
@@ -12566,7 +12591,12 @@ function AutoQuest.scan(force)
     local position = Player.position()
     for _, npcName in ipairs(Util.setToList(Config.get("autoquest.npcs"))) do
         local entry = rest[npcName]
-        if not entry or now >= entry.untilTime then
+        local closed = GIVER_GATES[npcName] and Toys.gateReason(GIVER_GATES[npcName])
+        if closed and not gateNoted[npcName] then
+            gateNoted[npcName] = true
+            Logger.info(("Auto Quest: leaving out %s (%s)"):format(npcName, closed))
+        end
+        if not closed and (not entry or now >= entry.untilTime) then
             local action = AutoQuest.actionFor(npcName)
             local platform = action and platformOf(npcName)
             if action and platform then
@@ -12720,6 +12750,7 @@ local Binder = require("Features/Binder")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
+local Bugs = require("Game/Bugs")
 local Fields = require("Game/Fields")
 local Hive = require("Game/Hive")
 local Player = require("Game/Player")
@@ -12736,7 +12767,7 @@ local GUMDROP_INTERVAL = 2.5 -- seconds between two Gumdrops while a Collect Goo
 local GUMDROP_LOOP = 0.5 -- how often the drop check runs
 local FIELD_MARGIN = 3 -- studs outside the field edge that still count as "in the field"
 local current = nil -- { quest, task, action, field, label }
-local wants = { memorymatch = false, puffshrooms = false, ants = false }
+local wants = { memorymatch = false, puffshrooms = false, ants = false, windshrine = false }
 local lastProblem = nil
 local lastGumdrop = -math.huge
 local warnedEmpty = nil -- label of the task the "out of Gumdrops" warning was given for
@@ -12758,6 +12789,54 @@ end
 
 local function validField(name)
     return Fields.farmable(name) and name or nil
+end
+
+local function sameColor(a, b)
+    return math.abs(a.R - b.R) + math.abs(a.G - b.G) + math.abs(a.B - b.B) < 0.03
+end
+
+-- The enterable field with the most Bloom plants dropping petals of `color` (a PetalTypes name;
+-- unknown names count every bloom). Each plant's "Petal" part has the petal colour.
+local function bloomField(color, bees)
+    local types = GameModules.get("PetalTypes")
+    local wanted = types and type(color) == "string" and types[color] and types[color].Color or nil
+    local happenings = workspace:FindFirstChild("Happenings")
+    local plants = happenings and happenings:FindFirstChild("PoppablePlants")
+    local fields = Fields.names()
+    local best, bestCount, count = nil, 0, {}
+    for _, plant in ipairs(plants and plants:GetChildren() or {}) do
+        local petal = plant:FindFirstChild("Petal")
+        if petal and petal:IsA("BasePart") and (not wanted or sameColor(petal.Color, wanted)) then
+            for _, field in ipairs(fields) do
+                if Fields.contains(field, petal.Position, 8) and enterable(field, bees) then
+                    count[field] = (count[field] or 0) + 1
+                    if count[field] > bestCount then
+                        best, bestCount = field, count[field]
+                    end
+                    break
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- Rage tokens come out while bees fight: an enterable field with a bug ready, weakest bugs
+-- first so the fight is one the hive can win.
+local function rageField(bees)
+    for index = #Bugs.Types, 1, -1 do
+        local typeName = Bugs.Types[index]
+        for _, field in ipairs(Data.MonsterFields[typeName] or {}) do
+            if Fields.zone(field) and enterable(field, bees) then
+                for _, spawner in ipairs(Bugs.spawners(typeName)) do
+                    if Fields.contains(field, spawner.Position, 20) and Bugs.isReady(spawner) then
+                        return field
+                    end
+                end
+            end
+        end
+    end
+    return nil
 end
 
 -- What to do for one task, or nil when this feature does not handle it.
@@ -12794,6 +12873,28 @@ function QuestFarming.actionFor(questTask, bees)
                 end
             end
         end
+    elseif taskType == "Collect Tokens" and questTask.Tag == "Rage" and Config.get("autoquest.ragetokens") then
+        local field = rageField(bees)
+        if field then
+            return { action = "field", field = field, rage = true }
+        end
+    elseif taskType == "Have Total" and type(questTask.Tag) == "table" and questTask.Tag[1] == "Petals"
+        and Config.get("autoquest.blooms") then
+        -- { "Petals", "Caught", colour } or { "Petals", "Caught", "InByColor", field, colour }
+        local field, color = nil, questTask.Tag[3]
+        if color == "InByColor" then
+            field = validField(questTask.Tag[4])
+            if not (field and enterable(field, bees)) then
+                return nil
+            end
+        else
+            field = bloomField(color, bees)
+        end
+        if field then
+            return { action = "field", field = field, blooms = true }
+        end
+    elseif taskType == "Donate To Wind Shrine" and Config.get("autoquest.windshrine") then
+        return { action = "windshrine" }
     elseif taskType == "Collect Tokens" and Config.get("autoquest.tokens") then
         local field = validField(questTask.Zone)
         if field and enterable(field, bees) then
@@ -12808,7 +12909,11 @@ function QuestFarming.actionFor(questTask, bees)
 end
 
 local function describe(quest, questTask)
-    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or ""
+    local tag = questTask.Tag
+    if type(tag) == "table" then
+        tag = tag[1] == "Petals" and (tostring(tag[3] == "InByColor" and tag[5] or tag[3]) .. " petals") or nil
+    end
+    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or tag or ""
     local percent = math.floor((questTask.Progress or 0) * 100)
     return ("%s: %s %s (%d%%)"):format(quest.Name, tostring(questTask.Type), tostring(detail), percent)
 end
@@ -12842,6 +12947,17 @@ local function apply(plan)
     wants.memorymatch = plan ~= nil and plan.action == "memorymatch"
     wants.puffshrooms = plan ~= nil and plan.action == "puffshrooms"
     wants.ants = plan ~= nil and plan.action == "ants"
+    wants.windshrine = plan ~= nil and plan.action == "windshrine"
+    table.clear(FarmState.questKinds)
+    table.clear(FarmState.questTokens)
+    if plan and plan.blooms then
+        FarmState.questKinds.blooms = true
+        FarmState.questKinds.petals = true
+    end
+    if plan and plan.rage then
+        FarmState.questKinds.tokens = true
+        FarmState.questTokens.Rage = true
+    end
     if plan and plan.action == "field" then
         FarmState.setOverride("quest", plan.field, OVERRIDE_PRIORITY, plan.label)
     else
@@ -13936,6 +14052,7 @@ local Runner = require("Features/Runner")
 local Movement = require("Game/Movement")
 local Remotes = require("Game/Remotes")
 local GameModules = require("Game/GameModules")
+local QuestFarming = require("Features/Quests/QuestFarming")
 
 local WindShrine = {}
 
@@ -14011,7 +14128,9 @@ function WindShrine.init()
         StuckWatch = true,
         Flag = "toys.windshrine",
         Ready = function()
-            return Config.get("toys.windshrine") == true and os.clock() >= nextDonation
+            -- Quest Settings > Do Wind Shrine asks for it while a donation task is active
+            return (Config.get("toys.windshrine") == true or QuestFarming.wants("windshrine"))
+                and os.clock() >= nextDonation
         end,
         Run = WindShrine.donate,
     })
@@ -15105,6 +15224,7 @@ Data.QuestGivers = {
     "Riley Bee",
     "Honey Bee",
     "Onett",
+    "Dapper Bear",
 }
 
 Data.StickerStackItems = { "Tickets" }
@@ -24459,7 +24579,7 @@ return function(window)
     giverSwitch(main, "Mother Bear")
     giverSwitch(main, "Panda Bear")
     giverSwitch(main, "Science Bear")
-    main:AddMissing("Switch", "Auto Dapper Bear")
+    giverSwitch(main, "Dapper Bear", "Needs the Dapper Shop to be open to you")
     giverSwitch(main, "Onett")
     giverSwitch(main, "Spirit Bear")
 
@@ -24493,11 +24613,23 @@ return function(window)
         Flag = "autoquest.ants",
         Tooltip = "The Ant Field cannot be farmed (it is entered by playing the Ant Challenge). When a quest task asks for it, fly to the Ant Challenge platform, where the game asks for the ticket, and wait there a few seconds (needs Farm Quests and 15 bees)",
     })
-    farming:AddMissing("Switch", "Farm Rage Tokens")
+    farming:AddSwitch({
+        Text = "Farm Rage Tokens",
+        Flag = "autoquest.ragetokens",
+        Tooltip = "For a Rage token task: farm a field with a bug ready (Rage tokens come out while bees fight) and take Rage tokens first. Needs a bee with the Rage ability",
+    })
     farming:AddSwitch({ Text = "Farm Puffshrooms", Flag = "autoquest.puffshrooms" })
-    farming:AddMissing("Switch", "Farm Blooms")
+    farming:AddSwitch({
+        Text = "Farm Blooms",
+        Flag = "autoquest.blooms",
+        Tooltip = "For a petal task: farm the field with the most Bloom plants of that colour and go for blooms and petals",
+    })
     farming:AddMissing("Switch", "Do Duped Tokens")
-    farming:AddMissing("Switch", "Do Wind Shrine")
+    farming:AddSwitch({
+        Text = "Do Wind Shrine",
+        Flag = "autoquest.windshrine",
+        Tooltip = "For a donation task: donate the item and amount set in Toys > Wind Shrine, once every interval set there",
+    })
     farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
     farming:AddMissing("Switch", "Use Old Tool")
     -- Atlas X

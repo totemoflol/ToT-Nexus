@@ -41,8 +41,13 @@ local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
 local GameModules = require("Game/GameModules")
+local Toys = require("Game/Toys")
 
 local AutoQuest = {}
+
+-- Givers that stand behind a gate (the gate's own requirements must be met).
+local GIVER_GATES = { ["Dapper Bear"] = "Dapper Shop" }
+local gateNoted = {} -- npc -> true once the log said why it is left out
 
 local PRIORITY = 83 -- between planters (80) and the wind shrine (85)
 local ARRIVE_WITHIN = 14 -- studs from the giver's platform before a remote is sent
@@ -123,7 +128,12 @@ function AutoQuest.scan(force)
     local position = Player.position()
     for _, npcName in ipairs(Util.setToList(Config.get("autoquest.npcs"))) do
         local entry = rest[npcName]
-        if not entry or now >= entry.untilTime then
+        local closed = GIVER_GATES[npcName] and Toys.gateReason(GIVER_GATES[npcName])
+        if closed and not gateNoted[npcName] then
+            gateNoted[npcName] = true
+            Logger.info(("Auto Quest: leaving out %s (%s)"):format(npcName, closed))
+        end
+        if not closed and (not entry or now >= entry.untilTime) then
             local action = AutoQuest.actionFor(npcName)
             local platform = action and platformOf(npcName)
             if action and platform then

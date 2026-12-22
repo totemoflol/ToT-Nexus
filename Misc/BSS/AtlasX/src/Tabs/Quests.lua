@@ -47,7 +47,7 @@ return function(window)
     giverSwitch(main, "Mother Bear")
     giverSwitch(main, "Panda Bear")
     giverSwitch(main, "Science Bear")
-    main:AddMissing("Switch", "Auto Dapper Bear")
+    giverSwitch(main, "Dapper Bear", "Needs the Dapper Shop to be open to you")
     giverSwitch(main, "Onett")
     giverSwitch(main, "Spirit Bear")
 
@@ -81,11 +81,23 @@ return function(window)
         Flag = "autoquest.ants",
         Tooltip = "The Ant Field cannot be farmed (it is entered by playing the Ant Challenge). When a quest task asks for it, fly to the Ant Challenge platform, where the game asks for the ticket, and wait there a few seconds (needs Farm Quests and 15 bees)",
     })
-    farming:AddMissing("Switch", "Farm Rage Tokens")
+    farming:AddSwitch({
+        Text = "Farm Rage Tokens",
+        Flag = "autoquest.ragetokens",
+        Tooltip = "For a Rage token task: farm a field with a bug ready (Rage tokens come out while bees fight) and take Rage tokens first. Needs a bee with the Rage ability",
+    })
     farming:AddSwitch({ Text = "Farm Puffshrooms", Flag = "autoquest.puffshrooms" })
-    farming:AddMissing("Switch", "Farm Blooms")
+    farming:AddSwitch({
+        Text = "Farm Blooms",
+        Flag = "autoquest.blooms",
+        Tooltip = "For a petal task: farm the field with the most Bloom plants of that colour and go for blooms and petals",
+    })
     farming:AddMissing("Switch", "Do Duped Tokens")
-    farming:AddMissing("Switch", "Do Wind Shrine")
+    farming:AddSwitch({
+        Text = "Do Wind Shrine",
+        Flag = "autoquest.windshrine",
+        Tooltip = "For a donation task: donate the item and amount set in Toys > Wind Shrine, once every interval set there",
+    })
     farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
     farming:AddMissing("Switch", "Use Old Tool")
     -- Atlas X

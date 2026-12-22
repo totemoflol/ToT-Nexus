@@ -173,6 +173,7 @@ Data.QuestGivers = {
     "Riley Bee",
     "Honey Bee",
     "Onett",
+    "Dapper Bear",
 }
 
 Data.StickerStackItems = { "Tickets" }

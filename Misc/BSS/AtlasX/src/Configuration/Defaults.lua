@@ -162,6 +162,9 @@ return {
         whitefield = "Auto", -- field for white pollen tasks ("Auto" = best for bee count)
         redfield = "Auto",
         bluefield = "Auto",
+        ragetokens = false,
+        blooms = false,
+        windshrine = false,
     },
 
     progression = {
