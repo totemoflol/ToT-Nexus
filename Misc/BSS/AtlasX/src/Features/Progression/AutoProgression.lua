@@ -558,10 +558,12 @@ local function eventBeeStep(step)
                     local result = buyItem(name .. "Bee", "Eggs")
                     if result == "busy" then
                         return "busy"
-                    elseif result == "wait" then
-                        return "wait"
                     end
-                    fail = result
+                    -- [Atlas] an event bee that cannot be paid for yet (honey or tickets) is tried again
+                    -- later and holds up nothing
+                    if result ~= "wait" and result ~= "missing" then
+                        fail = result
+                    end
                 else
                     progress.skipped[key] = true -- not obtainable in this server (event is over)
                     saveProgress()
@@ -581,8 +583,32 @@ local function eventBeeStep(step)
     return "done"
 end
 
+local BSS_GROUP = 3982592 -- the Bee Swarm Simulator group (Atlas's check for "Group" codes)
+local inGroup = nil -- asked once
+
+local function isInBssGroup()
+    if inGroup == nil then
+        local ok, result = pcall(function()
+            return Player.get():IsInGroup(BSS_GROUP)
+        end)
+        if not ok then
+            return false
+        end
+        inGroup = result == true
+    end
+    return inGroup
+end
+
 local function codesStep(step)
     if game.PlaceId ~= MAIN_PLACE_ID then
+        return "done"
+    end
+    -- [Atlas] a step with "Bees" is passed over until the hive has that many; "Group" codes only work
+    -- for members of the game's group. Neither holds up the route, and the codes stay unredeemed.
+    if step.Bees and Hive.beeCount() < step.Bees then
+        return "done"
+    end
+    if step.Group and not isInBssGroup() then
         return "done"
     end
     local redeemed = false
@@ -606,17 +632,27 @@ end
 
 -- One pass over the route. Field steps up to the first unfinished step
 -- decide the farm field. Returns the index of the step being worked on.
+-- [Atlas] a "Bees" step is a goal worked ALONGSIDE the rest (hive slots and eggs are bought as they
+-- can be afforded), not a gate: "Bees to 50" ahead of the shopping list must not stop the shopping.
+-- What waits for a bee count says so itself (a step's "Bees").
 function AutoProgression.cycle()
     local route = AutoProgression.route()
     local bees = Hive.beeCount()
     local field = nil
+    local beesIndex, beesStatus = nil, nil -- the bee goal still being worked on
     for index, step in ipairs(route) do
         currentIndex = index
         local result
         if step.Type == "Purchase" then
             result = purchaseStep(step)
         elseif step.Type == "Bees" then
-            result = beesStep(step)
+            if not beesIndex then -- one bee goal per pass
+                local progressMade = beesStep(step)
+                if progressMade == "busy" or progressMade == "wait" then
+                    beesIndex, beesStatus = index, statusText
+                end
+            end
+            result = "done"
         elseif step.Type == "Field" then
             field = AutoProgression.fieldFor(step, bees) or field
             result = "done"
@@ -643,6 +679,11 @@ function AutoProgression.cycle()
     if field and Config.get("autofarm.field1") ~= field then
         Logger.info("Auto Progression: farming " .. field)
         Config.set("autofarm.field1", field)
+    end
+    if beesIndex then
+        currentIndex = beesIndex
+        setStatus(beesStatus)
+        return beesIndex
     end
     currentIndex = nil
     setStatus("Route complete")

@@ -9,12 +9,13 @@
             buy each item that is not owned yet; with "Bees", only once the
             hive has that many bees
         { "Type": "Bees", "Data": 15 }
-            hive slots and basic eggs until the hive has 15 bees
+            hive slots and basic eggs until the hive has 15 bees, worked alongside the later steps
         { "Type": "Field", "Data": ["Sunflower Field", "Clover Field"] }
             farm the last field in the list the bee count allows
             (Atlas sets autofarm.field1)
         { "Type": "Codes", "Data": ["code1", "code2"] }
-            redeem promo codes once
+            redeem promo codes once; with "Bees", only from that many bees; with "Group": true, only
+            for members of the game's group
         { "Type": "Event Bee", "Data": [...] } and { "Type": "Present", "Data": [...] }
             Atlas event steps (event bees, Beesmas presents). Atlas X keeps
             them in the route but does not run them.

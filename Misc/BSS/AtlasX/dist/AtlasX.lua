@@ -10024,10 +10024,12 @@ local function eventBeeStep(step)
                     local result = buyItem(name .. "Bee", "Eggs")
                     if result == "busy" then
                         return "busy"
-                    elseif result == "wait" then
-                        return "wait"
                     end
-                    fail = result
+                    -- [Atlas] an event bee that cannot be paid for yet (honey or tickets) is tried again
+                    -- later and holds up nothing
+                    if result ~= "wait" and result ~= "missing" then
+                        fail = result
+                    end
                 else
                     progress.skipped[key] = true -- not obtainable in this server (event is over)
                     saveProgress()
@@ -10047,8 +10049,32 @@ local function eventBeeStep(step)
     return "done"
 end
 
+local BSS_GROUP = 3982592 -- the Bee Swarm Simulator group (Atlas's check for "Group" codes)
+local inGroup = nil -- asked once
+
+local function isInBssGroup()
+    if inGroup == nil then
+        local ok, result = pcall(function()
+            return Player.get():IsInGroup(BSS_GROUP)
+        end)
+        if not ok then
+            return false
+        end
+        inGroup = result == true
+    end
+    return inGroup
+end
+
 local function codesStep(step)
     if game.PlaceId ~= MAIN_PLACE_ID then
+        return "done"
+    end
+    -- [Atlas] a step with "Bees" is passed over until the hive has that many; "Group" codes only work
+    -- for members of the game's group. Neither holds up the route, and the codes stay unredeemed.
+    if step.Bees and Hive.beeCount() < step.Bees then
+        return "done"
+    end
+    if step.Group and not isInBssGroup() then
         return "done"
     end
     local redeemed = false
@@ -10072,17 +10098,27 @@ end
 
 -- One pass over the route. Field steps up to the first unfinished step
 -- decide the farm field. Returns the index of the step being worked on.
+-- [Atlas] a "Bees" step is a goal worked ALONGSIDE the rest (hive slots and eggs are bought as they
+-- can be afforded), not a gate: "Bees to 50" ahead of the shopping list must not stop the shopping.
+-- What waits for a bee count says so itself (a step's "Bees").
 function AutoProgression.cycle()
     local route = AutoProgression.route()
     local bees = Hive.beeCount()
     local field = nil
+    local beesIndex, beesStatus = nil, nil -- the bee goal still being worked on
     for index, step in ipairs(route) do
         currentIndex = index
         local result
         if step.Type == "Purchase" then
             result = purchaseStep(step)
         elseif step.Type == "Bees" then
-            result = beesStep(step)
+            if not beesIndex then -- one bee goal per pass
+                local progressMade = beesStep(step)
+                if progressMade == "busy" or progressMade == "wait" then
+                    beesIndex, beesStatus = index, statusText
+                end
+            end
+            result = "done"
         elseif step.Type == "Field" then
             field = AutoProgression.fieldFor(step, bees) or field
             result = "done"
@@ -10109,6 +10145,11 @@ function AutoProgression.cycle()
     if field and Config.get("autofarm.field1") ~= field then
         Logger.info("Auto Progression: farming " .. field)
         Config.set("autofarm.field1", field)
+    end
+    if beesIndex then
+        currentIndex = beesIndex
+        setStatus(beesStatus)
+        return beesIndex
     end
     currentIndex = nil
     setStatus("Route complete")
@@ -10446,12 +10487,13 @@ BUNDLED_MODULES["Features/Progression/Route"] = function(...)
             buy each item that is not owned yet; with "Bees", only once the
             hive has that many bees
         { "Type": "Bees", "Data": 15 }
-            hive slots and basic eggs until the hive has 15 bees
+            hive slots and basic eggs until the hive has 15 bees, worked alongside the later steps
         { "Type": "Field", "Data": ["Sunflower Field", "Clover Field"] }
             farm the last field in the list the bee count allows
             (Atlas sets autofarm.field1)
         { "Type": "Codes", "Data": ["code1", "code2"] }
-            redeem promo codes once
+            redeem promo codes once; with "Bees", only from that many bees; with "Group": true, only
+            for members of the game's group
         { "Type": "Event Bee", "Data": [...] } and { "Type": "Present", "Data": [...] }
             Atlas event steps (event bees, Beesmas presents). Atlas X keeps
             them in the route but does not run them.
@@ -13278,21 +13320,34 @@ Data.RoboMobs = {
 
 -- Auto Progression route in Atlas's format (config.toys.route; see
 -- Features/Progression/Route.lua). Used when the config has no route.
--- Item names are Bee Swarm shop names; prices come from the game
--- (ItemPackages.GetCost).
+-- This is Atlas's default route, as the owner gave it (2026-12-22). Item
+-- names are Bee Swarm shop names; prices come from the game (ItemPackages).
 Data.DefaultRoute = {
-    { Type = "Purchase", Data = { "Jar", "Rake" } },
-    { Type = "Bees", Data = 10 },
-    { Type = "Purchase", Data = { "Clippers", "Basic Boots", "Backpack", "Magnet" } },
-    { Type = "Bees", Data = 15 },
-    { Type = "Purchase", Data = { "Vacuum", "Belt Pocket", "Canister", "Super-Scooper", "Mega-Jug" } },
-    { Type = "Bees", Data = 20 },
-    { Type = "Purchase", Data = { "Pulsar", "Compressor" } },
-    { Type = "Bees", Data = 25 },
-    { Type = "Purchase", Data = { "Electro-Magnet", "Elite Barrel", "Scissors" } },
-    { Type = "Bees", Data = 30 },
-    { Type = "Purchase", Data = { "Port-O-Hive", "Honey Dipper" } },
-    { Type = "Bees", Data = 35 },
+    { Type = "Codes", Data = { "38217", "BeesBuzz123", "BopMaster", "Connoisseur", "Crawlers", "Nectar", "Roof", "Wax" } },
+    { Type = "Codes", Group = true, Data = "777" },
+    { Type = "Codes", Group = true, Data = "ClubBean", Bees = 15 },
+    { Type = "Present", Data = { "Black Bear", "Robo Bear", "Bucko Bee", "Science Bear", "Spirit Bear" } },
+    { Type = "Field", Data = { "Dandelion Field", "Bamboo Field", "Pineapple Patch", "Pine Tree Forest" } },
+    { Type = "Event Bee", Data = { "Tabby", "Cobalt", "Festive" } },
+    { Type = "Bees", Data = 50 },
+    {
+        Type = "Purchase",
+        Bees = 0,
+        BlenderTickets = false,
+        Craft = true,
+        Data = {
+            "Backpack", "Magnet", "Canister", "Vacuum", "Belt Pocket", "Basic Boots", "Compressor", "Super-Scooper",
+            "Helmet", "Port-O-Hive", "Electro-Magnet", "Honey Dipper", "Propeller Hat", "Looker Guard", "Brave Guard",
+            "Hiking Boots", "Belt Bag", "Bubble Wand", "Basic Sprinkler", "PlasticPlanter", "Beekeeper's Mask",
+            "Beekeeper's Boots", "Mondo Belt Bag", "Blue Port-O-Hive", "Silver Soakers", "Elite Blue Guard",
+            "Elite Red Guard", "CandyPlanter", "Glider", "Porcelain Dipper", "Porcelain Port-O-Hive",
+            "Blue ClayPlanter", "Red ClayPlanter", "Bubble Mask", "Cobalt Guard", "Golden Gushers", "TackyPlanter",
+            "Diamond Mask", "Petal Belt", "Crimson Guard", "Diamond Drenchers", "Coconut Canister",
+            "PesticidePlanter", "Coconut Clogs", "Petal Wand", "The Supreme Saturator", "Tide Popper",
+            "HydroponicPlanter", "PetalPlanter", "Heat-TreatedPlanter", "Gummy Boots", "Coconut Belt",
+            "PlentyPlanter",
+        },
+    },
 }
 
 -- Shop category of route items, grouped like Atlas's progression item table

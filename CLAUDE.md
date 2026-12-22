@@ -1230,6 +1230,17 @@ its count in the Count slider (change it, press Set Count). Buttons: Start Build
 Reset To Preset (loads the chosen comp again), Stop Building. The status line says Loaded: <comp>, Loaded from <comp>, edited, or Your own counts, plus
 progress and Auto Build state. `hive.comp` now starts as "Choose a comp" (no comp loaded). Compiled and rebuilt only; not run in the game.
 
+Changed 2026-12-22 (owner gave Atlas's default Auto Progression route as JSON: "make it into Atlas X"): `Data.DefaultRoute` is now that route
+(8 steps: 8 codes; code 777 for group members; code ClubBean for members with 15 bees; Present steps (not run); Field: Dandelion, Bamboo,
+Pineapple, Pine Tree; Event Bee: Tabby, Cobalt, Festive; Bees to 50; one Craft Purchase step of 53 items). It replaces Atlas X's own 12-step
+list. To make it behave as Atlas's loop does (handler 91): a "Bees" step no longer blocks later steps (slots / eggs are bought alongside the
+shopping), an event bee that cannot be paid for yet (honey or tickets) no longer blocks the route or counts as a failed try, "Group" codes are
+redeemed only by members of group 3982592, and a codes step with "Bees" waits for that bee count without blocking. Not copied: Atlas appears to
+skip the code "777" in its route (decompiled branch, not certain); Atlas X redeems it once. These changes also apply to imported routes.
+Offline: the route passes Route.validate, all 53 items have a shop category; stubbed runs of the whole cycle (purchases and hive slots both
+happen at 1 bee, group codes skipped for a non-member and redeemed for a member, unaffordable event bees block nothing). Not run with
+Auto Progression on in the game.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

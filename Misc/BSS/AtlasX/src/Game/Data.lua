@@ -307,21 +307,34 @@ Data.RoboMobs = {
 
 -- Auto Progression route in Atlas's format (config.toys.route; see
 -- Features/Progression/Route.lua). Used when the config has no route.
--- Item names are Bee Swarm shop names; prices come from the game
--- (ItemPackages.GetCost).
+-- This is Atlas's default route, as the owner gave it (2026-12-22). Item
+-- names are Bee Swarm shop names; prices come from the game (ItemPackages).
 Data.DefaultRoute = {
-    { Type = "Purchase", Data = { "Jar", "Rake" } },
-    { Type = "Bees", Data = 10 },
-    { Type = "Purchase", Data = { "Clippers", "Basic Boots", "Backpack", "Magnet" } },
-    { Type = "Bees", Data = 15 },
-    { Type = "Purchase", Data = { "Vacuum", "Belt Pocket", "Canister", "Super-Scooper", "Mega-Jug" } },
-    { Type = "Bees", Data = 20 },
-    { Type = "Purchase", Data = { "Pulsar", "Compressor" } },
-    { Type = "Bees", Data = 25 },
-    { Type = "Purchase", Data = { "Electro-Magnet", "Elite Barrel", "Scissors" } },
-    { Type = "Bees", Data = 30 },
-    { Type = "Purchase", Data = { "Port-O-Hive", "Honey Dipper" } },
-    { Type = "Bees", Data = 35 },
+    { Type = "Codes", Data = { "38217", "BeesBuzz123", "BopMaster", "Connoisseur", "Crawlers", "Nectar", "Roof", "Wax" } },
+    { Type = "Codes", Group = true, Data = "777" },
+    { Type = "Codes", Group = true, Data = "ClubBean", Bees = 15 },
+    { Type = "Present", Data = { "Black Bear", "Robo Bear", "Bucko Bee", "Science Bear", "Spirit Bear" } },
+    { Type = "Field", Data = { "Dandelion Field", "Bamboo Field", "Pineapple Patch", "Pine Tree Forest" } },
+    { Type = "Event Bee", Data = { "Tabby", "Cobalt", "Festive" } },
+    { Type = "Bees", Data = 50 },
+    {
+        Type = "Purchase",
+        Bees = 0,
+        BlenderTickets = false,
+        Craft = true,
+        Data = {
+            "Backpack", "Magnet", "Canister", "Vacuum", "Belt Pocket", "Basic Boots", "Compressor", "Super-Scooper",
+            "Helmet", "Port-O-Hive", "Electro-Magnet", "Honey Dipper", "Propeller Hat", "Looker Guard", "Brave Guard",
+            "Hiking Boots", "Belt Bag", "Bubble Wand", "Basic Sprinkler", "PlasticPlanter", "Beekeeper's Mask",
+            "Beekeeper's Boots", "Mondo Belt Bag", "Blue Port-O-Hive", "Silver Soakers", "Elite Blue Guard",
+            "Elite Red Guard", "CandyPlanter", "Glider", "Porcelain Dipper", "Porcelain Port-O-Hive",
+            "Blue ClayPlanter", "Red ClayPlanter", "Bubble Mask", "Cobalt Guard", "Golden Gushers", "TackyPlanter",
+            "Diamond Mask", "Petal Belt", "Crimson Guard", "Diamond Drenchers", "Coconut Canister",
+            "PesticidePlanter", "Coconut Clogs", "Petal Wand", "The Supreme Saturator", "Tide Popper",
+            "HydroponicPlanter", "PetalPlanter", "Heat-TreatedPlanter", "Gummy Boots", "Coconut Belt",
+            "PlentyPlanter",
+        },
+    },
 }
 
 -- Shop category of route items, grouped like Atlas's progression item table
