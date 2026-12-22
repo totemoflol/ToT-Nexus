@@ -6,6 +6,9 @@
     FLEE_HEALTH, or still alive after GIVE_UP while it chases), the character
     flies to a safer field and this one is left for a while (Safety.flee).
 
+    A fight starts by flying to the middle of the field (or the spot by it that no
+    mob is near), over any mob in the way, so the character never ends up inside one.
+
     Only the field bugs (Game/Bugs.lua types) count: one that is chasing the
     player, or one standing inside the field. Bosses, the Vicious Bee and the
     Ant Challenge have their own features.
@@ -38,6 +41,8 @@ local FLEE_HEALTH = 0.4 -- of full health: below this a chasing bug has won
 -- one is never ignored.
 local TOO_STRONG_SECONDS = 600
 local CHECK_EVERY = 0.2
+local OVER = 25 -- studs up for a flight that would otherwise go through a mob
+local TOUCH = 14 -- a flight passing this close to a mob (on the ground plane) goes through it
 
 local tooStrong = {} -- monster name -> { untilTime, bees }
 local lastCheck, lastField, lastAnswer = -math.huge, nil, false
@@ -64,7 +69,7 @@ local function leftAlone(monster)
 end
 
 -- The field bugs the player should deal with now.
-function MobAvoidance.threats(field)
+function MobAvoidance.threats(field, ignoredToo)
     local found = {}
     local position = Player.position()
     if not position then
@@ -74,7 +79,7 @@ function MobAvoidance.threats(field)
         if isFieldBug(monster) then
             local at = Monsters.position(monster)
             if at and ((Monsters.isTargetingPlayer(monster) and (at - position).Magnitude <= CHASE_RADIUS)
-                or (not leftAlone(monster) and Fields.contains(field, at, FIELD_MARGIN))) then
+                or ((ignoredToo or not leftAlone(monster)) and Fields.contains(field, at, FIELD_MARGIN))) then
                 table.insert(found, monster)
             end
         end
@@ -114,6 +119,41 @@ local function positions(threats)
     return list
 end
 
+--[[
+    Flies to the middle of `field`, or the spot by it that no mob is near, going up
+    and over when the straight way runs through one. Returns what Movement.to does.
+]]
+function MobAvoidance.flyToMiddle(field, continue, label)
+    local area, centre, here = Dodge.fieldArea(field), Fields.center(field), Player.position()
+    if not (area and centre and here) then
+        return false, "no field"
+    end
+    local mobs = positions(MobAvoidance.threats(field, true))
+    local x, z = Dodge.safeSpot(area, mobs)
+    local spot = Vector3.new(x, centre.Y + 3, z)
+    if (Vector3.new(x, here.Y, z) - here).Magnitude <= 6 then
+        return true
+    end
+    local function fly(target, extra)
+        local options = { mode = "Tween", tolerance = 4, shouldContinue = continue }
+        for key, value in pairs(extra or {}) do
+            options[key] = value
+        end
+        return Movement.to(target, options)
+    end
+    if Dodge.crosses(here, spot, mobs, TOUCH) then
+        local height = math.max(here.Y, spot.Y) + OVER
+        local ok, reason = fly(Vector3.new(here.X, height, here.Z), { direct = true, avoid = false })
+        if ok then
+            ok, reason = fly(Vector3.new(x, height, z))
+        end
+        if not ok then
+            return false, reason
+        end
+    end
+    return fly(spot, { label = label })
+end
+
 -- The bug won: leaves `field` and flies to a safer one. False when there is none (or Leave
 -- Dangerous Fields is off).
 local function escape(field, name, continue)
@@ -144,6 +184,9 @@ function MobAvoidance.fight(field, continue)
     end
     local started = os.clock()
     local state = {}
+    if #MobAvoidance.threats(field) > 0 then
+        MobAvoidance.flyToMiddle(field, continue, "the middle of " .. field)
+    end
     local threats = MobAvoidance.threats(field)
     local lastLook = os.clock()
     local cornered = false -- nowhere safer to go: keep dodging

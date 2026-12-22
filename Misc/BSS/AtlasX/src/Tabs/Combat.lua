@@ -35,7 +35,7 @@ return function(window)
     -- Monsters: the field mobs, weakest first (Features/Combat/BugRun.lua hunts the switched-on
     -- ones). Beside each: how many of its spawners are ready, the time left, or the bees needed.
     local monsters = tab:AddSection("Monsters", false, false)
-    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the bees fight it while the character keeps out of its reach, jumping. If it wins, the character flies to a safer field and leaves this one for a while (Farming > Leave Dangerous Fields)" })
+    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the character flies to the middle (never into the bug), then keeps out of its reach, jumping, while the bees fight. If it wins, the character flies to a safer field and leaves this one for a while (Farming > Leave Dangerous Fields)" })
     local mobSwitches = {}
     for index = #Bugs.Types, 1, -1 do
         local typeName = Bugs.Types[index]

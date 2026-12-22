@@ -16,6 +16,7 @@ local Player = require("Game/Player")
 local Dodge = {}
 
 Dodge.NEAR = 26 -- a mob closer than this (flat) is moved away from...
+Dodge.CLEAR = 30 -- a spot this far from every mob is safe to fly to
 local STOP = 34 -- ...until every mob is this far
 local STEP = 16 -- studs to the spot chosen each tick
 local DIRECTIONS = 16
@@ -68,6 +69,45 @@ function Dodge.pick(meX, meZ, mobs, area, lastX, lastZ)
         end
     end
     return bestX, bestZ, bestDX, bestDZ
+end
+
+-- True when a straight line from `from` to `to` passes within `radius` of a mob (on the ground plane).
+function Dodge.crosses(from, to, positions, radius)
+    for _, position in ipairs(positions) do
+        if toSegment(position.X, position.Z, from.X, from.Z, to.X, to.Z) < radius then
+            return true
+        end
+    end
+    return false
+end
+
+-- The spot nearest the middle of `area` with no mob within CLEAR of it (x, z); when there is
+-- none, the spot inside the area farthest from them.
+function Dodge.safeSpot(area, positions)
+    local bestX, bestZ, bestRoom = area.x, area.z, -1
+    for radius = 0, 60, 6 do
+        local ringX, ringZ, ringRoom
+        for index = 0, DIRECTIONS - 1 do
+            local angle = index / DIRECTIONS * 2 * math.pi
+            local x, z = area.x + math.cos(angle) * radius, area.z + math.sin(angle) * radius
+            if area.outside(x, z) <= 0 then
+                local room = math.huge
+                for _, position in ipairs(positions) do
+                    room = math.min(room, length(x - position.X, z - position.Z))
+                end
+                if room >= Dodge.CLEAR and (not ringRoom or room > ringRoom) then
+                    ringX, ringZ, ringRoom = x, z, room
+                end
+                if room > bestRoom then
+                    bestX, bestZ, bestRoom = x, z, room
+                end
+            end
+        end
+        if ringRoom then
+            return ringX, ringZ
+        end
+    end
+    return bestX, bestZ
 end
 
 -- A field, a little inside its edges.

@@ -57,7 +57,7 @@ function Bugs.spawners(typeName)
     for _, spawner in ipairs(folder:GetChildren()) do
         local kind = spawner:FindFirstChild("MonsterType")
         if kind and kind.Value == typeName and spawner:IsA("BasePart") then
-            table.insert(list, { Name = spawner.Name, Position = spawner.Position, Bees = beesNeeded(spawner) })
+            table.insert(list, { Name = spawner.Name, Type = typeName, Position = spawner.Position, Bees = beesNeeded(spawner) })
         end
     end
     return list

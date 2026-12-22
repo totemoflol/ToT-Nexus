@@ -530,11 +530,17 @@ function Autofarm.run(job)
     if not Fields.contains(field, Player.position(), -2) then
         Runner.setStatus("Travelling to " .. field)
         local center = Fields.center(field)
-        local arrived, reason = Movement.to(center + Vector3.new(0, 3, 0), {
-            tolerance = 8,
-            shouldContinue = continue,
-            label = field,
-        })
+        local arrived, reason
+        if Config.get("combat.avoidmobs") and #MobAvoidance.threats(field, true) > 0 then
+            -- a mob there: to the middle, never into it
+            arrived, reason = MobAvoidance.flyToMiddle(field, continue, field)
+        else
+            arrived, reason = Movement.to(center + Vector3.new(0, 3, 0), {
+                tolerance = 8,
+                shouldContinue = continue,
+                label = field,
+            })
+        end
         if not arrived then
             if reason == "sent back by the game" or reason == "zone locked" then
                 -- The game ejects players from bee zones they have not

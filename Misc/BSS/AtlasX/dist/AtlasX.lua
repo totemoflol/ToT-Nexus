@@ -3011,8 +3011,9 @@ BUNDLED_MODULES["Features/Combat/BugRun"] = function(...)
     Kills the mobs switched on in Combat tab > Monsters (combat.bugtypes.<Type>).
 
     Each mob spawner has a timer (Game/Bugs.lua). When a switched-on mob's
-    timer says it is ready, the character goes to its spawner and, while the
-    bees fight, keeps out of the mob's reach, jumping (Game/Dodge.lua); the
+    timer says it is ready, the character flies to the middle of its field
+    (to the spawner when it has no field) and, while the bees fight, keeps out
+    of the mob's reach, jumping (Game/Dodge.lua); the
     fight ends when the timer starts counting again (the mob is down). Then, with Collect Drops on, it picks up the tokens lying
     round where the mob died. Every ready mob is done in one go before
     farming carries on.
@@ -3039,6 +3040,7 @@ local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Safety = require("Features/Farming/Safety")
+local MobAvoidance = require("Features/Combat/MobAvoidance")
 local Bugs = require("Game/Bugs")
 local Data = require("Game/Data")
 local Dodge = require("Game/Dodge")
@@ -3080,6 +3082,10 @@ local function wanted(typeName)
     return Config.get("combat.bugtypes." .. typeName) == true
 end
 
+local function flat(a, b)
+    return (Vector3.new(a.X, 0, a.Z) - Vector3.new(b.X, 0, b.Z)).Magnitude
+end
+
 local fieldsNear = {} -- spawner name -> fields it stands in or beside (spawners do not move)
 
 local function fieldsOf(spawner)
@@ -3089,6 +3095,18 @@ local function fieldsOf(spawner)
         for _, field in ipairs(Data.Fields) do
             if Fields.contains(field, spawner.Position, 20) then
                 table.insert(list, field)
+            end
+        end
+        if #list == 0 then -- a cave or ledge beside the fields its mob walks in
+            local best, bestDistance = nil, 150
+            for _, field in ipairs(Data.MonsterFields[spawner.Type] or {}) do
+                local centre = Fields.center(field)
+                if centre and flat(centre, spawner.Position) < bestDistance then
+                    best, bestDistance = field, flat(centre, spawner.Position)
+                end
+            end
+            if best then
+                table.insert(list, best)
             end
         end
         fieldsNear[spawner.Name] = list
@@ -3173,9 +3191,6 @@ local function readyCount()
     return count
 end
 
-local function flat(a, b)
-    return (Vector3.new(a.X, 0, a.Z) - Vector3.new(b.X, 0, b.Z)).Magnitude
-end
 
 -- Where this spawner's mob is now (nil when none is near it).
 local function mobPosition(typeName, spawner)
@@ -3268,11 +3283,18 @@ local function hunt(job)
         end
         return not met and continue()
     end
-    local arrived = Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
-        tolerance = 8,
-        label = typeName,
-        shouldContinue = beforeTheMob,
-    })
+    local field = fieldsOf(spawner)[1]
+    local arrived
+    if field then
+        -- to the middle of its field, not onto the spawner where the mob comes out
+        arrived = MobAvoidance.flyToMiddle(field, continue, typeName)
+    else
+        arrived = Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
+            tolerance = 8,
+            label = typeName,
+            shouldContinue = beforeTheMob,
+        })
+    end
     if diedAt(typeName, spawner) then
         return
     end
@@ -3287,7 +3309,6 @@ local function hunt(job)
     local started = os.clock()
     local diedNear = spawner.Position
     local woke = false
-    local field = fieldsOf(spawner)[1]
     local area = field and Dodge.fieldArea(field) or Dodge.circleArea(spawner.Position, 30)
     local state = {}
     while continue() and os.clock() - started < FIGHT_CAP do
@@ -3665,6 +3686,9 @@ BUNDLED_MODULES["Features/Combat/MobAvoidance"] = function(...)
     FLEE_HEALTH, or still alive after GIVE_UP while it chases), the character
     flies to a safer field and this one is left for a while (Safety.flee).
 
+    A fight starts by flying to the middle of the field (or the spot by it that no
+    mob is near), over any mob in the way, so the character never ends up inside one.
+
     Only the field bugs (Game/Bugs.lua types) count: one that is chasing the
     player, or one standing inside the field. Bosses, the Vicious Bee and the
     Ant Challenge have their own features.
@@ -3697,6 +3721,8 @@ local FLEE_HEALTH = 0.4 -- of full health: below this a chasing bug has won
 -- one is never ignored.
 local TOO_STRONG_SECONDS = 600
 local CHECK_EVERY = 0.2
+local OVER = 25 -- studs up for a flight that would otherwise go through a mob
+local TOUCH = 14 -- a flight passing this close to a mob (on the ground plane) goes through it
 
 local tooStrong = {} -- monster name -> { untilTime, bees }
 local lastCheck, lastField, lastAnswer = -math.huge, nil, false
@@ -3723,7 +3749,7 @@ local function leftAlone(monster)
 end
 
 -- The field bugs the player should deal with now.
-function MobAvoidance.threats(field)
+function MobAvoidance.threats(field, ignoredToo)
     local found = {}
     local position = Player.position()
     if not position then
@@ -3733,7 +3759,7 @@ function MobAvoidance.threats(field)
         if isFieldBug(monster) then
             local at = Monsters.position(monster)
             if at and ((Monsters.isTargetingPlayer(monster) and (at - position).Magnitude <= CHASE_RADIUS)
-                or (not leftAlone(monster) and Fields.contains(field, at, FIELD_MARGIN))) then
+                or ((ignoredToo or not leftAlone(monster)) and Fields.contains(field, at, FIELD_MARGIN))) then
                 table.insert(found, monster)
             end
         end
@@ -3773,6 +3799,41 @@ local function positions(threats)
     return list
 end
 
+--[[
+    Flies to the middle of `field`, or the spot by it that no mob is near, going up
+    and over when the straight way runs through one. Returns what Movement.to does.
+]]
+function MobAvoidance.flyToMiddle(field, continue, label)
+    local area, centre, here = Dodge.fieldArea(field), Fields.center(field), Player.position()
+    if not (area and centre and here) then
+        return false, "no field"
+    end
+    local mobs = positions(MobAvoidance.threats(field, true))
+    local x, z = Dodge.safeSpot(area, mobs)
+    local spot = Vector3.new(x, centre.Y + 3, z)
+    if (Vector3.new(x, here.Y, z) - here).Magnitude <= 6 then
+        return true
+    end
+    local function fly(target, extra)
+        local options = { mode = "Tween", tolerance = 4, shouldContinue = continue }
+        for key, value in pairs(extra or {}) do
+            options[key] = value
+        end
+        return Movement.to(target, options)
+    end
+    if Dodge.crosses(here, spot, mobs, TOUCH) then
+        local height = math.max(here.Y, spot.Y) + OVER
+        local ok, reason = fly(Vector3.new(here.X, height, here.Z), { direct = true, avoid = false })
+        if ok then
+            ok, reason = fly(Vector3.new(x, height, z))
+        end
+        if not ok then
+            return false, reason
+        end
+    end
+    return fly(spot, { label = label })
+end
+
 -- The bug won: leaves `field` and flies to a safer one. False when there is none (or Leave
 -- Dangerous Fields is off).
 local function escape(field, name, continue)
@@ -3803,6 +3864,9 @@ function MobAvoidance.fight(field, continue)
     end
     local started = os.clock()
     local state = {}
+    if #MobAvoidance.threats(field) > 0 then
+        MobAvoidance.flyToMiddle(field, continue, "the middle of " .. field)
+    end
     local threats = MobAvoidance.threats(field)
     local lastLook = os.clock()
     local cornered = false -- nowhere safer to go: keep dodging
@@ -4021,7 +4085,14 @@ function Puffshrooms.run(job)
     local continue = function()
         return Runner.shouldContinue(job) and model.Parent ~= nil
     end
-    if not Movement.to(info.position + Vector3.new(0, 3, 0), { tolerance = 6, shouldContinue = continue }) then
+    local there
+    if Config.get("combat.avoidmobs") and #MobAvoidance.threats(info.field, true) > 0 then
+        -- a mob there: to the middle, never into it
+        there = MobAvoidance.flyToMiddle(info.field, continue, info.field)
+    else
+        there = Movement.to(info.position + Vector3.new(0, 3, 0), { tolerance = 6, shouldContinue = continue })
+    end
+    if not there then
         return
     end
 
@@ -5042,11 +5113,17 @@ function Autofarm.run(job)
     if not Fields.contains(field, Player.position(), -2) then
         Runner.setStatus("Travelling to " .. field)
         local center = Fields.center(field)
-        local arrived, reason = Movement.to(center + Vector3.new(0, 3, 0), {
-            tolerance = 8,
-            shouldContinue = continue,
-            label = field,
-        })
+        local arrived, reason
+        if Config.get("combat.avoidmobs") and #MobAvoidance.threats(field, true) > 0 then
+            -- a mob there: to the middle, never into it
+            arrived, reason = MobAvoidance.flyToMiddle(field, continue, field)
+        else
+            arrived, reason = Movement.to(center + Vector3.new(0, 3, 0), {
+                tolerance = 8,
+                shouldContinue = continue,
+                label = field,
+            })
+        end
         if not arrived then
             if reason == "sent back by the game" or reason == "zone locked" then
                 -- The game ejects players from bee zones they have not
@@ -15758,7 +15835,7 @@ function Bugs.spawners(typeName)
     for _, spawner in ipairs(folder:GetChildren()) do
         local kind = spawner:FindFirstChild("MonsterType")
         if kind and kind.Value == typeName and spawner:IsA("BasePart") then
-            table.insert(list, { Name = spawner.Name, Position = spawner.Position, Bees = beesNeeded(spawner) })
+            table.insert(list, { Name = spawner.Name, Type = typeName, Position = spawner.Position, Bees = beesNeeded(spawner) })
         end
     end
     return list
@@ -16293,6 +16370,7 @@ local Player = require("Game/Player")
 local Dodge = {}
 
 Dodge.NEAR = 26 -- a mob closer than this (flat) is moved away from...
+Dodge.CLEAR = 30 -- a spot this far from every mob is safe to fly to
 local STOP = 34 -- ...until every mob is this far
 local STEP = 16 -- studs to the spot chosen each tick
 local DIRECTIONS = 16
@@ -16345,6 +16423,45 @@ function Dodge.pick(meX, meZ, mobs, area, lastX, lastZ)
         end
     end
     return bestX, bestZ, bestDX, bestDZ
+end
+
+-- True when a straight line from `from` to `to` passes within `radius` of a mob (on the ground plane).
+function Dodge.crosses(from, to, positions, radius)
+    for _, position in ipairs(positions) do
+        if toSegment(position.X, position.Z, from.X, from.Z, to.X, to.Z) < radius then
+            return true
+        end
+    end
+    return false
+end
+
+-- The spot nearest the middle of `area` with no mob within CLEAR of it (x, z); when there is
+-- none, the spot inside the area farthest from them.
+function Dodge.safeSpot(area, positions)
+    local bestX, bestZ, bestRoom = area.x, area.z, -1
+    for radius = 0, 60, 6 do
+        local ringX, ringZ, ringRoom
+        for index = 0, DIRECTIONS - 1 do
+            local angle = index / DIRECTIONS * 2 * math.pi
+            local x, z = area.x + math.cos(angle) * radius, area.z + math.sin(angle) * radius
+            if area.outside(x, z) <= 0 then
+                local room = math.huge
+                for _, position in ipairs(positions) do
+                    room = math.min(room, length(x - position.X, z - position.Z))
+                end
+                if room >= Dodge.CLEAR and (not ringRoom or room > ringRoom) then
+                    ringX, ringZ, ringRoom = x, z, room
+                end
+                if room > bestRoom then
+                    bestX, bestZ, bestRoom = x, z, room
+                end
+            end
+        end
+        if ringRoom then
+            return ringX, ringZ
+        end
+    end
+    return bestX, bestZ
 end
 
 -- A field, a little inside its edges.
@@ -23836,7 +23953,7 @@ return function(window)
     -- Monsters: the field mobs, weakest first (Features/Combat/BugRun.lua hunts the switched-on
     -- ones). Beside each: how many of its spawners are ready, the time left, or the bees needed.
     local monsters = tab:AddSection("Monsters", false, false)
-    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the bees fight it while the character keeps out of its reach, jumping. If it wins, the character flies to a safer field and leaves this one for a while (Farming > Leave Dangerous Fields)" })
+    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the character flies to the middle (never into the bug), then keeps out of its reach, jumping, while the bees fight. If it wins, the character flies to a safer field and leaves this one for a while (Farming > Leave Dangerous Fields)" })
     local mobSwitches = {}
     for index = #Bugs.Types, 1, -1 do
         local typeName = Bugs.Types[index]

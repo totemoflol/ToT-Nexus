@@ -174,7 +174,14 @@ function Puffshrooms.run(job)
     local continue = function()
         return Runner.shouldContinue(job) and model.Parent ~= nil
     end
-    if not Movement.to(info.position + Vector3.new(0, 3, 0), { tolerance = 6, shouldContinue = continue }) then
+    local there
+    if Config.get("combat.avoidmobs") and #MobAvoidance.threats(info.field, true) > 0 then
+        -- a mob there: to the middle, never into it
+        there = MobAvoidance.flyToMiddle(info.field, continue, info.field)
+    else
+        there = Movement.to(info.position + Vector3.new(0, 3, 0), { tolerance = 6, shouldContinue = continue })
+    end
+    if not there then
         return
     end
 

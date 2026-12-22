@@ -3,8 +3,9 @@
     Kills the mobs switched on in Combat tab > Monsters (combat.bugtypes.<Type>).
 
     Each mob spawner has a timer (Game/Bugs.lua). When a switched-on mob's
-    timer says it is ready, the character goes to its spawner and, while the
-    bees fight, keeps out of the mob's reach, jumping (Game/Dodge.lua); the
+    timer says it is ready, the character flies to the middle of its field
+    (to the spawner when it has no field) and, while the bees fight, keeps out
+    of the mob's reach, jumping (Game/Dodge.lua); the
     fight ends when the timer starts counting again (the mob is down). Then, with Collect Drops on, it picks up the tokens lying
     round where the mob died. Every ready mob is done in one go before
     farming carries on.
@@ -31,6 +32,7 @@ local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Safety = require("Features/Farming/Safety")
+local MobAvoidance = require("Features/Combat/MobAvoidance")
 local Bugs = require("Game/Bugs")
 local Data = require("Game/Data")
 local Dodge = require("Game/Dodge")
@@ -72,6 +74,10 @@ local function wanted(typeName)
     return Config.get("combat.bugtypes." .. typeName) == true
 end
 
+local function flat(a, b)
+    return (Vector3.new(a.X, 0, a.Z) - Vector3.new(b.X, 0, b.Z)).Magnitude
+end
+
 local fieldsNear = {} -- spawner name -> fields it stands in or beside (spawners do not move)
 
 local function fieldsOf(spawner)
@@ -81,6 +87,18 @@ local function fieldsOf(spawner)
         for _, field in ipairs(Data.Fields) do
             if Fields.contains(field, spawner.Position, 20) then
                 table.insert(list, field)
+            end
+        end
+        if #list == 0 then -- a cave or ledge beside the fields its mob walks in
+            local best, bestDistance = nil, 150
+            for _, field in ipairs(Data.MonsterFields[spawner.Type] or {}) do
+                local centre = Fields.center(field)
+                if centre and flat(centre, spawner.Position) < bestDistance then
+                    best, bestDistance = field, flat(centre, spawner.Position)
+                end
+            end
+            if best then
+                table.insert(list, best)
             end
         end
         fieldsNear[spawner.Name] = list
@@ -165,9 +183,6 @@ local function readyCount()
     return count
 end
 
-local function flat(a, b)
-    return (Vector3.new(a.X, 0, a.Z) - Vector3.new(b.X, 0, b.Z)).Magnitude
-end
 
 -- Where this spawner's mob is now (nil when none is near it).
 local function mobPosition(typeName, spawner)
@@ -260,11 +275,18 @@ local function hunt(job)
         end
         return not met and continue()
     end
-    local arrived = Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
-        tolerance = 8,
-        label = typeName,
-        shouldContinue = beforeTheMob,
-    })
+    local field = fieldsOf(spawner)[1]
+    local arrived
+    if field then
+        -- to the middle of its field, not onto the spawner where the mob comes out
+        arrived = MobAvoidance.flyToMiddle(field, continue, typeName)
+    else
+        arrived = Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
+            tolerance = 8,
+            label = typeName,
+            shouldContinue = beforeTheMob,
+        })
+    end
     if diedAt(typeName, spawner) then
         return
     end
@@ -279,7 +301,6 @@ local function hunt(job)
     local started = os.clock()
     local diedNear = spawner.Position
     local woke = false
-    local field = fieldsOf(spawner)[1]
     local area = field and Dodge.fieldArea(field) or Dodge.circleArea(spawner.Position, 30)
     local state = {}
     while continue() and os.clock() - started < FIGHT_CAP do

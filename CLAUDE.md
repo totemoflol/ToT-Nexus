@@ -1413,6 +1413,13 @@ Avoid Mobs also runs in Puffshrooms and before sprinkler placement. `Monsters.is
 like Atlas. Offline: the dodge against a simulated chaser (under 2% of the time within 5 studs when the player is 3+
 studs/s faster; it cannot work against a faster mob) and the flee / ignore / Bug Run rules with stubs.
 
+Changed 2026-12-22 (owner: "if the field has a mob in it, player must tween to middle to avoid tweening inside of the
+mob"): `MobAvoidance.flyToMiddle(field)` flies to the field middle, or the spot by it at least 30 studs from every mob
+(`Dodge.safeSpot`), and goes up 25 studs and over when the straight way passes a mob (`Dodge.crosses`). Used when Avoid
+Mobs starts a fight, on Autofarm / Puffshrooms travel to a field with a mob, and by Kill <mob> instead of flying onto
+the spawner (cave spawners use the nearest of the mob's `Data.MonsterFields`). Offline only (Superbia needs
+reconnecting).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
