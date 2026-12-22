@@ -1335,6 +1335,22 @@ two deaths seen were with the earlier circling build. The level 5 Rhino Beetle (
 despite the jumping (too strong for 12 bees). NOT run live: Spider, Mantis, Scorpion, Werewolf fights; the hive-grew
 retry.
 
+Changed 2026-12-22 (owner: Auto Progression should not take dispensers it does not need or cannot reach).
+- `Game/Toys.lua` `blockedReason`: each toy's `Requirements` module checked with `ReplicatedStorage.StatReqs.Check`
+  (bees, discovered bees, gifted types, badges, "Join Group"), plus the gate for toys behind one (Strawberry: Red HQ,
+  Treat: 10 Bee, Coconut: 35 Bee); the Glue Dispenser never (Gummy Bear lair, no way there). Honey, Treat, Blueberry,
+  Strawberry and Coconut Dispensers need the BSS group.
+- Two "sent back by the game" trips leave a toy until the hive grows (or 1 h).
+- With Auto Progression and `toys.onlyneeded` (default on, Toys > Only What Progression Needs): item dispensers only
+  while the route is short of the item (`AutoProgression.materialsNeeded`, `Blender.shortages` follows recipes), Ant
+  Pass only with the Ant Challenge on, never Robo Pass. Honey, Wealth Clock and Royal Jelly are always taken.
+- Never call `blockedReason` / `materialsNeeded` while tabs are built (game modules); `Dispensers.describe` reads the
+  job's cached decisions.
+Checked: shortage logic offline (5 cases); live (BJDHC1, not in the group, 15 bees): Blueberry, Honey, Strawberry,
+Treat (group) and Ant Pass (20 bees) left out with the reason in the tab, Royal Jelly and Wealth Clock kept, no errors;
+a probe build listed the route's materials (crafting ones, not Treat). NOT run live: the "route needs none" skip on an
+account in the group, the two-"sent back" pause.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
