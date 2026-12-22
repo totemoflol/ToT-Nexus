@@ -1294,7 +1294,7 @@ character walked back towards the old token, into a fence, and was flown back ag
 every flight and when a walk is given up. (2) `Game/Route.lua` `outlineRoute`: the straight line, lifted only where a leg is
 blocked (surface of the blocking part), ramps of 1.5, short gaps crossed in one go, a step aside round single obstacles when
 shorter; the old whole-trip planner is the fallback. (3) Avoid Mobs: `Movement.hold`, walks with options.dodge (Autofarm's
-in-field walks) stand still while it jumps. Checked live (BJDHC1): a forced and a natural conversion stayed on the hive pad;
+in-field walks) stand still while it jumps. Checked live (BJDHC1): one full-bag conversion flew to the pad and stayed there;
 16 planned trips had no blocked leg (read-only check; a few were flown), some up to about 20% longer than the old arc; near a
 Ladybug the farmer stood (speed 0) and jumped but was STILL hit about once a second, so dodging by standing is not proven to
 help. The 0.1 s jump check was not measured.
