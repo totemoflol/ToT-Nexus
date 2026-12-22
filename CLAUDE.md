@@ -1319,6 +1319,21 @@ the previous build's; 5 flights averaged 77-78 of 80 studs/s with no mid-flight 
 11 s with no damage taken (one fight only); one Royal Jelly on a Basic Bee (it gave a gifted Ninja Bee). NOT run live:
 buying Royal Jelly, the Gifted Basic roll, the Bee Roller change.
 
+Changed 2026-12-22 (owner: put the basic spawn mobs in Combat > Monsters, some QoL).
+- Combat > Monsters (open by default) now holds Avoid Mobs, "Kill <mob>" for the six field mobs (weakest first), All / None
+  and Collect Drops; the Bug Run folder and `combat.bugrun` are gone, each switch works by itself (a config with types
+  ticked and Bug Run off now hunts). Beside each: ready count ("✅ 3/4"), time left, or bees needed (`Game/Bugs.lua`:
+  a spawner needs its field's bee count; unreachable ones are not hunted).
+- Fights: stand still and jump (no more circling), drops picked up within 30 studs, no new fight under 80% health, leave
+  under 40%; a mob that forced a retreat or killed the player is left until the hive has more bees (or 30 min).
+  `busy` keeps Ready() true while the job runs.
+- Bug found and fixed in `Game/Bosses.lua`: under a minute the game writes "19s", which was not parsed, so bosses and
+  mobs counted as ready up to 59 s early (and a fight waited at an empty spawner).
+Checked: timer parser offline (8 texts). Live (BJDHC1, 12 bees): section labels fit, All / None, timers under a minute,
+several kills, drops picked up, standing still in 20 of 20 samples near a mob, retreat at low health without dying. The
+two deaths seen were with the earlier circling build. A level 5 Rhino Beetle hit on the landing frames (too strong for
+12 bees). NOT run live: Spider, Mantis, Scorpion, Werewolf fights; the hive-grew retry.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

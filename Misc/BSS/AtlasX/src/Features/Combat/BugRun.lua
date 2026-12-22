@@ -11,8 +11,9 @@
     farming carries on.
 
     Health: a new fight starts only with HEALTH_START of it left, and below
-    HEALTH_FLEE the fight is left (that spawner for DIED_RETRY: too strong
-    for now); farming meanwhile heals.
+    HEALTH_FLEE the fight is left; farming meanwhile heals. A spawner whose
+    mob did that, or killed the player, is too strong for now: it is left
+    until the hive has more bees, or TOO_STRONG_RETRY.
 
     There is no time setting: it fights until the mob is dead. Only a safety
     cap (FIGHT_CAP, 5 minutes, like the bosses) keeps a mob that never spawns
@@ -39,7 +40,7 @@ local Player = require("Game/Player")
 local BugRun = {}
 
 local RETRY_AFTER = 90
-local DIED_RETRY = 600 -- s; a mob that killed the player is too strong for now
+local TOO_STRONG_RETRY = 1800 -- s; for a mob that killed the player or forced a retreat
 local FIGHT_CAP = 300 -- s; safety only, not a setting
 local SPAWN_WAIT = 5 -- s without a mob before stepping onto the spawner to wake it
 local HEALTH_START = 0.8 -- a fight begins only with this share of health
@@ -48,6 +49,7 @@ local LOOT_RADIUS = 30 -- studs round where the mob died
 local LOOT_SECONDS = 8 -- most spent picking up
 local LOOT_APPEAR = 1.5 -- the drops take a moment to show
 local retryAt = {} -- spawner name -> os.clock()
+local tooStrong = {} -- spawner name -> bees the hive had when its mob won
 local kills = {} -- type -> mobs killed this session
 -- true while the job runs: Runner.shouldContinue asks Ready() again during the run, and
 -- "nothing else is ready" or "health is down" must not cancel a fight or the drop pickup.
@@ -74,7 +76,16 @@ local function wanted(typeName)
 end
 
 local function available(spawner)
+    local bees = tooStrong[spawner.Name]
+    if bees and beeCount() > bees then -- a bigger hive: try it again
+        tooStrong[spawner.Name], retryAt[spawner.Name] = nil, nil
+    end
     return os.clock() >= (retryAt[spawner.Name] or 0) and Bugs.reachable(spawner, beeCount()) and Bugs.isReady(spawner)
+end
+
+local function leaveAsTooStrong(spawner)
+    tooStrong[spawner.Name] = beeCount()
+    retryAt[spawner.Name] = os.clock() + TOO_STRONG_RETRY
 end
 
 -- The strongest switched-on mob with a ready spawner, and that spawner (the
@@ -173,8 +184,8 @@ local function diedAt(typeName, spawner)
     if Player.alive() then
         return false
     end
-    retryAt[spawner.Name] = os.clock() + DIED_RETRY
-    Logger.warn(("Monsters: died going for %s (%s); leaving it for %d min"):format(typeName, spawner.Name, DIED_RETRY // 60))
+    leaveAsTooStrong(spawner)
+    Logger.warn(("Monsters: died going for %s (%s); leaving it until the hive is bigger"):format(typeName, spawner.Name))
     return true
 end
 
@@ -222,8 +233,8 @@ local function hunt(job)
             })
         end
         if healthShare() < HEALTH_FLEE and Player.alive() then
-            retryAt[spawner.Name] = os.clock() + DIED_RETRY -- too strong for now
-            Logger.warn(("Monsters: health is low, leaving %s (%s) for %d min"):format(typeName, spawner.Name, DIED_RETRY // 60))
+            leaveAsTooStrong(spawner)
+            Logger.warn(("Monsters: health is low, leaving %s (%s) until the hive is bigger"):format(typeName, spawner.Name))
             return
         end
         Input.jump() -- ignored in the air, so this jumps again on each landing
