@@ -5856,10 +5856,23 @@ local function risky(field)
     return false
 end
 
--- The field to farm instead of an avoided one: the best safe one the bee count allows.
+-- Data.bestField that keeps out of trouble. Once the hive has shown it is too weak for one field,
+-- the other fields with strong monsters are left out as well.
+function Safety.bestField(color, bees)
+    local weak = false
+    for name in pairs(avoidUntil) do
+        weak = weak or Safety.avoided(name)
+    end
+    if not weak then
+        return Data.bestField(color, bees) or Data.bestField(nil, bees)
+    end
+    return Data.bestField(color, bees, risky) or Data.bestField(nil, bees, risky)
+        or Data.bestField(nil, bees, Safety.avoided)
+end
+
+-- The field to farm instead of an avoided one.
 function Safety.substitute(field)
-    local bees = Hive.beeCount()
-    return Data.bestField(nil, bees, risky) or Data.bestField(nil, bees, Safety.avoided) or field
+    return Safety.bestField(nil, Hive.beeCount()) or field
 end
 
 function Safety.clear()
@@ -10527,8 +10540,7 @@ local function updateField()
     end
     local color = Config.get("progression.fieldcolor")
     local bees = Hive.beeCount()
-    local field = Data.bestField(color ~= "Any" and color or nil, bees, Safety.avoided)
-        or Data.bestField(nil, bees, Safety.avoided)
+    local field = Safety.bestField(color ~= "Any" and color or nil, bees)
     if field then
         FarmState.setOverride("progression", field, FIELD_PRIORITY, ("best field for %d bees"):format(bees))
     end
@@ -11743,7 +11755,7 @@ local function colorField(color, bees)
     if chosen and chosen ~= "Auto" and Fields.zone(chosen) and enterable(chosen, bees) then
         return chosen
     end
-    return Data.bestField(color, bees, Safety.avoided) or Data.bestField(nil, bees, Safety.avoided)
+    return Safety.bestField(color, bees)
 end
 
 local function validField(name)

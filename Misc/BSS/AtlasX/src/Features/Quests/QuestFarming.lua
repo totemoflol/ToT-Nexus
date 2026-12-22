@@ -63,7 +63,7 @@ local function colorField(color, bees)
     if chosen and chosen ~= "Auto" and Fields.zone(chosen) and enterable(chosen, bees) then
         return chosen
     end
-    return Data.bestField(color, bees, Safety.avoided) or Data.bestField(nil, bees, Safety.avoided)
+    return Safety.bestField(color, bees)
 end
 
 local function validField(name)

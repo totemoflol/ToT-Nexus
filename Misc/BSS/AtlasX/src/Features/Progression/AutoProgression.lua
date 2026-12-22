@@ -774,8 +774,7 @@ local function updateField()
     end
     local color = Config.get("progression.fieldcolor")
     local bees = Hive.beeCount()
-    local field = Data.bestField(color ~= "Any" and color or nil, bees, Safety.avoided)
-        or Data.bestField(nil, bees, Safety.avoided)
+    local field = Safety.bestField(color ~= "Any" and color or nil, bees)
     if field then
         FarmState.setOverride("progression", field, FIELD_PRIORITY, ("best field for %d bees"):format(bees))
     end

@@ -65,10 +65,23 @@ local function risky(field)
     return false
 end
 
--- The field to farm instead of an avoided one: the best safe one the bee count allows.
+-- Data.bestField that keeps out of trouble. Once the hive has shown it is too weak for one field,
+-- the other fields with strong monsters are left out as well.
+function Safety.bestField(color, bees)
+    local weak = false
+    for name in pairs(avoidUntil) do
+        weak = weak or Safety.avoided(name)
+    end
+    if not weak then
+        return Data.bestField(color, bees) or Data.bestField(nil, bees)
+    end
+    return Data.bestField(color, bees, risky) or Data.bestField(nil, bees, risky)
+        or Data.bestField(nil, bees, Safety.avoided)
+end
+
+-- The field to farm instead of an avoided one.
 function Safety.substitute(field)
-    local bees = Hive.beeCount()
-    return Data.bestField(nil, bees, risky) or Data.bestField(nil, bees, Safety.avoided) or field
+    return Safety.bestField(nil, Hive.beeCount()) or field
 end
 
 function Safety.clear()
