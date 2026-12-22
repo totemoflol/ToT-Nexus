@@ -78,37 +78,30 @@ function PlayerMods.limited(value)
     return value
 end
 
-local function bindValue(flag, taskName, valueFlag, property, default)
-    Binder.toggle(flag, function()
-        TaskManager:Loop(taskName, property == "WalkSpeed" and 0.1 or 0.5, function()
-            local humanoid = Player.humanoid()
-            if humanoid then
-                if property == "JumpPower" then
-                    humanoid.UseJumpPower = true
-                end
-                track(humanoid, property)
-                local value = Config.get(valueFlag)
-                if property == "WalkSpeed" then
-                    value = PlayerMods.limited(value)
-                end
-                lastWritten[property] = value
-                if math.abs(humanoid[property] - value) > 0.01 then
-                    humanoid[property] = value
-                end
-            end
-        end)
-    end, function()
-        TaskManager:Cancel(taskName)
-        local humanoid = Player.humanoid()
-        if humanoid then
-            lastWritten[property] = nil
-            humanoid[property] = gameValues[property] or default
-        end
-        if tracked[property] then
-            tracked[property].connection:Disconnect()
-            tracked[property] = nil
-        end
-    end, { automation = false })
+-- Writes `value` to the character's `property`, remembering what the game had there.
+local function override(property, value)
+    local humanoid = Player.humanoid()
+    if not humanoid then
+        return
+    end
+    track(humanoid, property)
+    lastWritten[property] = value
+    if math.abs(humanoid[property] - value) > 0.01 then
+        humanoid[property] = value
+    end
+end
+
+-- Gives `property` back to the game.
+local function restore(property, default)
+    lastWritten[property] = nil
+    if tracked[property] then
+        tracked[property].connection:Disconnect()
+        tracked[property] = nil
+    end
+    local humanoid = Player.humanoid()
+    if humanoid then
+        humanoid[property] = gameValues[property] or default
+    end
 end
 
 -- Dynamic Walk Speed: the BASE speed (Game/Speed.base: gear and bees, no temporary buffs) times the multiplier
@@ -139,44 +132,40 @@ local function walkWanted()
     return Config.get("vars.walkspeedenabled") == true or Config.get("vars.dynamicwalkspeed") == true
 end
 
-local function walkStep()
-    local humanoid = Player.humanoid()
-    if not humanoid then
-        return
-    end
-    track(humanoid, "WalkSpeed")
-    local value = PlayerMods.limited(walkTarget())
-    lastWritten.WalkSpeed = value
-    if math.abs(humanoid.WalkSpeed - value) > 0.01 then
-        humanoid.WalkSpeed = value
-    end
-end
-
 local function startWalk()
-    TaskManager:Loop("vars.walkspeed", 0.1, walkStep)
+    TaskManager:Loop("vars.walkspeed", 0.1, function()
+        override("WalkSpeed", PlayerMods.limited(walkTarget()))
+    end)
 end
 
-local function stopWalk()
-    if walkWanted() then
+local function stopWalk(unloading)
+    if not unloading and walkWanted() then
         return -- the other switch still wants the override
     end
     TaskManager:Cancel("vars.walkspeed")
-    local humanoid = Player.humanoid()
-    if humanoid then
-        lastWritten.WalkSpeed = nil
-        humanoid.WalkSpeed = gameValues.WalkSpeed or DEFAULT_WALKSPEED
-    end
-    if tracked.WalkSpeed then
-        tracked.WalkSpeed.connection:Disconnect()
-        tracked.WalkSpeed = nil
-    end
+    restore("WalkSpeed", DEFAULT_WALKSPEED)
+end
+
+local function startJump()
+    TaskManager:Loop("vars.jumppower", 0.5, function()
+        local humanoid = Player.humanoid()
+        if humanoid then
+            humanoid.UseJumpPower = true
+        end
+        override("JumpPower", Config.get("vars.jumppower"))
+    end)
+end
+
+local function stopJump()
+    TaskManager:Cancel("vars.jumppower")
+    restore("JumpPower", DEFAULT_JUMPPOWER)
 end
 
 function PlayerMods.init()
     -- Enable Walk Speed (a fixed speed) and Dynamic Walk Speed (a multiplier of the base speed) share one loop.
     Binder.toggle("vars.walkspeedenabled", startWalk, stopWalk, { automation = false })
     Binder.toggle("vars.dynamicwalkspeed", startWalk, stopWalk, { automation = false })
-    bindValue("vars.jumpenabled", "vars.jumppower", "vars.jumppower", "JumpPower", DEFAULT_JUMPPOWER)
+    Binder.toggle("vars.jumpenabled", startJump, stopJump, { automation = false })
 end
 
 return PlayerMods

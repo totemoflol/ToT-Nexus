@@ -5,7 +5,8 @@
         Binder.toggle("items.autouse", start, stop)
 
     `start()` runs when the setting becomes true (and at load if it is
-    already true); `stop()` runs when it becomes false and on unload. Because
+    already true); `stop()` runs when it becomes false, and as `stop(true)`
+    on unload (the setting itself is still on then). Because
     this listens to the config (not the UI), loading a config starts/stops
     features exactly like the switches do.
 
@@ -62,7 +63,9 @@ function Binder.toggle(flag, start, stop, options)
     table.insert(stops, function()
         if active and stop then
             active = false
-            safe("stop " .. flag, stop)
+            safe("stop " .. flag, function()
+                stop(true)
+            end)
         end
     end)
 end

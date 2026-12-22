@@ -32,6 +32,7 @@ function ClaimHive.run(job)
     if position then
         Movement.to(position, {
             tolerance = 5,
+            neverLocked = true,
             shouldContinue = function()
                 return Runner.shouldContinue(job)
             end,
@@ -60,6 +61,7 @@ function ClaimHive.init()
     Runner.register({
         Name = "Claiming hive",
         Priority = 200,
+        TripPauseMax = 0, -- tried again every 10 s (nextAttempt)
         Ready = function()
             return Config.get("hive.autoclaim") == true and os.clock() >= nextAttempt and Hive.owned() == nil
         end,

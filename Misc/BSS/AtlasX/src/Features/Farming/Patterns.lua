@@ -14,6 +14,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local FileSystem = require("Core/FileSystem")
 local Info = require("Configuration/Info")
@@ -142,14 +143,27 @@ function Patterns.loadCustom(name)
     return points
 end
 
+-- Custom patterns as read from their files: the farmer asks on every lap, the file is read at
+-- most every CUSTOM_TTL seconds (another tab may have saved it).
+local CUSTOM_TTL = 60
+local customCache = {} -- name -> { at, points }
+
 -- Returns the point list for `name` (built-in or custom). Falls back to Snake.
 function Patterns.get(name)
     local builder = Builtin[name]
     if builder then
         return builder()
     end
-    local points = Patterns.loadCustom(name)
-    return points or Builtin.Snake()
+    local cached = customCache[name]
+    if not cached or os.clock() - cached.at > CUSTOM_TTL then
+        local points, why = Patterns.loadCustom(name)
+        if not points then
+            Logger.warnEvery(600, ("Pattern %s cannot be used (%s): walking the Snake instead"):format(tostring(name), tostring(why)))
+        end
+        cached = { at = os.clock(), points = points or Builtin.Snake() }
+        customCache[name] = cached
+    end
+    return cached.points
 end
 
 function Patterns.saveCustom(name, points)
@@ -165,6 +179,7 @@ function Patterns.saveCustom(name, points)
         return false, err
     end
     local json = Util.jsonEncode({ points = points })
+    customCache[name] = nil
     return FileSystem.write(customPath(name), json, false)
 end
 
@@ -194,6 +209,7 @@ function Patterns.deleteCustom(name)
     if Builtin[name] then
         return false, "Built-in patterns cannot be deleted"
     end
+    customCache[name] = nil
     return FileSystem.delete(customPath(name))
 end
 

@@ -91,6 +91,17 @@ function Logger.debug(message)
     emit("Debug", message)
 end
 
+-- A warning for something that is tried again and again: the same text at most every `seconds`.
+local lastSaid = {} -- message -> os.clock()
+
+function Logger.warnEvery(seconds, message)
+    local now = os.clock()
+    if not lastSaid[message] or now - lastSaid[message] >= seconds then
+        lastSaid[message] = now
+        emit("Warn", message)
+    end
+end
+
 -- Subscribes a function(entry) to new log entries. Returns an unsubscribe function.
 function Logger.subscribe(sink)
     table.insert(sinks, sink)
@@ -106,8 +117,24 @@ function Logger.history()
     return history
 end
 
+local clearListeners = {}
+
 function Logger.clear()
     table.clear(history)
+    for _, listener in ipairs(table.clone(clearListeners)) do
+        pcall(listener)
+    end
+end
+
+-- fn() runs when the log is emptied. Returns a function that removes it.
+function Logger.onClear(fn)
+    table.insert(clearListeners, fn)
+    return function()
+        local index = table.find(clearListeners, fn)
+        if index then
+            table.remove(clearListeners, index)
+        end
+    end
 end
 
 return Logger

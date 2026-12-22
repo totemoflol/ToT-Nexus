@@ -22,9 +22,9 @@
     and a thin lens streak (all white, tinted with ImageColor3). Moving
     parts use looping tweens (run by the engine) and short-lived particles;
     nothing new is spawned while the window is hidden or collapsed, and
-    with animation off (Config > Interface) only the still picture is drawn.
+    with animation off (Special > Appearance) only the still picture is drawn.
 
-        local backdrop = Backdrop.new(main, gui, window)
+        local backdrop = Backdrop.new(parent, gui) -- see UI/Chrome
         backdrop:Set(Theme.current().Backdrop) -- nil = no backdrop
         backdrop:SetAnimated(false)
 ]]
@@ -144,13 +144,14 @@ end
 -- Object
 -------------------------------------------------------------------------------
 
-function Backdrop.new(main, gui, window)
+function Backdrop.new(parent, gui)
     local self = setmetatable({}, Backdrop)
-    self.Main = main
+    self.Main = parent
     self.Gui = gui
-    self.Window = window
     self.Token = 0
     self.Threads = {}
+    self.Sways = {} -- the looping tweens, held still while the window is hidden
+    self.Running = true
     self.Animated = true
 
     self.Root = Create("Frame", {
@@ -162,9 +163,9 @@ function Backdrop.new(main, gui, window)
         ZIndex = 0,
         ClipsDescendants = true,
         Visible = false,
-        Parent = main,
+        Parent = parent,
     }, {
-        Create.corner(Theme.Sizes.WindowCorner),
+        Create.corner("WindowCorner"),
     })
     self.Gradient = Create("UIGradient", { Parent = self.Root })
     self.Layer = holder(self.Root, "Layer")
@@ -173,8 +174,7 @@ end
 
 -- True while the window is on screen and open.
 function Backdrop:_active()
-    local window = self.Window
-    return self.Root.Visible and self.Main.Visible and not (window and window.Minimized) and self.Gui.Enabled
+    return self.Running and self.Root.Visible and self.Main.Visible and self.Gui.Enabled
 end
 
 function Backdrop:_clear()
@@ -185,6 +185,10 @@ function Backdrop:_clear()
         end
     end
     self.Threads = {}
+    for _, tween in ipairs(self.Sways) do
+        tween:Cancel()
+    end
+    self.Sways = {}
     self.Layer:ClearAllChildren()
 end
 
@@ -239,9 +243,27 @@ end
 -- A looping back-and-forth tween (animated only).
 function Backdrop:_sway(instance, duration, goal, style)
     if self.Animated then
-        return play(instance, TweenInfo.new(duration, style or SINE, IN_OUT, -1, true), goal)
+        local tween = TweenService:Create(instance, TweenInfo.new(duration, style or SINE, IN_OUT, -1, true), goal)
+        table.insert(self.Sways, tween)
+        if self.Running then
+            tween:Play()
+        end
     end
-    return nil
+end
+
+-- False while the window is hidden or collapsed: the looping tweens stop where they are.
+function Backdrop:SetRunning(running)
+    if running == self.Running then
+        return
+    end
+    self.Running = running
+    for _, tween in ipairs(self.Sways) do
+        if running then
+            tween:Play()
+        else
+            tween:Pause()
+        end
+    end
 end
 
 function Backdrop:_size()
@@ -903,7 +925,7 @@ function Backdrop:Set(spec)
     end
 end
 
--- Animation on/off (Config > Interface > Animated Background). Off draws
+-- Animation on/off (Special > Appearance > Animated Background). Off draws
 -- the still picture only.
 function Backdrop:SetAnimated(animated)
     animated = animated ~= false

@@ -90,11 +90,28 @@ function Env.guiParent()
     return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 end
 
+local ownGuis = {} -- every ScreenGui of Atlas X
+
+-- True for a ScreenGui of Atlas X. They stand among the game's own when the executor offers no
+-- hidden place for them.
+function Env.isOwnGui(gui)
+    return ownGuis[gui] == true
+end
+
 -- Protects a ScreenGui from game scripts (Synapse-style API, optional).
 function Env.protectGui(gui)
+    ownGuis[gui] = true
     if type(syn) == "table" and type(syn.protect_gui) == "function" then
         pcall(syn.protect_gui, gui)
     end
+end
+
+-- Removes every ScreenGui of Atlas X, also those of a window that was only half made (unload).
+function Env.removeGuis()
+    for gui in pairs(ownGuis) do
+        pcall(gui.Destroy, gui)
+    end
+    table.clear(ownGuis)
 end
 
 -- Name of the executor for logs / webhooks.

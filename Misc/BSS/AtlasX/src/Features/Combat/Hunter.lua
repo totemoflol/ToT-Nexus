@@ -14,12 +14,18 @@
     Mondo Chick (Lvl 8) stands on Mountain Top Field; Atlas hunts it only with
     25 or more bees. The character travels there like to any fight and keeps
     moving and jumping to stay out of its attacks.
+
+    A monster the character cannot get to, that is still up after the time for
+    a fight, or that killed the player MAX_DEATHS times is left alone for a
+    while (`left`), so one Vicious Bee never keeps the farm waiting.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 local Runner = require("Features/Runner")
 local Data = require("Game/Data")
 local Player = require("Game/Player")
@@ -37,6 +43,7 @@ local CIRCLE_RADIUS = 9
 local MONDO_TIMEOUT = 900 -- Atlas default "mondochicktime" is 15 (minutes)
 local MONDO_RADIUS = 14 -- the chick is big; stay a little further out than for bees
 local MONDO_MIN_BEES = 25
+local MAX_DEATHS = 3
 local FIGHT_NAMES = { Vicious = "Vicious Bee", Windy = "Windy Bee", Mondo = "Mondo Chick" }
 
 -- Bees in the hive, read at most every 30 s (it walks every hive cell).
@@ -49,33 +56,48 @@ local function beeCount()
     return beeCache
 end
 
-local function findTarget()
-    if Config.get("combat.killvicious") then
-        -- Gifted ones are always fought; the plain ones unless Gifted Vicious Only is on.
-        local gifted = Monsters.find(Data.Monsters.GiftedVicious, Config.get("combat.viciousmin"), Config.get("combat.viciousmax"))
-        if gifted[1] then
-            return gifted[1], "Vicious"
-        end
-        if not Config.get("combat.giftedvicious") then
-            local found = Monsters.find(Data.Monsters.Vicious, Config.get("combat.viciousmin"), Config.get("combat.viciousmax"))
-            if found[1] then
-                return found[1], "Vicious"
-            end
-        end
-    end
-    if Config.get("combat.killmondochick") and beeCount() >= MONDO_MIN_BEES then
-        local found = Monsters.find(Data.Monsters.Mondo)
-        if found[1] then
-            return found[1], "Mondo"
-        end
-    end
-    if Config.get("combat.killwindy") then
-        local found = Monsters.find(Data.Monsters.Windy, Config.get("combat.windymin"), Config.get("combat.windymax"))
-        if found[1] then
-            return found[1], "Windy"
+local left = Backoff.new(60, 900) -- monster -> left alone for a while
+local deaths = Util.instanceMap() -- monster -> deaths while fighting it
+
+-- The first monster called `name` that is worth going for.
+local function firstOf(name, minLevel, maxLevel)
+    for _, monster in ipairs(Monsters.find(name, minLevel, maxLevel)) do
+        if not left:Waiting(monster) then
+            return monster
         end
     end
     return nil
+end
+
+local function findTarget()
+    if Config.get("combat.killvicious") then
+        -- Gifted ones are always fought; the plain ones unless Gifted Vicious Only is on.
+        local lowest, highest = Config.get("combat.viciousmin"), Config.get("combat.viciousmax")
+        local found = firstOf(Data.Monsters.GiftedVicious, lowest, highest)
+        if not found and not Config.get("combat.giftedvicious") then
+            found = firstOf(Data.Monsters.Vicious, lowest, highest)
+        end
+        if found then
+            return found, "Vicious"
+        end
+    end
+    if Config.get("combat.killmondochick") and beeCount() >= MONDO_MIN_BEES then
+        local found = firstOf(Data.Monsters.Mondo)
+        if found then
+            return found, "Mondo"
+        end
+    end
+    if Config.get("combat.killwindy") then
+        local found = firstOf(Data.Monsters.Windy, Config.get("combat.windymin"), Config.get("combat.windymax"))
+        if found then
+            return found, "Windy"
+        end
+    end
+    return nil
+end
+
+local function leave(monster, why)
+    Logger.warn(("%s: %s; leaving it for %d s"):format(monster.Name, why, left:Fail(monster)))
 end
 
 function Hunter.run(job)
@@ -91,7 +113,6 @@ function Hunter.run(job)
     end
     local timeout = kind == "Mondo" and MONDO_TIMEOUT or FIGHT_TIMEOUT
     local radius = kind == "Mondo" and MONDO_RADIUS or CIRCLE_RADIUS
-    FightItems.begin(FIGHT_NAMES[kind], timeout)
 
     local started = os.clock()
     local angle = 0
@@ -109,8 +130,13 @@ function Hunter.run(job)
         local groundY = kind == "Windy" and (Player.position() or center).Y or center.Y
         local target = Vector3.new(center.X + offset.X, groundY, center.Z + offset.Z)
         if Movement.distanceTo(center) > 40 then
-            Movement.to(target, { tolerance = 6, shouldContinue = continue })
+            local arrived, why = Movement.to(target, { tolerance = 6, label = monster.Name, shouldContinue = continue })
+            if not arrived and why ~= "cancelled" then
+                leave(monster, "could not get there (" .. tostring(why) .. ")")
+                break
+            end
         else
+            FightItems.begin(FIGHT_NAMES[kind], timeout) -- once it is near: a Stinger lasts 30 s
             Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 2, shouldContinue = continue })
         end
         Input.jump()
@@ -120,6 +146,14 @@ function Hunter.run(job)
     FightItems.finish()
     if not Monsters.alive(monster) then
         Logger.success("Defeated " .. monster.Name)
+    elseif not Player.alive() then
+        deaths[monster] = (deaths[monster] or 0) + 1
+        if deaths[monster] >= MAX_DEATHS then
+            deaths[monster] = nil
+            leave(monster, ("died %d times"):format(MAX_DEATHS))
+        end
+    elseif os.clock() - started >= timeout then
+        leave(monster, "still up after " .. timeout .. " s")
     end
     if Config.get("combat.demonmask") then
         local mask = Config.get("convert.defaultMask")
@@ -133,6 +167,7 @@ function Hunter.init()
     Runner.register({
         Name = "Hunting",
         Priority = 70,
+        TripPauseMax = 0, -- each monster waits by itself (left)
         Ready = function()
             return findTarget() ~= nil
         end,

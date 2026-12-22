@@ -34,7 +34,7 @@ local Player = require("Game/Player")
 
 local SessionLog = {}
 
-local RECORD_INTERVAL = 4
+local RECORD_INTERVAL = 15 -- a kick is written the moment the game shows it; this is for crashes
 local GAME_LOG_MAX = 25
 local MAX_FLAGS = 90
 

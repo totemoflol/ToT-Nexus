@@ -1,10 +1,10 @@
 --[[
     UI/Controls/Missing.lua
     Stand-in for an Atlas control that Atlas X does not have yet. It is drawn
-    like the Atlas control it replaces (toggle, dropdown, slider, textbox,
-    button or label), dimmed, with " !" after the name, so every Atlas
-    feature sits where Atlas puts it and the missing ones are easy to spot.
-    Clicking it says the feature is not in Atlas X yet; it changes no
+    like the control it replaces (toggle, dropdown, slider, textbox, button or
+    label), dimmed, with " !" after the name, so every feature sits where
+    Atlas puts it and the missing ones are easy to spot.
+    Clicking it says the feature is not available yet; it changes no
     setting. Debug > "Show Missing Features" hides them all.
 
         section:AddMissing("Switch", "Auto Star Saw")
@@ -16,159 +16,90 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Field = require("UI/Controls/Field")
 
-local DIM = 0.45 -- text transparency of a missing control
+local DIM = 0.5 -- transparency of a missing control's text
 
 local Missing = {}
 
 Missing.MARK = " !"
 
-local function chevron(parent)
-    local arrow = Create("Frame", {
-        Name = "Arrow",
-        BackgroundTransparency = 1,
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -6, 0.5, 0),
-        Size = UDim2.fromOffset(14, 8),
-        Parent = parent,
-    })
-    for _, bar in ipairs({ { 4, 45 }, { 10, -45 } }) do
-        Create("Frame", {
-            Name = "Bar",
-            BorderSizePixel = 0,
-            BackgroundColor3 = Theme.Colors.Text,
-            BackgroundTransparency = DIM,
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromOffset(bar[1], 4),
-            Size = UDim2.fromOffset(9, 2),
-            Rotation = bar[2],
-            Parent = arrow,
-        }, { Create.corner(1) })
-    end
-end
-
-local function barText(parent, text, xOffset)
-    return Create.text({
-        Name = "Label",
-        Text = text,
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
-        TextTransparency = DIM,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(xOffset or 9, 0),
-        Size = UDim2.new(1, -(xOffset or 9) - 26, 1, 0),
-        Parent = parent,
-    })
-end
-
 function Missing.build(section, kind, name, options)
     options = options or {}
     local text = tostring(name) .. Missing.MARK
-    local sizes = Theme.Sizes
-    local frame
+    local boxed = kind == "Dropdown" or kind == "Textbox" or kind == "Slider" or kind == "Button"
+    local frame = Create("TextButton", {
+        Name = "Missing",
+        BackgroundColor3 = "@Control",
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    })
 
-    if kind == "Switch" then
-        frame = Create("TextButton", {
-            Name = "Missing",
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, sizes.ControlHeight),
-            Text = "",
-            AutoButtonColor = false,
-            LayoutOrder = Create.nextOrder(),
-            Parent = section.Box,
-        })
-        local box = Create("Frame", {
-            Name = "Box",
-            BackgroundTransparency = 0.5,
-            Size = UDim2.fromOffset(sizes.ControlHeight, sizes.ControlHeight),
-            Parent = frame,
-        }, { Create.corner(sizes.Corner) })
-        Theme.bind(box, "BackgroundColor3", "ToggleBox")
+    Theme.layout(frame, function(_, sizes, modern)
+        frame:ClearAllChildren()
+        frame.AutomaticSize = Enum.AutomaticSize.None
+        frame.BackgroundTransparency = boxed and 0.6 or 1
+        frame.Size = UDim2.new(1, boxed and -sizes.SliderInset or 0, 0, kind == "Label" and sizes.LabelHeight or sizes.ControlHeight)
+        Create.corner(sizes.Corner).Parent = frame
+        local bold = boxed and not modern
+        local left = boxed and 9 or 0
+        if kind == "Dropdown" or kind == "Textbox" then
+            local width = Field.width(options, modern)
+            frame.Size = UDim2.new(width.Scale, width.Offset, 0, sizes.ControlHeight)
+        elseif kind == "Button" and not modern then
+            frame.Size = UDim2.fromOffset(Create.textWidth(text, sizes.TextSize, Theme.Fonts.Bold) + 2 * sizes.ButtonPadding, sizes.ControlHeight)
+        elseif kind == "Switch" and not modern then
+            left = sizes.ControlHeight + 5
+            Create("Frame", {
+                Name = "Box",
+                BorderSizePixel = 0,
+                BackgroundColor3 = "@ToggleBox",
+                BackgroundTransparency = 0.5,
+                Size = UDim2.fromOffset(sizes.ControlHeight, sizes.ControlHeight),
+                Parent = frame,
+            }, { Create.corner(sizes.Corner) })
+        elseif kind == "Switch" then
+            Create("Frame", {
+                Name = "Box",
+                BorderSizePixel = 0,
+                BackgroundColor3 = "@Control",
+                BackgroundTransparency = 0.4,
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.fromScale(1, 0.5),
+                Size = UDim2.fromOffset(30, 16),
+                Parent = frame,
+            }, { Create.corner(8) })
+        end
         Create.text({
             Name = "Label",
             Text = text,
-            Font = Theme.Fonts.Regular,
+            Font = bold and Theme.Fonts.Bold or Theme.Fonts.Regular,
             TextSize = sizes.TextSize,
-            TextColor3 = Theme.Colors.SubText,
+            TextColor3 = "@SubText",
             TextTransparency = DIM,
+            TextXAlignment = (kind == "Button" and modern) and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd,
-            Position = UDim2.fromOffset(sizes.ControlHeight + 5, 0),
-            Size = UDim2.new(1, -(sizes.ControlHeight + 5), 1, 0),
+            Position = UDim2.fromOffset(left, 0),
+            Size = UDim2.new(1, -left - (kind == "Dropdown" and 26 or (kind == "Switch" and modern) and 38 or boxed and 9 or 0), 1, 0),
             Parent = frame,
         })
-    elseif kind == "Dropdown" or kind == "Textbox" then
-        local width = options.Wide and UDim.new(1, -sizes.SliderInset) or UDim.new(0, options.Width or sizes.ControlWidth)
-        frame = Create("TextButton", {
-            Name = "Missing",
-            BackgroundColor3 = Theme.Colors.Control,
-            BackgroundTransparency = 0.35,
-            Size = UDim2.new(width.Scale, width.Offset, 0, sizes.ControlHeight),
-            Text = "",
-            AutoButtonColor = false,
-            ClipsDescendants = true,
-            LayoutOrder = Create.nextOrder(),
-            Parent = section.Box,
-        }, { Create.corner(sizes.Corner) })
-        barText(frame, text)
         if kind == "Dropdown" then
-            chevron(frame)
+            Create.arrow({
+                Name = "Arrow",
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, modern and -9 or -6, 0.5, 0),
+                Parent = frame,
+            }, { Kind = "chevron", Transparency = DIM })
         end
-    elseif kind == "Slider" then
-        frame = Create("TextButton", {
-            Name = "Missing",
-            BackgroundColor3 = Theme.Colors.Control,
-            BackgroundTransparency = 0.35,
-            Size = UDim2.new(1, -sizes.SliderInset, 0, sizes.ControlHeight),
-            Text = "",
-            AutoButtonColor = false,
-            LayoutOrder = Create.nextOrder(),
-            Parent = section.Box,
-        }, { Create.corner(sizes.Corner) })
-        barText(frame, sizes.TextIndent .. text, 0)
-    elseif kind == "Button" then
-        frame = Create("TextButton", {
-            Name = "Missing",
-            BackgroundTransparency = 0.55,
-            Size = UDim2.new(0, 0, 0, sizes.ControlHeight),
-            AutomaticSize = Enum.AutomaticSize.X,
-            Font = Theme.Fonts.Bold,
-            Text = text,
-            TextColor3 = Theme.Colors.Text,
-            TextTransparency = DIM,
-            TextSize = sizes.TextSize,
-            AutoButtonColor = false,
-            LayoutOrder = Create.nextOrder(),
-            Parent = section.Box,
-        }, {
-            Create.corner(sizes.Corner),
-            Create.padding(0, sizes.ButtonPadding, 0, sizes.ButtonPadding),
-        })
-        Theme.bind(frame, "BackgroundColor3", "Accent")
-    else -- Label
-        frame = Create("TextButton", {
-            Name = "Missing",
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, sizes.LabelHeight),
-            Font = Theme.Fonts.Regular,
-            Text = text,
-            TextColor3 = Theme.Colors.Text,
-            TextTransparency = DIM,
-            TextSize = sizes.LabelTextSize,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextWrapped = true,
-            AutomaticSize = Enum.AutomaticSize.Y,
-            AutoButtonColor = false,
-            LayoutOrder = Create.nextOrder(),
-            Parent = section.Box,
-        })
-    end
+    end)
 
     frame:SetAttribute("Missing", tostring(name))
     local window = section.Window
-    window.Maid:Give(frame.MouseButton1Click:Connect(function()
+    frame.MouseButton1Click:Connect(function()
         window:Notify(tostring(name), options.Note or "This feature is not available yet.", 3)
-    end))
+    end)
     section:_register(frame, text)
     window:_trackMissing(frame)
     return { Frame = frame, Section = section, Missing = true }

@@ -32,6 +32,10 @@
         been stuck for STALE_LOAD_SECONDS (for example a download that never
         answered) no longer blocks new runs: the new run takes over and the
         stuck one stops at its next checkpoint.
+
+    When the bundle does not start
+        The build in PREVIOUS_BUILD runs instead, so that farming goes on, and
+        the reason is written to AtlasX/start-error.txt (executor workspace).
 ]]
 
 -- Replaced by tools/build.py with a table of embedded modules in dist/AtlasX.lua.
@@ -667,7 +671,14 @@ Config.DEFAULT_NAME = "Atlas X" -- used when the player has no autoload
 local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one write
 local SYNC_EVERY = 15 -- seconds between looks at the config file for another tab's changes
 -- each tab's own, never taken over from another tab: what it is looking at, and what it has used up
-local PER_TAB = { ["ui.lasttab"] = true, ["ui.folders"] = true, ["hive.rjused"] = true, ["sprouts.left"] = true }
+local PER_TAB = {
+    ["ui.lasttab"] = true,
+    ["ui.folders"] = true,
+    ["ui.windowplace"] = true,
+    ["ui.buttonplace"] = true,
+    ["hive.rjused"] = true,
+    ["sprouts.left"] = true,
+}
 
 local data = Util.deepCopy(Defaults)
 local base = {} -- the Atlas file the settings came from (Atlas-only keys are written back)
@@ -1455,7 +1466,7 @@ return {
         defaultMask = "None", -- mask to put back after converting / fighting
         instantToggle = false, -- use an instant converter instead of walking to the hive
         instantType = "Micro-Converter",
-        standInPrecise = false, -- Precise Convert: stand in the purple targets (Atlas default true). It needs the effect hook; every kick report so far had it on, so it starts off
+        standInPrecise = false, -- Precise Convert: stand in the purple targets (Atlas default true). Off: most kick reports had it on
         standInPreciseAt = 75, -- ...once the bag is this % full (Atlas default.json: 75)
     },
 
@@ -1689,7 +1700,8 @@ return {
         theme = "Classic Blue",
         animatedbg = true, -- Atlas X: moving theme backgrounds (off = still picture)
         mobilebutton = true,
-        toggleicon = "Atlas X", -- toggle button picture: Atlas X, Windy Bee, Precise Bee, Buoyant Bee
+        ministatus = true, -- the running task beside the toggle button while the window is hidden
+        toggleicon = "Atlas X", -- toggle button picture: a name from UI/IconThemes ("Windy Bee" ...)
         notifications = true,
         scale = 100, -- %
         width = 790, -- window size in pixels, Atlas's size (resize from the bottom-right corner)
@@ -1700,6 +1712,8 @@ return {
         stopkey = "None", -- key that flips Stop Everything (Config > Interface)
         lasttab = "Home", -- the tab that opens on load (remembered)
         folders = {}, -- folders you opened or closed: { ["Tab/Folder"] = "open" | "closed" }
+        windowplace = {}, -- where you dragged the window: { x scale, x px, y scale, y px }
+        buttonplace = {}, -- the same for the toggle button
     },
 
     sprouts = {
@@ -1763,6 +1777,57 @@ return {
     -- Game the feature set targets (Bee Swarm Simulator place id).
     PlaceIds = { 1537690962 },
 }
+end
+BUNDLED_MODULES["Core/Backoff"] = function(...)
+--[[
+    Core/Backoff.lua
+    Growing waits after something failed, kept per key (a planter slot, a
+    monster, a puffshroom ...):
+
+        local trips = Backoff.new(20, 600) -- first and longest wait in seconds
+        trips:Fail(key)     -- it failed: returns the wait, 20, 40, 80 ... 600
+        trips:Waiting(key)  -- true while that wait lasts
+        trips:Clear(key)    -- it worked again
+        trips:Reset()       -- forget every key
+
+    A key may be an Instance; entries of destroyed instances are dropped.
+]]
+
+local Backoff = {}
+Backoff.__index = Backoff
+
+function Backoff.new(first, longest)
+    return setmetatable({ first = first, longest = longest, entries = {} }, Backoff)
+end
+
+function Backoff:Fail(key)
+    for other in pairs(self.entries) do
+        if typeof(other) == "Instance" and other.Parent == nil then
+            self.entries[other] = nil
+        end
+    end
+    local entry = self.entries[key] or { count = 0 }
+    entry.count += 1
+    local seconds = math.min(self.first * 2 ^ (entry.count - 1), self.longest)
+    entry.untilTime = os.clock() + seconds
+    self.entries[key] = entry
+    return seconds
+end
+
+function Backoff:Waiting(key)
+    local entry = self.entries[key]
+    return entry ~= nil and os.clock() < entry.untilTime
+end
+
+function Backoff:Clear(key)
+    self.entries[key] = nil
+end
+
+function Backoff:Reset()
+    table.clear(self.entries)
+end
+
+return Backoff
 end
 BUNDLED_MODULES["Core/Env"] = function(...)
 --[[
@@ -1857,11 +1922,28 @@ function Env.guiParent()
     return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 end
 
+local ownGuis = {} -- every ScreenGui of Atlas X
+
+-- True for a ScreenGui of Atlas X. They stand among the game's own when the executor offers no
+-- hidden place for them.
+function Env.isOwnGui(gui)
+    return ownGuis[gui] == true
+end
+
 -- Protects a ScreenGui from game scripts (Synapse-style API, optional).
 function Env.protectGui(gui)
+    ownGuis[gui] = true
     if type(syn) == "table" and type(syn.protect_gui) == "function" then
         pcall(syn.protect_gui, gui)
     end
+end
+
+-- Removes every ScreenGui of Atlas X, also those of a window that was only half made (unload).
+function Env.removeGuis()
+    for gui in pairs(ownGuis) do
+        pcall(gui.Destroy, gui)
+    end
+    table.clear(ownGuis)
 end
 
 -- Name of the executor for logs / webhooks.
@@ -2135,6 +2217,17 @@ function Logger.debug(message)
     emit("Debug", message)
 end
 
+-- A warning for something that is tried again and again: the same text at most every `seconds`.
+local lastSaid = {} -- message -> os.clock()
+
+function Logger.warnEvery(seconds, message)
+    local now = os.clock()
+    if not lastSaid[message] or now - lastSaid[message] >= seconds then
+        lastSaid[message] = now
+        emit("Warn", message)
+    end
+end
+
 -- Subscribes a function(entry) to new log entries. Returns an unsubscribe function.
 function Logger.subscribe(sink)
     table.insert(sinks, sink)
@@ -2150,8 +2243,24 @@ function Logger.history()
     return history
 end
 
+local clearListeners = {}
+
 function Logger.clear()
     table.clear(history)
+    for _, listener in ipairs(table.clone(clearListeners)) do
+        pcall(listener)
+    end
+end
+
+-- fn() runs when the log is emptied. Returns a function that removes it.
+function Logger.onClear(fn)
+    table.insert(clearListeners, fn)
+    return function()
+        local index = table.find(clearListeners, fn)
+        if index then
+            table.remove(clearListeners, index)
+        end
+    end
 end
 
 return Logger
@@ -2213,6 +2322,134 @@ Maid.Destroy = Maid.Clean
 
 return Maid
 end
+BUNDLED_MODULES["Core/Overrides"] = function(...)
+--[[
+    Core/Overrides.lua
+    Properties of the game that more than one feature changes (Anti Lag and
+    Lite Mode both touch the graphics quality, shadows, fog and water).
+
+        Overrides.set("lite", Lighting, "GlobalShadows", false)
+        Overrides.release("lite")
+
+    The game's own value is remembered once, by the first feature that changes
+    it, and comes back when the last one lets go, whatever the order they are
+    switched off in. While a property is held, a new value the game writes is
+    kept as the one to go back to, and the held value is written again.
+]]
+
+local Overrides = {}
+
+local entries = {} -- { object, property, original, held = { { owner, value } ... } }, the last held value wins
+local watchers = {} -- object -> its Changed connection
+
+local function read(object, property)
+    return pcall(function()
+        return object[property]
+    end)
+end
+
+local function write(object, property, value)
+    return (pcall(function()
+        object[property] = value
+    end))
+end
+
+local function find(object, property)
+    for index, entry in ipairs(entries) do
+        if entry.object == object and entry.property == property then
+            return entry, index
+        end
+    end
+    return nil
+end
+
+-- The game wrote to a held property: remember its value and hold ours again.
+local function onChanged(object, property)
+    local entry = find(object, property)
+    if not entry then
+        return
+    end
+    local wanted = entry.held[#entry.held].value
+    local ok, current = read(object, property)
+    if ok and current ~= wanted then
+        entry.original = current
+        write(object, property, wanted)
+    end
+end
+
+local function watch(object)
+    if watchers[object] then
+        return
+    end
+    pcall(function()
+        watchers[object] = object.Changed:Connect(function(property)
+            onChanged(object, property)
+        end)
+    end)
+end
+
+local function unwatch(object)
+    for _, entry in ipairs(entries) do
+        if entry.object == object then
+            return
+        end
+    end
+    if watchers[object] then
+        watchers[object]:Disconnect()
+        watchers[object] = nil
+    end
+end
+
+-- Holds `object[property]` at `value` for `owner`. False when the game or the executor does not allow it.
+function Overrides.set(owner, object, property, value)
+    local entry = find(object, property)
+    if not entry then
+        local ok, original = read(object, property)
+        if not ok then
+            return false
+        end
+        entry = { object = object, property = property, original = original, held = {} }
+    end
+    if not write(object, property, value) then
+        return false
+    end
+    if #entry.held == 0 then
+        table.insert(entries, entry)
+    end
+    for index, held in ipairs(entry.held) do
+        if held.owner == owner then
+            table.remove(entry.held, index)
+            break
+        end
+    end
+    -- As the game keeps it: a number it stores less exactly (0.1) reads back a little different.
+    local ok, stored = read(object, property)
+    table.insert(entry.held, { owner = owner, value = if ok then stored else value })
+    watch(object)
+    return true
+end
+
+-- Lets go of everything `owner` holds.
+function Overrides.release(owner)
+    for index = #entries, 1, -1 do
+        local entry = entries[index]
+        for position, held in ipairs(entry.held) do
+            if held.owner == owner then
+                table.remove(entry.held, position)
+                local top = entry.held[#entry.held]
+                if not top then
+                    table.remove(entries, index)
+                    unwatch(entry.object)
+                end
+                write(entry.object, entry.property, if top then top.value else entry.original)
+                break
+            end
+        end
+    end
+end
+
+return Overrides
+end
 BUNDLED_MODULES["Core/Services"] = function(...)
 --[[
     Core/Services.lua
@@ -2237,6 +2474,52 @@ return setmetatable({}, {
         return service
     end,
 })
+end
+BUNDLED_MODULES["Core/Slice"] = function(...)
+--[[
+    Core/Slice.lua
+    Long planning work in pieces, so that it never holds up a frame:
+
+        local slice = Slice.new(yieldFn)
+        for ... do
+            if not slice() then
+                return nil, "cancelled"
+            end
+            ...
+        end
+
+    A call waits for the next frame once the work since the last wait has used its share: a quarter
+    of what a frame takes on this device, `shortest` (4 ms) to 16 ms. A fast device keeps its frame
+    rate, and on a slow one (13 FPS: 77 ms a frame) the character does not stand still for dozens
+    of frames. `yieldFn` does the waiting (default task.wait); false from it calls the work off.
+]]
+
+local Slice = {}
+
+local SHARE = 0.25
+local SHORTEST, LONGEST = 0.004, 0.016 -- seconds
+
+function Slice.new(yieldFn, shortest)
+    shortest = shortest or SHORTEST
+    local started, length = os.clock(), shortest
+    return function()
+        local now = os.clock()
+        if now - started < length then
+            return true
+        end
+        local go = true
+        if yieldFn then
+            go = yieldFn() ~= false
+        else
+            task.wait()
+        end
+        started = os.clock()
+        length = math.clamp((started - now) * SHARE, shortest, LONGEST)
+        return go
+    end
+end
+
+return Slice
 end
 BUNDLED_MODULES["Core/TaskManager"] = function(...)
 --[[
@@ -2630,6 +2913,17 @@ function Util.countSet(set)
     return count
 end
 
+-- "None", the chosen names (up to `names` of them) or "5 selected".
+function Util.summarizeSet(set, names)
+    local list = Util.setToList(set)
+    if #list == 0 then
+        return "None"
+    elseif #list <= names then
+        return table.concat(list, ", ")
+    end
+    return #list .. " selected"
+end
+
 function Util.trim(text)
     return (tostring(text):gsub("^%s+", ""):gsub("%s+$", ""))
 end
@@ -2657,6 +2951,45 @@ function Util.waitFor(predicate, timeout, step)
     return nil
 end
 
+--[[
+    A table for notes about Instances: `map[part] = value`. A weak-key table
+    does not work for that: the game hands scripts a new wrapper for an
+    Instance nothing holds on to, so the entry vanishes while the Instance is
+    still there. This one keeps every entry and drops those of destroyed
+    instances now and then (when it has doubled since the last look). An
+    Instance without a parent is dropped at the second look only: it may just
+    have been made and not be placed yet.
+]]
+local SWEEP_MIN = 64
+
+function Util.instanceMap()
+    local count, sweepAt = 0, SWEEP_MIN
+    local orphans = {}
+    return setmetatable({}, {
+        __newindex = function(map, instance, value) -- a new key only
+            rawset(map, instance, value)
+            count += 1
+            if count < sweepAt then
+                return
+            end
+            count = 0
+            local seen = {}
+            for key in pairs(map) do
+                if key.Parent == nil and orphans[key] then
+                    map[key] = nil
+                else
+                    if key.Parent == nil then
+                        seen[key] = true
+                    end
+                    count += 1
+                end
+            end
+            orphans = seen
+            sweepAt = math.max(count * 2, SWEEP_MIN)
+        end,
+    })
+end
+
 return Util
 end
 BUNDLED_MODULES["Features/Binder"] = function(...)
@@ -2667,7 +3000,8 @@ BUNDLED_MODULES["Features/Binder"] = function(...)
         Binder.toggle("items.autouse", start, stop)
 
     `start()` runs when the setting becomes true (and at load if it is
-    already true); `stop()` runs when it becomes false and on unload. Because
+    already true); `stop()` runs when it becomes false, and as `stop(true)`
+    on unload (the setting itself is still on then). Because
     this listens to the config (not the UI), loading a config starts/stops
     features exactly like the switches do.
 
@@ -2724,7 +3058,9 @@ function Binder.toggle(flag, start, stop, options)
     table.insert(stops, function()
         if active and stop then
             active = false
-            safe("stop " .. flag, stop)
+            safe("stop " .. flag, function()
+                stop(true)
+            end)
         end
     end)
 end
@@ -2771,12 +3107,14 @@ BUNDLED_MODULES["Features/Combat/BossKiller"] = function(...)
     means every boss), go to where it spawns and stay there, moving around
     and jumping, while the bees fight it. The fight ends when the timer
     starts counting again (the boss is down) or after MAX_FIGHT seconds;
-    a boss that did not go down is left alone for RETRY_AFTER seconds.
+    a boss that did not go down is left alone for RETRY_AFTER seconds, one
+    whose place could not be reached a little longer each time (`trips`).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Bosses = require("Game/Bosses")
@@ -2814,7 +3152,19 @@ local PLATFORM_TASK = "bossplatform"
 
 local platformFailed = {} -- boss name -> true once the platform fight did not defeat it (the next one is on foot)
 
+local MAX_DEATHS = 3
 local retryAt = {}
+local deaths = {} -- boss name -> deaths since the last win
+local trips = Backoff.new(60, 1800) -- boss name -> its place could not be reached
+
+-- The trip to `boss` failed: true when the fight is given up for now.
+local function tripFailed(boss, why)
+    if why == "cancelled" then
+        return false
+    end
+    Logger.warn(("%s: could not get there (%s); trying again in %d s"):format(boss.Name, tostring(why), trips:Fail(boss.Name)))
+    return true
+end
 
 -- Top of the boss's territory box (the part named boss.Territory under workspace.Territories), or nil.
 local function territoryTop(boss)
@@ -2829,6 +3179,7 @@ end
 
 -- Stands on an invisible platform above `center` until the boss is gone (`continue`
 -- returns false), the fight time is over, or the character cannot get there.
+-- Returns whether it stood there and, when not, whether the place cannot be reached at all.
 local function fightOnPlatform(boss, center, continue)
     local height = PLATFORM_HEIGHT
     local ceiling = territoryTop(boss)
@@ -2872,13 +3223,17 @@ local function fightOnPlatform(boss, center, continue)
     for _, leg in ipairs(legs) do
         local arrived, why = Movement.to(leg, options)
         if not arrived then
-            if why ~= "cancelled" then
+            if why == "zone locked" or why == "sent back by the game" then
+                return false, tripFailed(boss, why)
+            elseif why ~= "cancelled" then
                 Logger.warn(boss.Name .. ": could not get onto the platform (" .. tostring(why) .. ")")
             end
             return false
         end
     end
+    trips:Clear(boss.Name)
     Logger.info(boss.Name .. ": standing on the platform")
+    FightItems.begin(boss.Name, BossKiller.MAX_FIGHT)
     local started = os.clock()
     while continue() and os.clock() - started < BossKiller.MAX_FIGHT do
         local root, humanoid = Player.root(), Player.humanoid()
@@ -2894,7 +3249,8 @@ local function fightOnPlatform(boss, center, continue)
 end
 
 local function wanted(boss)
-    return Config.get(boss.Flag) == true and Bosses.isUp(boss) and os.clock() >= (retryAt[boss.Name] or 0)
+    return Config.get(boss.Flag) == true and not trips:Waiting(boss.Name) and os.clock() >= (retryAt[boss.Name] or 0)
+        and Bosses.isUp(boss)
 end
 
 function BossKiller.next()
@@ -2939,7 +3295,6 @@ function BossKiller.run(job)
     Logger.info("Fighting " .. boss.Name)
     Runner.setStatus("Fighting " .. boss.Name)
     local masked = wearDemonMask(boss)
-    FightItems.begin(boss.Name, BossKiller.MAX_FIGHT)
 
     local started = os.clock()
     local continue = function()
@@ -2949,13 +3304,15 @@ function BossKiller.run(job)
     -- Tween method: on a platform above the field. A fight that cannot start, or ends
     -- with the boss still up, makes the next one on foot (the platform is a guess).
     local onPlatform = boss.Method ~= nil and Config.get(boss.Method) == "Tween" and not platformFailed[boss.Name]
+    local gaveUp = false
     if onPlatform then
-        local okPlatform, stood = pcall(fightOnPlatform, boss, center, continue)
+        local okPlatform, stood, unreachable = pcall(fightOnPlatform, boss, center, continue)
+        gaveUp = okPlatform and unreachable == true
         TaskManager:Cancel(PLATFORM_TASK)
         if not okPlatform then
             Logger.warn(boss.Name .. ": platform fight failed (" .. tostring(stood) .. ")")
         end
-        if (not okPlatform or not stood or Bosses.isUp(boss)) and Runner.shouldContinue(job) then
+        if not gaveUp and (not okPlatform or not stood or Bosses.isUp(boss)) and Runner.shouldContinue(job) then
             platformFailed[boss.Name] = true
             Logger.warn(boss.Name .. " was not defeated from the platform; the next fight is on foot")
         end
@@ -2969,8 +3326,14 @@ function BossKiller.run(job)
             target = center + Vector3.new(math.cos(angle) * CIRCLE_RADIUS, 0, math.sin(angle) * CIRCLE_RADIUS)
         end
         if Movement.distanceTo(center) > 60 then
-            Movement.to(target, { tolerance = 6, shouldContinue = continue })
+            local arrived, why = Movement.to(target, { tolerance = 6, label = boss.Name, shouldContinue = continue })
+            if not arrived and tripFailed(boss, why) then
+                gaveUp = true
+                break
+            end
         else
+            trips:Clear(boss.Name)
+            FightItems.begin(boss.Name, BossKiller.MAX_FIGHT) -- once it is near: a Stinger lasts 30 s
             Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 3, shouldContinue = continue })
         end
         Input.jump()
@@ -2979,7 +3342,15 @@ function BossKiller.run(job)
 
     FightItems.finish()
     if not Bosses.isUp(boss) then
+        deaths[boss.Name] = nil
         Logger.success("Defeated " .. boss.Name)
+    elseif not gaveUp and not Player.alive() then
+        deaths[boss.Name] = (deaths[boss.Name] or 0) + 1
+        if deaths[boss.Name] >= MAX_DEATHS then
+            deaths[boss.Name] = nil
+            retryAt[boss.Name] = os.clock() + BossKiller.RETRY_AFTER
+            Logger.warn(("%s: died %d times; leaving it for %d min"):format(boss.Name, MAX_DEATHS, BossKiller.RETRY_AFTER // 60))
+        end
     elseif os.clock() - started >= BossKiller.MAX_FIGHT then
         Logger.warn(boss.Name .. " was not defeated; trying again later")
         retryAt[boss.Name] = os.clock() + BossKiller.RETRY_AFTER
@@ -2996,6 +3367,7 @@ function BossKiller.init()
     Runner.register({
         Name = "Boss",
         Priority = 68,
+        TripPauseMax = 0, -- each boss waits by itself (trips)
         Ready = function()
             return BossKiller.next() ~= nil
         end,
@@ -3371,6 +3743,7 @@ end
 function BugRun.init()
     Runner.register({
         Name = "Bug run",
+        TripPauseMax = 0, -- each spawner waits by itself (retryAt)
         Priority = 60,
         Ready = function()
             return busy or (Player.healthShare() >= HEALTH_START and BugRun.next() ~= nil)
@@ -3441,17 +3814,12 @@ function FightItems.wanted(fight)
         or (Config.get("combat.starsaw") == true and listed("combat.wlstarsaw", fight))
 end
 
-local function stingerCount()
-    local stats = GameModules.stats()
-    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.Stinger) or 0
-end
-
 -- Uses a Stinger when the cooldown allows. Returns true when one was used.
 function FightItems.use(reason)
     if os.clock() - lastStinger < COOLDOWN then
         return false
     end
-    if stingerCount() <= 0 then
+    if GameModules.itemCount("Stinger") <= 0 then
         return false
     end
     lastStinger = os.clock()
@@ -3549,12 +3917,18 @@ BUNDLED_MODULES["Features/Combat/Hunter"] = function(...)
     Mondo Chick (Lvl 8) stands on Mountain Top Field; Atlas hunts it only with
     25 or more bees. The character travels there like to any fight and keeps
     moving and jumping to stay out of its attacks.
+
+    A monster the character cannot get to, that is still up after the time for
+    a fight, or that killed the player MAX_DEATHS times is left alone for a
+    while (`left`), so one Vicious Bee never keeps the farm waiting.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 local Runner = require("Features/Runner")
 local Data = require("Game/Data")
 local Player = require("Game/Player")
@@ -3572,6 +3946,7 @@ local CIRCLE_RADIUS = 9
 local MONDO_TIMEOUT = 900 -- Atlas default "mondochicktime" is 15 (minutes)
 local MONDO_RADIUS = 14 -- the chick is big; stay a little further out than for bees
 local MONDO_MIN_BEES = 25
+local MAX_DEATHS = 3
 local FIGHT_NAMES = { Vicious = "Vicious Bee", Windy = "Windy Bee", Mondo = "Mondo Chick" }
 
 -- Bees in the hive, read at most every 30 s (it walks every hive cell).
@@ -3584,33 +3959,48 @@ local function beeCount()
     return beeCache
 end
 
-local function findTarget()
-    if Config.get("combat.killvicious") then
-        -- Gifted ones are always fought; the plain ones unless Gifted Vicious Only is on.
-        local gifted = Monsters.find(Data.Monsters.GiftedVicious, Config.get("combat.viciousmin"), Config.get("combat.viciousmax"))
-        if gifted[1] then
-            return gifted[1], "Vicious"
-        end
-        if not Config.get("combat.giftedvicious") then
-            local found = Monsters.find(Data.Monsters.Vicious, Config.get("combat.viciousmin"), Config.get("combat.viciousmax"))
-            if found[1] then
-                return found[1], "Vicious"
-            end
-        end
-    end
-    if Config.get("combat.killmondochick") and beeCount() >= MONDO_MIN_BEES then
-        local found = Monsters.find(Data.Monsters.Mondo)
-        if found[1] then
-            return found[1], "Mondo"
-        end
-    end
-    if Config.get("combat.killwindy") then
-        local found = Monsters.find(Data.Monsters.Windy, Config.get("combat.windymin"), Config.get("combat.windymax"))
-        if found[1] then
-            return found[1], "Windy"
+local left = Backoff.new(60, 900) -- monster -> left alone for a while
+local deaths = Util.instanceMap() -- monster -> deaths while fighting it
+
+-- The first monster called `name` that is worth going for.
+local function firstOf(name, minLevel, maxLevel)
+    for _, monster in ipairs(Monsters.find(name, minLevel, maxLevel)) do
+        if not left:Waiting(monster) then
+            return monster
         end
     end
     return nil
+end
+
+local function findTarget()
+    if Config.get("combat.killvicious") then
+        -- Gifted ones are always fought; the plain ones unless Gifted Vicious Only is on.
+        local lowest, highest = Config.get("combat.viciousmin"), Config.get("combat.viciousmax")
+        local found = firstOf(Data.Monsters.GiftedVicious, lowest, highest)
+        if not found and not Config.get("combat.giftedvicious") then
+            found = firstOf(Data.Monsters.Vicious, lowest, highest)
+        end
+        if found then
+            return found, "Vicious"
+        end
+    end
+    if Config.get("combat.killmondochick") and beeCount() >= MONDO_MIN_BEES then
+        local found = firstOf(Data.Monsters.Mondo)
+        if found then
+            return found, "Mondo"
+        end
+    end
+    if Config.get("combat.killwindy") then
+        local found = firstOf(Data.Monsters.Windy, Config.get("combat.windymin"), Config.get("combat.windymax"))
+        if found then
+            return found, "Windy"
+        end
+    end
+    return nil
+end
+
+local function leave(monster, why)
+    Logger.warn(("%s: %s; leaving it for %d s"):format(monster.Name, why, left:Fail(monster)))
 end
 
 function Hunter.run(job)
@@ -3626,7 +4016,6 @@ function Hunter.run(job)
     end
     local timeout = kind == "Mondo" and MONDO_TIMEOUT or FIGHT_TIMEOUT
     local radius = kind == "Mondo" and MONDO_RADIUS or CIRCLE_RADIUS
-    FightItems.begin(FIGHT_NAMES[kind], timeout)
 
     local started = os.clock()
     local angle = 0
@@ -3644,8 +4033,13 @@ function Hunter.run(job)
         local groundY = kind == "Windy" and (Player.position() or center).Y or center.Y
         local target = Vector3.new(center.X + offset.X, groundY, center.Z + offset.Z)
         if Movement.distanceTo(center) > 40 then
-            Movement.to(target, { tolerance = 6, shouldContinue = continue })
+            local arrived, why = Movement.to(target, { tolerance = 6, label = monster.Name, shouldContinue = continue })
+            if not arrived and why ~= "cancelled" then
+                leave(monster, "could not get there (" .. tostring(why) .. ")")
+                break
+            end
         else
+            FightItems.begin(FIGHT_NAMES[kind], timeout) -- once it is near: a Stinger lasts 30 s
             Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 2, shouldContinue = continue })
         end
         Input.jump()
@@ -3655,6 +4049,14 @@ function Hunter.run(job)
     FightItems.finish()
     if not Monsters.alive(monster) then
         Logger.success("Defeated " .. monster.Name)
+    elseif not Player.alive() then
+        deaths[monster] = (deaths[monster] or 0) + 1
+        if deaths[monster] >= MAX_DEATHS then
+            deaths[monster] = nil
+            leave(monster, ("died %d times"):format(MAX_DEATHS))
+        end
+    elseif os.clock() - started >= timeout then
+        leave(monster, "still up after " .. timeout .. " s")
     end
     if Config.get("combat.demonmask") then
         local mask = Config.get("convert.defaultMask")
@@ -3668,6 +4070,7 @@ function Hunter.init()
     Runner.register({
         Name = "Hunting",
         Priority = 70,
+        TripPauseMax = 0, -- each monster waits by itself (left)
         Ready = function()
             return findTarget() ~= nil
         end,
@@ -3929,7 +4332,9 @@ BUNDLED_MODULES["Features/Combat/Puffshrooms"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 local Runner = require("Features/Runner")
 local Autofarm = require("Features/Farming/Autofarm")
 local Safety = require("Features/Farming/Safety")
@@ -3946,8 +4351,9 @@ local CIRCLE_RADIUS = 7
 local TOKEN_RADIUS = 28
 local SCAN_CACHE_SECONDS = 2
 
-local reported = setmetatable({}, { __mode = "k" }) -- model -> true once logged
-local abandoned = setmetatable({}, { __mode = "k" }) -- model -> true after a timeout
+local reported = Util.instanceMap() -- model -> true once logged
+local abandoned = Util.instanceMap() -- model -> true after a timeout
+local trips = Backoff.new(60, 900) -- puffshrooms the character could not get to
 local scanCache, scanTime = nil, -1
 
 local function folders()
@@ -4029,7 +4435,7 @@ function Puffshrooms.targets()
     if scanCache and os.clock() - scanTime < SCAN_CACHE_SECONDS then
         local alive = {}
         for _, info in ipairs(scanCache) do
-            if info.model.Parent and not abandoned[info.model] then
+            if info.model.Parent and not abandoned[info.model] and not trips:Waiting(info.model) then
                 table.insert(alive, info)
             end
         end
@@ -4038,7 +4444,7 @@ function Puffshrooms.targets()
     local found = {}
     for _, folder in ipairs(folders()) do
         for _, model in ipairs(folder:GetChildren()) do
-            if not abandoned[model] then
+            if not abandoned[model] and not trips:Waiting(model) then
                 local info = Puffshrooms.describe(model)
                 if info and allowed(info) then
                     table.insert(found, info)
@@ -4085,16 +4491,22 @@ function Puffshrooms.run(job)
     local continue = function()
         return Runner.shouldContinue(job) and model.Parent ~= nil
     end
-    local there
+    local there, why
     if Config.get("combat.avoidmobs") and #MobAvoidance.threats(info.field, true) > 0 then
         -- a mob there: to the middle, never into it
-        there = MobAvoidance.flyToMiddle(info.field, continue, info.field)
+        there, why = MobAvoidance.flyToMiddle(info.field, continue, info.field)
     else
-        there = Movement.to(info.position + Vector3.new(0, 3, 0), { tolerance = 6, shouldContinue = continue })
+        there, why = Movement.to(info.position + Vector3.new(0, 3, 0), { tolerance = 6, shouldContinue = continue })
     end
     if not there then
+        if why ~= "cancelled" then
+            Logger.warn(("Puffshroom in %s: could not get there (%s); trying again in %d s"):format(
+                info.field, tostring(why), trips:Fail(model)))
+            scanCache = nil
+        end
         return
     end
+    trips:Clear(model)
 
     local started = os.clock()
     local maxSeconds = math.max(Config.get("puffshrooms.maxtime"), 1) * 60
@@ -4135,7 +4547,7 @@ function Puffshrooms.init()
     Runner.register({
         Name = "Puffshrooms",
         Priority = 65,
-        Flag = "puffshrooms.enabled",
+        TripPauseMax = 0, -- each puffshroom waits by itself (trips)
         Ready = function()
             return active() and Player.alive() and Puffshrooms.targets()[1] ~= nil
         end,
@@ -4172,8 +4584,10 @@ BUNDLED_MODULES["Features/Combat/RoboChallenge"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
 local Runner = require("Features/Runner")
 local Autofarm = require("Features/Farming/Autofarm")
 local Data = require("Game/Data")
@@ -4193,17 +4607,28 @@ local START_WORDS = { "Start", "Begin", "Yes", "Start Challenge", "Okay", "OK" }
 local nextStartAttempt = 0
 local inChallengeBefore = false
 local roundText = nil
-local pickedButtons = setmetatable({}, { __mode = "k" })
+local pickedButtons = Util.instanceMap()
+local unreachable = Backoff.new(15, 60) -- challenge mobs the character could not get to
 
 -- Challenge state ---------------------------------------------------------------
 
+local foundLabel = nil -- the label found last: looked at first, the whole PlayerGui only every LABEL_SCAN
+local LABEL_SCAN = 2
+local lastLabelScan = -math.huge
+
 local function roundLabel()
+    if foundLabel and foundLabel.Parent and foundLabel.Text ~= "" and Input.isShown(foundLabel) then
+        return foundLabel
+    end
+    foundLabel = nil
     local playerGui = Player.get():FindFirstChild("PlayerGui")
-    if not playerGui then
+    if not playerGui or os.clock() - lastLabelScan < LABEL_SCAN then
         return nil
     end
+    lastLabelScan = os.clock()
     for _, object in ipairs(playerGui:GetDescendants()) do
         if object.Name == "RoundLabel" and object:IsA("TextLabel") and object.Text ~= "" and Input.isShown(object) then
+            foundLabel = object
             return object
         end
     end
@@ -4230,7 +4655,7 @@ function RoboChallenge.targets()
         for _, mob in ipairs(Data.RoboMobs) do
             if string.find(monster.Name, mob.name, 1, true) then
                 -- "Gold Cogmower" also contains "Cogmower": first entry wins.
-                if Config.get("rbc." .. mob.flag) then
+                if Config.get("rbc." .. mob.flag) and not unreachable:Waiting(monster) then
                     table.insert(found, monster)
                 end
                 break
@@ -4354,33 +4779,35 @@ local function startDue()
     return Config.get("rbc.autostart") == true and (starting or os.clock() >= nextStartAttempt)
 end
 
+-- Returns true when it was only interrupted and should be tried again soon.
 local function attemptStart(job)
     local npcs = workspace:FindFirstChild("NPCs")
     local bear = npcs and npcs:FindFirstChild("Robo Bear")
     local platform = bear and (bear:FindFirstChild("Platform") or bear:FindFirstChildWhichIsA("BasePart", true))
     if not platform then
         Logger.warn("Robo Bear Challenge: Robo Bear not found")
-        return
+        return false
     end
     Runner.setStatus("Starting Robo Bear Challenge")
-    local arrived = Movement.to(platform.Position + Vector3.new(0, 3, 0), {
+    local arrived, why = Movement.to(platform.Position + Vector3.new(0, 3, 0), {
         tolerance = 6,
+        label = "Robo Bear",
         shouldContinue = function()
             return Runner.shouldContinue(job)
         end,
     })
     if not arrived then
-        return
+        return why == "cancelled" -- a job that comes first took the character: soon again
     end
     task.wait(0.3)
     if not Input.pressActivateButton(2) then
         Logger.warn("Robo Bear Challenge: could not talk to Robo Bear")
-        return
+        return false
     end
     task.wait(0.6)
     for _ = 1, 15 do
         if RoboChallenge.inChallenge() then
-            return
+            return false
         end
         local button = Input.findButton(START_WORDS)
         if button then
@@ -4394,17 +4821,19 @@ local function attemptStart(job)
         Logger.warn("Robo Bear Challenge: did not start (no Robo Pass?). Trying again in "
             .. Config.get("rbc.startinterval") .. " min")
     end
+    return false
 end
 
 -- One start attempt. The job stays ready while it runs (`starting`); the
 -- next attempt is scheduled afterwards, whatever the outcome.
 local function startChallenge(job)
     starting = true
-    local ok, err = pcall(attemptStart, job)
+    local ok, result = pcall(attemptStart, job)
     starting = false
-    nextStartAttempt = os.clock() + math.max(Config.get("rbc.startinterval"), 1) * 60
+    local soon = ok and result == true
+    nextStartAttempt = os.clock() + (soon and 5 or math.max(Config.get("rbc.startinterval"), 1) * 60)
     if not ok then
-        error(err, 0)
+        error(result, 0)
     end
 end
 
@@ -4413,7 +4842,6 @@ local function fight(job, monster)
         return Runner.shouldContinue(job) and Monsters.alive(monster) and RoboChallenge.inChallenge()
     end
     Runner.setStatus("RBC: fighting " .. monster.Name)
-    FightItems.begin("Robo Party", 90)
     local angle = 0
     local started = os.clock()
     while continue() and os.clock() - started < 60 do
@@ -4424,8 +4852,13 @@ local function fight(job, monster)
         angle += math.pi / 3
         local target = center + Vector3.new(math.cos(angle) * FIGHT_RADIUS, 0, math.sin(angle) * FIGHT_RADIUS)
         if Movement.distanceTo(center) > 40 then
-            Movement.to(target, { tolerance = 6, shouldContinue = continue })
+            local arrived, why = Movement.to(target, { tolerance = 6, shouldContinue = continue })
+            if not arrived and why ~= "cancelled" then
+                unreachable:Fail(monster) -- the next one first
+                return
+            end
         else
+            FightItems.begin("Robo Party", 90)
             Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 2, shouldContinue = continue })
         end
         Input.jump()
@@ -4478,7 +4911,7 @@ function RoboChallenge.init()
     Runner.register({
         Name = "Robo Bear Challenge",
         Priority = 95,
-        Flag = "rbc.enabled",
+        TripPauseMax = 0, -- never handed over in the arena: leaving ends the challenge
         Ready = function()
             return Config.get("rbc.enabled") == true and (RoboChallenge.inChallenge() or startDue())
         end,
@@ -4639,6 +5072,15 @@ function Autofarm.chosenField(exceptSource)
     if Safety.avoided(field) then
         return Safety.substitute(field) -- the player keeps dying there
     end
+    local centre = Fields.center(field)
+    if centre and Movement.isBlocked(centre + Vector3.new(0, 3, 0)) then
+        -- the game keeps sending the character back from there: farm the best open field meanwhile
+        local other = Safety.substitute(field)
+        if other ~= field then
+            Logger.warnEvery(600, ("Autofarm: the game does not let you into %s yet; farming %s and trying again later"):format(field, other))
+        end
+        return other
+    end
     return field
 end
 
@@ -4765,6 +5207,7 @@ local function standInPurple(job)
                     return Runner.shouldContinue(job) and Tokens.preciseTurnedPurple(best)
                 end,
             })
+            task.wait() -- never loop without yielding
         else
             task.wait(0.05)
         end
@@ -5100,7 +5543,7 @@ end
 function Autofarm.run(job)
     local field = Autofarm.currentField()
     if not field then
-        Logger.warn("Autofarm: no valid field selected")
+        Logger.warnEvery(120, "Autofarm: no field is selected (Farming > Field)")
         Runner.setStatus("Autofarm: select a field")
         task.wait(3)
         return
@@ -5227,7 +5670,7 @@ function Autofarm.init()
     Runner.register({
         Name = "Autofarm",
         Priority = 10,
-        Flag = "autofarm.enabled",
+        TripPauseMax = 0, -- waits by itself (see Autofarm.run)
         Ready = function()
             return FarmState.farming()
         end,
@@ -5620,6 +6063,7 @@ local Remotes = require("Game/Remotes")
 local Convert = {}
 
 local converting = false
+local requested = false -- Convert Now was pressed
 local fullSince = nil
 local MAX_CONVERT_SECONDS = 600
 
@@ -5758,8 +6202,100 @@ local function resetToHive(hivePosition)
     return false
 end
 
+-- The way to the hive is never given up as "locked", and when it fails HIVE_TRIES times in a row the
+-- character respawns there: with a full bag nothing else can go on.
+local HIVE_TRIES = 3
+local failedTrips = 0
+
+local function goToHive(hivePosition, go)
+    local arrived, why = Movement.to(hivePosition, {
+        tolerance = 5,
+        label = "the hive",
+        neverLocked = true,
+        shouldContinue = go,
+    })
+    if arrived then
+        failedTrips = 0
+        return true
+    end
+    if why == "cancelled" then
+        return false
+    end
+    failedTrips += 1
+    if failedTrips >= HIVE_TRIES then
+        failedTrips = 0
+        Logger.warn(("Could not get to the hive %d times: respawning there"):format(HIVE_TRIES))
+        return resetToHive(hivePosition)
+    end
+    Runner.setStatus("Could not get to the hive; trying again")
+    local resume = os.clock() + 3
+    while os.clock() < resume and go() do
+        task.wait(0.5)
+    end
+    return false
+end
+
+-- Makes honey until the bag is empty (or MAX_CONVERT_SECONDS passed). False when it has to stop.
+local STANDSTILL_SECONDS = 30
+
+local function emptyBag(hivePosition, go)
+    local deadline = os.clock() + MAX_CONVERT_SECONDS
+    local lastPress = -math.huge
+    local lowest, lowestAt = Player.pollen(), os.clock()
+    while Player.pollen() > 0 and os.clock() < deadline do
+        if not go() then
+            return false
+        end
+        local now, pollen = os.clock(), Player.pollen()
+        if pollen < lowest then
+            lowest, lowestAt = pollen, now
+        elseif now - lowestAt > STANDSTILL_SECONDS then
+            Logger.warnEvery(300, "Converting stands still: stopping honey making and starting it again")
+            Input.pressActivateButton(1)
+            task.wait(1)
+            lowestAt, lastPress = now, -math.huge
+        end
+        -- Re-check the button every few seconds (honey making can stop
+        -- when bees return or the player is bumped off the hive pad).
+        if now - lastPress > 4 then
+            if Movement.distanceTo(hivePosition) > 8 and not goToHive(hivePosition, go) then
+                return false
+            end
+            startHoneyMaking()
+            lastPress = os.clock()
+        end
+        task.wait(0.5)
+    end
+    return go()
+end
+
+-- The hive balloon, when its settings ask for it. False when it has to stop.
+local function emptyBalloon(go)
+    if Config.get("convert.convertHiveBalloon") ~= true then
+        return true
+    end
+    Runner.setStatus("Converting hive balloon")
+    local balloon = Hive.balloonPollen()
+    local wanted = Config.get("convert.alwaysConvertBalloon") == true
+        or balloon > (tonumber(Config.get("convert.convertHiveBalloonAt")) or 0)
+        or (Config.get("convert.convert6xBubbleBloat") == true and Hive.bubbleBloatFill() > 0.8)
+    local deadline = os.clock() + MAX_CONVERT_SECONDS
+    while wanted and balloon > 0 and os.clock() < deadline do
+        if not go() then
+            return false
+        end
+        startHoneyMaking()
+        task.wait(2)
+        balloon = Hive.balloonPollen()
+    end
+    return true
+end
+
 function Convert.run(job)
     converting = true
+    local function go()
+        return Runner.shouldContinue(job)
+    end
     local okRun, err = pcall(function()
         if Config.get("convert.instantToggle") and tryInstantConverter(job) then
             Stats.increment("conversions")
@@ -5768,7 +6304,8 @@ function Convert.run(job)
 
         local hivePosition = Player.hivePosition()
         if not hivePosition or not Hive.owned() then
-            Logger.warn("No hive to convert at (enable Hive > Auto claim hive)")
+            Logger.warnEvery(120, "No hive to convert at (enable Hive > Auto Claim Hive)")
+            Runner.setStatus("The bag is full, but you have no hive")
             task.wait(5)
             return
         end
@@ -5781,48 +6318,17 @@ function Convert.run(job)
         if Config.get("convert.resetWhenConverting") == true then
             resetToHive(hivePosition)
         end
-        if not Movement.to(hivePosition, { tolerance = 5 }) then
+        if not goToHive(hivePosition, go) then
             return
         end
+        Runner.setStatus("Converting honey")
         task.wait(0.4)
-
-        local deadline = os.clock() + MAX_CONVERT_SECONDS
-        local lastPress = 0
-        while Player.pollen() > 0 and os.clock() < deadline do
-            if not Player.alive() or not FarmState.wantsConvert() then
-                return
-            end
-            -- Re-check the button every few seconds (honey making can stop
-            -- when bees return or the player is bumped off the hive pad).
-            if os.clock() - lastPress > 4 then
-                if Movement.distanceTo(hivePosition) > 8 then
-                    Movement.to(hivePosition, { tolerance = 5 })
-                end
-                startHoneyMaking()
-                lastPress = os.clock()
-            end
-            task.wait(0.5)
+        if not emptyBag(hivePosition, go) then
+            return
         end
-
         task.wait(0.5) -- let the last pollen count settle before the balloon check
-
-        if Config.get("convert.convertHiveBalloon") then
-            Runner.setStatus("Converting hive balloon")
-            local threshold = Config.get("convert.convertHiveBalloonAt")
-            local balloonDeadline = os.clock() + MAX_CONVERT_SECONDS
-            local balloon = Hive.balloonPollen()
-            local always = Config.get("convert.alwaysConvertBalloon") == true
-            local bloatAtSix = Config.get("convert.convert6xBubbleBloat") == true and Hive.bubbleBloatFill() > 0.8
-            if balloon > 0 and (always or bloatAtSix or balloon > threshold) then
-                while balloon > 0 and os.clock() < balloonDeadline do
-                    if not Player.alive() or not FarmState.wantsConvert() then
-                        return
-                    end
-                    startHoneyMaking()
-                    task.wait(2)
-                    balloon = Hive.balloonPollen()
-                end
-            end
+        if not emptyBalloon(go) then
+            return
         end
 
         Stats.increment("conversions")
@@ -5833,6 +6339,7 @@ function Convert.run(job)
         wearMask(Config.get("convert.defaultMask"))
     end
     converting = false
+    requested = false
     fullSince = nil
     if not okRun then
         error(err, 0)
@@ -5856,8 +6363,7 @@ function Convert.coconutStep()
     if Player.pollen() <= 0 or Player.pollenPercent() < (tonumber(Config.get("convert.coconutAt")) or 85) then
         return
     end
-    local stats = GameModules.stats()
-    local count = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.Coconut) or 0
+    local count = GameModules.itemCount("Coconut")
     if count <= 0 then
         return
     end
@@ -5875,22 +6381,25 @@ function Convert.init()
     Runner.register({
         Name = "Converting",
         Priority = 100,
+        TripPauseMax = 0, -- waits by itself (goToHive)
         Ready = function()
-            return FarmState.wantsConvert() and not FarmState.noConvert() and (converting or bagIsFull())
+            return requested or (FarmState.wantsConvert() and not FarmState.noConvert() and (converting or bagIsFull()))
         end,
         Run = Convert.run,
     })
 end
 
--- Manual convert button (Farming tab): converts once even when Autofarm is off.
+-- The Convert Now button: the next thing the character does, also with Autofarm off.
 function Convert.convertNow()
-    local hivePosition = Player.hivePosition()
-    if not hivePosition then
-        return false, "No hive"
+    if Runner.isPaused() then
+        return false, "Stop Everything is on"
+    elseif not (Player.hivePosition() and Hive.owned()) then
+        return false, "you have no hive"
+    elseif Player.pollen() <= 0 then
+        return false, "the bag is empty"
     end
-    Movement.to(hivePosition, { tolerance = 5 })
-    task.wait(0.4)
-    return startHoneyMaking()
+    requested = true
+    return true
 end
 
 return Convert
@@ -5939,6 +6448,7 @@ local Services = require("Core/Services")
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
 local Runner = require("Features/Runner")
 local FarmState = require("Features/Farming/FarmState")
 local Fields = require("Game/Fields")
@@ -5979,7 +6489,7 @@ Face.Methods = { "Shift Lock", "BodyGyro" }
 local connection = nil
 local gyro = nil
 local lastShiftPress = 0
-local flameSeen = setmetatable({}, { __mode = "k" }) -- flame -> os.clock() first seen
+local flameSeen = Util.instanceMap() -- flame -> os.clock() first seen
 
 local function flat(a, b)
     return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude
@@ -6334,6 +6844,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local TaskManager = require("Core/TaskManager")
 local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local Runner = require("Features/Runner")
 local Fields = require("Game/Fields")
@@ -6367,8 +6878,8 @@ local LABELS = {
     coconuts = "a coconut",
 }
 
-local born = setmetatable({}, { __mode = "k" }) -- disk -> { at = os.clock(), size = studs }
-local skipUntil = setmetatable({}, { __mode = "k" }) -- disk / token -> os.clock()
+local born = Util.instanceMap() -- disk -> { at = os.clock(), size = studs }
+local skipUntil = Util.instanceMap() -- disk / token -> os.clock()
 local lifetimes = {} -- group -> seconds, newest last
 local pausedUntil = 0
 
@@ -6676,6 +7187,7 @@ BUNDLED_MODULES["Features/Farming/Patterns"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local FileSystem = require("Core/FileSystem")
 local Info = require("Configuration/Info")
@@ -6804,14 +7316,27 @@ function Patterns.loadCustom(name)
     return points
 end
 
+-- Custom patterns as read from their files: the farmer asks on every lap, the file is read at
+-- most every CUSTOM_TTL seconds (another tab may have saved it).
+local CUSTOM_TTL = 60
+local customCache = {} -- name -> { at, points }
+
 -- Returns the point list for `name` (built-in or custom). Falls back to Snake.
 function Patterns.get(name)
     local builder = Builtin[name]
     if builder then
         return builder()
     end
-    local points = Patterns.loadCustom(name)
-    return points or Builtin.Snake()
+    local cached = customCache[name]
+    if not cached or os.clock() - cached.at > CUSTOM_TTL then
+        local points, why = Patterns.loadCustom(name)
+        if not points then
+            Logger.warnEvery(600, ("Pattern %s cannot be used (%s): walking the Snake instead"):format(tostring(name), tostring(why)))
+        end
+        cached = { at = os.clock(), points = points or Builtin.Snake() }
+        customCache[name] = cached
+    end
+    return cached.points
 end
 
 function Patterns.saveCustom(name, points)
@@ -6827,6 +7352,7 @@ function Patterns.saveCustom(name, points)
         return false, err
     end
     local json = Util.jsonEncode({ points = points })
+    customCache[name] = nil
     return FileSystem.write(customPath(name), json, false)
 end
 
@@ -6856,6 +7382,7 @@ function Patterns.deleteCustom(name)
     if Builtin[name] then
         return false, "Built-in patterns cannot be deleted"
     end
+    customCache[name] = nil
     return FileSystem.delete(customPath(name))
 end
 
@@ -7069,6 +7596,7 @@ local LAYOUTS = {
 }
 
 local REPLACE_AFTER = 20 * 60 -- re-place in the same field after 20 minutes
+local RETRY_AFTER = 60 -- ... or after a minute when none was seen to appear
 local PLACED_RADIUS = 8 -- studs: a gadget this close to the spot counts as placed
 local CONFIRM_SECONDS = 2 -- how long to wait for the gadget to appear
 
@@ -7188,7 +7716,7 @@ function Sprinklers.place(field, shouldContinue)
 
     lastField = field
     lastSprinkler = sprinkler
-    lastPlaced = os.clock()
+    lastPlaced = os.clock() - (placed > 0 and 0 or REPLACE_AFTER - RETRY_AFTER)
     if placed == #points then
         Logger.success(("[Sprinkler OK] placed %d %s in %s"):format(placed, sprinkler, field))
     else
@@ -7965,7 +8493,7 @@ end
 
 -- true when the item is owned, or can be bought now within what the step may spend
 local function canGet(item, rolling)
-    if HiveBuilder.itemCount(item) >= 1 then
+    if GameModules.itemCount(item) >= 1 then
         return true
     end
     local price = GameModules.price(item, "Eggs")
@@ -8020,7 +8548,7 @@ local function goToHive(job)
 end
 
 local function use(action)
-    if HiveBuilder.itemCount(action.item) < 1 then
+    if GameModules.itemCount(action.item) < 1 then
         local bought, why = HiveBuilder.buy(action.item)
         if not bought then
             return false, why
@@ -8125,7 +8653,6 @@ function BasicBees.init()
     Runner.register({
         Name = "Basic bees",
         Priority = 78, -- below the hive builder (79), above the hunter (70). No StuckWatch: it stands at the hive on purpose
-        Flag = "progression.enabled",
         Ready = ready,
         Run = run,
     })
@@ -8161,13 +8688,17 @@ local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Data = require("Game/Data")
+local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local Remotes = require("Game/Remotes")
 local Notify = require("UI/Notify")
 
 local BeeRoller = {}
 
+local MAX_UNCHANGED = 5 -- uses in a row after which the cell was still the same
+
 local uses = 0
+local unchanged = 0
 
 -- True when `cell` satisfies the configured targets.
 function BeeRoller.matches(cell)
@@ -8221,9 +8752,22 @@ local function step()
         return false
     end
 
-    local mode = Config.get("hive.rollermode")
+    local basic = Config.get("hive.rollermode") == "Gifted Basic"
+    if not basic and next(Config.get("hive.targets") or {}) == nil then
+        finish("Choose at least one target bee first", false)
+        return false
+    end
+    if cell.locked or (not basic and Hive.isEmptyType(cell.type)) then
+        finish(("Cell %d,%d is %s"):format(x, y, cell.locked and "locked" or "empty: a Royal Jelly needs a bee"), false)
+        return false
+    end
     -- for a Gifted Basic the two alternate: the game takes no Basic egg on a Basic Bee
-    local item = (mode == "Gifted Basic" and cell.type ~= "BasicBee") and "Basic" or "RoyalJelly"
+    local item = (basic and cell.type ~= "BasicBee") and "Basic" or "RoyalJelly"
+    local count, known = GameModules.itemCount(item)
+    if known and count <= 0 then
+        finish(("No %s left after %d uses"):format(item == "Basic" and "Basic Eggs" or "Royal Jelly", uses), false)
+        return false
+    end
     local beforeType = cell.type
     local ok, err = Remotes.event("ConstructHiveCellFromEgg", x, y, item, 1, false)
     if not ok then
@@ -8238,15 +8782,22 @@ local function step()
     while os.clock() < deadline do
         local now = Hive.cellAt(x, y)
         if now and (now.type ~= beforeType or now.gifted ~= cell.gifted or BeeRoller.matches(now)) then
-            break
+            unchanged = 0
+            return true
         end
         task.wait(0.2)
     end
+    unchanged += 1
+    if unchanged >= MAX_UNCHANGED then
+        finish(("Cell %d,%d did not change %d times in a row; stopping"):format(x, y, unchanged), false)
+        return false
+    end
+    return true
 end
 
 function BeeRoller.init()
     Binder.toggle("hive.roller", function()
-        uses = 0
+        uses, unchanged = 0, 0
         disablePrompts()
         TaskManager:Loop("hive.roller", 0.6, step)
     end, function()
@@ -8291,6 +8842,7 @@ function ClaimHive.run(job)
     if position then
         Movement.to(position, {
             tolerance = 5,
+            neverLocked = true,
             shouldContinue = function()
                 return Runner.shouldContinue(job)
             end,
@@ -8319,6 +8871,7 @@ function ClaimHive.init()
     Runner.register({
         Name = "Claiming hive",
         Priority = 200,
+        TripPauseMax = 0, -- tried again every 10 s (nextAttempt)
         Ready = function()
             return Config.get("hive.autoclaim") == true and os.clock() >= nextAttempt and Hive.owned() == nil
         end,
@@ -8477,10 +9030,7 @@ end
 -- ---------------------------------------------------------------------------
 -- stock, prices, budget
 
-local function itemCount(name)
-    local stats = GameModules.stats()
-    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs[name]) or 0
-end
+local itemCount = GameModules.itemCount
 
 function HiveBuilder.royalJellyLeft()
     local budget = tonumber(Config.get("hive.rjbudget")) or 0
@@ -8621,7 +9171,6 @@ end
 -- ---------------------------------------------------------------------------
 -- the Runner job
 
-HiveBuilder.itemCount = itemCount
 HiveBuilder.buy = buy
 
 local function nearHive()
@@ -8726,7 +9275,6 @@ function HiveBuilder.init()
     Runner.register({
         Name = "Hive builder",
         Priority = 79, -- below the planters (80), above the hunter (70). No StuckWatch: it stands at the hive on purpose
-        Flag = "hive.autobuild",
         Ready = ready,
         Run = run,
     })
@@ -8752,7 +9300,8 @@ end
 BUNDLED_MODULES["Features/Hive/HiveSlots"] = function(...)
 --[[
     Features/Hive/HiveSlots.lua
-    Buys hive slots until the hive is full (50 cells).
+    Buys hive slots until the hive is full (50 cells), waiting for the honey
+    when the next one costs more than there is.
 
     Purchase call from the Atlas Hive Monitor in this repository:
       ItemPackageEvent:InvokeServer("Purchase", { Type = "Hive Slot", Category = "HiveSlot", Amount = 1 })
@@ -8764,42 +9313,68 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
 local Config = require("Configuration/ConfigManager")
 local Binder = require("Features/Binder")
+local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
+local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
 
 local HiveSlots = {}
 
 local MAX_CELLS = 50
+local SAVING_WAIT = 20 -- seconds between looks while the honey is not enough
+local MAX_FAILS = 3 -- purchases that failed in a row before it gives up
+
+local fails = 0
+local waiting = false
+
+local function stopBuying(message)
+    Logger.warn(message)
+    Config.set("hive.buyslots", false)
+    return false
+end
 
 local function step()
+    waiting = false
     local before = Hive.unlockedCount()
     if before >= MAX_CELLS then
         Logger.info("Maximum hive slots reached")
         Config.set("hive.buyslots", false)
         return false
     end
+    local cost = GameModules.cost("Hive Slot", "HiveSlot")
+    if cost and Player.honey() < cost then
+        waiting = true
+        Logger.warnEvery(1800, ("Hive slot %d costs %s honey: buying it once you have that"):format(before + 1, Util.formatNumber(cost)))
+        return true
+    end
     Logger.info("Purchasing hive slot (" .. before .. " owned)")
     local ok, err = Remotes.purchase("Hive Slot", "HiveSlot", 1)
-    if not ok then
-        Logger.warn("Hive slot purchase failed: " .. tostring(err))
-        return
-    end
     task.wait(1.5)
     local after = Hive.unlockedCount()
     if after > before then
+        fails = 0
         Logger.success("Purchased hive slot (" .. after .. " total)")
-    else
-        Logger.warn("Not enough honey for the next hive slot; stopping")
-        Config.set("hive.buyslots", false)
-        return false
+        return true
     end
+    if ok and not cost then
+        return stopBuying("Not enough honey for the next hive slot; stopping")
+    end
+    fails += 1
+    if fails >= MAX_FAILS then
+        return stopBuying(("The hive slot was not bought %d times in a row (%s); stopping"):format(fails, tostring(err or "no reply")))
+    end
+    return true
 end
 
 function HiveSlots.init()
     Binder.toggle("hive.buyslots", function()
-        TaskManager:Loop("hive.buyslots", 2, step)
+        fails = 0
+        TaskManager:Loop("hive.buyslots", function()
+            return waiting and SAVING_WAIT or 2
+        end, step)
     end, function()
         TaskManager:Cancel("hive.buyslots")
     end)
@@ -8836,7 +9411,6 @@ BUNDLED_MODULES["Features/Home/Balance"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Player = require("Game/Player")
-local Util = require("Core/Util")
 local TaskManager = require("Core/TaskManager")
 local Convert = require("Features/Farming/Convert")
 local Runner = require("Features/Runner")
@@ -8980,9 +9554,13 @@ local function fresh(rate)
     return nil
 end
 
--- { verdict = "Balanced" | "Low conversion rate" | "Bag full" | "Measuring ...", detail = {lines} }
+--[[
+    { verdict = "Balanced" | "Low conversion rate" | "Bag full" | "Measuring ...",
+      reason  = why, or nil,
+      collect, convert, honey = the rates per second, nil while not measured,
+      share   = part of the last 5 minutes spent at the hive, 0 to 1 }
+]]
 function Balance.status()
-    -- the share of the whole window spent converting
     local convertSeconds = 0
     for _, entry in ipairs(samples) do
         if entry.converting then
@@ -8990,42 +9568,27 @@ function Balance.status()
         end
     end
     local total = #samples
-    local share = total > 0 and convertSeconds / total or 0
     local collect, convert = fresh(collectRate), fresh(convertRate)
-    local detail = {
-        collect and ("Collecting: %s pollen / s (last %d s in the field)"):format(Util.formatNumber(collect.rate), RATE_WINDOW)
-            or "Collecting: measuring ... (needs a few seconds in the field)",
-        convert and ("Converting: %s pollen / s (last %d s at the hive)"):format(Util.formatNumber(convert.rate), RATE_WINDOW)
-            or "Converting: measuring ... (needs one conversion)",
-        convert and ("Honey: %s / s while converting"):format(Util.formatNumber(convert.honey))
-            or "Honey: measuring ...",
-        ("At the hive: %d%% of the last 5 min"):format(math.floor(share * 100 + 0.5)),
+    local result = {
+        verdict = "Measuring ...",
+        collect = collect and collect.rate,
+        convert = convert and convert.rate,
+        honey = convert and convert.honey,
+        share = total > 0 and convertSeconds / total or 0,
     }
     if total < MIN_SECONDS then
-        return { verdict = "Measuring ...", detail = detail }
+        return result
     end
     if fullSince and os.clock() - fullSince >= FULL_WAIT then
-        return { verdict = "Bag full", detail = detail }
+        result.verdict, result.reason = "Bag full", "The bag is full and nothing is converting"
+    elseif fillingWhileConverting() then
+        result.verdict, result.reason = "Low conversion rate", "The bag gained pollen while converting"
+    elseif collect and convert then
+        local low = collect.rate > convert.rate
+        result.verdict = low and "Low conversion rate" or "Balanced"
+        result.reason = low and "Pollen comes in faster than the hive converts it" or "The hive converts at least as fast as you collect"
     end
-    if fillingWhileConverting() then
-        table.insert(detail, 1, "The bag gained pollen over the last 3 s while converting")
-        return { verdict = "Low conversion rate", detail = detail }
-    end
-    if collect and convert then
-        if collect.rate > convert.rate then
-            table.insert(
-                detail,
-                1,
-                ("Pollen comes in faster than the hive converts it (%s vs %s per second)"):format(
-                    Util.formatNumber(collect.rate),
-                    Util.formatNumber(convert.rate)
-                )
-            )
-            return { verdict = "Low conversion rate", detail = detail }
-        end
-        return { verdict = "Balanced", detail = detail }
-    end
-    return { verdict = "Measuring ...", detail = detail }
+    return result
 end
 
 TaskManager:Loop("home.balance", SAMPLE_INTERVAL, sample)
@@ -9163,6 +9726,68 @@ ensureSampling()
 
 return Stats
 end
+BUNDLED_MODULES["Features/Home/UpNext"] = function(...)
+--[[
+    Features/Home/UpNext.lua
+    What comes next (Home > Up Next): the dispensers, planters, Memory Match games and bosses that
+    are switched on, the soonest first. Only reads what those features already know.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local AutoPlanters = require("Features/Planters/AutoPlanters")
+local Bosses = require("Game/Bosses")
+local Config = require("Configuration/ConfigManager")
+local Dispensers = require("Features/Toys/Dispensers")
+local MemoryMatch = require("Features/Toys/MemoryMatch")
+
+local UpNext = {}
+
+local function bosses()
+    local list, wanted = {}, {}
+    for _, boss in ipairs(Bosses.List) do
+        if Config.get(boss.Flag) == true then
+            wanted[boss.Name] = true
+        end
+    end
+    if next(wanted) == nil then
+        return list
+    end
+    for _, line in ipairs(Bosses.timers()) do
+        if wanted[line[1]] and line[3] then
+            table.insert(list, { Name = line[1], Seconds = line[3] })
+        end
+    end
+    return list
+end
+
+-- { { Name, Seconds (0 = ready) }, ... }, the soonest first, at most `limit`.
+function UpNext.list(limit)
+    local all = {}
+    for _, provider in ipairs({ Dispensers.timers, AutoPlanters.timers, MemoryMatch.timers, bosses }) do
+        local ok, list = pcall(provider)
+        if ok then
+            for _, entry in ipairs(list) do
+                if not entry.Skipped then
+                    table.insert(all, { Name = entry.Name, Seconds = math.max(0, math.floor(entry.Seconds)) })
+                end
+            end
+        end
+    end
+    table.sort(all, function(a, b)
+        if a.Seconds ~= b.Seconds then
+            return a.Seconds < b.Seconds
+        end
+        return a.Name < b.Name
+    end)
+    for index = #all, limit + 1, -1 do
+        all[index] = nil
+    end
+    return all
+end
+
+return UpNext
+end
 BUNDLED_MODULES["Features/Misc/Anonymous"] = function(...)
 --[[
     Features/Misc/Anonymous.lua
@@ -9191,6 +9816,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Binder = require("Features/Binder")
 local TaskManager = require("Core/TaskManager")
 local Services = require("Core/Services")
+local Util = require("Core/Util")
 local Player = require("Game/Player")
 
 local Anonymous = {}
@@ -9200,8 +9826,8 @@ local TASK = "anonymous"
 local WORKSPACE_ROOTS = { "Honeycombs", "HivePlatforms", "Leaderboards" }
 local LEADERBOARD_WORDS = { "leaderboard", "scoreboard" } -- models in workspace.Toys
 
-local originals = setmetatable({}, { __mode = "k" }) -- label -> the game's text
-local watched = setmetatable({}, { __mode = "k" }) -- label -> its change connection
+local originals = Util.instanceMap() -- label -> the game's text
+local watched = Util.instanceMap() -- label -> its change connection
 local connections = {}
 local playerListWasOn = nil
 
@@ -9426,6 +10052,7 @@ local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
+local GameModules = require("Game/GameModules")
 local Remotes = require("Game/Remotes")
 
 local AutoItems = {}
@@ -9437,13 +10064,18 @@ local function step()
     for _, item in ipairs(Util.setToList(Config.get("items.list"))) do
         if os.clock() - (lastUse[item] or -math.huge) >= interval then
             lastUse[item] = os.clock()
-            local ok, err = Remotes.useItem(item)
-            if ok then
-                Logger.debug("Used " .. item)
+            local count, known = GameModules.itemCount(item)
+            if known and count <= 0 then
+                Logger.warnEvery(1800, ("Auto Items: you have no %s left"):format(item))
             else
-                Logger.warn("Could not use " .. item .. ": " .. tostring(err))
+                local ok, err = Remotes.useItem(item)
+                if ok then
+                    Logger.debug("Used " .. item)
+                else
+                    Logger.warn("Could not use " .. item .. ": " .. tostring(err))
+                end
+                task.wait(0.3)
             end
-            task.wait(0.3)
         end
     end
 end
@@ -9591,7 +10223,10 @@ local Player = require("Game/Player")
 
 local FollowPlayer = {}
 
+local REFUSED_WAIT = 15 -- seconds before trying again after the game sent the character back
+
 local statusText = "Off"
+local blockedUntil = 0
 
 -- Names of the other players in the server (Follow Player list).
 function FollowPlayer.playerNames()
@@ -9640,7 +10275,7 @@ local function ready()
         statusText = ("%s is in %s (blacklisted)"):format(Config.get("follow.player"), field)
         return false
     end
-    return true
+    return os.clock() >= blockedUntil
 end
 
 function FollowPlayer.run(job)
@@ -9654,7 +10289,7 @@ function FollowPlayer.run(job)
         statusText = "Following " .. tostring(name)
         local keep = math.max(tonumber(Config.get("follow.distance")) or 8, 3)
         if Movement.distanceTo(root.Position) > keep then
-            Movement.to(root.Position, {
+            local ok, why = Movement.to(root.Position, {
                 mode = Config.get("vars.movement"),
                 tolerance = keep,
                 timeout = 6,
@@ -9663,6 +10298,12 @@ function FollowPlayer.run(job)
                     return Runner.shouldContinue(job)
                 end,
             })
+            if not ok and (why == "zone locked" or why == "sent back by the game") then
+                statusText = ("%s is where the game does not let you in"):format(tostring(name))
+                blockedUntil = os.clock() + REFUSED_WAIT
+                return
+            end
+            task.wait() -- never loop without yielding
         else
             task.wait(0.25)
         end
@@ -9673,7 +10314,7 @@ function FollowPlayer.init()
     Runner.register({
         Name = "Following player",
         Priority = 55,
-        Flag = "follow.enabled",
+        TripPauseMax = 0, -- the player followed moves on: only REFUSED_WAIT
         Ready = ready,
         Run = FollowPlayer.run,
     })
@@ -9719,14 +10360,17 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Binder = require("Features/Binder")
 local TaskManager = require("Core/TaskManager")
 local Services = require("Core/Services")
+local Overrides = require("Core/Overrides")
+local Util = require("Core/Util")
+local Config = require("Configuration/ConfigManager")
 local Remotes = require("Game/Remotes")
 
 local Lite = {}
 
 local SCAN_CHUNK = 2000 -- instances looked at per frame during the first sweep
 
-local saved = nil
-local looks = setmetatable({}, { __mode = "k" }) -- emitter / beam / trail -> true
+local active = false
+local looks = Util.instanceMap() -- emitter / beam / trail -> true
 
 local function isLook(instance)
     return (instance:IsA("ParticleEmitter") and instance.Name ~= "PuffshroomSpores")
@@ -9735,58 +10379,37 @@ local function isLook(instance)
 end
 
 local function switchOff(instance)
-    if isLook(instance) and instance.Enabled then
+    if active and isLook(instance) and instance.Enabled then
         looks[instance] = true
         instance.Enabled = false
     end
 end
 
-local function remember(instance, properties)
-    local record = { instance = instance, values = {} }
-    for _, property in ipairs(properties) do
-        local ok, value = pcall(function()
-            return instance[property]
-        end)
-        if ok then
-            record.values[property] = value
-        end
-    end
-    table.insert(saved.records, record)
-    return record
-end
-
-local function set(instance, property, value)
-    pcall(function()
-        instance[property] = value
-    end)
+local function hold(instance, property, value)
+    Overrides.set("lite", instance, property, value)
 end
 
 local function start()
-    saved = { records = {} }
+    active = true
     local lighting = Services.Lighting
 
     -- graphics
     pcall(function()
-        local rendering = settings().Rendering
-        saved.quality = rendering.QualityLevel
-        rendering.QualityLevel = Enum.QualityLevel.Level01
+        hold(settings().Rendering, "QualityLevel", Enum.QualityLevel.Level01)
     end)
-    remember(lighting, { "GlobalShadows", "FogEnd", "FogStart" })
-    set(lighting, "GlobalShadows", false)
-    set(lighting, "FogEnd", math.huge)
-    set(lighting, "FogStart", math.huge)
+    hold(lighting, "GlobalShadows", false)
+    hold(lighting, "FogEnd", math.huge)
+    hold(lighting, "FogStart", math.huge)
 
     -- post effects and haze
     local function lightsOut(parent)
         for _, child in ipairs(parent:GetChildren()) do
             if child:IsA("PostEffect") then
-                remember(child, { "Enabled" })
-                set(child, "Enabled", false)
+                hold(child, "Enabled", false)
             elseif child:IsA("Atmosphere") then
-                remember(child, { "Density", "Haze", "Glare" })
-                set(child, "Density", 0)
-                set(child, "Haze", 0)
-                set(child, "Glare", 0)
+                hold(child, "Density", 0)
+                hold(child, "Haze", 0)
+                hold(child, "Glare", 0)
             end
         end
     end
@@ -9798,21 +10421,19 @@ local function start()
     -- water and grass
     local terrain = workspace:FindFirstChildOfClass("Terrain")
     if terrain then
-        remember(terrain, { "WaterWaveSize", "WaterWaveSpeed", "WaterReflectance", "WaterTransparency", "Decoration" })
-        set(terrain, "WaterWaveSize", 0)
-        set(terrain, "WaterWaveSpeed", 0)
-        set(terrain, "WaterReflectance", 0)
-        set(terrain, "Decoration", false)
+        hold(terrain, "WaterWaveSize", 0)
+        hold(terrain, "WaterWaveSpeed", 0)
+        hold(terrain, "WaterReflectance", 0)
+        hold(terrain, "Decoration", false)
     end
 
     -- pollen pop-ups
     Remotes.setPlayerSetting("PollenPopUps", false)
-    saved.popups = true
 
     -- particles
     task.spawn(function()
         for index, instance in ipairs(workspace:GetDescendants()) do
-            if saved == nil then
+            if not active then
                 return -- switched off while sweeping
             end
             switchOff(instance)
@@ -9822,42 +10443,34 @@ local function start()
         end
     end)
     TaskManager:Add("lite.particles", workspace.DescendantAdded:Connect(function(instance)
-        task.defer(switchOff, instance)
+        if isLook(instance) then
+            task.defer(switchOff, instance)
+        end
     end))
 end
 
 local function stop()
     TaskManager:Cancel("lite.particles")
-    local state = saved
-    saved = nil
-    if not state then
+    if not active then
         return
     end
-    pcall(function()
-        if state.quality then
-            settings().Rendering.QualityLevel = state.quality
-        end
-    end)
-    for _, record in ipairs(state.records) do
-        if record.instance.Parent then
-            for property, value in pairs(record.values) do
-                set(record.instance, property, value)
-            end
-        end
-    end
+    active = false
+    Overrides.release("lite")
+    -- the bees' trails stay off while Hide Bees hides them for good
+    local bees = Config.get("antilag.hidebees") == true and workspace:FindFirstChild("Bees") or nil
     for instance in pairs(looks) do
-        if instance.Parent then
-            set(instance, "Enabled", true)
+        if instance.Parent and not (bees and instance:IsDescendantOf(bees)) then
+            pcall(function()
+                instance.Enabled = true
+            end)
         end
     end
     table.clear(looks)
-    if state.popups then
-        Remotes.setPlayerSetting("PollenPopUps", true)
-    end
+    Remotes.setPlayerSetting("PollenPopUps", Config.get("misc.disablepopups") ~= true)
 end
 
 function Lite.active()
-    return saved ~= nil
+    return active
 end
 
 function Lite.init()
@@ -10026,10 +10639,13 @@ BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Remotes = require("Game/Remotes")
 local Services = require("Core/Services")
+local Overrides = require("Core/Overrides")
+local Util = require("Core/Util")
 local Player = require("Game/Player")
 local Config = require("Configuration/ConfigManager")
 local Effects = require("Game/Effects")
@@ -10043,7 +10659,7 @@ local function isEmitter(instance)
     return instance:IsA("ParticleEmitter") and instance.Name ~= "PuffshroomSpores"
 end
 
-local disabledGuis = setmetatable({}, { __mode = "k" })
+local disabledGuis = Util.instanceMap()
 
 local function playerGui()
     local ok, gui = pcall(function()
@@ -10053,19 +10669,7 @@ local function playerGui()
 end
 
 local LIGHTING = { GlobalShadows = false, FogEnd = math.huge, FogStart = math.huge, Brightness = 0 }
-local savedLighting = nil
-local savedQuality = nil
-local savedWater = nil
-
-local function applyLighting(lighting)
-    for property, value in pairs(LIGHTING) do
-        pcall(function()
-            if lighting[property] ~= value then
-                lighting[property] = value
-            end
-        end)
-    end
-end
+local WATER = { "WaterWaveSize", "WaterWaveSpeed", "WaterReflectance", "WaterTransparency" }
 
 -- Permanent removal ------------------------------------------------------------
 
@@ -10117,7 +10721,9 @@ local function wipeDescendants(key, root, wanted)
         end
     end)
     TaskManager:Add(key, root.DescendantAdded:Connect(function(instance)
-        task.defer(consider, instance)
+        if wanted(instance) then -- most new objects are something else: no thread for those
+            task.defer(consider, instance)
+        end
     end))
 end
 
@@ -10454,7 +11060,7 @@ function Performance.init()
     Binder.toggle("misc.disablepopups", function()
         Remotes.setPlayerSetting("PollenPopUps", false)
     end, function()
-        Remotes.setPlayerSetting("PollenPopUps", true)
+        Remotes.setPlayerSetting("PollenPopUps", Config.get("special.lite") ~= true)
     end, { automation = false })
 
     -- Hide Particles: the effects are filtered above; emitters are destroyed.
@@ -10497,52 +11103,18 @@ function Performance.init()
     end)
 
     Binder.toggle("antilag.enabled", function()
-        local lighting = Services.Lighting
-        savedLighting = {}
-        for property in pairs(LIGHTING) do
-            pcall(function()
-                savedLighting[property] = lighting[property]
-            end)
+        for property, value in pairs(LIGHTING) do
+            Overrides.set("antilag", Services.Lighting, property, value)
         end
         pcall(function()
-            local rendering = settings().Rendering
-            savedQuality = rendering.QualityLevel
-            rendering.QualityLevel = Enum.QualityLevel.Level01
+            Overrides.set("antilag", settings().Rendering, "QualityLevel", Enum.QualityLevel.Level01)
         end)
-        pcall(function()
-            local terrain = workspace.Terrain
-            savedWater = {
-                WaterWaveSize = terrain.WaterWaveSize,
-                WaterWaveSpeed = terrain.WaterWaveSpeed,
-                WaterReflectance = terrain.WaterReflectance,
-                WaterTransparency = terrain.WaterTransparency,
-            }
-            for property in pairs(savedWater) do
-                terrain[property] = 0
-            end
-        end)
-        applyLighting(lighting)
-        TaskManager:Add("antilag.lighting", lighting.Changed:Connect(function()
-            applyLighting(lighting)
-        end))
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        for _, property in ipairs(terrain and WATER or {}) do
+            Overrides.set("antilag", terrain, property, 0)
+        end
     end, function()
-        TaskManager:Cancel("antilag.lighting")
-        local lighting = Services.Lighting
-        for property, value in pairs(savedLighting or {}) do
-            pcall(function()
-                lighting[property] = value
-            end)
-        end
-        pcall(function()
-            if savedQuality then
-                settings().Rendering.QualityLevel = savedQuality
-            end
-        end)
-        pcall(function()
-            for property, value in pairs(savedWater or {}) do
-                workspace.Terrain[property] = value
-            end
-        end)
+        Overrides.release("antilag")
     end, { automation = false })
 
     Binder.toggle("antilag.disable3d", function()
@@ -10561,7 +11133,7 @@ function Performance.init()
             return
         end
         for _, child in ipairs(gui:GetChildren()) do
-            if child:IsA("ScreenGui") and child.Enabled then
+            if child:IsA("ScreenGui") and child.Enabled and not Env.isOwnGui(child) then
                 child.Enabled = false
                 disabledGuis[child] = true
             end
@@ -10659,37 +11231,30 @@ function PlayerMods.limited(value)
     return value
 end
 
-local function bindValue(flag, taskName, valueFlag, property, default)
-    Binder.toggle(flag, function()
-        TaskManager:Loop(taskName, property == "WalkSpeed" and 0.1 or 0.5, function()
-            local humanoid = Player.humanoid()
-            if humanoid then
-                if property == "JumpPower" then
-                    humanoid.UseJumpPower = true
-                end
-                track(humanoid, property)
-                local value = Config.get(valueFlag)
-                if property == "WalkSpeed" then
-                    value = PlayerMods.limited(value)
-                end
-                lastWritten[property] = value
-                if math.abs(humanoid[property] - value) > 0.01 then
-                    humanoid[property] = value
-                end
-            end
-        end)
-    end, function()
-        TaskManager:Cancel(taskName)
-        local humanoid = Player.humanoid()
-        if humanoid then
-            lastWritten[property] = nil
-            humanoid[property] = gameValues[property] or default
-        end
-        if tracked[property] then
-            tracked[property].connection:Disconnect()
-            tracked[property] = nil
-        end
-    end, { automation = false })
+-- Writes `value` to the character's `property`, remembering what the game had there.
+local function override(property, value)
+    local humanoid = Player.humanoid()
+    if not humanoid then
+        return
+    end
+    track(humanoid, property)
+    lastWritten[property] = value
+    if math.abs(humanoid[property] - value) > 0.01 then
+        humanoid[property] = value
+    end
+end
+
+-- Gives `property` back to the game.
+local function restore(property, default)
+    lastWritten[property] = nil
+    if tracked[property] then
+        tracked[property].connection:Disconnect()
+        tracked[property] = nil
+    end
+    local humanoid = Player.humanoid()
+    if humanoid then
+        humanoid[property] = gameValues[property] or default
+    end
 end
 
 -- Dynamic Walk Speed: the BASE speed (Game/Speed.base: gear and bees, no temporary buffs) times the multiplier
@@ -10720,44 +11285,40 @@ local function walkWanted()
     return Config.get("vars.walkspeedenabled") == true or Config.get("vars.dynamicwalkspeed") == true
 end
 
-local function walkStep()
-    local humanoid = Player.humanoid()
-    if not humanoid then
-        return
-    end
-    track(humanoid, "WalkSpeed")
-    local value = PlayerMods.limited(walkTarget())
-    lastWritten.WalkSpeed = value
-    if math.abs(humanoid.WalkSpeed - value) > 0.01 then
-        humanoid.WalkSpeed = value
-    end
-end
-
 local function startWalk()
-    TaskManager:Loop("vars.walkspeed", 0.1, walkStep)
+    TaskManager:Loop("vars.walkspeed", 0.1, function()
+        override("WalkSpeed", PlayerMods.limited(walkTarget()))
+    end)
 end
 
-local function stopWalk()
-    if walkWanted() then
+local function stopWalk(unloading)
+    if not unloading and walkWanted() then
         return -- the other switch still wants the override
     end
     TaskManager:Cancel("vars.walkspeed")
-    local humanoid = Player.humanoid()
-    if humanoid then
-        lastWritten.WalkSpeed = nil
-        humanoid.WalkSpeed = gameValues.WalkSpeed or DEFAULT_WALKSPEED
-    end
-    if tracked.WalkSpeed then
-        tracked.WalkSpeed.connection:Disconnect()
-        tracked.WalkSpeed = nil
-    end
+    restore("WalkSpeed", DEFAULT_WALKSPEED)
+end
+
+local function startJump()
+    TaskManager:Loop("vars.jumppower", 0.5, function()
+        local humanoid = Player.humanoid()
+        if humanoid then
+            humanoid.UseJumpPower = true
+        end
+        override("JumpPower", Config.get("vars.jumppower"))
+    end)
+end
+
+local function stopJump()
+    TaskManager:Cancel("vars.jumppower")
+    restore("JumpPower", DEFAULT_JUMPPOWER)
 end
 
 function PlayerMods.init()
     -- Enable Walk Speed (a fixed speed) and Dynamic Walk Speed (a multiplier of the base speed) share one loop.
     Binder.toggle("vars.walkspeedenabled", startWalk, stopWalk, { automation = false })
     Binder.toggle("vars.dynamicwalkspeed", startWalk, stopWalk, { automation = false })
-    bindValue("vars.jumpenabled", "vars.jumppower", "vars.jumppower", "JumpPower", DEFAULT_JUMPPOWER)
+    Binder.toggle("vars.jumpenabled", startJump, stopJump, { automation = false })
 end
 
 return PlayerMods
@@ -10863,7 +11424,7 @@ local Player = require("Game/Player")
 
 local SessionLog = {}
 
-local RECORD_INTERVAL = 4
+local RECORD_INTERVAL = 15 -- a kick is written the moment the game shows it; this is for crashes
 local GAME_LOG_MAX = 25
 local MAX_FLAGS = 90
 
@@ -11192,6 +11753,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Info = require("Configuration/Info")
+local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local FileSystem = require("Core/FileSystem")
@@ -11212,7 +11774,8 @@ local SLOT_OFFSETS = { { 0, 0 }, { 9, 0 }, { -9, 0 } }
 local RETRY_SECONDS = 120
 
 local state = {} -- slot index -> { planted, plantedAt, field, planter, x, y, z }
-local retryAt = {}
+local retryAt = {} -- slot index -> os.clock() until which it waits after a failed use of the planter
+local trips = Backoff.new(30, 900) -- slots whose spot could not be reached
 
 local function cachePath()
     return Info.Folder .. "/cache/planters-" .. Player.get().Name .. ".json"
@@ -11248,7 +11811,7 @@ local function slotAction(index)
     if not slot.enabled then
         return nil
     end
-    if retryAt[index] and os.clock() < retryAt[index] then
+    if trips:Waiting(index) or (retryAt[index] and os.clock() < retryAt[index]) then
         return nil
     end
     local entry = state[index]
@@ -11399,6 +11962,14 @@ function AutoPlanters.chooseField(index)
     return slotConfig(index).field, "slot setting"
 end
 
+-- The character did not get to slot `index`'s spot: the slot waits, longer each time.
+local function tripFailed(index, place, why)
+    if why ~= "cancelled" then
+        Logger.warn(("Planter %d: could not get to %s (%s); trying again in %d s"):format(
+            index, tostring(place), tostring(why), trips:Fail(index)))
+    end
+end
+
 local function plant(job, index)
     local slot = slotConfig(index)
     local offset = SLOT_OFFSETS[index]
@@ -11410,15 +11981,17 @@ local function plant(job, index)
         return
     end
     Runner.setStatus(("Planting %s in %s"):format(slot.planter, field))
-    local arrived = Movement.to(target, {
+    local arrived, reason = Movement.to(target, {
         tolerance = 4,
         shouldContinue = function()
             return Runner.shouldContinue(job)
         end,
     })
     if not arrived then
+        tripFailed(index, field, reason)
         return
     end
+    trips:Clear(index)
     task.wait(0.4)
     local ok, err = Remotes.useItem(slot.planter)
     if not ok then
@@ -11450,15 +12023,17 @@ local function harvest(job, index)
         return
     end
     Runner.setStatus("Harvesting " .. tostring(entry.planter))
-    local arrived = Movement.to(position, {
+    local arrived, reason = Movement.to(position, {
         tolerance = 4,
         shouldContinue = function()
             return Runner.shouldContinue(job)
         end,
     })
     if not arrived then
+        tripFailed(index, entry.field, reason)
         return
     end
+    trips:Clear(index)
     task.wait(0.4)
     local model = planterNear(position)
     local id = actorId(model)
@@ -11496,7 +12071,24 @@ end
 function AutoPlanters.resetTimers()
     state = {}
     table.clear(retryAt)
+    trips:Reset()
     saveState()
+end
+
+-- { { Name, Seconds (<= 0: ready) }, ... } of the planters that are growing.
+function AutoPlanters.timers()
+    local list = {}
+    if Config.get("planters.enabled") ~= true then
+        return list
+    end
+    for index = 1, SLOT_COUNT do
+        local slot, entry = slotConfig(index), state[index]
+        if slot.enabled and entry and entry.planted then
+            local left = math.max(tonumber(slot.hours) or 1, 0.1) * 3600 - (os.time() - (entry.plantedAt or 0))
+            table.insert(list, { Name = ("%s, %s"):format(tostring(entry.planter), tostring(entry.field)), Seconds = left })
+        end
+    end
+    return list
 end
 
 -- "Planter N: <state>" lines for the Planters tab.
@@ -11525,10 +12117,18 @@ end
 
 function AutoPlanters.init()
     loadState()
+    for index = 1, SLOT_COUNT do -- a changed slot is tried at once
+        for _, setting in ipairs({ "enabled", "planter", "field" }) do
+            Config.onChanged(("planters.slot%d.%s"):format(index, setting), function()
+                retryAt[index] = nil
+                trips:Clear(index)
+            end)
+        end
+    end
     Runner.register({
         Name = "Planters",
         Priority = 80,
-        Flag = "planters.enabled",
+        TripPauseMax = 0, -- each slot waits by itself (tripFailed)
         Ready = function()
             return Config.get("planters.enabled") == true and nextDueSlot() ~= nil
         end,
@@ -12581,14 +13181,14 @@ function Blender.busy()
 end
 
 local function ready()
-    if os.clock() < blockedUntil or Toys.blockedReason("Blender") then
+    if Config.get("progression.enabled") ~= true or os.clock() < blockedUntil then
         return false
     end
     local state, left = Blender.order()
-    if state then
-        return left <= 0 -- a finished order waits to be claimed
+    if state and left > 0 or not state and wanted == nil then
+        return false -- still crafting, or nothing to craft
     end
-    return wanted ~= nil and Config.get("progression.enabled") == true
+    return Toys.blockedReason("Blender") == nil -- a finished order to claim, or one to place
 end
 
 local function call(...)
@@ -12682,7 +13282,7 @@ function Blender.init()
         Name = "Blender",
         Priority = 82, -- between planters (80) and the wind shrine (85)
         StuckWatch = true,
-        Flag = "progression.enabled",
+        TripPauseMax = 0, -- waits by itself (blockedUntil)
         Ready = ready,
         Run = run,
     })
@@ -12932,8 +13532,7 @@ local function beeCount()
 end
 
 local function count(item)
-    local stats = GameModules.stats()
-    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs[item]) or 0
+    return (GameModules.itemCount(item))
 end
 
 local function busy()
@@ -13274,6 +13873,7 @@ end
 function AntChallenge.init()
     Runner.register({
         Name = "Ant Challenge",
+        TripPauseMax = 0, -- waits by itself (nextTry, nextBuy, nextVisit)
         Priority = PRIORITY,
         Ready = AntChallenge.ready,
         Run = AntChallenge.run,
@@ -13455,6 +14055,9 @@ function AutoQuest.perform(action, job)
             return Runner.shouldContinue(job)
         end,
     })
+    if not okMove and reason == "cancelled" then
+        return false -- a job that comes first took the character (a full bag): the giver is next again
+    end
     if not okMove then
         local seconds = restGiver(npcName)
         Logger.warn(("[Quest FAIL] %s: could not get there (%s); resting %d s"):format(npcName, tostring(reason), seconds))
@@ -13537,6 +14140,7 @@ function AutoQuest.init()
     Runner.register({
         Name = "Quests",
         Priority = PRIORITY,
+        TripPauseMax = 0, -- each giver rests by itself (restGiver)
         Ready = AutoQuest.ready,
         Run = AutoQuest.run,
     })
@@ -13834,8 +14438,7 @@ local function gooMethod()
 end
 
 local function gumdropCount()
-    local stats = GameModules.stats()
-    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.Gumdrops) or 0
+    return (GameModules.itemCount("Gumdrops"))
 end
 
 -- True while the task being farmed is a Collect Goo task and the method is Gumdrops.
@@ -13988,13 +14591,17 @@ BUNDLED_MODULES["Features/Runner"] = function(...)
     Job fields:
         Name      shown in the status bar
         Priority  higher runs first
-        Flag      optional setting that enables the job
-        Ready()   returns true when the job wants to run
+        Ready()   returns true when the job wants to run (its own switch included)
         Run(job)  does the work; may yield; should return reasonably often
         StuckWatch  optional: a trip job. If three runs in a row last 15 s or
                   more without the character moving 5 studs, the job is
                   paused for 5 minutes (so a trip that cannot happen never
                   keeps the character away from farming)
+        TripPauseMax  optional: longest pause (seconds, default 600) after runs
+                  that ended because the place could not be reached. Such a job
+                  is paused for 20 s, then 40, 80 ..., so that one locked field
+                  or unreachable monster never keeps the others waiting.
+                  0 = never paused (the job has its own waiting rules)
 
     Features that do NOT move the character (item use, hive rolling,
     webhook ...) run as TaskManager loops instead.
@@ -14047,6 +14654,9 @@ local STUCK_DISTANCE = 5
 local STUCK_RUNS = 3
 local STUCK_PAUSE = 300
 local stuckRuns = {} -- job -> consecutive runs without movement
+local TRIP_PAUSE = 20
+local TRIP_PAUSE_MAX = 600
+local tripFails = {} -- job -> runs in a row that ended with a failed trip
 
 local function isReady(job)
     if job.PausedUntil and os.clock() < job.PausedUntil then
@@ -14072,9 +14682,30 @@ local function pickJob()
     return nil
 end
 
+-- A run whose last trip failed (locked zone, sent back, no way there) pauses the job for a while.
+local function checkTrip(job, tripBefore)
+    local trip = Movement.lastTrip
+    if trip == nil or trip == tripBefore or job.TripPauseMax == 0 then
+        return
+    end
+    if trip.ok then
+        tripFails[job] = nil
+        return
+    end
+    local fails = (tripFails[job] or 0) + 1
+    tripFails[job] = fails
+    local seconds = math.min(TRIP_PAUSE * 2 ^ (fails - 1), job.TripPauseMax or TRIP_PAUSE_MAX)
+    Runner.pause(job, seconds)
+    Logger.info(("%s: could not get there (%s); next try in %d s"):format(job.Name, tostring(trip.reason), seconds))
+end
+
 -- Status text (Home tab, top bar).
 function Runner.setStatus(text)
-    statusText = tostring(text)
+    text = tostring(text)
+    if text == statusText then
+        return
+    end
+    statusText = text
     for _, listener in ipairs(statusListeners) do
         task.spawn(listener, statusText)
     end
@@ -14149,8 +14780,10 @@ local function loop()
             Runner.setStatus(job.Name)
             local started = os.clock()
             local startPosition = job.StuckWatch and Player.position() or nil
+            local tripBefore = Movement.lastTrip
             local ok, err = xpcall(job.Run, debug.traceback, job)
             currentJob = nil
+            table.clear(readyAt) -- what this run changed (a wait, a finished task) counts for the next job at once
             if startPosition then
                 local endPosition = Player.position()
                 local moved = endPosition and (endPosition - startPosition).Magnitude or math.huge
@@ -14165,6 +14798,7 @@ local function loop()
                     stuckRuns[job] = nil
                 end
             end
+            checkTrip(job, tripBefore)
             if not ok then
                 Logger.error(job.Name .. " failed: " .. tostring(err))
                 task.wait(2)
@@ -14172,10 +14806,7 @@ local function loop()
                 task.wait(0.5) -- job returned instantly; avoid a busy loop
             end
         else
-            local idleText = paused and "Stopped" or "Idle"
-            if statusText ~= idleText then
-                Runner.setStatus(idleText)
-            end
+            Runner.setStatus(paused and "Stopped" or "Idle")
             task.wait(0.5)
         end
         task.wait()
@@ -14338,7 +14969,7 @@ local function unneededReason(name)
         return nil
     end
     if name == "Free Robo Pass Dispenser" then
-        return "Atlas X has no Robo Bear challenge"
+        return not (Config.get("rbc.enabled") and Config.get("rbc.autostart")) and "Robo Bear Challenge > Auto Start is off" or nil
     elseif name == "Free Ant Pass Dispenser" then
         return Config.get("ant.enabled") ~= true and "the Ant Challenge is off" or nil
     end
@@ -14418,18 +15049,23 @@ function Dispensers.resetTimers()
     save()
 end
 
+-- { { Name, Seconds (<= 0: ready), Skipped = why it is left out or nil }, ... } of the selected toys.
+function Dispensers.timers()
+    local list = {}
+    local now = os.time()
+    for _, name in ipairs(selectedToys()) do
+        local skip = skipped[name] -- what the job found; nothing is read from the game here
+        table.insert(list, { Name = name, Seconds = (nextUse[name] or 0) - now, Skipped = skip and skip.reason or nil })
+    end
+    return list
+end
+
 -- "Wealth Clock: ready" style lines for the Toys tab.
 function Dispensers.describe()
     local lines = {}
-    local now = os.time()
-    for _, name in ipairs(selectedToys()) do
-        local remaining = (nextUse[name] or 0) - now
-        local skip = skipped[name] -- what the job found; nothing is read from the game here
-        if skip and skip.reason then
-            table.insert(lines, name .. ": skipped, " .. skip.reason)
-        else
-            table.insert(lines, name .. ": " .. (remaining > 0 and Util.formatDuration(remaining) or "ready"))
-        end
+    for _, toy in ipairs(Dispensers.timers()) do
+        local state = toy.Skipped and ("skipped, " .. toy.Skipped) or toy.Seconds > 0 and Util.formatDuration(toy.Seconds) or "ready"
+        table.insert(lines, toy.Name .. ": " .. state)
     end
     if #lines == 0 then
         return "No toys selected (or Toys is off)"
@@ -14443,7 +15079,7 @@ function Dispensers.init()
         Name = "Toys",
         Priority = 90,
         StuckWatch = true,
-        Flag = "toys.enabled",
+        TripPauseMax = 0, -- each toy waits by itself (retryDelay)
         Ready = function()
             return nextDueToy() ~= nil
         end,
@@ -14813,12 +15449,20 @@ function MemoryMatch.run(job)
     Logger.success("Memory Match: " .. lastResult)
 end
 
-function MemoryMatch.status()
-    local lines = { "Last game: " .. lastResult }
+-- { { Name, Seconds (<= 0: ready) }, ... } of the games that are switched on.
+function MemoryMatch.timers()
+    local list = {}
     local now = os.time()
     for _, entry in ipairs(selectedGames()) do
-        local remaining = (nextPlay[entry.name] or 0) - now
-        table.insert(lines, entry.name .. ": " .. (remaining > 0 and Util.formatDuration(remaining) or "ready"))
+        table.insert(list, { Name = entry.name, Seconds = (nextPlay[entry.name] or 0) - now })
+    end
+    return list
+end
+
+function MemoryMatch.status()
+    local lines = { "Last game: " .. lastResult }
+    for _, game in ipairs(MemoryMatch.timers()) do
+        table.insert(lines, game.Name .. ": " .. (game.Seconds > 0 and Util.formatDuration(game.Seconds) or "ready"))
     end
     return table.concat(lines, "\n")
 end
@@ -14828,7 +15472,7 @@ function MemoryMatch.init()
     Runner.register({
         Name = "Memory Match",
         Priority = 88,
-        Flag = "memorymatch.enabled",
+        TripPauseMax = 0, -- each board waits by itself
         Ready = function()
             return nextDueGame() ~= nil
         end,
@@ -14905,6 +15549,7 @@ local nextVials = 0
 local VIAL_ITEM = "Cloud Vial"
 local VIAL_MIN = 3 -- Atlas donates Cloud Vials once it has 3
 local VIAL_RECHECK = 300 -- seconds between two vial donations
+local TRIP_WAIT = 15 -- seconds before another try when the shrine was not reached
 
 local function shrinePosition()
     for _, folderName in ipairs({ "NPCs", "Toys" }) do
@@ -14921,16 +15566,21 @@ local function shrinePosition()
 end
 
 -- Donates `amount` of `item` (walking to the shrine first when it can be found).
+-- Nothing is given away unless the character got there: returns false, "trip".
 function WindShrine.donateItem(job, item, amount)
     local position = shrinePosition()
     if position and job then
         Runner.setStatus("Donating to Wind Shrine")
-        Movement.to(position, {
+        local arrived = Movement.to(position, {
             tolerance = 8,
+            label = "Wind Shrine",
             shouldContinue = function()
                 return Runner.shouldContinue(job)
             end,
         })
+        if not arrived then
+            return false, "trip"
+        end
     end
     local ok, err = Remotes.event("WindShrineDonation", item, amount)
     if ok then
@@ -14946,21 +15596,25 @@ end
 function WindShrine.donate(job)
     local item = Config.get("toys.windshrineitem")
     local amount = math.max(math.floor(Config.get("toys.windshrineamount")), 1)
-    local ok = WindShrine.donateItem(job, item, amount)
-    nextDonation = os.clock() + math.max(Config.get("toys.windshrineinterval"), 1) * 60
+    local ok, why = WindShrine.donateItem(job, item, amount)
+    local wait = math.max(Config.get("toys.windshrineinterval"), 1) * 60
+    nextDonation = os.clock() + (why == "trip" and TRIP_WAIT or wait) -- the Runner adds its own, growing wait
     return ok
 end
 
 -- Combat > Donate Vials: with 3 or more Cloud Vials, give all of them to the shrine.
 local function vialCount()
-    local stats = GameModules.stats()
-    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.CloudVial) or 0
+    return (GameModules.itemCount("CloudVial"))
 end
 
 function WindShrine.donateVials(job)
     local count = vialCount()
     if count >= VIAL_MIN then
-        WindShrine.donateItem(job, VIAL_ITEM, count)
+        local _, why = WindShrine.donateItem(job, VIAL_ITEM, count)
+        if why == "trip" then
+            nextVials = os.clock() + TRIP_WAIT
+            return
+        end
     end
     nextVials = os.clock() + VIAL_RECHECK
 end
@@ -14970,7 +15624,6 @@ function WindShrine.init()
         Name = "Wind Shrine",
         Priority = 85,
         StuckWatch = true,
-        Flag = "toys.windshrine",
         Ready = function()
             -- Quest Settings > Do Wind Shrine asks for it while a donation task is active
             return (Config.get("toys.windshrine") == true or QuestFarming.wants("windshrine"))
@@ -14982,7 +15635,6 @@ function WindShrine.init()
         Name = "Wind Shrine (Cloud Vials)",
         Priority = 85,
         StuckWatch = true,
-        Flag = "combat.donatevials",
         Ready = function()
             return Config.get("combat.donatevials") == true and os.clock() >= nextVials and vialCount() >= VIAL_MIN
         end,
@@ -15753,8 +16405,8 @@ end
 -- (far away) keeps counting down instead of showing "?".
 local lastSeen = {} -- name -> { seconds, clock }
 
--- { { name, status }, ... } in Atlas's order. An estimate from an earlier
--- reading ends in "~"; "?" means the timer has never been seen.
+-- { { name, status, seconds }, ... } in Atlas's order. An estimate from an earlier
+-- reading ends in "~"; "?" (seconds nil) means the timer has never been seen.
 function Bosses.timers()
     local lines = {}
     for _, boss in ipairs(Bosses.List) do
@@ -15766,9 +16418,10 @@ function Bosses.timers()
             if seen then
                 local left = math.floor(seen.seconds - (os.clock() - seen.clock))
                 status = left > 0 and (Bosses.formatSeconds(left) .. " ~") or (Bosses.READY .. " ~")
+                seconds = math.max(left, 0)
             end
         end
-        table.insert(lines, { boss.Name, status })
+        table.insert(lines, { boss.Name, status, seconds })
     end
     return lines
 end
@@ -16688,23 +17341,30 @@ function Fields.zone(name)
     return zones and zones:FindFirstChild(name)
 end
 
--- Field names present in the game (falls back to the static list).
-function Fields.names()
-    local zones = workspace:FindFirstChild("FlowerZones")
-    if not zones then
-        return table.clone(Data.Fields)
+-- The farmable field names in the game, sorted; read again every NAMES_TTL seconds.
+local NAMES_TTL = 5
+local lastNames, namesAt = nil, -math.huge
+
+local function present()
+    if lastNames and os.clock() - namesAt < NAMES_TTL then
+        return lastNames
     end
     local names = {}
-    for _, zone in ipairs(zones:GetChildren()) do
+    local zones = workspace:FindFirstChild("FlowerZones")
+    for _, zone in ipairs(zones and zones:GetChildren() or {}) do
         if zone:IsA("BasePart") and not Fields.NOT_FARMABLE[zone.Name] then
             table.insert(names, zone.Name)
         end
     end
-    if #names == 0 then
-        return table.clone(Data.Fields)
-    end
     table.sort(names)
+    lastNames, namesAt = names, os.clock()
     return names
+end
+
+-- Field names present in the game (falls back to the static list).
+function Fields.names()
+    local names = present()
+    return table.clone(#names > 0 and names or Data.Fields)
 end
 
 -- Same as names() with "None" first (optional field slots).
@@ -16749,7 +17409,10 @@ end
 
 -- Name of the field containing `position`, or nil.
 function Fields.at(position)
-    for _, name in ipairs(Fields.names()) do
+    if not position then
+        return nil
+    end
+    for _, name in ipairs(present()) do
         if Fields.contains(name, position) then
             return name
         end
@@ -16793,7 +17456,10 @@ local Logger = require("Core/Logger")
 
 local GameModules = {}
 
-local cache = {} -- path -> module table, or false when it failed to load
+local RETRY_SECONDS = 30 -- a module that was not there (yet) or did not load is tried again after this
+
+local cache = {} -- path -> module table
+local missingAt = {} -- path -> os.clock() of the last failed try
 local warned = {}
 
 local function warnOnce(key, message)
@@ -16807,20 +17473,24 @@ end
 function GameModules.get(path)
     local cached = cache[path]
     if cached ~= nil then
-        return cached or nil
+        return cached
+    end
+    local missed = missingAt[path]
+    if missed and os.clock() - missed < RETRY_SECONDS then
+        return nil
     end
     local node = Services.ReplicatedStorage
     for part in string.gmatch(path, "[^/]+") do
         node = node and node:FindFirstChild(part)
     end
     if not node or not node:IsA("ModuleScript") then
-        cache[path] = false
+        missingAt[path] = os.clock()
         Logger.debug("Game module not found: " .. path)
         return nil
     end
     local ok, result = pcall(require, node)
     if not ok or type(result) ~= "table" then
-        cache[path] = false
+        missingAt[path] = os.clock()
         warnOnce(path, "Could not load game module " .. path .. ": " .. tostring(result))
         return nil
     end
@@ -16860,7 +17530,24 @@ function GameModules.stats()
     return nil
 end
 
--- Honey cost of a shop item from ItemPackages.GetCost, or nil.
+--[[
+    How many of the inventory item `name` the player holds ("Red Extract" is
+    kept as "RedExtract"). 0 also when the stats cannot be read or the item is
+    not in the game's list; the second result says whether it was in there.
+]]
+function GameModules.itemCount(name)
+    local stats = GameModules.stats()
+    local items = stats and stats.Eggs
+    if type(items) ~= "table" then
+        return 0, false
+    end
+    local count = items[name]
+    if count == nil then
+        count = items[(string.gsub(name, "%W", ""))]
+    end
+    return tonumber(count) or 0, count ~= nil
+end
+
 --[[
     What the shop asks for one `itemType` of `category`, from
     ItemPackages.GetCost. The game answers with one cost
@@ -16931,6 +17618,7 @@ end
 -- Clears the cache (Atlas X reload).
 function GameModules.reset()
     cache = {}
+    missingAt = {}
     warned = {}
 end
 
@@ -16980,6 +17668,7 @@ BUNDLED_MODULES["Game/Glide"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Slice = require("Core/Slice")
 local Player = require("Game/Player")
 local Input = require("Game/Input")
 local GameModules = require("Game/GameModules")
@@ -17362,7 +18051,6 @@ local MIN_SIDEWAYS = 10
 local PREP_GROUND = 1.0 -- seconds to jump and open the glider from the ground
 local INTERIOR_STEP = 30
 local MAX_PLANS = 24 -- flights checked per walk
-local SLICE = 0.004 -- seconds of planning before the frame is given back
 local SHORTCUT_CACHE_SECONDS = 600
 local shortcutCache, shortcutCount = {}, 0
 local JUMP_COST = 0.3 -- seconds a jump step costs a walker
@@ -17370,13 +18058,6 @@ local FLIGHT_START = 0.7 -- seconds a recorded flight (jump) takes
 
 local function flatDistance(a, b)
     return math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2)
-end
-
-local function planYield(yieldFn)
-    if yieldFn and yieldFn() == false then
-        return false
-    end
-    return true
 end
 
 --[[
@@ -17404,6 +18085,9 @@ function Glide.shortcuts(start, steps, walkSpeed, yieldFn)
         return nil
     end
     local result, info = Glide.shortcutsUncached(start, steps, walkSpeed, yieldFn, stats)
+    if info == "cancelled" then
+        return nil -- called off half-way: says nothing about this walk
+    end
     if shortcutCount >= 40 then
         shortcutCache, shortcutCount = {}, 0
     end
@@ -17492,18 +18176,15 @@ function Glide.shortcutsUncached(start, steps, walkSpeed, yieldFn, stats)
 
     -- Check the flights (the Blockcast plans), at most MAX_PLANS of them ----------
     local valid = {}
-    local sliceStart = os.clock()
+    local slice = Slice.new(yieldFn)
     for index = 1, math.min(#candidates, MAX_PLANS) do
         local edge = candidates[index]
         local plan, wasCached = Glide.plan(edge.from, nodes[edge.b].pos, stats.speed, stats.float)
         if plan and plan.reach and plan.clear then
             valid[#valid + 1] = edge
         end
-        if not wasCached and os.clock() - sliceStart >= SLICE then
-            if not planYield(yieldFn) then
-                return nil
-            end
-            sliceStart = os.clock()
+        if not wasCached and not slice() then
+            return nil, "cancelled"
         end
     end
     if #valid == 0 then
@@ -17600,15 +18281,30 @@ local Player = require("Game/Player")
 
 local Hive = {}
 
+-- Reading every cell costs about 300 lookups and many features ask, so an answer is
+-- used again for this long (loops that wait for a hatched bee look every 0.2 s).
+local CELLS_TTL = 0.25
+
+local ownedHive = nil -- the last answer: looked at first
+
+local function ownedBy(hive, player)
+    local owner = hive:FindFirstChild("Owner")
+    return owner ~= nil and owner.Value == player
+end
+
 function Hive.owned()
+    local localPlayer = Player.get()
+    if ownedHive and ownedHive.Parent and ownedBy(ownedHive, localPlayer) then
+        return ownedHive
+    end
+    ownedHive = nil
     local honeycombs = workspace:FindFirstChild("Honeycombs")
     if not honeycombs then
         return nil
     end
-    local localPlayer = Player.get()
     for _, hive in ipairs(honeycombs:GetChildren()) do
-        local owner = hive:FindFirstChild("Owner")
-        if owner and owner.Value == localPlayer then
+        if ownedBy(hive, localPlayer) then
+            ownedHive = hive
             return hive
         end
     end
@@ -17677,16 +18373,20 @@ function Hive.describeCell(cell)
     }
 end
 
+local lastCells, cellsAt = nil, -math.huge
+
+-- Every cell of the own hive (describeCell). Shared by everyone who asks: read it, never change it.
 function Hive.cells()
-    local hive = Hive.owned()
-    local cellsFolder = hive and hive:FindFirstChild("Cells")
-    if not cellsFolder then
-        return {}
+    if lastCells and os.clock() - cellsAt < CELLS_TTL then
+        return lastCells
     end
     local cells = {}
-    for _, cell in ipairs(cellsFolder:GetChildren()) do
+    local hive = Hive.owned()
+    local cellsFolder = hive and hive:FindFirstChild("Cells")
+    for _, cell in ipairs(cellsFolder and cellsFolder:GetChildren() or {}) do
         table.insert(cells, Hive.describeCell(cell))
     end
+    lastCells, cellsAt = cells, os.clock()
     return cells
 end
 
@@ -19071,12 +19771,13 @@ local RecordedRoutes = require("Game/RecordedRoutes")
 local BakedRoutes = require("Game/BakedRoutes")
 local Glide = require("Game/Glide")
 local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 
 local Movement = {}
 
 local generation = 0
 local noclipConnection = nil
-local savedCollisions = setmetatable({}, { __mode = "k" })
+local savedCollisions = Util.instanceMap()
 local noclipParts = {}
 local noclipCleanup = nil -- disconnects the DescendantAdded watcher
 -- { target = Vector3, bees = number }: targets the game sent us back from.
@@ -19093,6 +19794,9 @@ local REPORT_DISTANCE = 60
 local BLOCKED_RADIUS = 40
 
 Movement.lastResult = nil
+-- The last trip that says something about the place it went to: 60+ studs, or one the game refused.
+-- Short hops and cancelled trips are left out. Features/Runner.lua reads it after a job's run.
+Movement.lastTrip = nil
 
 local function humanoidState(state)
     local humanoid = Player.humanoid()
@@ -19867,9 +20571,9 @@ local function walkTo(token, target, options)
         end
         if not result then
             if info ~= "cancelled" then
-                Logger.debug("Walk route: " .. tostring(info) .. ", walking straight")
+                Logger.debug("Walk route: " .. tostring(info))
             end
-            return nil
+            return nil, info
         end
         return result, info
     end
@@ -19883,7 +20587,7 @@ local function walkTo(token, target, options)
         Logger.info(("Walk route: %s (baked), %d steps, %d studs"):format(bakedName, #baked, bakedLength))
         deadline = math.max(deadline, os.clock() + bakedLength / walkSpeed * 2 + 6)
     elseif planned then
-        local okStraight, straight = pcall(WalkPath.straightOk, root.Position, target)
+        local okStraight, straight = pcall(WalkPath.straightOk, root.Position, target, planYield(token, options))
         if okStraight and not straight then
             local result, info = plan(false)
             if result then
@@ -19899,7 +20603,7 @@ local function walkTo(token, target, options)
                 -- the planned way is longer than the straight line: more time
                 deadline = math.max(deadline, os.clock() + info.length / walkSpeed * 2 + 6)
             end
-            if not Movement.isCurrent(token) then
+            if not Movement.isCurrent(token) or info == "cancelled" then
                 return false, "cancelled"
             end
             -- No walkable way (a cannon trip, a gate, a wall too high): say so at once
@@ -19960,9 +20664,9 @@ local function walkTo(token, target, options)
                         return false, "cancelled"
                     end
                     -- walk the rest: plan again from wherever the character is
-                    local result = plan(true)
+                    local result, info = plan(true)
                     if not result then
-                        return false, "stuck"
+                        return false, info == "cancelled" and info or "stuck"
                     end
                     steps, index = result, 1
                     deadline = math.max(deadline, os.clock() + 12)
@@ -19992,9 +20696,9 @@ local function walkTo(token, target, options)
                 table.insert(blockedPoints, ahead)
                 Logger.info(("Walk stuck at %s, planning around it (%d/%d)"):format(formatPosition(current.Position), replans, MAX_REPLANS))
             end
-            local result = plan(true)
+            local result, info = plan(true)
             if not result then
-                return false, "stuck"
+                return false, info == "cancelled" and info or "stuck"
             end
             steps, index = result, 1
             deadline = math.max(deadline, os.clock() + 12)
@@ -20015,6 +20719,7 @@ end
 -- field for the rest of the session, which left the farmer idle.
 local BLOCK_STRIKES = 2
 local BLOCK_SECONDS = 600
+local BLOCK_NOTE_SECONDS = 300 -- a locked zone is mentioned in the log at most this often
 
 local function blockedEntry(target)
     for index = #blockedTargets, 1, -1 do
@@ -20063,7 +20768,10 @@ local function report(result, options)
     if result.reason == "cancelled" then
         return -- superseded by another move or stopped on purpose
     end
-    if not options.label and result.distance < REPORT_DISTANCE then
+    if result.distance >= REPORT_DISTANCE or result.sentTo or result.blockedBees then
+        Movement.lastTrip = result
+    end
+    if result.noted or (not options.label and result.distance < REPORT_DISTANCE) then
         return
     end
     if options.quiet and result.ok then
@@ -20076,7 +20784,10 @@ local function report(result, options)
     end
     local line = ("[%s FAIL] %s: %s after %.1f s"):format(result.mode == "Walk" and "Walk" or "Tween", name, result.reason, result.seconds)
     if result.sentTo then
-        line ..= (" (sent to %s; %d bees, this zone probably needs more)"):format(formatPosition(result.sentTo), Hive.beeCount())
+        line ..= (" (sent to %s%s)"):format(
+            formatPosition(result.sentTo),
+            options.neverLocked and "" or ("; %d bees, this zone probably needs more"):format(Hive.beeCount())
+        )
     elseif result.blockedBees then
         line ..= (" (the game sent you back from here with %d bees; skipped until you have more)"):format(result.blockedBees)
     end
@@ -20096,6 +20807,9 @@ end
         shouldContinue  function; returning false aborts the move
         label           name used in the [Tween OK] / [Tween FAIL] log line
         quiet           true: no [Tween OK] line
+        neverLocked     true: a place that is never closed (the own hive): always tried again
+        fallbackTween   a walk that fails: nil = fly there when there is no way or it stays stuck,
+                        true = after any failure, false = never
 ]]
 function Movement.to(target, options)
     options = options or {}
@@ -20107,10 +20821,15 @@ function Movement.to(target, options)
     local startPosition = Player.position()
     local startTime = os.clock()
     local mode = options.mode or Config.get("vars.movement")
-    local blocked = blockedEntry(target)
+    local blocked = not options.neverLocked and blockedEntry(target)
     if blocked then
+        local noted = blocked.notedAt ~= nil and startTime - blocked.notedAt < BLOCK_NOTE_SECONDS
+        if not noted then
+            blocked.notedAt = startTime
+        end
         report({
             ok = false,
+            noted = noted,
             reason = "zone locked",
             blockedBees = blocked.bees,
             target = target,
@@ -20118,31 +20837,31 @@ function Movement.to(target, options)
             distance = startPosition and (startPosition - target).Magnitude or 0,
             seconds = 0,
         }, options)
+        task.wait() -- see the end of this function
         return false, "zone locked"
     end
     local ok, reason, sentTo
     if mode == "Walk" then
+        local fallback = options.fallbackTween
         ok, reason, sentTo = walkTo(token, target, options)
         if not ok and Movement.isCurrent(token) then
             haltWalk() -- given up or interrupted: the walk order must not stay
         end
         if reason == "sent back by the game" then
-            options.fallbackTween = nil -- the game said no; flying there would be sent back too
-        end
-        -- No walkable way, or stuck even after replanning: fly there instead
-        -- (over or around obstacles, Game/Route.lua).
-        if not ok and not options.fallbackTween and options.fallbackTween ~= false
-            and (reason == "no path" or reason == "stuck") then
+            fallback = false -- the game said no; flying there would be sent back too
+        elseif not ok and fallback == nil and (reason == "no path" or reason == "stuck") then
+            -- No walkable way, or stuck even after replanning: fly there instead
+            -- (over or around obstacles, Game/Route.lua).
             Logger.info(("Walk %s: flying to %s instead"):format(reason, options.label or formatPosition(target)))
-            options.fallbackTween = true
+            fallback = true
         end
-        if not ok and options.fallbackTween and Movement.isCurrent(token) then
+        if not ok and fallback and Movement.isCurrent(token) then
             ok, reason, sentTo = tweenTo(token, target, options)
         end
     else
         ok, reason, sentTo = tweenTo(token, target, options)
     end
-    if sentTo then
+    if sentTo and not options.neverLocked then
         rememberBlocked(target)
     end
     report({
@@ -20154,6 +20873,9 @@ function Movement.to(target, options)
         distance = startPosition and (startPosition - target).Magnitude or 0,
         seconds = os.clock() - startTime,
     }, options)
+    if not ok then
+        task.wait() -- a trip can fail at once: a caller that tries again in a loop must not freeze the game
+    end
     return ok, reason
 end
 
@@ -20326,25 +21048,28 @@ local BUFF_SECONDS = 60 -- how long the buff lasts (a full bar)
 local MAX_STACKS = 10 -- "x10"
 local READ_TTL = 0.5 -- seconds a reading is reused (the target lists ask every frame)
 
-local iconId = nil -- digits of the buff's picture; false once the lookup failed
+local ICON_RETRY = 30 -- seconds before the buff is looked up again after a miss
+
+local iconId = nil -- digits of the buff's picture
+local iconMissedAt = -math.huge
 local readAt, reading = -math.huge, nil
 local lastFresh = nil
 
 -- The picture id of the Precision buff, from the game's own Buffs module.
 local function resolveIcon()
-    if iconId ~= nil then
-        return iconId or nil
+    if iconId or os.clock() - iconMissedAt < ICON_RETRY then
+        return iconId
     end
     local buffs = GameModules.get("Buffs")
     local ok, definition = pcall(function()
         return buffs.Get(BUFF_NAME)
     end)
-    local id = ok and type(definition) == "table" and definition.Icon and tostring(definition.Icon):match("%d+")
-    iconId = id or false
-    if not id then
-        Logger.warn("Precise Refresh: the game's Precision buff was not found; Precise targets are always touched")
+    iconId = ok and type(definition) == "table" and definition.Icon and tostring(definition.Icon):match("%d+") or nil
+    if not iconId then
+        iconMissedAt = os.clock()
+        Logger.warnEvery(3600, "Precise Refresh: the game's Precision buff was not found; Precise targets are always touched")
     end
-    return id
+    return iconId
 end
 
 -- The stack count written in a buff tile ("x10" -> 10), or nil.
@@ -21007,11 +21732,13 @@ BUNDLED_MODULES["Game/Route"] = function(...)
 
     Cost: a free line is one Blockcast. A blocked one takes about one raycast
     per 3.3 studs of the trip (three probes per sample), a few more per
-    candidate detour, spread over frames through options.yield. Results are
+    candidate detour, spread over frames (Core/Slice.lua). Results are
     cached for CACHE_SECONDS by rounded start and goal.
 ]]
 
-local require = ... -- module loader passed in by Main.lua (see Main.lua); this module needs none
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Slice = require("Core/Slice")
 
 local Route = {}
 
@@ -21033,7 +21760,6 @@ local AROUND_WHEN_CLIMB_OVER = 25 -- try detours when over needs this much extra
 local REFINE_ROUNDS = 4
 local CACHE_SECONDS = 600
 local CACHE_LIMIT = 48
-local SLICE_SECONDS = 0.004 -- planning work per frame before it yields
 local OUTLINE_STEP = 4 -- studs between the heights of an outline
 local OUTLINE_SLOPE = 1.5 -- studs up or down per stud along the line, onto and off an obstacle
 local OUTLINE_ROUNDS = 16
@@ -21091,18 +21817,12 @@ end
 
 -- Work budget: yields now and then so planning never holds a frame.
 local function makeBudget(yieldFn)
-    local budget = { rays = 0, cancelled = false, sliceStart = os.clock() }
+    local budget = { rays = 0, cancelled = false }
+    local slice = Slice.new(yieldFn)
     function budget.tick()
         budget.rays += 1
-        if os.clock() - budget.sliceStart >= SLICE_SECONDS then
-            if yieldFn then
-                if yieldFn() == false then
-                    budget.cancelled = true
-                end
-            else
-                task.wait()
-            end
-            budget.sliceStart = os.clock()
+        if not slice() then
+            budget.cancelled = true
         end
         return not budget.cancelled
     end
@@ -21950,6 +22670,7 @@ BUNDLED_MODULES["Game/Tokens"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Util = require("Core/Util")
 local Fields = require("Game/Fields")
 local Player = require("Game/Player")
 local PreciseTargets = require("Game/PreciseTargets")
@@ -22069,7 +22790,7 @@ end
 
 -- Leaves: flowers that get a LeafBurst / Sparkles child (Atlas handler 214).
 -- Watched with events because scanning every flower would be slow.
-local leafFlowers = setmetatable({}, { __mode = "k" })
+local leafFlowers = Util.instanceMap()
 local leafConnections = {}
 
 local function isLeafMarker(instance)
@@ -22114,7 +22835,7 @@ local function colorNear(a, b)
 end
 
 -- When a Crosshair part was first looked at: about when it appeared (they live ~2.7 s).
-local firstSeenAt = setmetatable({}, { __mode = "k" })
+local firstSeenAt = Util.instanceMap()
 
 function Tokens.preciseAge(part)
     local at = firstSeenAt[part]
@@ -22199,7 +22920,7 @@ local GROUPS_KEPT = 12
 Tokens.finishGroups = false -- follows autofarm.precisegroup (set by Autofarm)
 
 local groups = {} -- oldest first: { parts = { part ... }, at = when the newest member was first seen }
-local groupOf = setmetatable({}, { __mode = "k" }) -- part -> its group
+local groupOf = Util.instanceMap() -- part -> its group
 local lockedGroup, lockedAt = nil, 0
 
 local function assignGroup(part)
@@ -22428,11 +23149,11 @@ end
 -- Game/TokenKinds) the farmer takes before other tokens. Set by Autofarm from
 -- the setting; nil = no priority.
 local priorityIds = nil
-local priorityCache = setmetatable({}, { __mode = "k" }) -- token part -> true / false
+local priorityCache = Util.instanceMap() -- token part -> true / false
 
 function Tokens.setPriority(ids)
     priorityIds = ids
-    priorityCache = setmetatable({}, { __mode = "k" })
+    priorityCache = Util.instanceMap()
 end
 
 local function isPriority(part)
@@ -22466,7 +23187,7 @@ end
 
 -- Recently visited targets are skipped for a few seconds so the farmer does
 -- not walk to the same token repeatedly while it fades.
-local visited = setmetatable({}, { __mode = "k" }) -- part -> os.clock() until which it is skipped
+local visited = Util.instanceMap() -- part -> os.clock() until which it is skipped
 local SKIP_SECONDS = 3
 
 function Tokens.markVisited(part, seconds)
@@ -22772,14 +23493,16 @@ BUNDLED_MODULES["Game/WalkPath"] = function(...)
       * the result is simplified: nodes in a line merge, and farther
         look-ahead legs replace a run of nodes when a swept box and floor
         samples show the straight leg is walkable.
-    Work is time-sliced (SLICE_SECONDS per frame) through options.yield, and
+    Work is spread over frames (Core/Slice.lua) through options.yield, and
     results are cached by rounded start and goal.
 
     Only parts that are collidable count; the character, other players' ghost
     parts and the game's effect folders are ignored.
 ]]
 
-local require = ... -- module loader passed in by Main.lua (see Main.lua); this module needs none
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Slice = require("Core/Slice")
 
 local WalkPath = {}
 
@@ -22796,13 +23519,12 @@ local SUPPORT_TOLERANCE = 2.4 -- how far a side floor may differ from the centre
 local MIN_NORMAL_Y = 0.6 -- flattest-to-steepest floor that is walkable (cos 53 deg)
 local BODY = Vector3.new(3.4, 4.2, 3.4) -- clearance box
 local BODY_LIFT = 4.7 -- box centre above the floor (bottom 2.6: steps, kerbs and ramps behind are ignored)
-local JUMP_CLEARANCE = 5 -- studs above the jump-over obstacle the body box must clear
 local MAX_JUMP_HEIGHT = 22 -- never plan a jump higher than this, whatever the jump power says
 local MAX_NODES = 40000 -- cells evaluated per plan (all corridor sizes together)
 local PADDING = { 90, 300 } -- corridor padding around the straight line, tried in turn
 local FAIL_CACHE_SECONDS = 240 -- a trip with no path is not searched again for this long
 local HEURISTIC_WEIGHT = 1.35 -- slightly greedy: faster, a little longer paths
-local SLICE_SECONDS = 0.008 -- planning work per frame before it yields
+local SLICE_SECONDS = 0.008 -- least planning work per frame before it yields
 local CACHE_SECONDS = 600
 local CACHE_LIMIT = 48
 local LOOKAHEAD = 10 -- nodes the simplifier tries to skip at once
@@ -22962,8 +23684,8 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked, transports)
     -- Floor below (x, z) reachable from height y, or nil.
     function search.floor(x, z, y, exact)
         -- remembered per cell and 3-stud band of the starting height (the map is static)
-        local fk = ((math.floor(x / CELL + 0.5) + 16384) * 32768 + (math.floor(z / CELL + 0.5) + 16384)) * 64
-            + math.clamp(math.floor(y / 3) + 16, 0, 63)
+        local fk = ((math.floor(x / CELL + 0.5) + 16384) * 32768 + (math.floor(z / CELL + 0.5) + 16384)) * 256
+            + math.clamp(math.floor(y / 3) + 32, 0, 255) -- Mountain Top is at 175: every height needs its own band
         local known = not exact and memoFloors[fk] or nil
         if known ~= nil then
             return known or nil
@@ -23133,17 +23855,11 @@ end
 
 -- Work budget: yields now and then so planning never holds a frame.
 local function makeBudget(yieldFn)
-    local budget = { cancelled = false, sliceStart = os.clock() }
+    local budget = { cancelled = false }
+    local slice = Slice.new(yieldFn, SLICE_SECONDS)
     function budget.tick()
-        if os.clock() - budget.sliceStart >= SLICE_SECONDS then
-            if yieldFn then
-                if yieldFn() == false then
-                    budget.cancelled = true
-                end
-            else
-                task.wait()
-            end
-            budget.sliceStart = os.clock()
+        if not slice() then
+            budget.cancelled = true
         end
     end
     return budget
@@ -23296,7 +24012,7 @@ end
 
 -- Straight leg a -> b is walkable: a swept body box is clear and the floor
 -- under samples every 3 studs stays within STEP_UP of the straight line.
-local function legWalkable(a, b)
+local function legWalkable(a, b, budget)
     params()
     local d = b - a
     local length = d.Magnitude
@@ -23308,6 +24024,7 @@ local function legWalkable(a, b)
     local steps = math.max(1, math.ceil(length / 3))
     local lastY = a.Y
     for i = 1, steps do
+        budget.tick()
         local t = i / steps
         local x, z = a.X + sweep.X * t, a.Z + sweep.Z * t
         local ray = workspace:Raycast(Vector3.new(x, lastY + STEP_UP + 0.4, z), Vector3.new(0, -(STEP_UP + 0.4 + 6), 0), rayParams)
@@ -23332,7 +24049,7 @@ end
 
 -- Chain of nodes -> steps (positions at standing height, jump flags), merged
 -- and shortcut where a longer straight leg is walkable.
-local function toSteps(chain, from, to)
+local function toSteps(chain, from, to, budget)
     local points = {}
     for index, node in ipairs(chain) do
         points[#points + 1] = { pos = Vector3.new(node.cx * CELL, node.y, node.cz * CELL), jump = node.jump == true, transport = node.transport }
@@ -23344,6 +24061,7 @@ local function toSteps(chain, from, to)
     -- Nodes on the edge of a ramp or platform move toward the middle.
     params()
     for index = 2, #points - 1 do
+        budget.tick()
         local point = points[index]
         local pos = point.pos
         if not supported(pos.X, pos.Z, pos.Y) then
@@ -23378,7 +24096,7 @@ local function toSteps(chain, from, to)
         local lo, hi = i + 1, limit
         while lo < hi do
             local mid = (lo + hi + 1) // 2
-            if legWalkable(points[i].pos, points[mid].pos) then
+            if legWalkable(points[i].pos, points[mid].pos, budget) then
                 lo = mid
             else
                 hi = mid - 1
@@ -23494,7 +24212,10 @@ function WalkPath.plan(from, to, options)
         end
         return nil, "no path"
     end
-    local steps = toSteps(chain, from, to)
+    local steps = toSteps(chain, from, to, budget)
+    if budget.cancelled then
+        return nil, "cancelled"
+    end
     local length, previous = 0, from
     for _, step in ipairs(steps) do
         length += (step.position - previous).Magnitude
@@ -23513,10 +24234,9 @@ function WalkPath.plan(from, to, options)
     return steps, info
 end
 
--- True when the straight walk from a to b has nothing in the way.
-function WalkPath.straightOk(a, b)
-    params()
-    return legWalkable(Vector3.new(a.X, a.Y - 3, a.Z), Vector3.new(b.X, b.Y - 3, b.Z))
+-- True when the straight walk from a to b has nothing in the way. `yieldFn` as options.yield above.
+function WalkPath.straightOk(a, b, yieldFn)
+    return legWalkable(Vector3.new(a.X, a.Y - 3, a.Z), Vector3.new(b.X, b.Y - 3, b.Z), makeBudget(yieldFn))
 end
 
 function WalkPath.clearCache()
@@ -23536,16 +24256,15 @@ BUNDLED_MODULES["Loading/Bootstrap"] = function(...)
     and skipped instead of stopping the whole load):
       1. Wait for the game and the local player.
       2. Configuration: read the autoload profile for this player.
-      3. Window: the window and every sidebar button appear immediately
-         (Window:ReserveTab), so the whole sidebar is there from the start.
+      3. Window: in its saved theme, size and place, with every sidebar
+         button (Window:ReserveTab).
       4. The open tab (the one you had open last time, or Home) is built.
-      5. Features: each module's init() (Features/Registry.lua), yielding a
-         frame between modules, then the Runner starts: farming begins
-         before the rest of the UI is built.
+      5. Features: each module's init() (Features/Registry.lua), then the
+         Runner starts: farming begins before the rest of the UI is built.
       6. The other tabs are built in the background, one at a time, in
          sidebar order; a tab you click that is not built yet is built
-         next. Every UI creation is paced by Loading/Pacer.lua so no single
-         frame builds more than a handful of controls.
+         next. Stages 4 to 6 are paced by Loading/Pacer.lua: a little work
+         per frame, so the game never freezes.
       7. The load latch flips (config saving is unblocked).
 
     The public handle getgenv().AtlasX exposes Unload(), Reload(), Version,
@@ -23563,6 +24282,7 @@ local TaskManager = require("Core/TaskManager")
 local Services = require("Core/Services")
 local Pacer = require("Loading/Pacer")
 local Library = require("UI/Library")
+local Preferences = require("UI/Preferences")
 local TabOrder = require("Tabs/Order")
 local FeatureRegistry = require("Features/Registry")
 local Runner = require("Features/Runner")
@@ -23584,37 +24304,6 @@ end
 local function shortName(path)
     return string.match(path, "([^/]+)$") or path
 end
-
--- [QoL] remembers the open tab and which folders are open (ui.lasttab,
--- ui.folders = { ["Tab/Folder"] = "open" | "closed" }); Library.new reads
--- and writes through this.
-local windowState = {
-    get = function(kind, key)
-        if kind == "tab" then
-            return Config.get("ui.lasttab")
-        end
-        local folders = Config.get("ui.folders")
-        local stored = type(folders) == "table" and folders[key] or nil
-        if stored == "closed" then
-            return true
-        elseif stored == "open" then
-            return false
-        end
-        return nil
-    end,
-    set = function(kind, key, value)
-        if kind == "tab" then
-            Config.set("ui.lasttab", value)
-            return
-        end
-        local folders = {}
-        for name, collapsed in pairs(Config.get("ui.folders") or {}) do
-            folders[name] = collapsed
-        end
-        folders[key] = value and "closed" or "open"
-        Config.set("ui.folders", folders)
-    end,
-}
 
 --[[
     launcher = {
@@ -23657,6 +24346,7 @@ function Bootstrap.start(launcher)
         protect("Stop movement", Movement.stop)
         protect("Save config", Config.shutdown)
         maid:Clean()
+        Env.removeGuis()
         if globals.AtlasX == handle then
             globals.AtlasX = nil
         end
@@ -23698,13 +24388,13 @@ function Bootstrap.start(launcher)
 
     -- 2. Configuration ---------------------------------------------------------
     protect("Configuration", Config.initialize, player.Name)
-    Logger.debugEnabled = Config.get("ui.debuglog") == true
 
     -- 3. Window and sidebar ------------------------------------------------------
-    local window = Library.new({ Title = Info.Name, Version = Info.Version, State = windowState })
+    local window = Library.new(Preferences.windowOptions())
     maid:Give(window)
     app.window = window
     handle.Window = window
+    protect("Window settings", Preferences.attach, window)
 
     local entries = {}
     for _, entry in ipairs(TabOrder) do
@@ -23712,14 +24402,20 @@ function Bootstrap.start(launcher)
         table.insert(entries, { Module = entry.Module, Name = entry.Name, Tab = tab })
     end
 
-    local built = 0
+    local stages, done = #entries + #FeatureRegistry, 0
+    local function progress(text)
+        handle.Stage, handle.Progress = text, done / stages -- read by Games/BSS/Atlas X Loader.lua
+        window:SetProgress(handle.Progress)
+        window:SetStatus(text, "load")
+        done += 1
+    end
+
     local function buildTab(entry)
         if entry.Done or unloaded then
             return
         end
         entry.Done = true
-        built += 1
-        window:SetStatus(("Loading %s (%d/%d)"):format(entry.Name, built, #entries))
+        progress("Loading " .. entry.Name)
         protect("Tab " .. entry.Name, function()
             local build = require(entry.Module)
             build(window, app)
@@ -23756,14 +24452,14 @@ function Bootstrap.start(launcher)
         if unloaded then
             return
         end
-        window:SetStatus("Starting " .. shortName(path))
+        progress("Starting " .. shortName(path))
         protect("Feature " .. shortName(path), function()
             local feature = require(path)
             if type(feature.init) == "function" then
                 feature.init()
             end
         end)
-        task.wait()
+        Pacer.breathe()
     end
     Stats.reset()
     Runner.start()
@@ -23797,16 +24493,19 @@ function Bootstrap.start(launcher)
     end
 
     -- 7. Run ----------------------------------------------------------------------
-    maid:Give(Runner.onStatus(function(text)
-        window:SetStatus(text)
-    end))
+    local function showStatus(text)
+        window:SetStatus(text ~= "" and text or "Ready", Runner.isPaused() and "pause" or Runner.current() and "run" or "idle")
+    end
+    maid:Give(Runner.onStatus(showStatus))
     Pacer.complete()
     handle.Loading = false
+    window:SetProgress(nil)
+    showStatus(Runner.status())
 
     local seconds = os.clock() - startedAt
-    window:SetStatus("Ready")
     Logger.success(("Loaded in %.1f s (%d UI ops)"):format(seconds, Pacer.opsBuilt()))
-    window:Notify(Info.Name, ("Loaded v%s. Press %s or the AX button to hide."):format(Info.Version, tostring(Config.get("ui.togglekey"))), 5)
+    local way = Services.UserInputService.KeyboardEnabled and window.ToggleKey.Name or "The cross at the top"
+    window:Notify(Info.Name, ("Loaded in %.1f s. %s hides this window."):format(seconds, way), 5)
     return app
 end
 
@@ -23817,62 +24516,54 @@ BUNDLED_MODULES["Loading/Pacer"] = function(...)
     Loading/Pacer.lua
     Startup frame pacer and "loading finished" latch.
 
-    Ported from the Pass 5 load-spread edition (atlasPaceUiBuild and the
-    atlasStartupComplete watcher):
-
-      * Every UI creation calls Pacer.step(). While Atlas X is still
-        loading, a call yields one frame once the current frame has used
-        FRAME_BUDGET seconds of CPU time or built MAX_OPS_PER_FRAME
-        controls, whichever comes first. At least OPS_PER_FRAME controls
-        are built per frame. Fast devices therefore build several times
-        more per frame than the old fixed count, while slow devices still
-        never spend long in one frame (no freeze on execute, no CPU spike
-        that makes the executor kill the script).
-      * Pacer.complete() flips the latch: pacing stops (runtime UI building
-        is instant) and config saving is unblocked.
-      * A watchdog flips the latch after MAX_STARTUP_SECONDS no matter what,
-        so saving can never stay blocked forever.
+      * Every UI creation calls Pacer.step(), every feature start Pacer.breathe(). While Atlas X is
+        still loading, a call waits for the next frame once this frame has used its share of CPU
+        time: a fifth of what a frame takes on this device, 4 to 16 ms. A fast device keeps its
+        frame rate, a slow one (13 FPS: 77 ms a frame) does not wait dozens of frames for work of
+        a few milliseconds, and neither freezes or makes the executor kill the script.
+      * Pacer.complete() flips the latch: pacing stops (runtime UI building is instant) and config
+        saving is unblocked.
+      * A watchdog flips the latch after MAX_STARTUP_SECONDS no matter what, so saving can never
+        stay blocked forever.
 ]]
 
 local Pacer = {}
 
 -- Knobs.
-Pacer.OPS_PER_FRAME = 6 -- minimum controls per frame (the old fixed count)
-Pacer.MAX_OPS_PER_FRAME = 24 -- hard cap per frame, whatever the time budget says
-Pacer.FRAME_BUDGET = 0.004 -- seconds of CPU time one frame may spend building UI
-Pacer.TAB_STAGGER = 0.05 -- seconds between background tabs (Pass 5 used 0.25; the open tab and features come first)
+Pacer.FRAME_SHARE = 0.2 -- of a frame's time that may go into loading
+Pacer.MIN_BUDGET, Pacer.MAX_BUDGET = 0.004, 0.016 -- seconds
+Pacer.MAX_OPS_PER_FRAME = 60 -- hard cap, for devices whose clock is too coarse to measure with
+Pacer.TAB_STAGGER = 0.03 -- seconds between background tabs (the open tab and the features come first)
 Pacer.MAX_STARTUP_SECONDS = 60
 
 local opsBuilt = 0
 local opsThisFrame = 0
+local budget = Pacer.MIN_BUDGET
 local frameStartedAt = nil
 local startupComplete = false
 local completeCallbacks = {}
 
-local function frameIsFull()
-    if opsThisFrame >= Pacer.MAX_OPS_PER_FRAME then
-        return true
+-- Waits for the next frame when this one has done its share.
+function Pacer.breathe()
+    if startupComplete then
+        return
     end
-    if opsThisFrame < Pacer.OPS_PER_FRAME then
-        return false
+    local now = os.clock()
+    if frameStartedAt == nil then
+        frameStartedAt = now
     end
-    return os.clock() - frameStartedAt >= Pacer.FRAME_BUDGET
+    opsThisFrame += 1
+    if now - frameStartedAt >= budget or opsThisFrame >= Pacer.MAX_OPS_PER_FRAME then
+        local frame = task.wait()
+        budget = math.clamp((tonumber(frame) or 0) * Pacer.FRAME_SHARE, Pacer.MIN_BUDGET, Pacer.MAX_BUDGET)
+        opsThisFrame = 0
+        frameStartedAt = os.clock()
+    end
 end
 
 function Pacer.step()
     opsBuilt += 1
-    if startupComplete then
-        return
-    end
-    if frameStartedAt == nil then
-        frameStartedAt = os.clock()
-    end
-    opsThisFrame += 1
-    if frameIsFull() then
-        task.wait()
-        opsThisFrame = 0
-        frameStartedAt = os.clock()
-    end
+    Pacer.breathe()
 end
 
 function Pacer.isComplete()
@@ -24041,13 +24732,10 @@ end
 BUNDLED_MODULES["Tabs/Config"] = function(...)
 --[[
     Tabs/Config.lua
-    The Config tab: Movement on the left, Settings (configs) on the right.
-    Configs are saved in Atlas X's own folder (AtlasX/configs) in the same
-    file format Atlas uses (Configuration/AtlasFormat.lua), so a config can
-    be imported from there or exported to there. The "Autoload For Username",
-    "Rename Config" and "Import Config" boxes act when you press Enter. Atlas
-    X's extras (interface, save, named configs, reload) follow. " !" marks
-    features that are not available yet.
+    The Config tab: Movement and the window's own settings on the left, configs on the right.
+    Configs are saved in Atlas X's own folder (AtlasX/configs) in the same file format Atlas uses
+    (Configuration/AtlasFormat.lua), so a config can be imported from there or exported to there.
+    The text boxes act when you press Enter. " !" marks features that are not available yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -24055,12 +24743,8 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Info = require("Configuration/Info")
 local Env = require("Core/Env")
-local Logger = require("Core/Logger")
 local Util = require("Core/Util")
-local Binder = require("Features/Binder")
 local Player = require("Game/Player")
-local Theme = require("UI/Theme")
-local Notify = require("UI/Notify")
 
 local CREATE_OPTIONS = { "Default", "Copy Current" }
 
@@ -24071,7 +24755,7 @@ return function(window, app)
     -- Movement (left) ------------------------------------------------------------
     -- [Atlas shot] in this order
     local movement = tab:AddSection("Movement")
-    movement:AddDropdown({ Text = "Movement", Flag = "vars.movement", Options = { "Tween", "Walk" }, Width = Theme.Sizes.WideControlWidth })
+    movement:AddDropdown({ Text = "Movement", Flag = "vars.movement", Options = { "Tween", "Walk" }, Wide = true })
     movement:AddSwitch({ Text = "Enable Walk Speed", Flag = "vars.walkspeedenabled" })
     movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100 })
     movement:AddSwitch({
@@ -24099,67 +24783,123 @@ return function(window, app)
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
 
-    -- Settings (right): atlas/<name>.json, the same files Atlas uses ---------------
+    -- Configs (right) ----------------------------------------------------------------
     local profiles = tab:AddSection("Settings", true)
     local selected = Config.currentName()
+    local loadedLabel = profiles:AddLabel("Loaded: " .. selected)
     local profileDropdown = profiles:AddDropdown({
         Text = "Selected Config",
         Options = Config.list,
         Default = selected,
+        Wide = true,
         Callback = function(value)
             selected = value
         end,
     })
-    local currentLabel
 
-    local function refresh()
-        if currentLabel then
-            currentLabel:Set("Loaded: " .. Config.currentName())
-        end
+    -- Says how it went and brings the list and the "Loaded" line up to date.
+    local function done(ok, success, problem)
+        window:Notify("Config", ok and success or tostring(problem))
+        loadedLabel:Set("Loaded: " .. Config.currentName())
         profileDropdown:Refresh()
     end
+    local function select(name)
+        selected = name
+        profileDropdown:Set(name)
+    end
 
-    -- [Atlas] handler 39: type a username, press Enter
-    local autoloadBox
-    autoloadBox = profiles:AddTextbox({
-        Placeholder = "Autoload For Username",
-        Tooltip = "Type a username and press Enter: that player loads the selected config",
-        Callback = function(text)
-            if text == nil or text == "" then
+    local main = profiles:AddRow()
+    main:AddButton({
+        Text = "Load",
+        Kind = "primary",
+        Tooltip = "Loads the selected config",
+        Callback = function()
+            local ok, err = Config.load(selected)
+            done(ok, "Loaded config " .. selected, err)
+        end,
+    })
+    main:AddButton({
+        Text = "Save",
+        Tooltip = "Saves the loaded config now. Changes are also saved by themselves a moment after you make them",
+        Callback = function()
+            local ok, err = Config.save(true)
+            done(ok, "Saved config " .. Config.currentName(), "Save failed: " .. tostring(err))
+        end,
+    })
+
+    -- [Atlas] handler 33: "Create Config" makes a new Preset N
+    profiles:AddDropdown({
+        Text = "Create Config",
+        Options = CREATE_OPTIONS,
+        Action = true,
+        Wide = true,
+        Callback = function(choice)
+            if choice == nil then
                 return
             end
-            local user = Util.trim(text)
-            if user == "" then
-                window:Notify("Config", "Invalid username")
+            local ok, result
+            if choice == "Copy Current" then
+                ok, result = Config.createCopy()
             else
-                local ok, err = Config.setAutoload(user, selected)
-                window:Notify("Config", ok and ("Set autoload for " .. user .. " to " .. selected) or tostring(err))
+                ok, result = Config.createPreset()
             end
-            autoloadBox:Set("")
+            done(ok, "Created config " .. tostring(result), result)
         end,
     })
 
-    local renameBox
-    renameBox = profiles:AddTextbox({
-        Placeholder = "Rename Config",
-        Tooltip = "Type a new name for the selected config and press Enter",
-        Callback = function(text)
-            if text == nil or text == "" then
-                return
-            end
-            local old = selected
-            local ok, result = Config.rename(old, Util.trim(text))
-            window:Notify("Config", ok and ("Renamed " .. old .. " to " .. result) or tostring(result))
-            if ok then
-                selected = result
-                profileDropdown:Set(result)
-            end
-            renameBox:Set("")
-            refresh()
-        end,
-    })
-
+    -- A box that does something with its text when Enter is pressed, and is empty again afterwards.
+    local function actionBox(section, placeholder, tooltip, run)
+        local box
+        box = section:AddTextbox({
+            Placeholder = placeholder,
+            Tooltip = tooltip,
+            Wide = true,
+            Callback = function(text)
+                text = Util.trim(text or "")
+                if text ~= "" then
+                    run(text)
+                    box:Set("")
+                end
+            end,
+        })
+    end
+    actionBox(profiles, "Save As", "Type a name and press Enter: saves the current settings under it and switches to it", function(text)
+        local ok, result = Config.create(text)
+        if ok then
+            select(result)
+        end
+        done(ok, "Created config " .. tostring(result), result)
+    end)
+    actionBox(profiles, "Rename Config", "Type a new name for the selected config and press Enter", function(text)
+        local old = selected
+        local ok, result = Config.rename(old, text)
+        if ok then
+            select(result)
+        end
+        done(ok, "Renamed " .. old .. " to " .. tostring(result), result)
+    end)
     profiles:AddButton({
+        Text = "Delete Config",
+        Kind = "danger",
+        Confirm = "Press again to delete it",
+        Callback = function()
+            if not Config.exists(selected) then
+                window:Notify("Config", "Config not found")
+            elseif selected == Config.currentName() then
+                window:Notify("Config", "Cannot delete the loaded config")
+            else
+                local name = selected
+                local ok, err = Config.delete(name)
+                if ok then
+                    select(Config.currentName())
+                end
+                done(ok, "Deleted config " .. name, err)
+            end
+        end,
+    })
+
+    local share = tab:AddSection("Share And Autoload", true, true)
+    share:AddButton({
         Text = "Export Config To Clipboard",
         Callback = function()
             local json = Config.encode()
@@ -24171,117 +24911,29 @@ return function(window, app)
             end
         end,
     })
-
-    local deleteArmed = nil -- { name, time }: Atlas deletes on a second click within 5 s
-    profiles:AddButton({
-        Text = "Delete Config",
-        Callback = function()
-            if not Config.exists(selected) then
-                window:Notify("Config", "Config not found")
-                return
-            end
-            if selected == Config.currentName() then
-                window:Notify("Config", "Cannot delete currently loaded config")
-                return
-            end
-            if not (deleteArmed and deleteArmed.name == selected and os.clock() - deleteArmed.time <= 5) then
-                deleteArmed = { name = selected, time = os.clock() }
-                window:Notify("Config", "Click Delete Config again to delete " .. selected)
-                return
-            end
-            deleteArmed = nil
-            local ok, err = Config.delete(selected)
-            window:Notify("Config", ok and ("Deleted config " .. selected) or tostring(err))
-            if ok then
-                selected = Config.currentName()
-                profileDropdown:Set(selected)
-            end
-            refresh()
-        end,
-    })
-    profiles:AddButton({
-        Text = "Load Config",
-        Callback = function()
-            local ok, err = Config.load(selected)
-            window:Notify("Config", ok and ("Loaded config " .. selected) or tostring(err))
-            refresh()
-        end,
-    })
-    profiles:AddLabel("")
-
-    -- [Atlas] handler 33: "Create Config" makes a new Preset N. Atlas's Blue
-    -- and Red presets are downloaded from Atlas's server, so they are "!".
-    profiles:AddDropdown({
-        Text = "Create Config",
-        Options = CREATE_OPTIONS,
-        Action = true,
-        Callback = function(choice)
-            if choice == nil then
-                return
-            end
-            local ok, result
-            if choice == "Default" then
-                ok, result = Config.createPreset()
-            elseif choice == "Copy Current" then
-                ok, result = Config.createCopy()
-            else
-                window:Notify("Create Config", "The " .. (string.gsub(choice, " !", "")) .. " preset is not available.")
-                return
-            end
-            window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
-            refresh()
-        end,
-    })
-
     -- [Atlas] handler 32: paste a config and press Enter
-    local importBox
-    importBox = profiles:AddTextbox({
-        Placeholder = "Import Config",
-        Tooltip = "Paste a config (JSON) and press Enter; it is saved as a new Preset N here and your loaded config stays as it is",
-        Callback = function(text)
-            if type(text) ~= "string" or text == "" then
-                return
-            end
-            local ok, result = Config.import(text)
-            window:Notify("Config", ok and ("Imported config as " .. result) or tostring(result))
-            importBox:Set("")
-            refresh()
-        end,
-    })
-
-    -- Atlas X
-    currentLabel = profiles:AddLabel({ Text = "Loaded: " .. Config.currentName(), Sub = true })
-    profiles:AddButton({
-        Text = "Save Config",
-        Callback = function()
-            local ok, err = Config.save(true)
-            window:Notify("Config", ok and ("Saved config " .. Config.currentName()) or ("Save failed: " .. tostring(err)))
-        end,
-    })
-    local newName = profiles:AddTextbox({ Text = "Config Name", Placeholder = "name" })
-    profiles:AddButton({
-        Text = "Create Named Config",
-        Tooltip = "Saves the current settings under this name and switches to it",
-        Callback = function()
-            local ok, result = Config.create(newName:Get())
-            window:Notify("Config", ok and ("Created config " .. result) or tostring(result))
-            if ok then
-                selected = result
-                profileDropdown:Set(result)
-            end
-            refresh()
-        end,
-    })
-    profiles:AddButton({
+    actionBox(share, "Import Config", "Paste a config (JSON) and press Enter; it is saved as a new Preset N here and your loaded config stays as it is", function(text)
+        local ok, result = Config.import(text)
+        done(ok, "Imported config as " .. tostring(result), result)
+    end)
+    -- [Atlas] handler 39: type a username, press Enter
+    actionBox(share, "Autoload For Username", "Type a username and press Enter: that player loads the selected config", function(text)
+        local ok, err = Config.setAutoload(text, selected)
+        done(ok, "Set autoload for " .. text .. " to " .. selected, err)
+    end)
+    share:AddButton({
         Text = "Clear My Autoload",
         Tooltip = "Removes the autoload entry of " .. playerName,
         Callback = function()
             local ok, err = Config.setAutoload(playerName, nil)
-            window:Notify("Config", ok and ("Cleared autoload for " .. playerName) or tostring(err))
+            done(ok, "Cleared autoload for " .. playerName, err)
         end,
     })
-    profiles:AddButton({
+    share:AddButton({
         Text = "Reset To Defaults",
+        Kind = "danger",
+        Confirm = "Press again to reset every setting",
+        Tooltip = "Puts every setting of the loaded config back to its default",
         Callback = function()
             Config.resetToDefaults()
             window:Notify("Config", "All settings reset to defaults")
@@ -24291,35 +24943,20 @@ return function(window, app)
     -- Interface (Atlas X) ---------------------------------------------------------
     -- Theme, background, scale and the toggle icon are in the Special tab.
     local interface = tab:AddSection("Interface", false, true)
-    interface:AddTextbox({ Text = "Toggle Key", Flag = "ui.togglekey", Placeholder = "RightShift" })
-    interface:AddTextbox({ Text = "Stop Everything Key", Flag = "ui.stopkey", Placeholder = "None", Tooltip = "A key that turns Stop Everything on and off (for example F6). None = no key." })
+    interface:AddKeybind({
+        Text = "Toggle Key",
+        Flag = "ui.togglekey",
+        Wide = true,
+        Tooltip = "Opens and hides this window. Press the box, then the key you want (Escape: leave it as it is)",
+    })
+    interface:AddKeybind({
+        Text = "Stop Everything Key",
+        Flag = "ui.stopkey",
+        Clearable = true,
+        Wide = true,
+        Tooltip = "Turns Stop Everything on and off. Press the box, then the key you want (Escape: leave it as it is, Backspace: no key)",
+    })
     interface:AddSwitch({ Text = "Notifications", Flag = "ui.notifications" })
-
-    Binder.watch("ui.togglekey", function(key)
-        if not window:SetToggleKey(key) then
-            Logger.warn("Unknown key '" .. tostring(key) .. "' (use names like RightShift, LeftControl, K)")
-        end
-    end)
-    Binder.watch("ui.stopkey", function(key)
-        if not window:SetStopKey(key) then
-            Logger.warn("Unknown key '" .. tostring(key) .. "' for Stop Everything (use names like F6, P, or None)")
-        end
-    end)
-    window.OnResized = function(size)
-        Config.set("ui.width", math.floor(size.X))
-        Config.set("ui.height", math.floor(size.Y))
-    end
-    local width, height = Config.get("ui.width"), Config.get("ui.height")
-    if width == 620 and height == 400 then
-        width, height = 790, 420 -- the old default size: use Atlas's
-    end
-    window:SetSize(Vector2.new(width, height))
-    Binder.watch("ui.notifications", function(enabled)
-        Notify.setEnabled(enabled ~= false)
-    end)
-    Binder.watch("ui.debuglog", function(enabled)
-        Logger.debugEnabled = enabled == true
-    end)
 
     local about = tab:AddSection(Info.Name, true, true)
     about:AddLabel({ Text = ("Version %s - executor: %s"):format(Info.Version, Env.executorName()), Sub = true })
@@ -24337,6 +24974,7 @@ return function(window, app)
     })
     lifecycle:AddButton({
         Text = "Unload",
+        Kind = "danger",
         Callback = function()
             app.unload()
         end,
@@ -24359,83 +24997,66 @@ BUNDLED_MODULES["Tabs/Console"] = function(...)
 
     Copy puts the open view's text on the clipboard; Clear empties it (Actions also empties
     the log that the Debug > Show Console window shows; Output only hides what was there).
-    This tab is separate from the floating console (Debug > Show Console).
+    Lines are only drawn while their view is open.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Env = require("Core/Env")
-local Logger = require("Core/Logger")
-local Services = require("Core/Services")
-local Runner = require("Features/Runner")
-local Theme = require("UI/Theme")
+local Console = require("UI/Console")
 local Create = require("UI/Create")
+local Logger = require("Core/Logger")
 local LogView = require("UI/LogView")
+local Runner = require("Features/Runner")
+local Services = require("Core/Services")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
 
-local ACTION_COLOR = Color3.fromRGB(120, 200, 255) -- a change of Atlas X's status
-local OUTPUT_INFO_COLOR = Color3.fromRGB(130, 190, 255)
 local OUTPUT_HISTORY = 150 -- lines of the game's log read when the Output view opens
+local BAR = 34 -- px above the lines
 
 local function timeText(unix)
     local ok, text = pcall(os.date, "%H:%M:%S", unix)
     return ok and text or "--:--:--"
 end
 
-local function outputLevel(messageType)
-    if messageType == Enum.MessageType.MessageError then
-        return "Error"
-    elseif messageType == Enum.MessageType.MessageWarning then
-        return "Warn"
-    elseif messageType == Enum.MessageType.MessageInfo then
-        return "Info"
-    end
-    return "Output"
-end
+local LEVELS = {
+    [Enum.MessageType.MessageError] = "Error",
+    [Enum.MessageType.MessageWarning] = "Warn",
+    [Enum.MessageType.MessageInfo] = "Info",
+}
 
 return function(window)
     local tab = window:AddTab({ Name = "Console", Custom = true })
     local maid = window.Maid
 
-    local colors = {}
-    for level, color in pairs(Logger.Colors) do
-        colors[level] = color
+    local function newView(name)
+        local view = LogView.new(tab.Frame, { Name = name, Colors = Console.colors() })
+        view.Frame.Visible = false
+        Theme.layout(view.Frame, function(frame, _, modern)
+            frame.Position = UDim2.fromOffset(modern and 1 or 6, BAR)
+            frame.Size = UDim2.new(1, modern and -10 or -12, 1, -BAR - (modern and 8 or 6))
+        end)
+        return view
     end
-    colors.Action = ACTION_COLOR
-    colors.Output = Logger.Colors.Info
+    local views = { Actions = newView("ActionLog"), Output = newView("OutputLog") }
+    local actions, output = views.Actions, views.Output
 
-    -- the two views --------------------------------------------------------------------
-    local viewPosition = UDim2.fromOffset(6, 34)
-    local viewSize = UDim2.new(1, -12, 1, -40)
-    local actions = LogView.new(tab.Frame, { Name = "ActionLog", Position = viewPosition, Size = viewSize, Colors = colors })
-    local output = LogView.new(tab.Frame, {
-        Name = "OutputLog",
-        Position = viewPosition,
-        Size = viewSize,
-        Colors = {
-            Output = Logger.Colors.Info,
-            Info = OUTPUT_INFO_COLOR,
-            Warn = Logger.Colors.Warn,
-            Error = Logger.Colors.Error,
-        },
-    })
-    output.Frame.Visible = false
-
-    -- Actions: Atlas X's log, then every status change after it
-    for _, entry in ipairs(Logger.history()) do
-        actions:Add(entry)
-    end
+    -- Actions: Atlas X's log, and every change of its status
+    actions:SetEntries(Logger.history())
     maid:Give(Logger.subscribe(function(entry)
         actions:Add(entry)
+    end))
+    maid:Give(Logger.onClear(function()
+        actions:Clear()
     end))
     -- a status that only changes in its numbers (a countdown) or repeats is one line
     local lastShape = nil
     maid:Give(Runner.onStatus(function(text)
         local shape = string.gsub(tostring(text), "%d+", "#")
-        if text == "" or shape == lastShape then
-            return
+        if text ~= "" and shape ~= lastShape then
+            lastShape = shape
+            actions:Add({ time = timeText(os.time()), level = "Action", message = tostring(text) })
         end
-        lastShape = shape
-        actions:Add({ time = timeText(os.time()), level = "Action", message = tostring(text) })
     end))
 
     -- Output: the game's console, read only while this view is open
@@ -24443,23 +25064,17 @@ return function(window)
     local outputClearedAt = 0
     local outputConnection = nil
 
-    local function outputEntry(item)
-        return {
-            time = timeText(item.timestamp),
-            level = outputLevel(item.messageType),
-            message = tostring(item.message),
-        }
+    local function outputEntry(message, messageType, timestamp)
+        return { time = timeText(timestamp), level = LEVELS[messageType] or "Output", message = tostring(message) }
     end
 
-    local function stopOutput()
-        if outputConnection then
+    local function listen(on)
+        if on == (outputConnection ~= nil) then
+            return
+        end
+        if not on then
             outputConnection:Disconnect()
             outputConnection = nil
-        end
-    end
-
-    local function startOutput()
-        if outputConnection then
             return
         end
         local entries = {}
@@ -24468,98 +25083,76 @@ return function(window)
         end)
         if ok and type(history) == "table" then
             for index = math.max(1, #history - OUTPUT_HISTORY + 1), #history do
-                if history[index].timestamp >= outputClearedAt then
-                    table.insert(entries, outputEntry(history[index]))
+                local item = history[index]
+                if item.timestamp >= outputClearedAt then
+                    table.insert(entries, outputEntry(item.message, item.messageType, item.timestamp))
                 end
             end
         end
         output:SetEntries(entries)
         outputConnection = Services.LogService.MessageOut:Connect(function(message, messageType)
-            output:Add(outputEntry({ message = message, messageType = messageType, timestamp = os.time() }))
+            output:Add(outputEntry(message, messageType, os.time()))
         end)
     end
 
-    local function refreshOutput()
-        if current == "Output" and tab.Frame.Visible then
-            startOutput()
-        else
-            stopOutput()
+    local function refresh()
+        local open = tab.Frame.Visible and window.Visible
+        listen(open and current == "Output")
+        for name, view in pairs(views) do
+            view.Frame.Visible = name == current
+            view:SetLive(open and name == current)
         end
     end
-    maid:Give(tab.Frame:GetPropertyChangedSignal("Visible"):Connect(refreshOutput))
+    maid:Give(tab.Frame:GetPropertyChangedSignal("Visible"):Connect(refresh))
+    maid:Give(window.Main:GetPropertyChangedSignal("Visible"):Connect(refresh))
     maid:Give(function()
-        stopOutput()
+        listen(false)
     end)
 
-    -- the bar -------------------------------------------------------------------------------
-    local bar = Create("Frame", {
-        Name = "Bar",
-        BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(6, 6),
-        Size = UDim2.new(1, -12, 0, 22),
-        Parent = tab.Frame,
-    })
+    -- the bar --------------------------------------------------------------------------------
+    local bar = Create("Frame", { Name = "Bar", BackgroundTransparency = 1, Parent = tab.Frame })
+    Theme.layout(bar, function(_, _, modern)
+        bar.Position = UDim2.fromOffset(modern and 1 or 6, modern and 0 or 4)
+        bar.Size = UDim2.new(1, modern and -10 or -12, 0, 28)
+    end)
 
-    local function barButton(text, anchorRight, offset, width)
-        local button = Create("TextButton", {
-            Name = text,
-            AnchorPoint = Vector2.new(anchorRight and 1 or 0, 0),
-            Position = UDim2.new(anchorRight and 1 or 0, offset, 0, 0),
-            Size = UDim2.fromOffset(width or 62, 22),
-            BackgroundColor3 = Theme.Colors.Control,
-            Font = Theme.Fonts.Bold,
-            Text = text,
-            TextColor3 = Theme.Colors.SubText,
-            TextSize = Theme.Sizes.SmallTextSize + 1,
-            AutoButtonColor = false,
-            Parent = bar,
-        }, { Create.corner(Theme.Sizes.Corner) })
-        return button
-    end
-
-    local viewButtons = {
-        Actions = barButton("Actions", false, 0),
-        Output = barButton("Output", false, 68),
-    }
-    local function select(name)
-        current = name
-        actions.Frame.Visible = name == "Actions"
-        output.Frame.Visible = name == "Output"
-        for key, button in pairs(viewButtons) do
-            local on = key == name
+    local chips = {}
+    for index, name in ipairs({ "Actions", "Output" }) do
+        local button, label = Console.button(bar, name, { Left = (index - 1) * 72, Width = 66, Plain = true })
+        chips[name] = button
+        Theme.style(button, function(_, style, colors)
+            local on = current == name
+            if style == "Modern" and on then
+                Style.paintAccent(button, style, colors)
+                label.TextColor3 = Style.onAccent(colors)
+            else
+                Style.plain(button)
+                button.BackgroundColor3 = colors.Control
+                label.TextColor3 = on and colors.Text or colors.SubText
+            end
             button.BackgroundTransparency = on and 0 or 0.55
-            button.TextColor3 = on and Theme.Colors.Text or Theme.Colors.SubText
-        end
-        refreshOutput()
+        end)
+        button.MouseButton1Click:Connect(function()
+            current = name
+            for _, chip in pairs(chips) do
+                Theme.restyle(chip)
+            end
+            refresh()
+        end)
     end
-    for key, button in pairs(viewButtons) do
-        maid:Give(button.MouseButton1Click:Connect(function()
-            select(key)
-        end))
-    end
-
-    local clearButton = barButton("Clear", true, 0)
-    local copyButton = barButton("Copy", true, -68)
-    maid:Give(clearButton.MouseButton1Click:Connect(function()
+    Console.button(bar, "Clear", { Right = 0 }, function()
         if current == "Actions" then
-            actions:Clear()
             Logger.clear()
         else
             outputClearedAt = os.time()
             output:Clear()
         end
-    end))
-    maid:Give(copyButton.MouseButton1Click:Connect(function()
-        local view = current == "Actions" and actions or output
-        if Env.setclipboard then
-            Env.setclipboard(view:Text())
-            window:Notify("Console", "Copied to the clipboard")
-        else
-            window:Notify("Console", "Clipboard is not available in this executor")
-        end
-    end))
+    end)
+    Console.button(bar, "Copy", { Right = 62 }, function()
+        Console.copy(window, views[current]:Text())
+    end)
 
-    select("Actions")
+    refresh()
     return tab
 end
 end
@@ -24571,91 +25164,21 @@ BUNDLED_MODULES["Tabs/Debug"] = function(...)
     marks Atlas features Atlas X does not have yet; "Show Missing Features"
     hides them.
 
-    The Atlas X Console is a floating window (Atlas's "Show Atlas Console"):
-    it holds a Frame named "Console" with a "ScrollingFrame" of log lines,
-    the structure the Atlas Hive Monitor in this repository looks for.
+    Show Console opens the floating console (UI/Console.lua).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
-local Env = require("Core/Env")
 local Binder = require("Features/Binder")
 local Codes = require("Features/Misc/Codes")
 local TokenKinds = require("Game/TokenKinds")
-local Theme = require("UI/Theme")
-local Create = require("UI/Create")
 local Console = require("UI/Console")
-local Library = require("UI/Library")
-
-local function buildConsoleWindow(window)
-    local frame = Create("Frame", {
-        Name = "ConsoleWindow",
-        AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.new(0, 12, 1, -12),
-        Size = UDim2.fromOffset(440, 260),
-        BackgroundColor3 = Theme.Colors.Window,
-        Visible = false,
-        ZIndex = 10,
-        Parent = window.Gui,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    local bar = Create("Frame", {
-        Name = "TopBar",
-        BorderSizePixel = 0,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.TitleBarHeight),
-        Parent = frame,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    Theme.bind(bar, "BackgroundColor3", "TopBar")
-    Create.text({
-        Name = "Title",
-        Text = "Console",
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        Position = UDim2.fromOffset(10, 0),
-        Size = UDim2.new(1, -170, 1, 0),
-        Parent = bar,
-    })
-    Library.makeDraggable(window.Maid, bar, frame)
-
-    local console = Console.build(frame, window.Maid)
-
-    local function barButton(text, offset, callback)
-        local button = Create("TextButton", {
-            Name = text,
-            AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, offset, 0.5, 0),
-            Size = UDim2.fromOffset(50, 18),
-            BackgroundColor3 = Theme.Colors.Control,
-            Font = Theme.Fonts.Bold,
-            Text = text,
-            TextColor3 = Theme.Colors.Text,
-            TextSize = Theme.Sizes.SmallTextSize,
-            AutoButtonColor = false,
-            Parent = bar,
-        }, { Create.corner(Theme.Sizes.Corner) })
-        window.Maid:Give(button.MouseButton1Click:Connect(callback))
-        return button
-    end
-    barButton("Close", -6, function()
-        Config.set("ui.console", false)
-    end)
-    barButton("Copy", -60, function()
-        if Env.setclipboard then
-            Env.setclipboard(console.text())
-            window:Notify("Console", "Log copied to clipboard")
-        else
-            window:Notify("Console", "Clipboard is not available in this executor")
-        end
-    end)
-    barButton("Clear", -114, console.clear)
-
-    return frame
-end
 
 return function(window)
     local tab = window:AddTab({ Name = "Debug", Split = true })
 
-    local consoleWindow = buildConsoleWindow(window)
+    local consoleWindow = Console.build(window)
     Binder.watch("ui.console", function(visible)
         consoleWindow.Visible = visible == true
     end)
@@ -24719,13 +25242,17 @@ return function(window)
         end,
     })
 
-    -- [Atlas shot] in this order
     local antiLag = tab:AddSection("Anti Lag", true)
     local FOREVER = "Removed for good: switching it off does nothing, it only comes back when you rejoin. "
     local HIDDEN = "Hidden for good (not deleted: the game's own scripts still use these and error when they are gone): "
+    antiLag:AddSwitch({ Text = "Anti Lag", Flag = "antilag.enabled", Tooltip = "Lowest graphics quality, still water, no shadows or fog" })
+    antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
+    antiLag:AddSwitch({ Text = "Disable 3D Rendering", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
+    antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; this window stays" })
+    antiLag:AddSwitch({ Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" })
+    antiLag:AddHeading("Gone until you rejoin")
     antiLag:AddSwitch({ Text = "Hide Tokens", Flag = "antilag.hidetokens", Tooltip = HIDDEN .. "tokens are drawn invisible but stay collectable." })
     antiLag:AddSwitch({ Text = "Hide Particles", Flag = "misc.hideparticles", Tooltip = FOREVER .. "Particle emitters are deleted and the game's effects (fires, ripples, ability effects) are not played." })
-    antiLag:AddSwitch({ Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" })
     antiLag:AddSwitch({ Text = "Hide Precise Targets", Flag = "antilag.hideprecisetargets", Tooltip = HIDDEN .. "the Precise bee's crosshair targets are drawn invisible; Farm Precise still touches them." })
     antiLag:AddSwitch({ Text = "Hide Duped Tokens", Flag = "antilag.hideduped", Tooltip = HIDDEN .. "duped tokens (Digital Bee) are drawn invisible; Farm Duped Tokens still collects them." })
     antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Farm Precise Mark is on." })
@@ -24735,16 +25262,7 @@ return function(window)
     antiLag:AddSwitch({ Text = "Destroy Balloons", Flag = "antilag.hideballoons", Tooltip = FOREVER .. "The hive balloon stays (conversion needs it); your field balloons stay while Farm Balloons is on." })
     antiLag:AddSwitch({ Text = "Destroy Textures", Flag = "antilag.textures", Tooltip = FOREVER .. "Textures and decals on the map are deleted (effects and tokens keep theirs)." })
     antiLag:AddSwitch({ Text = "Destroy Decorations", Flag = "antilag.hidedecorations", Tooltip = FOREVER .. "Safe Triggers' parts stay." })
-    antiLag:AddSwitch({ Text = "Disable 3D Rendering", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
     antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = HIDDEN .. "other players' characters." })
-    antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; this window stays" })
-    antiLag:AddSwitch({ Text = "Anti Lag", Flag = "antilag.enabled", Tooltip = "Lowest graphics quality, still water, no shadows or fog" })
-    -- Atlas X
-    antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
-
-    Binder.watch("ui.showmissing", function(show)
-        window:SetShowMissing(show ~= false)
-    end)
 
     return tab
 end
@@ -24784,17 +25302,13 @@ return function(window)
     -- Left column ------------------------------------------------------------
     -- [Atlas shot] Field, Autofarm, Auto Sprinkler, Auto Dig
     local farm = tab:AddSection("Farming")
+    farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddDropdown({ Text = "Field", Flag = "autofarm.field1", Options = Fields.names })
 
     local treeOk, treeError = pcall(function()
-        -- A tree under Field: options that only matter when a farm field is the Coconut
-        -- Field (the Coconut Crab spawns there). The branch is drawn while that field is
-        -- chosen; until then one grey line says it will appear.
+        -- A tree under Field: options that only matter while the farm field is the Coconut
+        -- Field (the Coconut Crab spawns there); it is only there while that field is chosen.
         local COCONUT = "Coconut Field"
-        local coconutHint = farm:AddLabel({
-            Text = "Coconut Field adds: Kill Coconut Crab, Kill Method, Fallback Field",
-            Sub = true,
-        })
         local coconut = Branch.group(farm)
         coconut:AddSwitch({
             Text = "Kill Coconut Crab",
@@ -24823,9 +25337,7 @@ return function(window)
         })
         coconut:Layout()
         local function refreshCoconut()
-            local chosen = Config.get("autofarm.field1") == COCONUT
-            coconut.Frame.Visible = chosen
-            coconutHint.Frame.Visible = not chosen
+            farm:SetShown(coconut.Frame, Config.get("autofarm.field1") == COCONUT)
         end
         refreshCoconut()
         window.Maid:Give(Config.onChanged("autofarm.field1", refreshCoconut))
@@ -24833,7 +25345,6 @@ return function(window)
     if not treeOk then
         Logger.warn("Coconut Field options could not be built: " .. tostring(treeError))
     end
-    farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
     farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing your collector (scythe, rake ...) the whole time this is on" })
     farm:AddSwitch({
@@ -24885,6 +25396,7 @@ return function(window)
 
     -- Atlas autofarm.* keys
     local farmSettings = tab:AddSection("Farm Settings", false, true)
+    farmSettings:AddHeading("Moving")
     farmSettings:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
     farmSettings:AddDropdown({
         Text = "Pattern Start",
@@ -24892,27 +25404,49 @@ return function(window)
         Options = { "Top Left", "Top Right", "Bottom Left", "Bottom Right", "Closest" },
         Tooltip = "Corner of the field where the pattern begins; Closest starts at the corner nearest to you",
     })
-    farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
+    farmSettings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
+    farmSettings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
+    farmSettings:AddHeading("Tokens")
+    farmSettings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
+    farmSettings:AddSwitch({
+        Text = "Ignore Honey Tokens",
+        Flag = "autofarm.ignorehoneytokens",
+        Tooltip = "Leaves the plain honey tokens alone so only the power tokens are picked up",
+    })
     farmSettings:AddModal({
         Text = "Priority Tokens",
         Flag = "autofarm.prioritytokens",
         Options = TokenKinds.options(),
         Tooltip = "Tokens picked up before all others (after falling coconuts and precise targets), nearest first. Choose abilities, fruit, treats or other items",
     })
+    farmSettings:AddSwitch({ Text = "Farm Duped Tokens", Flag = "autofarm.farmdupedtokens", Tooltip = "Stand on the tokens a Digital Bee duplicates until they are charged. Needs a Digital Bee" })
+    farmSettings:AddHeading("In the field")
     farmSettings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
     farmSettings:AddSwitch({ Text = "Farm Balloons", Flag = "autofarm.farmballoons2", Tooltip = "Stand under your field balloons" })
     farmSettings:AddSwitch({ Text = "Farm Fires", Flag = "autofarm.farmflames" })
     farmSettings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
     farmSettings:AddSwitch({ Text = "Farm Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walk to flowers with a leaf on them" })
     farmSettings:AddSwitch({ Text = "Farm Marks", Flag = "autofarm.farmmarks" })
+    farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
+    farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
+    farmSettings:AddSwitch({ Text = "Farm Blooms", Flag = "autofarm.farmblooms" })
+    farmSettings:AddSwitch({ Text = "Farm Petals", Flag = "autofarm.farmpetals" })
+    farmSettings:AddSwitch({ Text = "Farm Triangulate", Flag = "autofarm.farmtriangulate" })
+    farmSettings:AddHeading("Falling")
+    farmSettings:AddSwitch({ Text = "Farm Coconuts", Flag = "autofarm.farmcoconuts", Tooltip = "Stand where a coconut is about to land" })
+    farmSettings:AddSwitch({ Text = "Farm Combo Coconuts", Flag = "autofarm.farmcombococonuts" })
+    farmSettings:AddSlider({ Text = "Combo Amount", Flag = "autofarm.comboamount", Min = 0, Max = 50, Tooltip = "Only combo coconuts at this combo or higher (0 = any)" })
+    farmSettings:AddSwitch({ Text = "Farm Showers", Flag = "autofarm.farmshowers" })
+    farmSettings:AddSwitch({ Text = "Farm Meteor Showers", Flag = "autofarm.farmmeteorshowers" })
+    farmSettings:AddHeading("Precise")
     farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
+    farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
     farmSettings:AddSwitch({
         Text = "Finish Precise Groups",
         Flag = "autofarm.precisegroup",
         Tooltip = "A Precise token makes three targets. Once the farmer goes for one, it finishes the other two before it goes for a target of another token (it gives up on a group after 5 s). Off: always the nearest target",
     })
     farmSettings:AddSwitch({ Text = "Pace Precise Targets", Flag = "autofarm.precisepace", Tooltip = "Before running to a Precise target, wait so that distance divided by time stays within the game's own walk speed, however fast you run (the walk speed override can stay at 70; the Precise Speed Limit is a separate cap on the running speed). Reaching targets faster than the server expects is suspected of getting accounts kicked" })
-    farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
     farmSettings:AddSlider({
         Text = "Precise Refresh",
         Flag = "autofarm.preciserefresh",
@@ -24922,26 +25456,8 @@ return function(window)
         Suffix = "s",
         Tooltip = "Precise targets and marks are only touched when the Precision buff is missing, below x10, or has this many seconds left or fewer (it lasts 60). At 60 they are always touched; at 0 only when the buff has run out. While Precise Convert needs them (the bag at Precise At or fuller) they are touched whatever the buff says",
     })
-    farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
-    farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
-    farmSettings:AddSwitch({ Text = "Farm Duped Tokens", Flag = "autofarm.farmdupedtokens", Tooltip = "Stand on the tokens a Digital Bee duplicates until they are charged. Needs a Digital Bee" })
-    farmSettings:AddSwitch({ Text = "Farm Blooms", Flag = "autofarm.farmblooms" })
-    farmSettings:AddSwitch({ Text = "Farm Petals", Flag = "autofarm.farmpetals" })
-    farmSettings:AddSwitch({ Text = "Farm Triangulate", Flag = "autofarm.farmtriangulate" })
-    farmSettings:AddSwitch({ Text = "Farm Coconuts", Flag = "autofarm.farmcoconuts", Tooltip = "Stand where a coconut is about to land" })
-    farmSettings:AddSwitch({ Text = "Farm Combo Coconuts", Flag = "autofarm.farmcombococonuts" })
-    farmSettings:AddSlider({ Text = "Combo Amount", Flag = "autofarm.comboamount", Min = 0, Max = 50, Tooltip = "Only combo coconuts at this combo or higher (0 = any)" })
-    farmSettings:AddSwitch({ Text = "Farm Showers", Flag = "autofarm.farmshowers" })
-    farmSettings:AddSwitch({ Text = "Farm Meteor Showers", Flag = "autofarm.farmmeteorshowers" })
-    -- Atlas X
-    farmSettings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
-    farmSettings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
-    farmSettings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
-    farmSettings:AddSwitch({
-        Text = "Ignore Honey Tokens",
-        Flag = "autofarm.ignorehoneytokens",
-        Tooltip = "Leaves the plain honey tokens alone so only the power tokens are picked up",
-    })
+    farmSettings:AddHeading("Sprinklers")
+    farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
     local sprinklerLabel = farmSettings:AddLabel({ Text = "Sprinkler: ...", Sub = true })
     tab:Loop("farming.sprinkler", 2, function()
         sprinklerLabel:Set("Sprinkler: " .. (Sprinklers.equipped() or "none equipped") .. " (detected)")
@@ -24961,24 +25477,27 @@ return function(window)
     convert:AddSlider({ Text = "Convert At", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
     convert:AddSwitch({ Text = "Wait Before Converting", Flag = "convert.waitBeforeConverting", Tooltip = "When the bag is full, keep farming for Time To Wait seconds before going to convert" })
     convert:AddSlider({ Text = "Time To Wait", Flag = "convert.timeToWait", Min = 0, Max = 60, Suffix = "s" })
+    convert:AddSwitch({ Text = "Reset When Converting", Flag = "convert.resetWhenConverting", Tooltip = "When the bag is full and you are away from the hive, respawn to get there at once, then go back to the field" })
+    convert:AddHeading("Hive balloon")
     convert:AddSwitch({ Text = "Convert Hive Balloon", Flag = "convert.convertHiveBalloon" })
     convert:AddTextbox({ Text = "Convert Balloon At", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
     convert:AddSwitch({ Text = "Always Convert Balloon", Flag = "convert.alwaysConvertBalloon", Tooltip = "Empty the hive balloon on every trip to the hive, whatever it holds (needs Convert Hive Balloon)" })
     convert:AddSwitch({ Text = "Convert At 6x Bubble Bloat", Flag = "convert.convert6xBubbleBloat", Tooltip = "Empty the hive balloon while Bubble Bloat is at x6, when the hive converts six times faster (needs Convert Hive Balloon)" })
+    convert:AddHeading("Converting in the field")
+    convert:AddSwitch({ Text = "Instant Converter", Flag = "convert.instantToggle" })
+    convert:AddDropdown({ Text = "Converter", Flag = "convert.instantType", Options = Data.InstantConverters })
     convert:AddSwitch({ Text = "Convert In Field", Flag = "convert.convertField", Tooltip = "Use the instant converter from where you stand in the field. Off: walk to the converter first (needs Instant Converter)" })
     convert:AddSwitch({ Text = "Use Coconuts", Flag = "convert.coconut", Tooltip = "At Coconut At, use a Coconut item and catch the falling coconut: it turns pollen into honey tokens" })
     convert:AddSlider({ Text = "Coconut At", Flag = "convert.coconutAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
-    convert:AddSwitch({ Text = "Instant Converter", Flag = "convert.instantToggle" })
-    convert:AddDropdown({ Text = "Converter", Flag = "convert.instantType", Options = Data.InstantConverters })
-    convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
-    convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
-    convert:AddSwitch({ Text = "Reset When Converting", Flag = "convert.resetWhenConverting", Tooltip = "When the bag is full and you are away from the hive, respawn to get there at once, then go back to the field" })
     convert:AddSwitch({
         Text = "Stand In Precise",
         Flag = "convert.standInPrecise",
         Tooltip = "Once the bag reaches Precise At, stand on a purple Precise target until the bee shoots it, so the shot hits you",
     })
     convert:AddSlider({ Text = "Precise At", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
+    convert:AddHeading("Mask")
+    convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
+    convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
     convert:AddButton({
         Text = "Convert Now",
         Callback = function()
@@ -25023,6 +25542,7 @@ return function(window)
     })
     patternRow:AddButton({
         Text = "Delete",
+        Kind = "danger",
         Callback = function()
             local name = Config.get("autofarm.pattern")
             local ok, err = Patterns.deleteCustom(name)
@@ -25074,8 +25594,8 @@ return function(window)
     local function showLeft()
         leftLabel:Set(Sprouts.leftText())
     end
-    Config.onChanged("sprouts.left", showLeft)
-    Config.onChanged("sprouts.amount", showLeft)
+    window.Maid:Give(Config.onChanged("sprouts.left", showLeft))
+    window.Maid:Give(Config.onChanged("sprouts.amount", showLeft))
     local sproutStatus = sprouts:AddLabel({ Text = "Status: " .. Sprouts.status(), Sub = true })
     tab:Loop("farming.sprouts", 1, function()
         sproutStatus:Set("Status: " .. Sprouts.status())
@@ -25145,12 +25665,11 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Util = require("Core/Util")
-local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local HivePlan = require("Game/HivePlan")
 local HiveComps = require("Game/HiveComps")
-local Theme = require("UI/Theme")
+local BeePicker = require("UI/BeePicker")
 local HiveGrid = require("UI/HiveGrid")
 local CompList = require("UI/CompList")
 local HiveBuilder = require("Features/Hive/HiveBuilder")
@@ -25167,8 +25686,8 @@ end
 
 return function(window)
     local tab = window:AddTab({ Name = "Hive", Split = true })
-    local wide = Theme.Sizes.WideControlWidth
     local refresh -- defined below
+    local quiet = false -- several settings are being written: refresh once, after the last
 
     local function planned()
         return copy(Config.get("hive.plancells")), copy(Config.get("hive.planedits"))
@@ -25176,10 +25695,13 @@ return function(window)
 
     -- The tab plans cell by cell; the counts are kept in step (export, progress list).
     local function savePlan(cells, edits)
+        quiet = true
         Config.set("hive.planmode", HivePlan.MODE_PATTERN)
         Config.set("hive.plancells", cells)
         Config.set("hive.planedits", edits or {})
         Config.set("hive.plancounts", HivePlan.counts(cells))
+        quiet = false
+        refresh()
     end
 
     local function hiveCells()
@@ -25190,34 +25712,33 @@ return function(window)
     local hive = tab:AddSection("Hive")
     local statusLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
 
-    local choices = { { text = "No change", value = false } }
-    for _, beeType in ipairs(Data.allBeeTypes()) do
-        table.insert(choices, { text = (string.gsub(CompList.displayName(beeType), " Bee$", "")), value = beeType })
-    end
-    local grid
-    grid = HiveGrid.new(hive, {
+    local grid = HiveGrid.new(hive, {
         OnSelect = function(x, y)
             local key = HivePlan.key(x, y)
             local current = "locked"
             for _, cell in ipairs(hiveCells()) do
                 if cell.x == x and cell.y == y and not cell.locked then
-                    current = HivePlan.isEmptyType(cell.type) and "empty" or CompList.displayName(cell.type)
+                    current = HivePlan.isEmptyType(cell.type) and "empty" or BeePicker.displayName(cell.type)
                 end
             end
-            grid:Pick(("Cell %s: %s"):format(key, current), choices, function(value)
-                local cells, edits = planned()
-                cells[key] = value or nil
-                edits[key] = value and true or nil
-                savePlan(cells, edits)
-                refresh()
-            end)
+            BeePicker.open(window, {
+                Title = "Cell " .. key,
+                Note = "Now: " .. current,
+                Selected = planned()[key],
+                Pick = function(beeType)
+                    local cells, edits = planned()
+                    cells[key] = beeType
+                    edits[key] = beeType and true or nil
+                    savePlan(cells, edits)
+                end,
+            })
         end,
     })
     hive:AddLabel({ Text = "Tap a cell to change it. Yellow: your change. Red: missing. Green: done", Sub = true })
 
-    local actions = hive:AddRow()
-    local startButton = actions:AddButton({
+    local startButton = hive:AddButton({
         Text = "Start Building",
+        Kind = "primary",
         Tooltip = "Builds the grid with Auto Build (press again to stop): it hatches Basic eggs into empty cells and uses Royal Jelly within your budget. Set a Royal Jelly Budget under Auto Build, or it only hatches eggs. Event bees cannot be rolled. Bees of the rarity chosen in Protect Bees From and above are never replaced",
         Callback = function()
             if Config.get("hive.autobuild") == true then
@@ -25230,23 +25751,23 @@ return function(window)
                 local budget = tonumber(Config.get("hive.rjbudget")) or 0
                 window:Notify("Hive", budget > 0 and "Auto Build started" or "Auto Build started. Set a Royal Jelly Budget to let it roll", 5)
             end
-            refresh()
         end,
     })
+    local actions = hive:AddRow()
     actions:AddButton({
         Text = "Copy My Hive",
         Tooltip = "Makes the bees you have now the plan, each in its cell",
         Callback = function()
             savePlan((HivePlan.snapshot(Hive.cells())), {})
-            refresh()
         end,
     })
     actions:AddButton({
-        Text = "Clear",
+        Text = "Clear Plan",
+        Kind = "danger",
+        Confirm = "Press again",
         Tooltip = "Removes the whole plan",
         Callback = function()
             savePlan({}, {})
-            refresh()
         end,
     })
 
@@ -25272,13 +25793,12 @@ return function(window)
             ("Loaded: %s. Change any cell, or press Start Building.%s"):format(comp.name, paused and " Auto Build was paused." or ""),
             5
         )
-        refresh()
     end
     comps:AddDropdown({
         Text = "Comp",
         Flag = "hive.comp",
         Options = HiveComps.names(),
-        Width = wide,
+        Wide = true,
         Callback = loadComp,
         Tooltip = "Ready-made hive compositions from community guides, by colour and stage. Choosing one loads it into the grid and starts nothing. Counts marked sourced are the guide's; own mix means the guides name the bees but give no counts",
     })
@@ -25336,7 +25856,7 @@ return function(window)
         Text = "Protect Bees From",
         Flag = "hive.protect",
         Options = HivePlan.PROTECT_OPTIONS,
-        Width = wide,
+        Wide = true,
         Tooltip = "Bees of this rarity or higher are never replaced by Royal Jelly (default Epic: Epic, Legendary and Mythic bees stay). Gifted bees and bees this version does not know (event bees) are never replaced either. Nothing = any non-gifted bee may be replaced. Lower it when a planned cell holds a bee you are happy to lose",
     })
     build:AddButton({
@@ -25344,7 +25864,6 @@ return function(window)
         Tooltip = "Sets the used count back to 0, so the budget starts again",
         Callback = function()
             HiveBuilder.resetUsed()
-            refresh()
         end,
     })
 
@@ -25387,7 +25906,6 @@ return function(window)
             savePlan(mode == HivePlan.MODE_COUNTS and HivePlan.layout(counts, hiveCells()) or cells, {})
             importBox:Set("")
             window:Notify("Hive", "Plan imported" .. (notes and (" (" .. notes .. ")") or ""), 4)
-            refresh()
         end,
     })
 
@@ -25443,8 +25961,7 @@ return function(window)
             compNote:Set("Choosing a comp fills the grid. Nothing is built yet")
         end
 
-        local stats = GameModules.stats()
-        local jelly = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.RoyalJelly) or 0
+        local jelly = GameModules.itemCount("RoyalJelly")
         budgetLabel:Set(
             ("Royal Jelly: %d owned | used %d of %d"):format(
                 jelly,
@@ -25456,7 +25973,9 @@ return function(window)
 
     for _, flag in ipairs({ "hive.plancells", "hive.planedits", "hive.strict", "hive.rjused", "hive.comp", "hive.autobuild" }) do
         window.Maid:Give(Config.onChanged(flag, function()
-            refresh()
+            if not quiet then
+                refresh()
+            end
         end))
     end
     tab:Loop("ui.hive", 1.5, refresh)
@@ -25467,59 +25986,59 @@ end
 BUNDLED_MODULES["Tabs/Home"] = function(...)
 --[[
     Tabs/Home.lua
-    Status overview, session stats and quick actions (Stop Everything).
-    There is no screenshot of Atlas's Home tab, so this is Atlas X's own.
+    What Atlas X is doing, this session's numbers, quick switches, the balance between collecting
+    and converting, and what comes next. There is no screenshot of Atlas's Home tab, so this is
+    Atlas X's own.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Config = require("Configuration/ConfigManager")
-local Info = require("Configuration/Info")
+local Autofarm = require("Features/Farming/Autofarm")
+local Balance = require("Features/Home/Balance")
+local Bosses = require("Game/Bosses")
+local Convert = require("Features/Farming/Convert")
+local Player = require("Game/Player")
 local Runner = require("Features/Runner")
 local Stats = require("Features/Home/Stats")
-local Convert = require("Features/Farming/Convert")
-local Balance = require("Features/Home/Balance")
-local Autofarm = require("Features/Farming/Autofarm")
+local UpNext = require("Features/Home/UpNext")
+local Util = require("Core/Util")
+local Widgets = require("UI/Widgets")
+
+local UP_NEXT = 6 -- lines
+local HISTORY = 18 -- pieces of 10 minutes (Stats.history)
+
+local VERDICT_COLORS = {
+    ["Balanced"] = "Good",
+    ["Low conversion rate"] = "Caution",
+    ["Bag full"] = "Bad",
+}
 
 return function(window)
     local tab = window:AddTab({ Name = "Home", Split = true })
+    local number = Util.formatNumber
 
     local status = tab:AddSection("Status")
-    local taskLabel = status:AddLabel("Task: Idle")
-    local fieldLabel = status:AddLabel({ Text = "Field: -", Sub = true })
-    local statLabels = {}
-    for _, line in ipairs(Stats.summary()) do
-        statLabels[line[1]] = status:AddLabel({ Text = line[1] .. ": " .. line[2], Sub = true })
-    end
+    local now = Widgets.headline(status)
+    local tiles = Widgets.tiles(status, { { "Honey / hour", "Honey" }, { "Gained", "Conversions", "Uptime" } })
+    local bag = Widgets.meter(status, "Bag")
+    local chart = Widgets.columns(status, {
+        Text = "Honey per 10 min",
+        Count = HISTORY,
+        From = "3 h ago",
+        Empty = "nothing yet",
+        Describe = function(piecesAgo, value)
+            return (piecesAgo == 0 and "now: " or ("%d min ago: "):format(piecesAgo * 10)) .. value
+        end,
+    })
 
-    -- Balance: do the bees convert as fast as the bag fills? (Features/Home/Balance.lua)
-    local balance = tab:AddSection("Balance")
-    local balanceLabel = balance:AddLabel("Balance: measuring ...")
-    local balanceLines = {}
-    for index = 1, 5 do
-        balanceLines[index] = balance:AddLabel({ Text = " ", Sub = true })
-    end
+    -- what comes next: dispensers, planters, Memory Match games and bosses that are switched on
+    local upNext = tab:AddSection("Up Next")
+    local lines = Widgets.lines(upNext, UP_NEXT)
 
-    local function refresh()
-        taskLabel:Set("Task: " .. Runner.status())
-        fieldLabel:Set("Field: " .. tostring(Autofarm.currentField() or "-"))
-        for _, line in ipairs(Stats.summary()) do
-            local label = statLabels[line[1]]
-            if label then
-                label:Set(line[1] .. ": " .. line[2])
-            end
-        end
-        local result = Balance.status()
-        balanceLabel:Set("Balance: " .. result.verdict)
-        for index, label in ipairs(balanceLines) do
-            label:Set(result.detail[index] or " ")
-        end
-    end
-    tab:Loop("ui.home", 1, refresh)
-
+    -- Quick Actions ------------------------------------------------------------------------------
     local quick = tab:AddSection("Quick Actions", true)
-    -- [Atlas] "Stop Everything" is a switch (runtimeFlags.stop): it pauses
-    -- everything while on and leaves every setting as it is.
+    -- [Atlas] "Stop Everything" is a switch (runtimeFlags.stop): it pauses everything while on and
+    -- leaves every setting as it is.
     local stopSwitch = quick:AddSwitch({
         Text = "Stop Everything",
         Default = Runner.isPaused(),
@@ -25539,16 +26058,20 @@ return function(window)
     quick:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Same switch as Farming > Autofarm" })
     quick:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled" })
     quick:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled" })
-    quick:AddButton({
+    local refresh
+    local buttons = quick:AddRow()
+    buttons:AddButton({
         Text = "Convert Now",
+        Kind = "primary",
         Tooltip = "Go to the hive and start making honey",
         Callback = function()
             local ok, err = Convert.convertNow()
             window:Notify("Convert", ok and "Converting" or ("Failed: " .. tostring(err)))
         end,
     })
-    quick:AddButton({
-        Text = "Reset Session Stats",
+    buttons:AddButton({
+        Text = "Reset Stats",
+        Tooltip = "Starts this session's numbers again from zero",
         Callback = function()
             Stats.reset()
             Balance.reset()
@@ -25556,15 +26079,45 @@ return function(window)
         end,
     })
 
-    local about = tab:AddSection("About", true)
-    about:AddLabel({
-        Text = ("%s v%s - Bee Swarm Simulator automation. Press %s or the AX button to hide/show."):format(
-            Info.Name,
-            Info.Version,
-            tostring(Config.get("ui.togglekey"))
-        ),
-        Sub = true,
-    })
+    -- Balance: do the bees convert as fast as the bag fills? (Features/Home/Balance.lua)
+    local balance = tab:AddSection("Balance", true)
+    local verdict = Widgets.headline(balance)
+    local reason = balance:AddLabel({ Text = " ", Sub = true })
+    local collecting = Widgets.meter(balance, "Collecting")
+    local converting = Widgets.meter(balance, "Converting")
+
+    refresh = function()
+        local text = Runner.status()
+        local field = tostring(Autofarm.currentField() or "")
+        local known = field ~= "" and string.find(text, field, 1, true) ~= nil
+        now:Set(text, Runner.isPaused() and "Caution" or Runner.current() and "Good" or "Disabled", not known and field or "")
+        tiles:Set("Honey", number(Player.honey()))
+        tiles:Set("Honey / hour", number(Stats.honeyPerHour()))
+        tiles:Set("Gained", number(Stats.honeyGained()))
+        tiles:Set("Conversions", Stats.get("conversions"))
+        tiles:Set("Uptime", Util.formatDuration(Stats.uptime()))
+        local percent = Player.pollenPercent()
+        bag:Set(percent / 100, ("%s / %s  (%d%%)"):format(number(Player.pollen()), number(Player.capacity()), math.floor(percent)))
+        chart:Set(Stats.history(), number)
+
+        local result = Balance.status()
+        verdict:Set(result.verdict, VERDICT_COLORS[result.verdict] or "Disabled", ("%d%% at the hive"):format(result.share * 100 + 0.5))
+        reason:Set(result.reason or (result.collect and "Needs one conversion to compare" or "Needs a few seconds in the field"))
+        local fastest = math.max(result.collect or 0, result.convert or 0, 1)
+        collecting:Set((result.collect or 0) / fastest, result.collect and (number(result.collect) .. " pollen / s") or "-")
+        converting:Set((result.convert or 0) / fastest, result.convert and (number(result.convert) .. " pollen / s") or "-")
+
+        local list = {}
+        for index, entry in ipairs(UpNext.list(UP_NEXT)) do
+            local ready = entry.Seconds <= 0
+            list[index] = { entry.Name, ready and "ready" or Bosses.formatSeconds(entry.Seconds), ready and "Good" or nil }
+        end
+        if #list == 0 then
+            list[1] = { "Nothing with a timer is on", "" }
+        end
+        lines:Set(list)
+    end
+    tab:Loop("ui.home", 1, refresh)
 
     return tab
 end
@@ -25608,7 +26161,6 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
-local Theme = require("UI/Theme")
 local AutoPlanters = require("Features/Planters/AutoPlanters")
 
 return function(window)
@@ -25620,7 +26172,7 @@ return function(window)
         Text = "Planter Method",
         Flag = "planters.method",
         Options = { "Manual", "Nectar" },
-        Width = Theme.Sizes.WideControlWidth,
+        Wide = true,
         Tooltip = "Manual: each slot's own field. Nectar: the field of the nectar (from Nectar Priority) with the least buff time left; the slot keeps its planter and harvest time",
     })
     main:AddSwitch({
@@ -25671,7 +26223,6 @@ BUNDLED_MODULES["Tabs/Quests"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Theme = require("UI/Theme")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local QuestFarming = require("Features/Quests/QuestFarming")
@@ -25725,17 +26276,24 @@ return function(window)
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] in this order
     local farming = tab:AddSection("Quest Settings", true)
-    local wide = Theme.Sizes.WideControlWidth
-    farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Width = wide })
-    farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Width = wide })
-    farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Width = wide })
+    farming:AddSwitch({
+        Text = "Farm Quests",
+        Flag = "autoquest.farm",
+        Tooltip = "Farm the field, mobs or minigame the active quests from the selected quest givers ask for",
+    })
+    local questStatus = farming:AddLabel({ Text = QuestFarming.status(), Sub = true })
+    farming:AddHeading("Fields")
+    farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Wide = true })
+    farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Wide = true })
+    farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Wide = true })
     farming:AddDropdown({
         Text = "Goo Method",
         Flag = "autoquest.goomethod",
         Options = { "Passive", "Gumdrops" },
-        Width = wide,
+        Wide = true,
         Tooltip = "How a Collect Goo quest task is finished. Passive: farm the field as usual and rely on gummy gear and bees (Gummy Boots, Gummy Bee ...), nothing is used up. Gumdrops: while the task needs goo and you stand in its field, a Gumdrops is dropped about every 2.5 s (needs Gumdrops in your inventory; Passive is used when you have none). Needs Farm Quests and Farm Goo",
     })
+    farming:AddHeading("Tasks to do")
     farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
     farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
     farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })
@@ -25768,13 +26326,7 @@ return function(window)
     farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
     farming:AddMissing("Switch", "Use Old Tool")
     -- Atlas X
-    farming:AddSwitch({
-        Text = "Farm Quests",
-        Flag = "autoquest.farm",
-        Tooltip = "Farm the field, mobs or minigame the active quests from the selected quest givers ask for",
-    })
     farming:AddSwitch({ Text = "Farm Tokens", Flag = "autoquest.tokens" })
-    local questStatus = farming:AddLabel({ Text = QuestFarming.status(), Sub = true })
 
     tab:Loop("ui.quests", 2, function()
         questStatus:Set(QuestFarming.status())
@@ -25838,16 +26390,16 @@ return function(window)
     })
 
     -- Atlas warned when a list switch was turned on with nothing selected.
-    Config.onChanged("rbc.upgradesenabled", function(enabled)
+    window.Maid:Give(Config.onChanged("rbc.upgradesenabled", function(enabled)
         if enabled and #RoboChallenge.parseList(Config.get("rbc.upgrades")) == 0 then
             window:Notify("Auto Buy Upgrades", "No upgrades selected")
         end
-    end)
-    Config.onChanged("rbc.materialsenabled", function(enabled)
+    end))
+    window.Maid:Give(Config.onChanged("rbc.materialsenabled", function(enabled)
         if enabled and #RoboChallenge.parseList(Config.get("rbc.materials")) == 0 then
             window:Notify("Auto Use Materials", "No materials selected")
         end
-    end)
+    end))
 
     return tab
 end
@@ -25855,19 +26407,13 @@ end
 BUNDLED_MODULES["Tabs/Special"] = function(...)
 --[[
     Tabs/Special.lua
-    Features only Atlas X has; Atlas does not have them. Controls added here
-    use settings that are saved in Atlas X's own part of a config file
-    (the "atlasx" block), so Atlas never reads them.
-
-    Appearance: theme, animated background, UI scale and the picture on the
-    toggle button (the Atlas X badge or a bee: Atlas's own button is the
-    Windy Bee).
+    Features only Atlas X has: Lite Mode, and how the window looks (theme, animated background,
+    scale, the toggle button's picture and the status beside it). Their settings are saved in Atlas
+    X's own part of a config file (the "atlasx" block).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Binder = require("Features/Binder")
-local Config = require("Configuration/ConfigManager")
 local Theme = require("UI/Theme")
 local Logo = require("UI/Logo")
 
@@ -25885,8 +26431,8 @@ return function(window)
     lite:AddLabel({ Text = "No animated background, turning logo or turning border here", Sub = true })
     lite:AddLabel({ Text = "Fully reversible. Hide Flowers / Bees etc. (Debug > Anti Lag) are not part of it: they cannot be undone", Sub = true })
 
-    local appearance = tab:AddSection("Appearance")
-    appearance:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names() })
+    local appearance = tab:AddSection("Appearance", true)
+    appearance:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names(), Wide = true })
     appearance:AddSwitch({
         Text = "Animated Background",
         Flag = "ui.animatedbg",
@@ -25896,45 +26442,15 @@ return function(window)
         Text = "Toggle Icon",
         Flag = "ui.toggleicon",
         Options = Logo.Icons,
-        Tooltip = "The picture on the button that opens and hides the window. Every bee has its own colours, ring and click effect (Windy: wind streaks, Precise: crosshairs, Buoyant: bubbles, Fire: embers ...)",
+        Wide = true,
+        Tooltip = "The picture on the round button that opens and hides the window. Every bee has its own colours, ring and click effect",
+    })
+    appearance:AddSwitch({
+        Text = "Mini Status",
+        Flag = "ui.ministatus",
+        Tooltip = "While the window is hidden, the round button shows the running task, honey per hour and how full the bag is",
     })
     appearance:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
-
-    -- An icon from an older list (all 46 bees were offered once) that is gone goes back to the badge.
-    local iconKnown = false
-    for _, name in ipairs(Logo.Icons) do
-        iconKnown = iconKnown or name == Config.get("ui.toggleicon")
-    end
-    if not iconKnown then
-        Config.set("ui.toggleicon", "Atlas X")
-    end
-
-    if Config.get("ui.theme") == "Atlas Blue" then
-        Config.set("ui.theme", "Classic Blue") -- renamed theme
-    end
-    Binder.watch("ui.theme", function(name)
-        Theme.apply(name)
-    end)
-    local function updateBackground()
-        if window.Backdrop then
-            window.Backdrop:SetAnimated(Config.get("ui.animatedbg") ~= false and not Config.get("special.lite"))
-        end
-    end
-    Binder.watch("ui.animatedbg", updateBackground)
-    Binder.watch("special.lite", function(enabled)
-        window:SetLite(enabled == true)
-        updateBackground()
-    end)
-    Binder.watch("ui.toggleicon", function(name)
-        window:SetToggleIcon(name)
-    end)
-    Binder.watch("ui.scale", function(scale)
-        window:SetUserScale((tonumber(scale) or 100) / 100)
-    end)
-    -- The switch is in Debug, where Atlas has it.
-    Binder.watch("ui.mobilebutton", function(visible)
-        window:SetToggleButtonVisible(visible ~= false)
-    end)
 end
 end
 BUNDLED_MODULES["Tabs/Toys"] = function(...)
@@ -26019,6 +26535,13 @@ return function(window)
 
     -- Left column ------------------------------------------------------------
     local toys = tab:AddSection("Dispensers", false, true)
+    toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
+    toys:AddSwitch({
+        Text = "Only What Progression Needs",
+        Flag = "toys.onlyneeded",
+        Tooltip = "With Auto Progression on, skip dispensers the route has no use for. Ones you cannot use or reach are always skipped",
+    })
+    toys:AddHeading("Claim")
     toySwitch(toys, "Treat Dispenser", "Treat Dispenser")
     toySwitch(toys, "Strawberry Dispenser", "Strawberry Dispenser")
     toySwitch(toys, "Coconut Dispenser", "Coconut Dispenser")
@@ -26029,28 +26552,25 @@ return function(window)
     -- Atlas X
     toySwitch(toys, "Honey Dispenser", "Honey Dispenser")
     toySwitch(toys, "Blueberry Dispenser", "Blueberry Dispenser")
+    toys:AddHeading("Boosters")
     toys:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
     toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
     toys:AddMissing("Dropdown", "Booster Field Blacklist")
-    toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
-    toys:AddSwitch({
-        Text = "Only What Progression Needs",
-        Flag = "toys.onlyneeded",
-        Tooltip = "With Auto Progression on, skip dispensers the route has no use for. Ones you cannot use or reach are always skipped",
-    })
+    toys:AddHeading("Timers")
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
 
     local memory = tab:AddSection("Memory Match", false, true)
+    memory:AddSwitch({ Text = "Auto Memory Match", Flag = "memorymatch.enabled", Tooltip = "Master switch: play the games switched on below when they are ready" })
+    memory:AddHeading("Games")
     gameSwitch(memory, "Memory Match", "memorymatch.basic")
     gameSwitch(memory, "Mega Memory Match", "memorymatch.mega")
     gameSwitch(memory, "Extreme Memory Match", "memorymatch.extreme")
     gameSwitch(memory, "Winter Memory Match", "memorymatch.winter")
     -- Atlas X
     gameSwitch(memory, "Night Memory Match", "memorymatch.night")
-    memory:AddSwitch({ Text = "Auto Memory Match", Flag = "memorymatch.enabled", Tooltip = "Master switch: play the games ticked above when they are ready" })
     local memoryStatus = memory:AddLabel({ Text = MemoryMatch.status(), Sub = true })
-    memory:AddButton({ Text = "Reset Memory Match Timers", Callback = MemoryMatch.resetTimers })
+    memory:AddButton({ Text = "Reset Timers", Callback = MemoryMatch.resetTimers })
 
     local shrine = tab:AddSection("Wind Shrine", false, true)
     shrine:AddSwitch({ Text = "Auto Wind Shrine", Flag = "toys.windshrine" })
@@ -26080,6 +26600,7 @@ return function(window)
     shrine:AddSlider({ Text = "Every", Flag = "toys.windshrineinterval", Min = 5, Max = 240, Step = 5, Suffix = "m" })
     shrine:AddButton({
         Text = "Donate Now",
+        Kind = "primary",
         Callback = function()
             WindShrine.donate(nil)
         end,
@@ -26104,14 +26625,26 @@ return function(window)
     -- [Atlas shot] status lines, Auto Progression, Show Blender Messages, an
     -- "Import Route" box and Export / Reset Route buttons.
     local progression = tab:AddSection("Progression")
-    progression:AddLabel("Default route is built in.")
-    local progressionStatus = progression:AddLabel(AutoProgression.status())
     progression:AddSwitch({
         Text = "Auto Progression",
         Flag = "progression.enabled",
-        Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes",
+        Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes. A route is built in; paste your own under Route",
     })
-    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Not available." })
+    local progressionStatus = progression:AddLabel({ Text = AutoProgression.status(), Sub = true })
+    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
+    progression:AddSwitch({
+        Text = "Farm Best Field",
+        Flag = "progression.bestfield",
+        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
+    })
+    progression:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
+    progression:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
+    progression:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
+    progression:AddHeading("Bees")
+    progression:AddSwitch({ Text = "No Basic Bees", Flag = "progression.nobasic", Tooltip = "A Royal Jelly on every plain Basic Bee, bought when the honey is there (250k each). Gifted Basic Bees are left alone" })
+    progression:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
+    progression:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
+    progression:AddHeading("Route")
     local routeBox
     routeBox = progression:AddTextbox({
         Placeholder = "Import Route",
@@ -26125,7 +26658,8 @@ return function(window)
             routeBox:Set("")
         end,
     })
-    progression:AddButton({
+    local routeButtons = progression:AddRow()
+    routeButtons:AddButton({
         Text = "Export Route",
         Callback = function()
             local json = AutoProgression.exportRoute()
@@ -26137,26 +26671,13 @@ return function(window)
             end
         end,
     })
-    progression:AddButton({
+    routeButtons:AddButton({
         Text = "Reset Route",
         Callback = function()
             AutoProgression.resetRoute()
             window:Notify("Auto Progression", "Using the built-in route")
         end,
     })
-    -- Atlas X
-    progression:AddSwitch({ Text = "No Basic Bees", Flag = "progression.nobasic", Tooltip = "A Royal Jelly on every plain Basic Bee, bought when the honey is there (250k each). Gifted Basic Bees are left alone" })
-    progression:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
-    progression:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
-    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
-    progression:AddSwitch({
-        Text = "Farm Best Field",
-        Flag = "progression.bestfield",
-        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
-    })
-    progression:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
-    progression:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
-    progression:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
     progression:AddButton({
         Text = "Reset Progress",
         Callback = function()
@@ -26164,6 +26685,7 @@ return function(window)
             window:Notify("Auto Progression", "Route progress reset")
         end,
     })
+    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Not available." })
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open, these four
@@ -26304,6 +26826,7 @@ BUNDLED_MODULES["UI/Animate"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Util = require("Core/Util")
 
 local Animate = {}
 
@@ -26313,7 +26836,7 @@ Animate.Direction = Enum.EasingDirection.Out
 local MIN_RETARGET_TIME = 0.06 -- seconds left when the content changes mid-animation
 local RETARGET_DISTANCE = 1 -- pixels the content must change by to restart the tween
 
-local states = setmetatable({}, { __mode = "k" })
+local states = Util.instanceMap()
 
 local function info(duration)
     return TweenInfo.new(duration or Animate.Time, Animate.Style, Animate.Direction)
@@ -26456,9 +26979,9 @@ BUNDLED_MODULES["UI/Backdrop"] = function(...)
     and a thin lens streak (all white, tinted with ImageColor3). Moving
     parts use looping tweens (run by the engine) and short-lived particles;
     nothing new is spawned while the window is hidden or collapsed, and
-    with animation off (Config > Interface) only the still picture is drawn.
+    with animation off (Special > Appearance) only the still picture is drawn.
 
-        local backdrop = Backdrop.new(main, gui, window)
+        local backdrop = Backdrop.new(parent, gui) -- see UI/Chrome
         backdrop:Set(Theme.current().Backdrop) -- nil = no backdrop
         backdrop:SetAnimated(false)
 ]]
@@ -26578,13 +27101,14 @@ end
 -- Object
 -------------------------------------------------------------------------------
 
-function Backdrop.new(main, gui, window)
+function Backdrop.new(parent, gui)
     local self = setmetatable({}, Backdrop)
-    self.Main = main
+    self.Main = parent
     self.Gui = gui
-    self.Window = window
     self.Token = 0
     self.Threads = {}
+    self.Sways = {} -- the looping tweens, held still while the window is hidden
+    self.Running = true
     self.Animated = true
 
     self.Root = Create("Frame", {
@@ -26596,9 +27120,9 @@ function Backdrop.new(main, gui, window)
         ZIndex = 0,
         ClipsDescendants = true,
         Visible = false,
-        Parent = main,
+        Parent = parent,
     }, {
-        Create.corner(Theme.Sizes.WindowCorner),
+        Create.corner("WindowCorner"),
     })
     self.Gradient = Create("UIGradient", { Parent = self.Root })
     self.Layer = holder(self.Root, "Layer")
@@ -26607,8 +27131,7 @@ end
 
 -- True while the window is on screen and open.
 function Backdrop:_active()
-    local window = self.Window
-    return self.Root.Visible and self.Main.Visible and not (window and window.Minimized) and self.Gui.Enabled
+    return self.Running and self.Root.Visible and self.Main.Visible and self.Gui.Enabled
 end
 
 function Backdrop:_clear()
@@ -26619,6 +27142,10 @@ function Backdrop:_clear()
         end
     end
     self.Threads = {}
+    for _, tween in ipairs(self.Sways) do
+        tween:Cancel()
+    end
+    self.Sways = {}
     self.Layer:ClearAllChildren()
 end
 
@@ -26673,9 +27200,27 @@ end
 -- A looping back-and-forth tween (animated only).
 function Backdrop:_sway(instance, duration, goal, style)
     if self.Animated then
-        return play(instance, TweenInfo.new(duration, style or SINE, IN_OUT, -1, true), goal)
+        local tween = TweenService:Create(instance, TweenInfo.new(duration, style or SINE, IN_OUT, -1, true), goal)
+        table.insert(self.Sways, tween)
+        if self.Running then
+            tween:Play()
+        end
     end
-    return nil
+end
+
+-- False while the window is hidden or collapsed: the looping tweens stop where they are.
+function Backdrop:SetRunning(running)
+    if running == self.Running then
+        return
+    end
+    self.Running = running
+    for _, tween in ipairs(self.Sways) do
+        if running then
+            tween:Play()
+        else
+            tween:Pause()
+        end
+    end
 end
 
 function Backdrop:_size()
@@ -27337,7 +27882,7 @@ function Backdrop:Set(spec)
     end
 end
 
--- Animation on/off (Config > Interface > Animated Background). Off draws
+-- Animation on/off (Special > Appearance > Animated Background). Off draws
 -- the still picture only.
 function Backdrop:SetAnimated(animated)
     animated = animated ~= false
@@ -27356,6 +27901,178 @@ function Backdrop:Destroy()
 end
 
 return Backdrop
+end
+BUNDLED_MODULES["UI/BeePicker"] = function(...)
+--[[
+    UI/BeePicker.lua
+    Picks one bee for a hive cell: every bee type by rarity, in a panel over the window.
+
+        BeePicker.open(window, {
+            Title = "Cell 3,4",
+            Note = "Now: Precise Bee",
+            Selected = "TadpoleBee",                -- the planned bee, marked
+            Pick = function(beeType) end,           -- nil = "No change"
+        })
+        BeePicker.displayName("PreciseBee")         -- "Precise Bee"
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Create = require("UI/Create")
+local Data = require("Game/Data")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local BeePicker = {}
+
+local COLUMNS = 4
+local ROW, GAP = 24, 4
+local RARITY_COLORS = {
+    Common = Color3.fromRGB(214, 180, 134),
+    Rare = Color3.fromRGB(203, 213, 225),
+    Epic = Color3.fromRGB(250, 204, 77),
+    Legendary = Color3.fromRGB(94, 222, 232),
+    Mythic = Color3.fromRGB(192, 132, 252),
+}
+
+function BeePicker.displayName(beeType)
+    local name = string.gsub(tostring(beeType), "Bee$", "")
+    name = string.gsub(name, "(%l)(%u)", "%1 %2")
+    return name .. " Bee"
+end
+
+local function beeButton(parent, text, order, selected, onClick)
+    local button = Create("TextButton", {
+        Name = "Choice",
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = order,
+        Parent = parent,
+    }, { Create.corner("Corner") })
+    local label = Create.text({
+        Name = "Label",
+        Text = text,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(3, 0),
+        Size = UDim2.new(1, -6, 1, 0),
+        ZIndex = 2,
+        Parent = button,
+    })
+    Style.button(button, label, selected and "primary" or nil)
+    button.MouseButton1Click:Connect(onClick)
+end
+
+function BeePicker.open(window, options)
+    local function choose(beeType)
+        window:CloseOverlay()
+        options.Pick(beeType)
+    end
+    window:OpenOverlay(function(overlay)
+        local panel = Create("Frame", {
+            Name = "BeePicker",
+            Active = true, -- a press on it must not close it
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(0, 460, 0.88, 0),
+            BackgroundColor3 = "@Section",
+            BorderSizePixel = 0,
+            Parent = overlay,
+        }, { Create.corner("CardCorner") })
+        Style.edge(panel, 0.88)
+        Create.text({
+            Name = "Title",
+            Text = options.Title,
+            Font = Theme.Fonts.Bold,
+            TextSize = 15,
+            Position = UDim2.fromOffset(14, 10),
+            Size = UDim2.new(0.5, -14, 0, 20),
+            Parent = panel,
+        })
+        Create.text({
+            Name = "Note",
+            Text = options.Note or "",
+            TextSize = 12,
+            TextColor3 = "@Hint",
+            TextXAlignment = Enum.TextXAlignment.Right,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Position = UDim2.new(0.5, 0, 0, 10),
+            Size = UDim2.new(0.5, -14, 0, 20),
+            Parent = panel,
+        })
+        local list = Create("ScrollingFrame", {
+            Name = "List",
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Position = UDim2.fromOffset(14, 38),
+            Size = UDim2.new(1, -22, 1, -38 - 48),
+            CanvasSize = UDim2.new(),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            ScrollBarThickness = 3,
+            ScrollBarImageColor3 = "@Text",
+            ScrollBarImageTransparency = 0.7,
+            Parent = panel,
+        }, { Create.list(5), Create.padding(0, 8, 4, 0) })
+        for index, rarity in ipairs(Data.RarityOrder) do
+            local bees = Data.BeesByRarity[rarity]
+            Create.text({
+                Name = "Rarity",
+                Text = rarity,
+                Font = Theme.Fonts.Bold,
+                TextSize = 11,
+                TextColor3 = RARITY_COLORS[rarity] or "@SubText",
+                Size = UDim2.new(1, 0, 0, 14),
+                LayoutOrder = index * 2,
+                Parent = list,
+            })
+            local lines = math.ceil(#bees / COLUMNS)
+            local grid = Create("Frame", {
+                Name = rarity,
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, lines * (ROW + GAP) - GAP),
+                LayoutOrder = index * 2 + 1,
+                Parent = list,
+            }, {
+                Create("UIGridLayout", {
+                    CellPadding = UDim2.fromOffset(GAP, GAP),
+                    CellSize = UDim2.new(1 / COLUMNS, -GAP * (COLUMNS - 1) / COLUMNS - 0.5, 0, ROW),
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                }),
+            })
+            for order, beeType in ipairs(bees) do
+                local name = string.gsub(BeePicker.displayName(beeType), " Bee$", "")
+                beeButton(grid, name, order, beeType == options.Selected, function()
+                    choose(beeType)
+                end)
+            end
+        end
+        local footer = Create("Frame", {
+            Name = "Footer",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, 14, 1, -12),
+            Size = UDim2.new(1, -28, 0, 26),
+            Parent = panel,
+        }, {
+            Create("UIGridLayout", {
+                CellPadding = UDim2.fromOffset(6, 0),
+                CellSize = UDim2.new(0.5, -3, 1, 0),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+            }),
+        })
+        beeButton(footer, options.Selected and "Remove from the plan" or "Leave it as it is", 1, false, function()
+            choose(nil)
+        end)
+        beeButton(footer, "Close", 2, false, function()
+            window:CloseOverlay()
+        end)
+        return panel
+    end)
+end
+
+return BeePicker
 end
 BUNDLED_MODULES["UI/Binding"] = function(...)
 --[[
@@ -27474,7 +28191,7 @@ BUNDLED_MODULES["UI/Branch"] = function(...)
         local pick  = group:AddDropdown({ ... })     -- the last row may open its list
         group:Layout()                               -- draws the lines; call again after
                                                      -- showing / hiding a row
-        group.Frame.Visible = false                  -- hides the whole branch
+        section:SetShown(group.Frame, false)         -- hides the whole branch
 
     The rows have their normal height (Theme.Sizes.ControlHeight) plus the list gap;
     the lines are drawn from those numbers, so a dropdown that opens does not
@@ -27483,74 +28200,208 @@ BUNDLED_MODULES["UI/Branch"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Theme = require("UI/Theme")
 
 local Branch = {}
 
-local INDENT = 22 -- studs of shift for the rows
-local LINE_X = 8 -- x of the vertical line (inside the holder)
-local TICK_LENGTH = 10
+local INDENT = 20 -- px the rows are moved in
+local LINE_X = 6 -- x of the vertical line (inside the holder)
+local TICK_LENGTH = 9
 
 function Branch.group(section)
-    local holder = Create("Frame", {
-        Name = "Branch",
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        LayoutOrder = Create.nextOrder(),
-        Parent = section.Box,
-    })
-    local inner = Create("Frame", {
+    local rows = Create("Frame", {
         Name = "Rows",
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(INDENT, 0),
         Size = UDim2.new(1, -INDENT, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
-        Parent = holder,
-    }, { Create.list(Theme.Sizes.ControlGap) })
+    }, { Create.controlList() })
+    local holder = Create("Frame", {
+        Name = "Branch",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    }, { rows })
 
-    -- The rows are added through a section-like table whose Box is the inner frame.
-    local group = setmetatable({ Box = inner, Frame = holder, Rows = inner, _lines = {} }, { __index = section })
+    -- The rows are added through a section-like table whose Box is the inner frame; Root is the
+    -- folder it is in (search, "?" column, count of switches that are on).
+    local group = setmetatable({ Box = rows, Frame = holder, Rows = rows, Root = section }, { __index = section })
+    local lines = {}
 
-    local function line(name, position, size)
-        return Create("Frame", {
+    local function line(name, x, y, width, height)
+        table.insert(lines, Create("Frame", {
             Name = name,
-            BackgroundColor3 = Theme.Colors.Disabled,
+            BackgroundColor3 = "@Disabled",
             BackgroundTransparency = 0.25,
             BorderSizePixel = 0,
-            Position = position,
-            Size = size,
+            Position = UDim2.fromOffset(x, y),
+            Size = UDim2.fromOffset(width, height),
             Parent = holder,
-        })
+        }))
     end
 
     -- Draws the vertical line and one tick per visible row (the last one ends the line).
     function group:Layout()
-        for _, instance in ipairs(self._lines) do
+        for _, instance in ipairs(lines) do
             instance:Destroy()
         end
-        self._lines = {}
-        local rowHeight = Theme.Sizes.ControlHeight
-        local step = rowHeight + Theme.Sizes.ControlGap
-        local visible = 0
-        for _, child in ipairs(inner:GetChildren()) do
+        table.clear(lines)
+        local height = Theme.Sizes.ControlHeight
+        local middle = math.floor(height / 2)
+        local last
+        for _, child in ipairs(rows:GetChildren()) do
             if child:IsA("GuiObject") and child.Visible then
-                visible += 1
-                local middle = (visible - 1) * step + math.floor(rowHeight / 2)
-                table.insert(self._lines, line("Tick", UDim2.fromOffset(LINE_X, middle), UDim2.fromOffset(TICK_LENGTH, 1)))
+                last = last and last + height + Theme.Sizes.ControlGap or middle
+                line("Tick", LINE_X, last, TICK_LENGTH, 1)
             end
         end
-        if visible > 0 then
-            local lastMiddle = (visible - 1) * step + math.floor(rowHeight / 2)
-            table.insert(self._lines, line("Stem", UDim2.fromOffset(LINE_X, 0), UDim2.fromOffset(1, lastMiddle + 1)))
+        if last then
+            line("Stem", LINE_X, 0, 1, last + 1)
         end
     end
+    Theme.layout(holder, function()
+        group:Layout()
+    end)
 
     return group
 end
 
 return Branch
+end
+BUNDLED_MODULES["UI/Chrome"] = function(...)
+--[[
+    UI/Chrome.lua
+    [Modern] everything behind the window: a soft shadow, the theme's scene (UI/Backdrop) and a thin
+    border whose accent shine slowly turns. The Classic style shows none of it.
+
+    It lives in a ScreenGui of its own and follows the window. Roblox redraws a whole ScreenGui when
+    anything in it changes, so what moves all the time is kept apart from the hundreds of controls
+    in front of it, which only change when you use them.
+
+        local chrome = Chrome.build(window, gui)
+        chrome:SetAnimated(false)     -- Lite Mode: the shine stands still
+        chrome:SetActive(false)       -- the window is hidden or collapsed: nothing moves
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Backdrop = require("UI/Backdrop")
+local Create = require("UI/Create")
+local Services = require("Core/Services")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local Chrome = {}
+Chrome.__index = Chrome
+
+local SHADOW_IMAGE = "rbxassetid://6014261993" -- 500 x 500 blurred square
+local SHADOW_SLICE = Rect.new(49, 49, 450, 450)
+local SHADOW_SPREAD = 26 -- px the shadow reaches past the window
+local TURN_SECONDS = 14
+
+function Chrome.build(window, gui)
+    local self = setmetatable({ Animated = true, Active = true, Running = false }, Chrome)
+    local main = window.Main
+    local shadow = Create("ImageLabel", {
+        Name = "Shadow",
+        BackgroundTransparency = 1,
+        Image = SHADOW_IMAGE,
+        ImageColor3 = Color3.new(0, 0, 0),
+        ImageTransparency = 0.5,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = SHADOW_SLICE,
+        Parent = gui,
+    })
+    local stageScale = Create("UIScale", {})
+    local stage = Create("Frame", {
+        Name = "Stage",
+        BackgroundColor3 = "@Window",
+        BorderSizePixel = 0,
+        ZIndex = 2,
+        Parent = gui,
+    }, { Create.corner("WindowCorner"), stageScale })
+    window.Shadow = shadow
+
+    -- The stage has the window's own position and size (not its AbsolutePosition), so it moves in
+    -- the same frame.
+    local function follow()
+        local shown = main.Visible and Theme.isModern()
+        stage.Visible = shown
+        shadow.Visible = shown
+        if shown then
+            local place, size, scale = main.Position, main.Size, window.Scale.Scale
+            stage.Position = place
+            stage.Size = size
+            stageScale.Scale = scale
+            shadow.Position = place + UDim2.fromOffset(-SHADOW_SPREAD, 4 - SHADOW_SPREAD)
+            shadow.Size = UDim2.fromOffset(size.X.Offset * scale + 2 * SHADOW_SPREAD, size.Y.Offset * scale + 2 * SHADOW_SPREAD)
+        end
+    end
+    for _, property in ipairs({ "Position", "Size", "Visible" }) do
+        main:GetPropertyChangedSignal(property):Connect(follow)
+    end
+    window.Scale:GetPropertyChangedSignal("Scale"):Connect(follow)
+
+    self.Backdrop = Backdrop.new(stage, gui, window)
+    self.Border = Style.stroke(stage)
+    self.Border.Color = Color3.new(1, 1, 1)
+    self.Shine = Style.gradient(self.Border)
+    self.Shine.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0.35),
+        NumberSequenceKeypoint.new(0.5, 0.88),
+        NumberSequenceKeypoint.new(1, 0.35),
+    })
+    self.Spin = Services.TweenService:Create(
+        self.Shine,
+        TweenInfo.new(TURN_SECONDS, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1),
+        { Rotation = 360 }
+    )
+    Theme.style(stage, function(_, style, colors)
+        main.BackgroundTransparency = style == "Modern" and 1 or 0
+        follow()
+        self.Shine.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, colors.Accent),
+            ColorSequenceKeypoint.new(0.5, colors.Text),
+            ColorSequenceKeypoint.new(1, colors.Accent2),
+        })
+        self.Backdrop:Set(Theme.current().Backdrop)
+        self:_run()
+    end)
+    return self
+end
+
+function Chrome:_run()
+    self.Backdrop:SetRunning(self.Active)
+    local run = self.Animated and self.Active and Theme.isModern()
+    if run ~= self.Running then
+        self.Running = run
+        if run then
+            self.Spin:Play()
+        else
+            self.Spin:Pause()
+        end
+    end
+end
+
+function Chrome:SetAnimated(animated)
+    self.Animated = animated
+    self:_run()
+end
+
+function Chrome:SetActive(active)
+    self.Active = active
+    self:_run()
+end
+
+function Chrome:Destroy()
+    self.Spin:Cancel()
+    self.Backdrop:Destroy()
+end
+
+return Chrome
 end
 BUNDLED_MODULES["UI/ClickBurst"] = function(...)
 --[[
@@ -27851,83 +28702,80 @@ BUNDLED_MODULES["UI/CompList"] = function(...)
     turns its name, its count and its bar green.
 
         local list = CompList.new(section)
-        list:Set(rows)          -- rows from HiveComps.rows(comp, owned): { type, need, have, done, manual }
-        list:SetSummary(have, need)   -- one more bar on top: "Comp progress"
-        list.OnSelect = function(row) end   -- called with the row of a bee type when its bar is pressed
+        list:Set(rows)                -- rows from HiveComps.rows(comp, owned): { type, need, have, done, manual }
+        list:SetSummary(have, need)   -- one more bar on top: "Comp progress" (hidden while need is 0)
 
     The bars are rebuilt only when the bees of the list change; every later Set just moves the fills.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Theme = require("UI/Theme")
+local BeePicker = require("UI/BeePicker")
 local Create = require("UI/Create")
+local Theme = require("UI/Theme")
 
 local CompList = {}
 
-local DONE_TEXT = Color3.fromRGB(110, 220, 130) -- the colour of a finished bee type's name and count
-local DONE_FILL = Color3.fromRGB(46, 125, 50)
+local DONE_FILL = Color3.fromRGB(46, 125, 50) -- Classic
 local MANUAL_NOTE = " (event)"
 
--- "PreciseBee" -> "Precise Bee"
-local function displayName(beeType)
-    local name = string.gsub(tostring(beeType), "Bee$", "")
-    name = string.gsub(name, "(%l)(%u)", "%1 %2")
-    return name .. " Bee"
-end
-CompList.displayName = displayName
-
 local function makeBar(parent, order)
-    local bar = Create("TextButton", {
+    local entry = { Done = false }
+    local bar = Create("Frame", {
         Name = "CompBar",
-        Text = "",
-        AutoButtonColor = false,
-        BackgroundColor3 = Theme.Colors.Control,
-        ClipsDescendants = true,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
+        BackgroundColor3 = "@Control",
+        BorderSizePixel = 0,
         LayoutOrder = order,
         Parent = parent,
-    }, { Create.corner(Theme.Sizes.Corner) })
+    }, { Create.corner("Corner") })
     local fill = Create("Frame", {
         Name = "Indicator",
         BorderSizePixel = 0,
-        BackgroundColor3 = Theme.Colors.SliderFill,
         Size = UDim2.fromScale(0, 1),
         Parent = bar,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    local name = Create.text({
-        Name = "Label",
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(9, 0),
-        Size = UDim2.new(1, -78, 1, 0),
-        ZIndex = 2,
-        Parent = bar,
-    })
-    local count = Create.text({
+    }, { Create.corner("Corner") })
+    entry.Bar, entry.Fill = bar, fill
+    entry.Name = Create.text({ Name = "Label", TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2, Parent = bar })
+    entry.Count = Create.text({
         Name = "Count",
         Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
         TextXAlignment = Enum.TextXAlignment.Right,
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, -9, 0, 0),
-        Size = UDim2.new(0, 68, 1, 0),
+        Size = UDim2.new(0, 60, 1, 0),
         ZIndex = 2,
         Parent = bar,
     })
-    return { Bar = bar, Fill = fill, Name = name, Count = count }
+    Theme.layout(bar, function(_, sizes, modern)
+        bar.Size = UDim2.new(1, 0, 0, modern and 20 or sizes.ControlHeight)
+        entry.Name.Font = modern and Theme.Fonts.Regular or Theme.Fonts.Bold
+        entry.Name.TextSize = modern and 12 or sizes.TextSize
+        entry.Count.TextSize = modern and 12 or sizes.TextSize
+        entry.Name.Position = UDim2.fromOffset(9, 0)
+        entry.Name.Size = UDim2.new(1, -78, 1, 0)
+    end)
+    Theme.style(bar, function(_, style, colors)
+        local modern = style == "Modern"
+        bar.BackgroundTransparency = modern and 0.55 or 0
+        fill.BackgroundTransparency = modern and 0.6 or 0
+        fill.BackgroundColor3 = entry.Done and (modern and colors.Good or DONE_FILL) or (modern and colors.Accent or colors.SliderFill)
+        entry.Name.TextColor3 = entry.Done and colors.Good or colors.SubText
+        entry.Count.TextColor3 = entry.Done and colors.Good or colors.SubText
+    end)
+    return entry
 end
 
-local function paint(entry, text, have, need, done)
-    entry.Name.Text = text
-    entry.Count.Text = ("%d/%d"):format(have, need)
-    entry.Fill.Size = UDim2.fromScale(need > 0 and math.clamp(have / need, 0, 1) or 0, 1)
-    entry.Fill.BackgroundColor3 = done and DONE_FILL or Theme.Colors.SliderFill
-    entry.Name.TextColor3 = done and DONE_TEXT or Theme.Colors.SubText
-    entry.Count.TextColor3 = done and DONE_TEXT or Theme.Colors.SubText
+local function show(entry, text, have, need, done)
+    local count = ("%d/%d"):format(have, need)
+    if entry.Name.Text ~= text or entry.Count.Text ~= count then
+        entry.Name.Text = text
+        entry.Count.Text = count
+        entry.Fill.Size = UDim2.fromScale(need > 0 and math.clamp(have / need, 0, 1) or 0, 1)
+    end
+    if entry.Done ~= done then
+        entry.Done = done
+        Theme.restyle(entry.Bar)
+    end
 end
 
 function CompList.new(section)
@@ -27935,22 +28783,22 @@ function CompList.new(section)
     local frame = Create("Frame", {
         Name = "CompList",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     }, { Create.list(3) })
+    Theme.layout(frame, function(_, sizes)
+        frame.Size = UDim2.new(1, -sizes.SliderInset, 0, 0)
+    end)
     list.Frame = frame
-
-    local summary = makeBar(frame, 0)
-    list.Summary = summary
-    paint(summary, "Comp progress", 0, 0, false)
+    list.Summary = makeBar(frame, 0)
 
     function list:SetSummary(have, need)
-        paint(summary, "Comp progress", have, need, need > 0 and have >= need)
+        list.Summary.Bar.Visible = need > 0
+        show(list.Summary, "Comp progress", have, need, need > 0 and have >= need)
     end
+    list:SetSummary(0, 0)
 
-    -- rows: HiveComps.rows(comp, owned)
     function list:Set(rows)
         local parts = {}
         for _, row in ipairs(rows) do
@@ -27962,22 +28810,13 @@ function CompList.new(section)
                 entry.Bar:Destroy()
             end
             table.clear(list.Entries)
-            for index, row in ipairs(rows) do
-                local entry = makeBar(frame, index)
-                entry.Row = row
-                entry.Bar.MouseButton1Click:Connect(function()
-                    if list.OnSelect then
-                        list.OnSelect(entry.Row)
-                    end
-                end)
-                table.insert(list.Entries, entry)
+            for index in ipairs(rows) do
+                list.Entries[index] = makeBar(frame, index)
             end
             list.Signature = signature
         end
         for index, row in ipairs(rows) do
-            local entry = list.Entries[index]
-            entry.Row = row
-            paint(entry, displayName(row.type) .. (row.manual and MANUAL_NOTE or ""), row.have, row.need, row.done)
+            show(list.Entries[index], BeePicker.displayName(row.type) .. (row.manual and MANUAL_NOTE or ""), row.have, row.need, row.done)
         end
     end
 
@@ -27989,103 +28828,132 @@ end
 BUNDLED_MODULES["UI/Console"] = function(...)
 --[[
     UI/Console.lua
-    Log view (Atlas "Atlas Console": timestamped lines, coloured by tag,
-    auto-scrolling).
+    The floating console (Atlas's "Show Atlas Console", Debug > Show Console): Atlas X's log in a
+    window of its own that can be dragged.
 
-    The view is a Frame named "Console" holding a ScrollingFrame named
-    "ScrollingFrame" with one TextLabel per line - the structure the Atlas
-    Hive Monitor in this repository searches for, so it works with Atlas X.
+    It holds a Frame named "Console" with a ScrollingFrame named "ScrollingFrame" and one TextLabel
+    per line, kept up to date even while it is hidden: the structure the Hive Monitor in this
+    repository reads.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Logger = require("Core/Logger")
-local Theme = require("UI/Theme")
+local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
+local Drag = require("UI/Drag")
+local Env = require("Core/Env")
+local Logger = require("Core/Logger")
+local LogView = require("UI/LogView")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
 
 local Console = {}
 
-local MAX_LINES = 200
+local BAR = 30 -- px
 
-function Console.build(parent, maid)
-    local frame = Create("Frame", {
-        Name = "Console",
-        BackgroundColor3 = Theme.Colors.Section,
-        Position = UDim2.fromOffset(6, 36),
-        Size = UDim2.new(1, -12, 1, -42),
+-- The level colours: Atlas's in the Classic style, the theme's softer ones in Modern.
+function Console.colors()
+    if Theme.isModern() then
+        return { Info = "SubText", Success = "Good", Warn = "Caution", Error = "Bad", Debug = "Hint", Action = "Accent2", Output = "SubText" }
+    end
+    local colors = table.clone(Logger.Colors)
+    colors.Action = Color3.fromRGB(120, 200, 255) -- a change of Atlas X's status
+    colors.Output = colors.Info
+    return colors
+end
+
+-- Puts `text` on the clipboard and says so.
+function Console.copy(window, text)
+    if Env.setclipboard then
+        Env.setclipboard(text)
+        window:Notify("Console", "Copied to the clipboard")
+    else
+        window:Notify("Console", "Clipboard is not available in this executor")
+    end
+end
+
+-- A small button for a console's bar. `right`: px from the right edge, else `left`.
+function Console.button(parent, text, place, onClick)
+    local button = Create("TextButton", {
+        Name = text,
+        AnchorPoint = Vector2.new(place.Right and 1 or 0, 0.5),
+        Position = UDim2.new(place.Right and 1 or 0, place.Right and -place.Right or place.Left, 0.5, 0),
+        Size = UDim2.fromOffset(place.Width or 56, 20),
+        Text = "",
+        AutoButtonColor = false,
         Parent = parent,
-    }, { Create.corner(Theme.Sizes.Corner) })
-
-    local scroll = Create("ScrollingFrame", {
-        Name = "ScrollingFrame",
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
+    }, { Create.corner("Corner") })
+    local label = Create.text({
+        Name = "Label",
+        Text = text,
+        Font = Theme.Fonts.Bold,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Center,
         Size = UDim2.fromScale(1, 1),
-        CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollBarThickness = 4,
-        ScrollBarImageColor3 = Theme.Colors.Stroke,
+        ZIndex = 2,
+        Parent = button,
+    })
+    if place.Plain then
+        return button, label
+    end
+    Style.button(button, label)
+    button.MouseButton1Click:Connect(onClick)
+    return button, label
+end
+
+function Console.build(window)
+    local frame = Create("Frame", {
+        Name = "ConsoleWindow",
+        Active = true,
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new(0, 12, 1, -12),
+        Size = UDim2.fromOffset(440, 260),
+        BackgroundColor3 = "@Window",
+        BorderSizePixel = 0,
+        Visible = false,
+        Parent = window.Hud,
+    }, { Create.corner("CardCorner") })
+    Style.edge(frame, 0.85)
+    local bar = Create("Frame", {
+        Name = "TopBar",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, BAR),
         Parent = frame,
-    }, { Create.list(1), Create.padding(6, 8, 6, 8) })
+    })
+    Create.text({
+        Name = "Title",
+        Text = "Console",
+        Font = Theme.Fonts.Bold,
+        TextSize = 13,
+        Position = UDim2.fromOffset(12, 0),
+        Size = UDim2.new(1, -200, 1, 0),
+        Parent = bar,
+    })
+    Drag.move(bar, frame)
 
-    local lines = {}
-    local order = 0
+    local view = LogView.new(frame, {
+        Name = "Console",
+        Position = UDim2.fromOffset(6, BAR),
+        Size = UDim2.new(1, -12, 1, -BAR - 6),
+        Colors = Console.colors(),
+    })
+    view:SetEntries(Logger.history())
+    view:SetLive(true)
+    window.Maid:Give(Logger.subscribe(function(entry)
+        view:Add(entry)
+    end))
+    window.Maid:Give(Logger.onClear(function()
+        view:Clear()
+    end))
 
-    local function nearBottom()
-        local maxScroll = scroll.AbsoluteCanvasSize.Y - scroll.AbsoluteWindowSize.Y
-        return maxScroll <= 0 or scroll.CanvasPosition.Y >= maxScroll - 30
-    end
-
-    local function addLine(entry)
-        local follow = nearBottom()
-        order += 1
-        local label = Create.text({
-            Name = "Line",
-            Text = ("[%s] [%s] %s"):format(entry.time, entry.level, entry.message),
-            TextColor3 = Logger.Colors[entry.level] or Theme.Colors.Text,
-            TextSize = 14, -- [Atlas] console lines: Ubuntu 14
-            TextWrapped = true,
-            Font = Theme.Fonts.Console,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = order,
-            Parent = scroll,
-        })
-        table.insert(lines, label)
-        if #lines > MAX_LINES then
-            table.remove(lines, 1):Destroy()
-        end
-        if follow then
-            task.defer(function()
-                scroll.CanvasPosition = Vector2.new(0, math.max(scroll.AbsoluteCanvasSize.Y, 0))
-            end)
-        end
-    end
-
-    for _, entry in ipairs(Logger.history()) do
-        addLine(entry)
-    end
-    maid:Give(Logger.subscribe(addLine))
-
-    local console = { Frame = frame }
-
-    function console.clear()
-        for _, label in ipairs(lines) do
-            label:Destroy()
-        end
-        table.clear(lines)
-        Logger.clear()
-    end
-
-    function console.text()
-        local parts = {}
-        for _, entry in ipairs(Logger.history()) do
-            table.insert(parts, ("[%s] [%s] %s"):format(entry.time, entry.level, entry.message))
-        end
-        return table.concat(parts, "\n")
-    end
-
-    return console
+    Console.button(bar, "Close", { Right = 6 }, function()
+        Config.set("ui.console", false)
+    end)
+    Console.button(bar, "Copy", { Right = 66 }, function()
+        Console.copy(window, view:Text())
+    end)
+    Console.button(bar, "Clear", { Right = 126 }, Logger.clear)
+    return frame
 end
 
 return Console
@@ -28093,14 +28961,20 @@ end
 BUNDLED_MODULES["UI/Controls/Button"] = function(...)
 --[[
     UI/Controls/Button.lua
-    Clickable button: blue, as wide as its text, 20 px high, GothamBold 14,
-    with Atlas's click ripple.
-    The callback runs in its own thread; errors are logged and shown as a
-    notification instead of breaking the UI.
+    Clickable button with Atlas's click ripple. Classic: blue, as wide as its text, 20 px high.
+    Modern: a quiet fill as wide as the card; Kind = "primary" for the one that matters most in a
+    card, "danger" for one that deletes or stops something.
+    The callback runs in its own thread; errors are logged and shown as a notification instead of
+    breaking the UI, and further presses are ignored until it has finished.
 
-        section:AddButton({ Text = "Stop Everything", Callback = fn, Tooltip = "..." })
-        section:AddButton({ Text = "Short", Callback = fn, Width = 110 })   -- fixed width
+        section:AddButton({ Text = "Convert Now", Kind = "primary", Callback = fn, Tooltip = "..." })
+        section:AddButton({ Text = "Delete", Kind = "danger", Confirm = "Press again to delete", ... })
+        section:AddButton({ Text = "Short", Callback = fn, Width = 110 })   -- fixed width (Classic)
         row:AddButton({ Text = "Save", Callback = fn })   -- inside a Row
+
+    Confirm: the first press only shows this text; the second, within 4 s, runs the callback.
+
+    Returns { SetText(text), Frame }.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -28117,93 +28991,148 @@ local Info = require("UI/Controls/Info")
 -- from the click point while fading from 0.5 to 1 transparency in 0.5 s.
 local RIPPLE_IMAGE = "rbxassetid://266543268"
 
-local function ripple(button, input)
-    local position = input and input.Position
-    local x = position and (position.X - button.AbsolutePosition.X) or button.AbsoluteSize.X / 2
-    local y = position and (position.Y - button.AbsolutePosition.Y) or button.AbsoluteSize.Y / 2
+local CONFIRM_SECONDS = 4
+local INFO = 20 -- px the "?" takes inside a button of a row (Modern)
+
+local function ripple(button, input, scale)
+    local x = (input.Position.X - button.AbsolutePosition.X) / scale
+    local y = (input.Position.Y - button.AbsolutePosition.Y) / scale
     local circle = Create("ImageLabel", {
         Name = "Circle",
         BackgroundTransparency = 1,
         Image = RIPPLE_IMAGE,
-        ImageTransparency = 0.5,
+        ImageTransparency = Theme.isModern() and 0.8 or 0.5,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromOffset(x, y),
         Size = UDim2.fromOffset(0, 0),
         ZIndex = button.ZIndex + 1,
         Parent = button,
     })
-    local size = math.max(button.AbsoluteSize.X, button.AbsoluteSize.Y) * 1.5
+    local size = math.max(button.AbsoluteSize.X, button.AbsoluteSize.Y) / scale * 1.5
     local info = TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-    Services.TweenService:Create(circle, info, { Size = UDim2.fromOffset(size, size) }):Play()
-    local fade = Services.TweenService:Create(circle, Theme.tweenInfo(0.5), { ImageTransparency = 1 })
-    fade:Play()
+    Services.TweenService:Create(circle, info, { Size = UDim2.fromOffset(size, size), ImageTransparency = 1 }):Play()
     task.delay(0.5, function()
         circle:Destroy()
     end)
 end
 
-return function(section, options, parent)
-    -- [Atlas shot] blue (accent) button as wide as its text plus 9 px each
-    -- side, 20 px high, white GothamBold 14, corner 4.
-    local button = Create("TextButton", {
+return function(section, options, row)
+    local control = { Section = section }
+    local text = tostring(options.Text or "Button")
+    local hasInfo = Info.has(options)
+    local frame = Create("Frame", {
         Name = "Button",
-        ClipsDescendants = true,
-        Size = UDim2.new(0, 0, 0, Theme.Sizes.ControlHeight),
-        AutomaticSize = Enum.AutomaticSize.X,
-        Font = Theme.Fonts.Bold,
-        Text = tostring(options.Text or "Button"),
-        TextColor3 = Theme.Colors.Text,
-        TextSize = Theme.Sizes.TextSize,
-        AutoButtonColor = false,
+        BackgroundTransparency = 1,
         LayoutOrder = Create.nextOrder(),
-        Parent = parent or section.Box,
-    }, {
-        Create.corner(Theme.Sizes.Corner),
-        Create.padding(0, Theme.Sizes.ButtonPadding + (Info.has(options) and Info.SIZE + 2 or 0), 0, Theme.Sizes.ButtonPadding),
+        Parent = row and row.Frame or section.Box,
     })
-    Info.attach(section, button, options, { Position = UDim2.new(1, -(Theme.Sizes.ButtonPadding * 0.5 + 2), 0.5, 0) })
-    Style.button(button)
-    Style.shieldText(button) -- the accent gradient must not tint the label
-    if options.Width then
-        -- [Atlas] AddButton(text, fn, width): fixed width
-        button.AutomaticSize = Enum.AutomaticSize.None
-        button.Size = UDim2.new(0, options.Width, 0, Theme.Sizes.ControlHeight)
-    end
-    section:_register(button, options.Text)
+    control.Frame = frame
 
-    local maid = section.Window.Maid
-    maid:Give(button.MouseEnter:Connect(function()
-        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundTransparency = 0.15 }):Play()
-    end))
-    maid:Give(button.MouseLeave:Connect(function()
-        Services.TweenService:Create(button, Theme.tweenInfo(), { BackgroundTransparency = 0 }):Play()
-    end))
-    maid:Give(button.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            pcall(ripple, button, input)
+    local label
+    local function showText(shown)
+        if label.Text ~= shown then
+            label.Text = shown
         end
-    end))
+    end
 
     local busy = false
-    maid:Give(button.MouseButton1Click:Connect(function()
+    local armed = nil -- the thread that ends the wait for the second press
+    local function disarm()
+        armed = nil
+        showText(text)
+    end
+
+    local function press()
         if busy or not options.Callback then
             return
+        end
+        if options.Confirm and not armed then
+            armed = task.delay(CONFIRM_SECONDS, disarm)
+            showText(options.Confirm)
+            return
+        elseif armed then
+            task.cancel(armed)
+            disarm()
         end
         busy = true -- ignore double clicks while the callback runs
         task.spawn(function()
             local ok, err = pcall(options.Callback)
             busy = false
             if not ok then
-                Logger.error(("%s: %s"):format(tostring(options.Text), tostring(err)))
-                Notify.show(tostring(options.Text), "Error: " .. tostring(err), 5)
+                Logger.error(("%s: %s"):format(text, tostring(err)))
+                Notify.show(text, "Error: " .. tostring(err), 5)
             end
         end)
-    end))
+    end
 
-    local control = { Frame = button, Section = section }
+    Theme.layout(frame, function(_, sizes, modern)
+        frame:ClearAllChildren()
+        local inside = modern and row ~= nil and hasInfo -- the "?" shares the button
+        control.Needed = math.ceil(Create.textWidth(text, sizes.TextSize, Theme.Fonts.Bold) * 1.04) + 14 + (inside and INFO or 0)
+        local button = Create("TextButton", {
+            Name = "Press",
+            AutoButtonColor = false,
+            ClipsDescendants = true,
+            Font = Theme.Fonts.Bold,
+            Text = "",
+            TextSize = sizes.TextSize,
+            LayoutOrder = 1,
+            Parent = frame,
+        }, { Create.corner(sizes.Corner) })
+        local mark
+        if modern then
+            frame.AutomaticSize = Enum.AutomaticSize.None
+            frame.Size = UDim2.new(1, 0, 0, sizes.ControlHeight)
+            button.Size = UDim2.fromScale(1, 1)
+            label = Create.text({
+                Name = "Label",
+                Font = Theme.Fonts.Bold,
+                TextSize = sizes.TextSize,
+                Text = text,
+                TextXAlignment = Enum.TextXAlignment.Center,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                Position = UDim2.fromOffset(6, 0),
+                Size = UDim2.new(1, inside and -6 - INFO or -12, 1, 0),
+                ZIndex = 2,
+                Parent = button,
+            })
+            local info = Info.attach(section, inside and button or frame, options, { Inside = inside })
+            mark = inside and info:FindFirstChild("Mark") or nil
+        else
+            -- [Atlas shot] a blue (accent) button as wide as its text plus 9 px each side, white
+            -- GothamBold 14; [Atlas] AddButton(text, fn, width): fixed width
+            frame.AutomaticSize = Enum.AutomaticSize.X
+            frame.Size = UDim2.fromOffset(0, sizes.ControlHeight)
+            label = button
+            button.Text = text
+            if options.Width then
+                button.Size = UDim2.new(0, options.Width, 1, 0)
+            else
+                button.Size = UDim2.fromScale(0, 1)
+                button.AutomaticSize = Enum.AutomaticSize.X
+                Create.padding(0, sizes.ButtonPadding, 0, sizes.ButtonPadding).Parent = button
+            end
+            if hasInfo then
+                Create.list(5, Enum.FillDirection.Horizontal).Parent = frame
+                Info.attach(section, frame, options).LayoutOrder = 2
+            end
+        end
+        Style.button(button, label, options.Kind, mark)
+        button.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                pcall(ripple, button, input, section.Window:PixelScale())
+            end
+        end)
+        button.MouseButton1Click:Connect(press)
+    end)
 
-    function control:SetText(text)
-        button.Text = tostring(text)
+    section:_register(row and row.Frame or frame, options.Text, options.Tooltip)
+
+    function control:SetText(newText)
+        text = tostring(newText)
+        if not armed then
+            showText(text)
+        end
     end
 
     return control
@@ -28224,9 +29153,10 @@ BUNDLED_MODULES["UI/Controls/Dropdown"] = function(...)
             Callback = function(value) end,
         })
 
-    Returns { Set(value), Get(), SetOptions(list), Refresh(), Frame }.
+    Returns { Set(value), Get(), Open(), Close(), SetOptions(list), Refresh(), Frame }.
     When Options is a function it is called again every time the list opens,
-    so dynamic lists (configs, patterns) stay current.
+    so dynamic lists (configs, patterns) stay current. The list itself is made
+    when it is opened for the first time.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -28235,148 +29165,30 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Binding = require("UI/Binding")
-local Info = require("UI/Controls/Info")
+local Field = require("UI/Controls/Field")
+local OptionList = require("UI/OptionList")
 local Animate = require("UI/Animate")
 local Util = require("Core/Util")
 
-local ITEM_HEIGHT = 20 -- [Atlas] DropdownButton: UDim2.new(1, 0, 0, 20)
 local MAX_LIST_HEIGHT = 170
-local SEARCH_THRESHOLD = 8
+local SEARCH_THRESHOLD = 8 -- more options than this get a search box
 
 return function(section, options)
     local control = { Section = section }
     local multi = options.Multi == true
-    local maid = section.Window.Maid
+    local value = multi and {} or nil
+    local open = false
+    local field, panel, search, list -- made by the layout / on first open
+    local currentOptions = {}
 
-    -- [Atlas shot] a grey (52, 53, 57) bar, 211 px wide (263 for long
-    -- names; Width / Wide change it), reading "Name: Value" in grey
-    -- GothamBold 14 with a white chevron on the right. A multi-select list
-    -- shows only its name, as in Atlas.
-    local width = options.Wide and UDim.new(1, -Theme.Sizes.SliderInset) or UDim.new(0, options.Width or Theme.Sizes.ControlWidth)
     local frame = Create("Frame", {
         Name = "Dropdown",
         BackgroundTransparency = 1,
-        Size = UDim2.new(width.Scale, width.Offset, 0, Theme.Sizes.ControlHeight),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    }, { Create.list(Theme.Sizes.ControlGap) })
+    })
     control.Frame = frame
-
-    local header = Create("TextButton", {
-        Name = "Header",
-        BackgroundColor3 = Theme.Colors.Control,
-        ClipsDescendants = true,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
-        Text = "",
-        AutoButtonColor = false,
-        LayoutOrder = 1,
-        Parent = frame,
-    }, {
-        Create.corner(Theme.Sizes.Corner),
-    })
-    Style.edge(header, 0.88)
-    -- the name and value sit side by side in their own frame, so the list
-    -- layout does not move the chevron
-    local textRow = Create("Frame", {
-        Name = "Content",
-        BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(9, 0),
-        Size = UDim2.new(1, -37 - (Info.has(options) and Info.SIZE + 6 or 0), 1, 0),
-        ClipsDescendants = true,
-        Parent = header,
-    }, { Create.list(0, Enum.FillDirection.Horizontal) })
-    Create.text({
-        Name = "Label",
-        Text = tostring(options.Text or ""),
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
-        Size = UDim2.new(0, 0, 1, 0),
-        AutomaticSize = Enum.AutomaticSize.X,
-        LayoutOrder = 1,
-        Parent = textRow,
-    })
-    local valueLabel = Create.text({
-        Name = "Value",
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
-        Size = UDim2.new(0, 0, 1, 0),
-        AutomaticSize = Enum.AutomaticSize.X,
-        Visible = not multi and not options.Action,
-        LayoutOrder = 2,
-        Parent = textRow,
-    })
-    -- chevron: two short white bars meeting at the bottom
-    local arrow = Create("Frame", {
-        Name = "Arrow",
-        BackgroundTransparency = 1,
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -6, 0.5, 0), -- [Atlas shot] 14 x 8, centred 13 px from the right
-        Size = UDim2.fromOffset(14, 8),
-        Rotation = 0, -- 180 while the list is open
-        Parent = header,
-    })
-    for _, bar in ipairs({ { 4, 45 }, { 10, -45 } }) do
-        Create("Frame", {
-            Name = "Bar",
-            BorderSizePixel = 0,
-            BackgroundColor3 = Theme.Colors.Text,
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromOffset(bar[1], 4),
-            Size = UDim2.fromOffset(9, 2),
-            Rotation = bar[2],
-            Parent = arrow,
-        }, { Create.corner(1) })
-    end
-
-    -- description: a "?" inside the header, left of the chevron (pressing it does not open the list)
-    Info.attach(section, header, options, { Position = UDim2.new(1, -26, 0.5, 0) })
-
-    local panel = Create("Frame", {
-        Name = "Panel",
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        Visible = false,
-        LayoutOrder = 2,
-        Parent = frame,
-    }, { Create.list(Theme.Sizes.ControlGap) })
-
-    local search = Create("TextBox", {
-        Name = "Search",
-        BackgroundColor3 = Theme.Colors.Control,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
-        Font = Theme.Fonts.Regular,
-        PlaceholderText = "Search...",
-        PlaceholderColor3 = Theme.Colors.SubText,
-        Text = "",
-        TextColor3 = Theme.Colors.Text,
-        TextSize = Theme.Sizes.SmallTextSize + 1,
-        ClearTextOnFocus = false,
-        Visible = false,
-        LayoutOrder = 1,
-        Parent = panel,
-    }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 6, 0, 10) })
-    Style.edge(search, 0.88)
-
-    local list = Create("ScrollingFrame", {
-        Name = "List",
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        Size = UDim2.new(1, 0, 0, 0),
-        CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollBarThickness = 3,
-        ScrollBarImageColor3 = Theme.Colors.Stroke,
-        LayoutOrder = 2,
-        Parent = panel,
-    }, { Create.list(Theme.Sizes.ControlGap) })
-
-    local value = multi and {} or nil
-    local currentOptions = {}
-    local open = false
 
     local function resolveOptions()
         local source = options.Options
@@ -28388,16 +29200,12 @@ return function(section, options)
     end
 
     local function summary()
-        if not multi then
-            return ": " .. (value ~= nil and tostring(value) or "None") -- [Atlas shot] "Field: Dandelion Field"
+        if options.Action then
+            return ""
+        elseif not multi then
+            return value ~= nil and tostring(value) or "None"
         end
-        local selected = Util.setToList(value)
-        if #selected == 0 then
-            return "None"
-        elseif #selected <= 2 then
-            return table.concat(selected, ", ")
-        end
-        return #selected .. " selected"
+        return Util.summarizeSet(value, 2)
     end
 
     local function isSelected(option)
@@ -28407,81 +29215,92 @@ return function(section, options)
         return value == option
     end
 
-    local buildList
-
     local function commit()
-        valueLabel.Text = summary()
+        field:SetValue(summary())
         Binding.write(control, options, multi and Util.deepCopy(value) or value)
     end
 
-    function buildList()
-        for _, child in ipairs(list:GetChildren()) do
-            if child:IsA("TextButton") then
-                child:Destroy()
+    local function pick(option)
+        if multi then
+            value[option] = (not value[option]) or nil
+            commit()
+            list:Mark()
+        else
+            value = option
+            commit()
+            if options.Action then
+                value = nil -- an action list keeps no choice
             end
+            control:Close()
         end
-        local query = string.lower(search.Text)
-        local shown = 0
-        for _, option in ipairs(currentOptions) do
-            local text = tostring(option)
-            if query == "" or string.find(string.lower(text), query, 1, true) then
-                shown += 1
-                local selected = isSelected(option)
-                -- [Atlas] "   " .. (selected and "✓ " or "") .. name, GothamBold 14, grey 200
-                local item = Create("TextButton", {
-                    Name = "Option",
-                    BackgroundColor3 = Theme.Colors.Control,
-                    Size = UDim2.new(1, -4, 0, ITEM_HEIGHT),
-                    Font = Theme.Fonts.Bold,
-                    Text = Theme.Sizes.TextIndent .. (selected and (Theme.CheckMark .. " ") or "") .. text,
-                    TextColor3 = selected and Theme.Colors.Text or Theme.Colors.SubText,
-                    TextSize = Theme.Sizes.LabelTextSize,
-                    TextXAlignment = Enum.TextXAlignment.Left,
-                    TextTruncate = Enum.TextTruncate.AtEnd,
-                    AutoButtonColor = false,
-                    LayoutOrder = shown,
-                    Parent = list,
-                }, { Create.corner(Theme.Sizes.Corner) })
-                item:SetAttribute("Option", text)
-                item.MouseButton1Click:Connect(function()
-                    if multi then
-                        value[option] = (not value[option]) or nil
-                        commit()
-                        buildList()
-                    else
-                        value = option
-                        commit()
-                        if options.Action then
-                            value = nil -- an action list keeps no choice
-                        end
-                        control:Close()
-                    end
-                end)
+    end
+
+    local function showList()
+        list:Show(currentOptions, search and search.Visible and search.Text or "")
+        list.Frame.Size = UDim2.new(1, 0, 0, math.min(list.Height, MAX_LIST_HEIGHT))
+    end
+
+    local function buildPanel()
+        local sizes, modern = Theme.Sizes, Theme.isModern()
+        panel = Create("Frame", {
+            Name = "Panel",
+            BackgroundTransparency = 1,
+            Size = UDim2.fromScale(1, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            Visible = false,
+            LayoutOrder = 2,
+            Parent = frame,
+        }, { Create.list(modern and 4 or sizes.ControlGap) })
+        list = OptionList.new({ Name = "List", LayoutOrder = 2, Parent = panel }, { IsSelected = isSelected, Pick = pick })
+        search = Create("TextBox", {
+            Name = "Search",
+            Size = UDim2.new(1, 0, 0, sizes.ControlHeight),
+            Font = Theme.Fonts.Regular,
+            PlaceholderText = "Search...",
+            PlaceholderColor3 = "@Hint",
+            Text = "",
+            TextColor3 = "@Text",
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            ClearTextOnFocus = false,
+            Visible = false,
+            LayoutOrder = 1,
+            Parent = panel,
+        }, { Create.corner(sizes.Corner), Create.padding(0, 6, 0, 10) })
+        Style.surface(search, "Control", 0.93)
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            if open then
+                showList()
             end
-        end
-        list.Size = UDim2.new(1, 0, 0, math.min(shown * (ITEM_HEIGHT + Theme.Sizes.ControlGap), MAX_LIST_HEIGHT))
+        end)
     end
 
     function control:Open()
+        if not panel then
+            buildPanel()
+        end
         currentOptions = resolveOptions()
-        search.Visible = #currentOptions > SEARCH_THRESHOLD
         search.Text = ""
+        search.Visible = #currentOptions > SEARCH_THRESHOLD
         open = true
-        buildList()
+        showList()
         Animate.reveal(panel, true) -- [QoL] grows open
-        Animate.tween(arrow, { Rotation = 180 })
+        Animate.tween(field.Arrow, { Rotation = 180 })
     end
 
     function control:Close()
+        if not open then
+            return
+        end
         open = false
         Animate.reveal(panel, false) -- [QoL] folds shut
-        Animate.tween(arrow, { Rotation = 0 })
+        Animate.tween(field.Arrow, { Rotation = 0 })
     end
 
     function control:Refresh()
-        currentOptions = resolveOptions()
         if open then
-            buildList()
+            currentOptions = resolveOptions()
+            showList()
         end
     end
 
@@ -28490,34 +29309,43 @@ return function(section, options)
         control:Refresh()
     end
 
-    local function apply(newValue)
+    local function set(newValue)
         if multi then
             value = type(newValue) == "table" and Util.deepCopy(newValue) or {}
         else
             value = newValue
         end
-        valueLabel.Text = summary()
+    end
+
+    local function apply(newValue)
+        set(newValue)
+        field:SetValue(summary())
         if open then
-            buildList()
+            list:Mark()
         end
     end
 
-    apply(Binding.attach(control, options, apply))
+    set(Binding.attach(control, options, apply))
 
-    maid:Give(header.MouseButton1Click:Connect(function()
-        if open then
-            control:Close()
-        else
-            control:Open()
-        end
-    end))
-    maid:Give(search:GetPropertyChangedSignal("Text"):Connect(function()
-        if open then
-            buildList()
-        end
-    end))
+    Theme.layout(frame, function(_, sizes, modern)
+        frame:ClearAllChildren()
+        panel, search, list, open = nil, nil, nil, false
+        local width = Field.width(options, modern)
+        frame.Size = UDim2.new(width.Scale, width.Offset, 0, sizes.ControlHeight)
+        Create.list(modern and 4 or sizes.ControlGap).Parent = frame
+        local classic = (multi or options.Action) and "name" or "pair"
+        field = Field.build(section, frame, options, { Classic = classic })
+        field:SetValue(summary())
+        field.Button.MouseButton1Click:Connect(function()
+            if open then
+                control:Close()
+            else
+                control:Open()
+            end
+        end)
+    end)
 
-    section:_register(frame, options.Text)
+    section:_register(frame, options.Text, options.Tooltip)
 
     function control:Set(newValue)
         apply(newValue)
@@ -28531,22 +29359,123 @@ return function(section, options)
     return control
 end
 end
-BUNDLED_MODULES["UI/Controls/Info"] = function(...)
+BUNDLED_MODULES["UI/Controls/Field"] = function(...)
 --[[
-    UI/Controls/Info.lua
-    The round "?" button on a control that has a description. It is the ONLY way a description
-    is shown: hovering or tapping the control itself (turning a switch on, dragging a slider)
-    shows nothing; pressing the "?" shows the description box (Window:ShowTooltip) and pressing
-    it again hides it.
+    UI/Controls/Field.lua
+    The closed box of a dropdown, a picker or a key setting.
+      Classic  [Atlas shot] a grey (52, 53, 57) bar, 211 px wide (263 for long names; Width / Wide
+               change it), "Name: Value" in grey GothamBold 14, a white chevron on the right
+      Modern   as wide as the card; the name dim on the left, the value on the right
 
-        Info.attach(section, parent, options, place)
-            parent   the control's frame; the button is a child of it
-            options  the control's options (Text, Tooltip)
-            place    { Position = UDim2, AnchorPoint = Vector2, ZIndex = number } (optional;
-                     default: right edge, centred, 12 px in)
+        local field = Field.build(section, frame, options, { Classic = "pair" })
+        field.Button, field.Arrow, field:SetValue("Rose Field")
+]]
 
-    Returns the button, or nil when the control has no description. `Info.SIZE` is the button's
-    width and height, so controls can leave room for it.
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Theme = require("UI/Theme")
+local Create = require("UI/Create")
+local Style = require("UI/Style")
+local Info = require("UI/Controls/Info")
+
+local Field = {}
+
+-- Width of a box control as a UDim.
+function Field.width(options, modern)
+    if modern or options.Wide then
+        return UDim.new(1, -Theme.Sizes.SliderInset)
+    end
+    return UDim.new(0, options.Width or Theme.Sizes.ControlWidth)
+end
+
+--[[
+    spec.Classic says how the Classic style shows the value: "pair" ("Name: Value"), "count" (small
+    and dim on the right) or "name" (only the name, as Atlas's multi-select lists).
+    spec.Arrow = false leaves the chevron out.
+]]
+function Field.build(section, parent, options, spec)
+    local field = {}
+    local sizes, modern = Theme.Sizes, Theme.isModern()
+    local name = tostring(options.Text or "")
+    local font = modern and Theme.Fonts.Regular or Theme.Fonts.Bold
+    local button = Create("TextButton", {
+        Name = "Header",
+        Size = UDim2.new(1, 0, 0, sizes.ControlHeight),
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = 1,
+        Parent = parent,
+    }, { Create.corner(sizes.Corner) })
+    Style.surface(button, "Control", 0.93)
+    field.Button = button
+
+    -- px taken on the right by the chevron and, in the Classic style, the "?"
+    local chevron = spec.Arrow == false and 10 or 28
+    local right = modern and chevron or chevron + (Info.has(options) and Info.SIZE + 4 or 0)
+    local left = modern and 10 or 9
+    local pair = not modern and spec.Classic == "pair"
+    local length = Create.textWidth(name, sizes.TextSize, font)
+    local measured = modern or spec.Classic == "count" -- the name gets its own width, the value the rest
+    local label = Create.text({
+        Name = "Label",
+        Text = name,
+        Font = font,
+        TextSize = sizes.TextSize,
+        TextColor3 = modern and "@Hint" or "@SubText",
+        TextTruncate = measured and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(left, 0),
+        Size = measured and UDim2.new(0, length, 1, 0) or UDim2.new(1, -left - right, 1, 0),
+        Parent = button,
+    })
+    local value
+    if measured then
+        value = Create.text({
+            Name = "Value",
+            Text = "",
+            Font = font,
+            TextSize = modern and sizes.TextSize or sizes.SmallTextSize,
+            TextColor3 = modern and "@Text" or "@SubText",
+            TextTransparency = modern and 0 or 0.4,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -right, 0, 0),
+            Size = UDim2.new(1, -left - length - 10 - right, 1, 0),
+            Parent = button,
+        })
+    end
+    if spec.Arrow ~= false then
+        field.Arrow = Create.arrow({
+            Name = "Arrow",
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, modern and -9 or -6, 0.5, 0), -- [Atlas shot] 14 x 8, centred 13 px from the right
+            Parent = button,
+        }, { Kind = "chevron" })
+    end
+    Info.attach(section, button, options, { Position = UDim2.new(1, 2 - chevron, 0.5, 0) })
+    if modern then
+        Style.hoverFill(button, "Control", "ControlHover")
+    end
+
+    function field:SetValue(text)
+        if value then
+            value.Text = text
+        elseif pair then
+            label.Text = name .. ": " .. text -- [Atlas shot] "Field: Dandelion Field"
+        end
+    end
+
+    return field
+end
+
+return Field
+end
+BUNDLED_MODULES["UI/Controls/Heading"] = function(...)
+--[[
+    UI/Controls/Heading.lua
+    A small title with a fine line after it, for the parts of a long card. Hidden while searching.
+
+        section:AddHeading("Precise")
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -28554,51 +29483,273 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 
+return function(section, text)
+    local frame = Create("Frame", {
+        Name = "Heading",
+        BackgroundTransparency = 1,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    })
+    local length = Create.textWidth(text, 11, Theme.Fonts.Bold)
+    Create.text({
+        Name = "Label",
+        Text = text,
+        Font = Theme.Fonts.Bold,
+        TextSize = 11,
+        TextColor3 = "@Hint",
+        Position = UDim2.fromOffset(0, 3),
+        Size = UDim2.new(0, length, 1, -3),
+        Parent = frame,
+    })
+    Create("Frame", {
+        Name = "Line",
+        BorderSizePixel = 0,
+        BackgroundColor3 = "@SidebarDivider",
+        Position = UDim2.new(0, length + 8, 0.5, 2),
+        Size = UDim2.new(1, -length - 8, 0, 1),
+        Parent = frame,
+    })
+    Theme.layout(frame, function(_, sizes)
+        frame.Size = UDim2.new(1, -sizes.SliderInset, 0, 17)
+    end)
+    section:_register(frame, "")
+    return { Frame = frame }
+end
+end
+BUNDLED_MODULES["UI/Controls/Info"] = function(...)
+--[[
+    UI/Controls/Info.lua
+    The "?" of a control that has a description. It is the ONLY way a description is shown:
+    hovering or tapping the control itself (turning a switch on, dragging a slider) shows
+    nothing; pressing the "?" shows the description box (Window:ShowTooltip) and pressing it
+    again hides it.
+
+        Info.attach(section, frame, options, { Position = UDim2, Inside = true })
+
+    In the Modern style every "?" of a card stands in one column at the card's right edge, beside
+    the controls (Section:_infoColumn makes room for it), so it never covers a name. A button that
+    shares its row with others has it inside (Inside = true). In the Classic style it goes to
+    `Position` (its right edge, centred). The box also tells the setting's default value.
+
+    Info.SIZE is the width and height of the Classic button, so controls can leave room for it.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Theme = require("UI/Theme")
+local Create = require("UI/Create")
+
 local Info = {}
 
-Info.SIZE = 18 -- px; large enough to press on a touch screen
+Info.SIZE = 18 -- px
 
 function Info.has(options)
     return options ~= nil and options.Tooltip ~= nil and options.Tooltip ~= ""
 end
 
-function Info.attach(section, parent, options, place)
+-- "Default: 70%" for a control of a simple setting, else nil.
+local function defaultNote(options)
+    if not options.Flag or options.Member then
+        return nil
+    end
+    local value = Config.default(options.Flag)
+    if type(value) == "boolean" then
+        return "Default: " .. (value and "on" or "off")
+    elseif type(value) == "number" or type(value) == "string" and value ~= "" then
+        return "Default: " .. tostring(value) .. (options.Suffix or "")
+    end
+    return nil
+end
+
+function Info.attach(section, frame, options, place)
     if not Info.has(options) then
         return nil
     end
     place = place or {}
-    local button = Create("TextButton", {
-        Name = "Info",
-        AnchorPoint = place.AnchorPoint or Vector2.new(1, 0.5),
-        Position = place.Position or UDim2.new(1, -12, 0.5, 0),
-        Size = UDim2.fromOffset(Info.SIZE, Info.SIZE),
-        BackgroundTransparency = 1,
-        Font = Theme.Fonts.Bold,
-        Text = "?",
-        TextColor3 = Theme.Colors.SubText,
-        TextSize = 12,
-        AutoButtonColor = false,
-        ZIndex = place.ZIndex or 3,
-        Parent = parent,
-    }, { Create.corner(Info.SIZE / 2), Create.stroke(Theme.Colors.SubText, 1) })
+    local sizes = Theme.Sizes
+    local button
+    if Theme.isModern() then
+        -- a quiet round mark in a larger invisible button that is easy to press
+        local inside = place.Inside == true
+        if not inside then
+            section:_infoColumn()
+        end
+        button = Create("TextButton", {
+            Name = "Info",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(inside and 1 or 0, 0),
+            Position = UDim2.new(1, inside and 0 or 2, 0, 0),
+            Size = UDim2.fromOffset(22, sizes.ControlHeight),
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 3,
+            Parent = frame,
+        })
+        Create.text({
+            Name = "Mark",
+            BackgroundColor3 = "@Text",
+            BackgroundTransparency = 0.9,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(14, 14),
+            Font = Theme.Fonts.Bold,
+            Text = "?",
+            TextColor3 = "@Hint",
+            TextSize = 10,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            ZIndex = 3,
+            Parent = button,
+        }, { Create.corner(7) })
+    else
+        button = Create("TextButton", {
+            Name = "Info",
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = place.Position or UDim2.new(1, -4, 0.5, 0),
+            Size = UDim2.fromOffset(Info.SIZE, Info.SIZE),
+            BackgroundTransparency = 1,
+            Font = Theme.Fonts.Bold,
+            Text = "?",
+            TextColor3 = "@SubText",
+            TextTransparency = 0.35,
+            TextSize = 12,
+            AutoButtonColor = false,
+            ZIndex = 3,
+            Parent = frame,
+        }, {
+            Create.corner(Info.SIZE / 2),
+            Create("UIStroke", { Color = "@SubText", Transparency = 0.6, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+        })
+    end
     local window = section.Window
-    window.Maid:Give(button.MouseButton1Click:Connect(function()
+    button.MouseButton1Click:Connect(function()
         if window.TooltipSource == button and window.Tooltip then
             window:HideTooltip()
         else
-            window:ShowTooltip(tostring(options.Text or ""), options.Tooltip, button)
+            window:ShowTooltip(tostring(options.Text or options.Placeholder or ""), options.Tooltip, button, defaultNote(options))
         end
-    end))
+    end)
     return button
 end
 
 return Info
 end
+BUNDLED_MODULES["UI/Controls/Keybind"] = function(...)
+--[[
+    UI/Controls/Keybind.lua
+    A key setting: press the box, then the key. Escape leaves it as it is, Backspace clears it
+    (Clearable = true). The setting holds the key's name ("RightShift", "F6") or "None".
+
+        section:AddKeybind({ Text = "Stop Everything Key", Flag = "ui.stopkey", Clearable = true })
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Binding = require("UI/Binding")
+local Create = require("UI/Create")
+local Field = require("UI/Controls/Field")
+local Services = require("Core/Services")
+local Theme = require("UI/Theme")
+
+local WAIT_SECONDS = 6 -- without a key press the box gives up
+
+return function(section, options)
+    local control = { Section = section }
+    local window = section.Window
+    local frame = Create("Frame", {
+        Name = "Keybind",
+        BackgroundTransparency = 1,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    })
+    control.Frame = frame
+
+    local value, field
+    local listening = nil -- { Connection, Timer } while waiting for a key
+
+    local function show()
+        field:SetValue(listening and "press a key..." or value)
+    end
+    local function apply(newValue)
+        value = type(newValue) == "string" and newValue ~= "" and newValue or "None"
+        if field then
+            show()
+        end
+    end
+    local function stop()
+        if listening then
+            listening.Connection:Disconnect()
+            task.cancel(listening.Timer)
+            listening = nil
+            show()
+            -- the window's own key handler may still be about to see this press
+            task.defer(function()
+                window.Capturing = false
+            end)
+        end
+    end
+    local function listen()
+        if listening then
+            stop()
+            return
+        elseif window.Capturing then
+            return
+        elseif not Services.UserInputService.KeyboardEnabled then
+            window:Notify(options.Text, "This needs a keyboard", 3)
+            return
+        end
+        window.Capturing = true
+        listening = {
+            Connection = Services.UserInputService.InputBegan:Connect(function(input)
+                local key = input.KeyCode
+                if input.UserInputType ~= Enum.UserInputType.Keyboard or key == Enum.KeyCode.Unknown then
+                    return
+                end
+                local cleared = key == Enum.KeyCode.Backspace and options.Clearable
+                if key ~= Enum.KeyCode.Escape and (cleared or key ~= Enum.KeyCode.Backspace) then
+                    value = cleared and "None" or key.Name
+                    Binding.write(control, options, value)
+                end
+                stop()
+            end),
+            Timer = task.delay(WAIT_SECONDS, function()
+                -- `stop` cancels this very thread, so hand over to a new one
+                task.defer(stop)
+            end),
+        }
+        show()
+    end
+    window.Maid:Give(stop)
+
+    apply(Binding.attach(control, options, apply))
+    Theme.layout(frame, function(_, sizes, modern)
+        frame:ClearAllChildren()
+        local width = Field.width(options, modern)
+        frame.Size = UDim2.new(width.Scale, width.Offset, 0, sizes.ControlHeight)
+        field = Field.build(section, frame, options, { Classic = "pair", Arrow = false })
+        field.Button.MouseButton1Click:Connect(listen)
+        show()
+    end)
+    section:_register(frame, options.Text, options.Tooltip)
+
+    function control:Set(newValue)
+        apply(newValue)
+        Binding.write(control, options, value)
+    end
+
+    function control:Get()
+        return value
+    end
+
+    return control
+end
+end
 BUNDLED_MODULES["UI/Controls/Label"] = function(...)
 --[[
     UI/Controls/Label.lua
-    Wrapped text line, 17 px high per line like Atlas's AddLabel
-    (UDim2.new(1, 0, 0, 17)). Returns { Set(text), SetColor(color3), Frame }.
+    Wrapped text line, 17 px high per line like Atlas's AddLabel (UDim2.new(1, 0, 0, 17)). In the
+    Modern style "Name: value" lines show the name dimmer, so the value stands out.
+    Returns { Set(text), SetColor(color3), Frame }.
 
         section:AddLabel("Plain text")
         section:AddLabel({ Text = "Grey note", Sub = true })
@@ -28609,30 +29760,70 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 
+local MAX_NAME = 26 -- letters before the ":" of a "Name: value" line
+
+local ESCAPES = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&apos;" }
+
+local function escape(text)
+    return (string.gsub(text, "[&<>\"']", ESCAPES))
+end
+
 return function(section, options)
+    local text = tostring(options.Text or "")
     local label = Create.text({
         Name = "Label",
-        Text = tostring(options.Text or ""),
-        Font = Theme.Fonts.Regular, -- [Atlas shot] GothamMedium 14, white
-        TextColor3 = options.Sub and Theme.Colors.SubText or Theme.Colors.Text,
-        TextSize = Theme.Sizes.LabelTextSize,
+        Text = "",
+        TextColor3 = options.Sub and "@Hint" or "@Text",
         TextWrapped = true,
-        RichText = options.RichText == true,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.LabelHeight),
         AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     })
-    section:_register(label, options.Text)
-
     local control = { Frame = label, Section = section }
 
-    function control:Set(text)
-        label.Text = tostring(text)
+    local function render()
+        local name, value
+        if Theme.isModern() and not options.RichText and not options.Sub then
+            name, value = string.match(text, "^([^:\n]+): (.+)$")
+        end
+        if name and #name <= MAX_NAME then
+            local color = Theme.Colors.Hint
+            label.RichText = true
+            label.Text = ('<font color="rgb(%d,%d,%d)">%s:</font> %s'):format(
+                color.R * 255,
+                color.G * 255,
+                color.B * 255,
+                escape(name),
+                escape(value)
+            )
+        else
+            label.RichText = options.RichText == true
+            label.Text = text
+        end
     end
 
+    Theme.layout(label, function(_, sizes, modern)
+        label.Size = UDim2.new(1, 0, 0, sizes.LabelHeight)
+        label.TextSize = options.Sub and modern and sizes.SmallTextSize or sizes.LabelTextSize
+    end)
+    Theme.style(label, render)
+    section:_register(label, text)
+
+    function control:Set(newText)
+        newText = tostring(newText)
+        if newText ~= text then
+            text = newText
+            render()
+        end
+    end
+
+    -- A fixed colour, or a palette key such as "Good".
     function control:SetColor(color)
-        label.TextColor3 = color
+        if type(color) == "string" then
+            Theme.bind(label, "TextColor3", color)
+        else
+            label.TextColor3 = color
+        end
     end
 
     return control
@@ -28642,10 +29833,10 @@ BUNDLED_MODULES["UI/Controls/Missing"] = function(...)
 --[[
     UI/Controls/Missing.lua
     Stand-in for an Atlas control that Atlas X does not have yet. It is drawn
-    like the Atlas control it replaces (toggle, dropdown, slider, textbox,
-    button or label), dimmed, with " !" after the name, so every Atlas
-    feature sits where Atlas puts it and the missing ones are easy to spot.
-    Clicking it says the feature is not in Atlas X yet; it changes no
+    like the control it replaces (toggle, dropdown, slider, textbox, button or
+    label), dimmed, with " !" after the name, so every feature sits where
+    Atlas puts it and the missing ones are easy to spot.
+    Clicking it says the feature is not available yet; it changes no
     setting. Debug > "Show Missing Features" hides them all.
 
         section:AddMissing("Switch", "Auto Star Saw")
@@ -28657,159 +29848,90 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Field = require("UI/Controls/Field")
 
-local DIM = 0.45 -- text transparency of a missing control
+local DIM = 0.5 -- transparency of a missing control's text
 
 local Missing = {}
 
 Missing.MARK = " !"
 
-local function chevron(parent)
-    local arrow = Create("Frame", {
-        Name = "Arrow",
-        BackgroundTransparency = 1,
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -6, 0.5, 0),
-        Size = UDim2.fromOffset(14, 8),
-        Parent = parent,
-    })
-    for _, bar in ipairs({ { 4, 45 }, { 10, -45 } }) do
-        Create("Frame", {
-            Name = "Bar",
-            BorderSizePixel = 0,
-            BackgroundColor3 = Theme.Colors.Text,
-            BackgroundTransparency = DIM,
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromOffset(bar[1], 4),
-            Size = UDim2.fromOffset(9, 2),
-            Rotation = bar[2],
-            Parent = arrow,
-        }, { Create.corner(1) })
-    end
-end
-
-local function barText(parent, text, xOffset)
-    return Create.text({
-        Name = "Label",
-        Text = text,
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
-        TextTransparency = DIM,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(xOffset or 9, 0),
-        Size = UDim2.new(1, -(xOffset or 9) - 26, 1, 0),
-        Parent = parent,
-    })
-end
-
 function Missing.build(section, kind, name, options)
     options = options or {}
     local text = tostring(name) .. Missing.MARK
-    local sizes = Theme.Sizes
-    local frame
+    local boxed = kind == "Dropdown" or kind == "Textbox" or kind == "Slider" or kind == "Button"
+    local frame = Create("TextButton", {
+        Name = "Missing",
+        BackgroundColor3 = "@Control",
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    })
 
-    if kind == "Switch" then
-        frame = Create("TextButton", {
-            Name = "Missing",
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, sizes.ControlHeight),
-            Text = "",
-            AutoButtonColor = false,
-            LayoutOrder = Create.nextOrder(),
-            Parent = section.Box,
-        })
-        local box = Create("Frame", {
-            Name = "Box",
-            BackgroundTransparency = 0.5,
-            Size = UDim2.fromOffset(sizes.ControlHeight, sizes.ControlHeight),
-            Parent = frame,
-        }, { Create.corner(sizes.Corner) })
-        Theme.bind(box, "BackgroundColor3", "ToggleBox")
+    Theme.layout(frame, function(_, sizes, modern)
+        frame:ClearAllChildren()
+        frame.AutomaticSize = Enum.AutomaticSize.None
+        frame.BackgroundTransparency = boxed and 0.6 or 1
+        frame.Size = UDim2.new(1, boxed and -sizes.SliderInset or 0, 0, kind == "Label" and sizes.LabelHeight or sizes.ControlHeight)
+        Create.corner(sizes.Corner).Parent = frame
+        local bold = boxed and not modern
+        local left = boxed and 9 or 0
+        if kind == "Dropdown" or kind == "Textbox" then
+            local width = Field.width(options, modern)
+            frame.Size = UDim2.new(width.Scale, width.Offset, 0, sizes.ControlHeight)
+        elseif kind == "Button" and not modern then
+            frame.Size = UDim2.fromOffset(Create.textWidth(text, sizes.TextSize, Theme.Fonts.Bold) + 2 * sizes.ButtonPadding, sizes.ControlHeight)
+        elseif kind == "Switch" and not modern then
+            left = sizes.ControlHeight + 5
+            Create("Frame", {
+                Name = "Box",
+                BorderSizePixel = 0,
+                BackgroundColor3 = "@ToggleBox",
+                BackgroundTransparency = 0.5,
+                Size = UDim2.fromOffset(sizes.ControlHeight, sizes.ControlHeight),
+                Parent = frame,
+            }, { Create.corner(sizes.Corner) })
+        elseif kind == "Switch" then
+            Create("Frame", {
+                Name = "Box",
+                BorderSizePixel = 0,
+                BackgroundColor3 = "@Control",
+                BackgroundTransparency = 0.4,
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.fromScale(1, 0.5),
+                Size = UDim2.fromOffset(30, 16),
+                Parent = frame,
+            }, { Create.corner(8) })
+        end
         Create.text({
             Name = "Label",
             Text = text,
-            Font = Theme.Fonts.Regular,
+            Font = bold and Theme.Fonts.Bold or Theme.Fonts.Regular,
             TextSize = sizes.TextSize,
-            TextColor3 = Theme.Colors.SubText,
+            TextColor3 = "@SubText",
             TextTransparency = DIM,
+            TextXAlignment = (kind == "Button" and modern) and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd,
-            Position = UDim2.fromOffset(sizes.ControlHeight + 5, 0),
-            Size = UDim2.new(1, -(sizes.ControlHeight + 5), 1, 0),
+            Position = UDim2.fromOffset(left, 0),
+            Size = UDim2.new(1, -left - (kind == "Dropdown" and 26 or (kind == "Switch" and modern) and 38 or boxed and 9 or 0), 1, 0),
             Parent = frame,
         })
-    elseif kind == "Dropdown" or kind == "Textbox" then
-        local width = options.Wide and UDim.new(1, -sizes.SliderInset) or UDim.new(0, options.Width or sizes.ControlWidth)
-        frame = Create("TextButton", {
-            Name = "Missing",
-            BackgroundColor3 = Theme.Colors.Control,
-            BackgroundTransparency = 0.35,
-            Size = UDim2.new(width.Scale, width.Offset, 0, sizes.ControlHeight),
-            Text = "",
-            AutoButtonColor = false,
-            ClipsDescendants = true,
-            LayoutOrder = Create.nextOrder(),
-            Parent = section.Box,
-        }, { Create.corner(sizes.Corner) })
-        barText(frame, text)
         if kind == "Dropdown" then
-            chevron(frame)
+            Create.arrow({
+                Name = "Arrow",
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, modern and -9 or -6, 0.5, 0),
+                Parent = frame,
+            }, { Kind = "chevron", Transparency = DIM })
         end
-    elseif kind == "Slider" then
-        frame = Create("TextButton", {
-            Name = "Missing",
-            BackgroundColor3 = Theme.Colors.Control,
-            BackgroundTransparency = 0.35,
-            Size = UDim2.new(1, -sizes.SliderInset, 0, sizes.ControlHeight),
-            Text = "",
-            AutoButtonColor = false,
-            LayoutOrder = Create.nextOrder(),
-            Parent = section.Box,
-        }, { Create.corner(sizes.Corner) })
-        barText(frame, sizes.TextIndent .. text, 0)
-    elseif kind == "Button" then
-        frame = Create("TextButton", {
-            Name = "Missing",
-            BackgroundTransparency = 0.55,
-            Size = UDim2.new(0, 0, 0, sizes.ControlHeight),
-            AutomaticSize = Enum.AutomaticSize.X,
-            Font = Theme.Fonts.Bold,
-            Text = text,
-            TextColor3 = Theme.Colors.Text,
-            TextTransparency = DIM,
-            TextSize = sizes.TextSize,
-            AutoButtonColor = false,
-            LayoutOrder = Create.nextOrder(),
-            Parent = section.Box,
-        }, {
-            Create.corner(sizes.Corner),
-            Create.padding(0, sizes.ButtonPadding, 0, sizes.ButtonPadding),
-        })
-        Theme.bind(frame, "BackgroundColor3", "Accent")
-    else -- Label
-        frame = Create("TextButton", {
-            Name = "Missing",
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, sizes.LabelHeight),
-            Font = Theme.Fonts.Regular,
-            Text = text,
-            TextColor3 = Theme.Colors.Text,
-            TextTransparency = DIM,
-            TextSize = sizes.LabelTextSize,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextWrapped = true,
-            AutomaticSize = Enum.AutomaticSize.Y,
-            AutoButtonColor = false,
-            LayoutOrder = Create.nextOrder(),
-            Parent = section.Box,
-        })
-    end
+    end)
 
     frame:SetAttribute("Missing", tostring(name))
     local window = section.Window
-    window.Maid:Give(frame.MouseButton1Click:Connect(function()
+    frame.MouseButton1Click:Connect(function()
         window:Notify(tostring(name), options.Note or "This feature is not available yet.", 3)
-    end))
+    end)
     section:_register(frame, text)
     window:_trackMissing(frame)
     return { Frame = frame, Section = section, Missing = true }
@@ -28820,8 +29942,9 @@ end
 BUNDLED_MODULES["UI/Controls/Modal"] = function(...)
 --[[
     UI/Controls/Modal.lua
-    Button that opens a full-window picker for long multi-select lists
+    Button that opens a picker over the window for long multi-select lists
     (Atlas AddModal / AddBeeModal: field blacklists, items, bee types ...).
+    A press beside the picker or Close shuts it.
 
         section:AddModal({
             Text = "Items to use",
@@ -28829,94 +29952,56 @@ BUNDLED_MODULES["UI/Controls/Modal"] = function(...)
             Options = { "Gumdrops", "Glitter" },   -- or a function
             Tooltip = "...",
         })
+
+    Returns { Set(value), Get(), Open(), Frame }.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Style = require("UI/Style")
 local Binding = require("UI/Binding")
-local Info = require("UI/Controls/Info")
+local Field = require("UI/Controls/Field")
+local OptionList = require("UI/OptionList")
 local Util = require("Core/Util")
 
 return function(section, options)
     local control = { Section = section }
     local window = section.Window
-    local maid = window.Maid
+    local value = {}
+    local field
+    local list -- the open picker's list
 
-    -- [Atlas shot] looks like Atlas's multi-select dropdowns ("Allowed
-    -- Fields", "Rares List"): a grey 211 px bar with the name in grey
-    -- GothamBold 14, the count dimmed on the right and a white chevron.
-    local width = options.Wide and UDim.new(1, -Theme.Sizes.SliderInset) or UDim.new(0, options.Width or Theme.Sizes.ControlWidth)
-    local button = Create("TextButton", {
+    local frame = Create("Frame", {
         Name = "Modal",
-        BackgroundColor3 = Theme.Colors.Control,
-        ClipsDescendants = true,
-        Size = UDim2.new(width.Scale, width.Offset, 0, Theme.Sizes.ControlHeight),
-        Text = "",
-        AutoButtonColor = false,
+        BackgroundTransparency = 1,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    control.Frame = button
-
-    Create.text({
-        Name = "Label",
-        Text = tostring(options.Text or ""),
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(9, 0),
-        Size = UDim2.new(0.62, -9, 1, 0),
-        Parent = button,
     })
-    local countLabel = Create.text({
-        Name = "Count",
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.SmallTextSize,
-        TextColor3 = Theme.Colors.SubText,
-        TextTransparency = 0.4,
-        TextXAlignment = Enum.TextXAlignment.Right,
-        Position = UDim2.new(0.6, 0, 0, 0),
-        Size = UDim2.new(0.4, -30 - (Info.has(options) and Info.SIZE + 6 or 0), 1, 0),
-        Parent = button,
-    })
-    Info.attach(section, button, options, { Position = UDim2.new(1, -26, 0.5, 0) })
-    local chevron = Create("Frame", {
-        Name = "Arrow",
-        BackgroundTransparency = 1,
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -6, 0.5, 0),
-        Size = UDim2.fromOffset(14, 8),
-        Parent = button,
-    })
-    for _, bar in ipairs({ { 4, 45 }, { 10, -45 } }) do
-        Create("Frame", {
-            Name = "Bar",
-            BorderSizePixel = 0,
-            BackgroundColor3 = Theme.Colors.Text,
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromOffset(bar[1], 4),
-            Size = UDim2.fromOffset(9, 2),
-            Rotation = bar[2],
-            Parent = chevron,
-        }, { Create.corner(1) })
-    end
+    control.Frame = frame
 
-    local value = {}
+    local counter -- "3 of 24" in the open picker
+    local total = 0
 
-    local function updateCount()
-        local count = Util.countSet(value)
-        countLabel.Text = count == 0 and "None" or (count .. " selected")
+    local function show()
+        local modern, count = Theme.isModern(), Util.countSet(value)
+        field:SetValue(modern and Util.summarizeSet(value, 2) or count > 0 and tostring(count) or "")
+        if list then
+            list:Mark()
+            counter.Text = ("%d of %d"):format(count, total)
+        end
     end
 
     local function apply(newValue)
         value = type(newValue) == "table" and Util.deepCopy(newValue) or {}
-        updateCount()
+        show()
     end
 
-    apply(Binding.attach(control, options, apply))
+    local function commit()
+        show()
+        Binding.write(control, options, Util.deepCopy(value))
+    end
 
     local function resolveOptions()
         local source = options.Options
@@ -28927,148 +30012,156 @@ return function(section, options)
         return type(source) == "table" and source or {}
     end
 
-    local function openPicker()
-        local overlay = window.Overlay
-        for _, child in ipairs(overlay:GetChildren()) do
-            child:Destroy()
-        end
-        overlay.Visible = true
-
-        -- [Atlas] modal (handler 236 AddModal): a 250 px wide frame, 75 % of
-        -- the window high, at (0.5, -125, 0.125, 0), colour (27, 27, 29),
-        -- corner 4; a "Search" row with the title, a "Box" list with a 6 px
-        -- scroll bar and a "Close" button.
+    --[[
+        [Atlas] modal (handler 236 AddModal): a 250 px wide frame, 75 % of the window high, colour
+        (27, 27, 29); a "Search" row with the title, a list with a 6 px scroll bar and a "Close"
+        button. The Modern one is wider and has two columns.
+    ]]
+    local function build(overlay)
+        local sizes, modern = Theme.Sizes, Theme.isModern()
+        local allOptions = resolveOptions()
+        total = #allOptions
+        local margin = modern and 14 or 5
+        local row = modern and 26 or 20
+        local columns = (modern and total > 8) and 2 or 1
         local panel = Create("Frame", {
             Name = "Picker",
-            Position = UDim2.new(0.5, -125, 0.125, 0),
-            Size = UDim2.new(0, 250, 0.75, 0),
-            BackgroundColor3 = Theme.Colors.Section,
+            Active = true, -- a press on it must not reach the dimmed window behind (which closes it)
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = modern and UDim2.new(0, columns == 2 and 460 or 300, 0.84, 0) or UDim2.fromScale(0, 0.75) + UDim2.fromOffset(250, 0),
+            BackgroundColor3 = "@Section",
             BorderSizePixel = 0,
-            ZIndex = 21,
             Parent = overlay,
-        }, { Create.corner(Theme.Sizes.Corner) })
+        }, { Create.corner(sizes.CardCorner) })
+        Style.edge(panel, 0.88)
 
         Create.text({
             Name = "Title",
-            Text = Theme.Sizes.TextIndent .. tostring(options.Text or "Select"),
+            Text = tostring(options.Text or "Select"),
             Font = Theme.Fonts.Bold,
-            TextSize = Theme.Sizes.LabelTextSize,
-            Position = UDim2.fromOffset(5, 5),
-            Size = UDim2.new(1, -10, 0, 20),
-            ZIndex = 22,
+            TextSize = modern and 15 or sizes.LabelTextSize,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Position = UDim2.fromOffset(modern and margin or 14, modern and 10 or 5),
+            Size = UDim2.new(1, -100, 0, 20),
             Parent = panel,
         })
+        counter = Create.text({
+            Name = "Counter",
+            TextSize = sizes.SmallTextSize,
+            TextColor3 = "@Hint",
+            TextXAlignment = Enum.TextXAlignment.Right,
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -margin, 0, modern and 10 or 5),
+            Size = UDim2.fromOffset(80, 20),
+            Parent = panel,
+        })
+        local top = modern and 38 or 30
         local search = Create("TextBox", {
             Name = "Search",
-            BackgroundColor3 = Theme.Colors.Control,
-            Position = UDim2.fromOffset(5, 30),
-            Size = UDim2.new(1, -10, 0, 20),
+            Position = UDim2.fromOffset(margin, top),
+            Size = UDim2.new(1, -2 * margin, 0, row),
             Font = Theme.Fonts.Regular,
             PlaceholderText = "Search...",
-            PlaceholderColor3 = Theme.Colors.SubText,
+            PlaceholderColor3 = "@Hint",
             Text = "",
-            TextColor3 = Theme.Colors.Text,
-            TextSize = Theme.Sizes.SmallTextSize + 1,
+            TextColor3 = "@Text",
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
             ClearTextOnFocus = false,
-            ZIndex = 22,
             Parent = panel,
-        }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 6, 0, 10) })
-        local list = Create("ScrollingFrame", {
+        }, { Create.corner(sizes.Corner), Create.padding(0, 6, 0, 10) })
+        Style.surface(search, "Control", 0.93)
+
+        list = OptionList.new({
             Name = "List",
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            Position = UDim2.fromOffset(5, 55),
-            Size = UDim2.new(1, -10, 1, -85),
-            CanvasSize = UDim2.new(),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            ScrollBarThickness = 6, -- [Atlas] modal Box: ScrollBarThickness 6
-            ZIndex = 22,
+            Position = UDim2.fromOffset(margin, top + row + 7),
+            Size = UDim2.new(1, -2 * margin, 1, -(top + 2 * row + 14 + margin)),
+            ScrollBarThickness = modern and 4 or 6, -- [Atlas] modal Box: ScrollBarThickness 6
             Parent = panel,
-        }, { Create.list(Theme.Sizes.ControlGap), Create.padding(0, 0, 5, 0) })
-
-        local allOptions = resolveOptions()
-
-        local function rebuild()
-            for _, child in ipairs(list:GetChildren()) do
-                if child:IsA("TextButton") then
-                    child:Destroy()
-                end
-            end
-            local query = string.lower(search.Text)
-            for index, option in ipairs(allOptions) do
-                local text = tostring(option)
-                if query == "" or string.find(string.lower(text), query, 1, true) then
-                    local selected = value[option] == true
-                    -- [Atlas] "   " .. (selected and "✓ " or "") .. name
-                    local item = Create("TextButton", {
-                        Name = "Option",
-                        BackgroundColor3 = Theme.Colors.Control,
-                        Size = UDim2.new(1, -8, 0, 20),
-                        Font = Theme.Fonts.Bold,
-                        Text = Theme.Sizes.TextIndent .. (selected and (Theme.CheckMark .. " ") or "") .. text,
-                        TextColor3 = selected and Theme.Colors.Text or Theme.Colors.SubText,
-                        TextSize = Theme.Sizes.LabelTextSize,
-                        TextXAlignment = Enum.TextXAlignment.Left,
-                        TextTruncate = Enum.TextTruncate.AtEnd,
-                        AutoButtonColor = false,
-                        LayoutOrder = index,
-                        ZIndex = 23,
-                        Parent = list,
-                    }, { Create.corner(Theme.Sizes.Corner) })
-                    item:SetAttribute("Option", text)
-                    item.MouseButton1Click:Connect(function()
-                        value[option] = (not value[option]) or nil
-                        updateCount()
-                        Binding.write(control, options, Util.deepCopy(value))
-                        rebuild()
-                    end)
-                end
-            end
-        end
-
-        search:GetPropertyChangedSignal("Text"):Connect(rebuild)
-        rebuild()
+        }, {
+            Columns = columns,
+            IsSelected = function(option)
+                return value[option] == true
+            end,
+            Pick = function(option)
+                value[option] = (not value[option]) or nil
+                commit()
+            end,
+        })
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            list:Show(allOptions, search.Text)
+        end)
+        list:Show(allOptions)
+        show()
 
         -- [Atlas] modal buttons: GothamBold 13, white, 20 px high, corner 4.
-        local function footerButton(text, position, callback)
-            local footer = Create("TextButton", {
+        local function footer(index, text, kind, callback)
+            local button = Create("TextButton", {
                 Name = text,
-                BackgroundColor3 = Theme.Colors.Control,
                 AnchorPoint = Vector2.new(0, 1),
-                Position = position,
-                Size = UDim2.new(1 / 3, -7, 0, 20),
-                Font = Theme.Fonts.Bold,
-                Text = text,
-                TextColor3 = Theme.Colors.Text,
-                TextSize = Theme.Sizes.TextSize,
+                Position = UDim2.new((index - 1) / 3, margin - (index - 1) * (2 * margin - 6) / 3, 1, -margin),
+                Size = UDim2.new(1 / 3, -(2 * margin + 12) / 3, 0, row),
+                Text = "",
                 AutoButtonColor = false,
-                ZIndex = 22,
                 Parent = panel,
-            }, { Create.corner(Theme.Sizes.Corner) })
-            footer.MouseButton1Click:Connect(callback)
+            }, { Create.corner(sizes.Corner) })
+            local label = Create.text({
+                Name = "Label",
+                Text = text,
+                Font = Theme.Fonts.Bold,
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Center,
+                Size = UDim2.fromScale(1, 1),
+                ZIndex = 2,
+                Parent = button,
+            })
+            Style.button(button, label, kind)
+            button.MouseButton1Click:Connect(callback)
         end
-        footerButton("Select all", UDim2.new(0, 5, 1, -5), function()
-            for _, option in ipairs(allOptions) do
-                value[option] = true
+        footer(1, "Select all", nil, function()
+            for _, row_ in ipairs(list.Rows) do -- what the search shows
+                value[row_.Option] = true
             end
-            updateCount()
-            Binding.write(control, options, Util.deepCopy(value))
-            rebuild()
+            commit()
         end)
-        footerButton("Clear", UDim2.new(1 / 3, 2, 1, -5), function()
-            value = {}
-            updateCount()
-            Binding.write(control, options, {})
-            rebuild()
+        footer(2, "Clear", nil, function()
+            if search.Text == "" then
+                value = {}
+            else
+                for _, row_ in ipairs(list.Rows) do
+                    value[row_.Option] = nil
+                end
+            end
+            commit()
         end)
-        footerButton("Close", UDim2.new(2 / 3, 0, 1, -5), function()
-            overlay.Visible = false
-            panel:Destroy()
+        footer(3, "Close", "primary", function()
+            window:CloseOverlay()
+        end)
+        return panel
+    end
+
+    function control:Open()
+        window:OpenOverlay(build, function()
+            list, counter = nil, nil
         end)
     end
 
-    maid:Give(button.MouseButton1Click:Connect(openPicker))
-    section:_register(button, options.Text)
+    value = Binding.attach(control, options, apply)
+    value = type(value) == "table" and Util.deepCopy(value) or {}
+
+    Theme.layout(frame, function(_, sizes, modern)
+        frame:ClearAllChildren()
+        local width = Field.width(options, modern)
+        frame.Size = UDim2.new(width.Scale, width.Offset, 0, sizes.ControlHeight)
+        field = Field.build(section, frame, options, { Classic = "count" })
+        show()
+        field.Button.MouseButton1Click:Connect(function()
+            control:Open()
+        end)
+    end)
+
+    section:_register(frame, options.Text, options.Tooltip)
 
     function control:Set(newValue)
         apply(newValue)
@@ -29079,15 +30172,14 @@ return function(section, options)
         return Util.deepCopy(value)
     end
 
-    control.Open = openPicker
     return control
 end
 end
 BUNDLED_MODULES["UI/Controls/Row"] = function(...)
 --[[
     UI/Controls/Row.lua
-    Horizontal row of buttons, each as wide as its text, 5 px apart
-    (Atlas AddHorizontalAlignment).
+    Buttons side by side (Atlas AddHorizontalAlignment). Classic: each as wide as its text, 5 px
+    apart. Modern: they share the width of the card, evenly when every text fits.
 
         local row = section:AddRow()
         row:AddButton({ Text = "Save", Callback = save })
@@ -29100,24 +30192,48 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Button = require("UI/Controls/Button")
 
-local GAP = Theme.Sizes.ControlGap
+local CARD = 285 -- px a card has for a row at the default window size
 
 return function(section)
     local frame = Create("Frame", {
         Name = "Row",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    }, {
-        Create.list(GAP, Enum.FillDirection.Horizontal),
     })
+    local list = Create.list(0, Enum.FillDirection.Horizontal)
+    list.Parent = frame
 
     local row = { Frame = frame, Section = section, Buttons = {} }
 
+    local function arrange()
+        local sizes, count = Theme.Sizes, #row.Buttons
+        frame.Size = UDim2.new(1, 0, 0, sizes.ControlHeight)
+        list.Padding = UDim.new(0, sizes.ControlGap)
+        if not Theme.isModern() then
+            return
+        end
+        local gaps = sizes.ControlGap * (count - 1)
+        local total, widest = 0, 0
+        for _, control in ipairs(row.Buttons) do
+            total += control.Needed
+            widest = math.max(widest, control.Needed)
+        end
+        local even = widest * count + gaps <= CARD
+        for _, control in ipairs(row.Buttons) do
+            local share = even and 1 / count or control.Needed / total
+            control.Frame.Size = UDim2.new(share, -gaps * share, 1, 0)
+        end
+    end
+    -- after the buttons themselves were laid out for the new style
+    Theme.layout(frame, function()
+        task.defer(arrange)
+    end)
+
     function row:AddButton(options)
-        local control = Button(section, options, frame)
+        local control = Button(section, options, row)
         table.insert(row.Buttons, control)
+        arrange()
         return control
     end
 
@@ -29127,9 +30243,11 @@ end
 BUNDLED_MODULES["UI/Controls/Slider"] = function(...)
 --[[
     UI/Controls/Slider.lua
-    Numeric slider (Atlas AddSlider): one grey 20 px bar with the title and
-    the value inside and a lighter fill.
-    Drag with mouse or touch.
+    Numeric slider (Atlas AddSlider). Classic: one grey 20 px bar with the name and the value
+    inside and a lighter fill. Modern: name and value above a thin track with a knob.
+
+    Drag anywhere on it with the mouse or a finger (a finger that moves up or down scrolls the
+    page instead); press the number to type a value.
 
         section:AddSlider({
             Text = "Convert at", Flag = "convert.convertHoneyAt",
@@ -29141,12 +30259,17 @@ BUNDLED_MODULES["UI/Controls/Slider"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Animate = require("UI/Animate")
 local Services = require("Core/Services")
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Drag = require("UI/Drag")
 local Style = require("UI/Style")
 local Binding = require("UI/Binding")
 local Info = require("UI/Controls/Info")
+
+local KNOB = 12 -- Modern
+local TRACK = 4
 
 local function round(value, step)
     return math.floor(value / step + 0.5) * step
@@ -29166,120 +30289,198 @@ return function(section, options)
     local maximum = options.Max or 100
     local step = options.Step or 1
     local suffix = options.Suffix or ""
+    local value = minimum
+    local track, fill, knob, valueLabel -- made by the layout below
+    local inset = 0 -- px between the end of the track and the middle of the knob at that end
 
-    -- [Atlas] one 20 px bar: the title ("   " .. name) sits inside it at
-    -- (0, 0, 0.5, -10), the value on the right, and the "Indicator" fill
-    -- tweens to the new width in 0.08 s (Linear, In).
-    local frame = Create("Frame", {
+    local frame = Create("TextButton", {
         Name = "Slider",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, Theme.Sizes.ControlHeight),
+        Text = "",
+        AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     })
     control.Frame = frame
 
-    -- a slider with a description is a little shorter: the "?" button sits to the right of the bar
-    local hasInfo = Info.has(options)
-    local bar = Create("TextButton", {
-        Name = "Bar",
-        Text = "",
-        AutoButtonColor = false,
-        BackgroundColor3 = Theme.Colors.Control,
-        ClipsDescendants = true,
-        Size = hasInfo and UDim2.new(1, -(Info.SIZE + 6), 1, 0) or UDim2.fromScale(1, 1),
-        Parent = frame,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    Info.attach(section, frame, options, { Position = UDim2.new(1, -2, 0.5, 0) })
-    -- [Atlas shot] (52, 53, 57) bar with a (66, 67, 71) fill; the name and
-    -- the value in grey GothamBold 14.
-    local fill = Create("Frame", {
-        Name = "Indicator",
-        BorderSizePixel = 0,
-        BackgroundColor3 = Theme.Colors.SliderFill,
-        Size = UDim2.fromScale(0, 1),
-        Parent = bar,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    Style.edge(bar, 0.88)
-    Style.fill(fill)
-
-    Create.text({
-        Name = "Label",
-        Text = Theme.Sizes.TextIndent .. tostring(options.Text or ""), -- [Atlas] "   " .. name
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.new(0, 0, 0.5, -10), -- [Atlas] (0, 0, 0.5, -10)
-        Size = UDim2.new(1, -70, 0, 20),
-        ZIndex = 2,
-        Parent = bar,
-    })
-    local valueLabel = Create.text({
-        Name = "Value",
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
-        TextXAlignment = Enum.TextXAlignment.Right,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -15, 0, 0),
-        Size = UDim2.new(0, 70, 1, 0),
-        ZIndex = 2,
-        Parent = bar,
-    })
-
-    local value = minimum
-
-    local rendered = false
-    local function render()
-        local alpha = maximum > minimum and (value - minimum) / (maximum - minimum) or 0
-        local goal = UDim2.fromScale(math.clamp(alpha, 0, 1), 1)
-        if rendered then
-            Services.TweenService:Create(fill, Theme.tweenInfo(Theme.SliderTweenTime), { Size = goal }):Play()
+    local function render(animate)
+        local alpha = maximum > minimum and math.clamp((value - minimum) / (maximum - minimum), 0, 1) or 0
+        local length = UDim2.new(alpha, inset * (1 - 2 * alpha), 1, 0)
+        if animate then
+            Animate.tween(fill, { Size = length }, 0.12)
         else
-            fill.Size = goal
-            rendered = true
+            fill.Size = length
+        end
+        if knob then
+            local place = UDim2.new(length.X.Scale, length.X.Offset, 0.5, 0)
+            if animate then
+                Animate.tween(knob, { Position = place }, 0.12)
+            else
+                knob.Position = place
+            end
         end
         valueLabel.Text = format(value, step) .. suffix
     end
 
-    local function apply(newValue)
+    local function set(newValue)
         value = math.clamp(round(tonumber(newValue) or minimum, step), minimum, maximum)
+    end
+
+    local function apply(newValue)
+        set(newValue)
+        render(true)
+    end
+
+    set(Binding.attach(control, options, apply))
+
+    Theme.layout(frame, function(_, sizes, modern)
+        frame:ClearAllChildren()
+        local hasInfo = Info.has(options)
+        local labelHeight, right
+        if modern then
+            labelHeight, right, inset = 18, 0, KNOB / 2
+            frame.Size = UDim2.new(1, 0, 0, 34)
+            track = Create("Frame", {
+                Name = "Track",
+                BorderSizePixel = 0,
+                BackgroundColor3 = "@Control",
+                Position = UDim2.fromOffset(0, 24),
+                Size = UDim2.new(1, 0, 0, TRACK),
+                Parent = frame,
+            }, { Create.corner(TRACK / 2) })
+            fill = Create("Frame", { Name = "Indicator", BorderSizePixel = 0, Parent = track }, { Create.corner(TRACK / 2) })
+            Style.accent(fill)
+            knob = Create("Frame", {
+                Name = "Knob",
+                BorderSizePixel = 0,
+                BackgroundColor3 = "@Text",
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Size = UDim2.fromOffset(KNOB, KNOB),
+                ZIndex = 2,
+                Parent = track,
+            }, { Create.corner(KNOB / 2) })
+            Info.attach(section, frame, options)
+        else
+            -- [Atlas shot] a (52, 53, 57) bar with a (66, 67, 71) fill; [Atlas] "   " .. name at
+            -- (0, 0, 0.5, -10). With a description the bar is a little shorter: "?" is beside it.
+            labelHeight, right, inset, knob = sizes.ControlHeight, 15 + (hasInfo and Info.SIZE + 6 or 0), 0, nil
+            frame.Size = UDim2.new(1, -sizes.SliderInset, 0, sizes.ControlHeight)
+            track = Create("Frame", {
+                Name = "Bar",
+                BorderSizePixel = 0,
+                BackgroundColor3 = "@Control",
+                ClipsDescendants = true,
+                Size = UDim2.new(1, hasInfo and -(Info.SIZE + 6) or 0, 1, 0),
+                Parent = frame,
+            }, { Create.corner(sizes.Corner) })
+            fill = Create("Frame", {
+                Name = "Indicator",
+                BorderSizePixel = 0,
+                BackgroundColor3 = "@SliderFill",
+                Parent = track,
+            }, { Create.corner(sizes.Corner) })
+            Info.attach(section, frame, options, { Position = UDim2.new(1, -2, 0.5, 0) })
+        end
+        Create.text({
+            Name = "Label",
+            Text = (modern and "" or Theme.TextIndent) .. tostring(options.Text or ""),
+            Font = modern and Theme.Fonts.Regular or Theme.Fonts.Bold,
+            TextSize = sizes.TextSize,
+            TextColor3 = "@SubText",
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Size = UDim2.new(1, -right - 62, 0, labelHeight),
+            ZIndex = 2,
+            Parent = frame,
+        })
+        valueLabel = Create.text({
+            Name = "Value",
+            Font = Theme.Fonts.Bold,
+            TextSize = sizes.TextSize,
+            TextColor3 = modern and "@Text" or "@SubText",
+            TextXAlignment = Enum.TextXAlignment.Right,
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -right, 0, 0),
+            Size = UDim2.fromOffset(60, labelHeight),
+            ZIndex = 2,
+            Parent = frame,
+        })
+        render()
+    end)
+
+    local function commit()
+        Binding.write(control, options, value)
+    end
+
+    -- A text box in place of the number, until Enter or a press elsewhere.
+    local function typeValue()
+        local label = valueLabel
+        local box = Create("TextBox", {
+            Name = "Typed",
+            BackgroundColor3 = "@Control",
+            AnchorPoint = label.AnchorPoint,
+            Position = label.Position,
+            Size = label.Size,
+            Font = label.Font,
+            TextSize = label.TextSize,
+            TextColor3 = "@Text",
+            TextXAlignment = Enum.TextXAlignment.Center,
+            Text = format(value, step),
+            ClearTextOnFocus = false,
+            ZIndex = 4,
+            Parent = frame,
+        }, { Create.corner(5) })
+        label.Visible = false
+        box.FocusLost:Connect(function()
+            local number = tonumber((string.gsub(box.Text, "[^%d%.%-]", "")))
+            label.Visible = true
+            task.defer(box.Destroy, box)
+            if number then
+                apply(number)
+                commit()
+            end
+        end)
+        task.wait() -- the press that opened it must be over, or it would close the box again
+        if box.Parent then
+            box:CaptureFocus()
+        end
+    end
+
+    local function follow(position)
+        local width = track.AbsoluteSize.X - 2 * inset * section.Window:PixelScale()
+        local x = position.X - track.AbsolutePosition.X - inset * section.Window:PixelScale()
+        set(minimum + (maximum - minimum) * math.clamp(x / math.max(width, 1), 0, 1))
         render()
     end
 
-    apply(Binding.attach(control, options, apply))
+    local onNumber -- the press started on the number
+    Drag.attach(frame, {
+        Sideways = true,
+        Begin = function(position)
+            onNumber = position.X >= valueLabel.AbsolutePosition.X
+                and position.X <= valueLabel.AbsolutePosition.X + valueLabel.AbsoluteSize.X
+                and position.Y <= valueLabel.AbsolutePosition.Y + valueLabel.AbsoluteSize.Y
+            if not onNumber and Services.UserInputService:GetLastInputType() ~= Enum.UserInputType.Touch then
+                follow(position)
+            end
+        end,
+        Move = function(_, position)
+            follow(position)
+        end,
+        End = function(moved, position)
+            if onNumber and not moved then
+                typeValue()
+                return
+            end
+            follow(position)
+            commit()
+        end,
+    })
 
-    local dragging = false
-    local function updateFromX(x)
-        local alpha = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
-        apply(minimum + (maximum - minimum) * alpha)
-    end
-
-    local maid = section.Window.Maid
-    maid:Give(bar.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            updateFromX(input.Position.X)
-        end
-    end))
-    maid:Give(Services.UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            updateFromX(input.Position.X)
-        end
-    end))
-    maid:Give(Services.UserInputService.InputEnded:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-            dragging = false
-            Binding.write(control, options, value)
-        end
-    end))
-
-    section:_register(frame, options.Text)
+    section:_register(frame, options.Text, options.Tooltip)
 
     function control:Set(newValue)
         apply(newValue)
-        Binding.write(control, options, value)
+        commit()
     end
 
     function control:Get()
@@ -29292,12 +30493,9 @@ end
 BUNDLED_MODULES["UI/Controls/Switch"] = function(...)
 --[[
     UI/Controls/Switch.lua
-    On/off toggle drawn like Atlas's: a 20 px row with a check box on the
-    left that shows a check mark (utf8.char(10003)) when on (Atlas option
-    toggles: checkmark.Text = enabled and "✓" or ""), and the name after it.
-    [Atlas shot] the box is 20 x 20, dark blue (the accent darkened), the
-    name GothamMedium 14 in light grey; a toggle with a description has a
-    round "?" on the right that shows it (the only way it is shown).
+    On/off switch; the whole row can be pressed. Classic: Atlas's check box on the left ([Atlas
+    shot] 20 x 20, dark blue, a check mark when on) and the name after it. Modern: the name on the
+    left and a sliding toggle on the right. Its description is shown by the "?" only.
 
         section:AddSwitch({
             Text = "Autofarm",
@@ -29316,17 +30514,21 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
+local Toggle = require("UI/Toggle")
 local Binding = require("UI/Binding")
 local Info = require("UI/Controls/Info")
+
+local DETAIL_WIDTH = 70
 
 return function(section, options)
     local control = { Section = section }
     local value = false
+    local toggle, detail
+    local detailText = ""
 
     local frame = Create("TextButton", {
         Name = "Switch",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
@@ -29334,79 +30536,70 @@ return function(section, options)
     })
     control.Frame = frame
 
-    local box = Create("Frame", {
-        Name = "Box",
-        Size = UDim2.fromOffset(Theme.Sizes.ControlHeight, Theme.Sizes.ControlHeight),
-        Parent = frame,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    Style.check(box, function()
-        return value
-    end)
-    local checkmark = Create.text({
-        Name = "Checkmark",
-        Text = "",
-        Font = Theme.Fonts.Medium,
-        TextSize = 18,
-        TextColor3 = Theme.Colors.Text,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        Size = UDim2.fromScale(1, 1),
-        Parent = box,
-    })
-
-    local hasInfo = Info.has(options)
-    local detailWidth = options.Detail and 62 or 0
-    Create.text({
-        Name = "Label",
-        Text = tostring(options.Text or ""),
-        Font = Theme.Fonts.Regular,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(Theme.Sizes.ControlHeight + 5, 0),
-        Size = UDim2.new(1, -(Theme.Sizes.ControlHeight + 5) - (hasInfo and 32 or 0) - detailWidth, 1, 0),
-        Parent = frame,
-    })
-
-    -- a small text on the right (a timer, a count ...), set with control:SetDetail
-    local detail
-    if options.Detail then
-        detail = Create.text({
-            Name = "Detail",
-            Text = "",
-            Font = Theme.Fonts.Regular,
-            TextSize = 11,
-            TextColor3 = Theme.Colors.SubText,
-            TextXAlignment = Enum.TextXAlignment.Right,
-            AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, hasInfo and -30 or -8, 0, 0),
-            Size = UDim2.new(0, detailWidth, 1, 0),
-            Parent = frame,
-        })
-    end
-
-    -- round "?" button on the right: the only way the description is shown
-    Info.attach(section, frame, options, { Position = UDim2.new(1, -12, 0.5, 0), ZIndex = 2 })
-
-    local function render()
-        checkmark.Text = value and Theme.CheckMark or ""
-        Theme.restyle(box)
-    end
-
     local function apply(newValue)
-        value = newValue == true
-        render()
+        newValue = newValue == true
+        if newValue ~= value then
+            value = newValue
+            section:_switched(value and 1 or -1)
+        end
+        toggle:Set(value, true)
     end
 
     value = Binding.attach(control, options, apply) == true
-    render()
+    if value then
+        section:_switched(1)
+    end
 
-    section.Window.Maid:Give(frame.MouseButton1Click:Connect(function()
-        value = not value
-        render()
+    Theme.layout(frame, function(_, sizes, modern)
+        frame:ClearAllChildren()
+        frame.Size = UDim2.new(1, 0, 0, sizes.ControlHeight)
+        local left, right -- px taken at both sides of the name
+        if modern then
+            toggle = Toggle.new(frame, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5) })
+            left, right = 0, Toggle.WIDTH + 8
+        else
+            toggle = Toggle.new(frame, {})
+            left, right = sizes.ControlHeight + 5, Info.has(options) and 32 or 0
+        end
+        toggle:Set(value)
+        if options.Detail then
+            detail = Create.text({
+                Name = "Detail",
+                Text = detailText,
+                TextSize = 11,
+                TextColor3 = modern and "@Hint" or "@SubText",
+                TextXAlignment = Enum.TextXAlignment.Right,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, -math.max(right, 8), 0, 0),
+                Size = UDim2.new(0, DETAIL_WIDTH, 1, 0),
+                Parent = frame,
+            })
+            right += DETAIL_WIDTH
+        end
+        local label = Create.text({
+            Name = "Label",
+            Text = tostring(options.Text or ""),
+            TextSize = sizes.TextSize,
+            TextColor3 = "@SubText",
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Position = UDim2.fromOffset(left, 0),
+            Size = UDim2.new(1, -left - right, 1, 0),
+            Parent = frame,
+        })
+        Info.attach(section, frame, options, { Position = UDim2.new(1, -12, 0.5, 0) })
+        if modern then
+            Style.hover(label, function(over)
+                label.TextColor3 = Theme.Colors[over and "Text" or "SubText"]
+            end)
+        end
+    end)
+
+    frame.MouseButton1Click:Connect(function()
+        apply(not value)
         Binding.write(control, options, value)
-    end))
+    end)
 
-    section:_register(frame, options.Text)
+    section:_register(frame, options.Text, options.Tooltip)
 
     function control:Set(newValue)
         apply(newValue)
@@ -29418,8 +30611,10 @@ return function(section, options)
     end
 
     function control:SetDetail(text)
-        if detail then
-            detail.Text = tostring(text)
+        text = tostring(text)
+        if detail and text ~= detailText then
+            detailText = text
+            detail.Text = text
         end
     end
 
@@ -29429,14 +30624,14 @@ end
 BUNDLED_MODULES["UI/Controls/Textbox"] = function(...)
 --[[
     UI/Controls/Textbox.lua
-    Text input (Atlas AddTextbox), a fixed-width grey box. The value is
-    committed when focus is lost.
+    Text input (Atlas AddTextbox): a grey box with the name on the left and the text on the
+    right. The value is committed when focus is lost.
 
         section:AddTextbox({
             Text = "Webhook URL", Flag = "webhook.url",
             Placeholder = "https://discord.com/api/webhooks/...",
-            Numeric = false,        -- true: only numbers are accepted
-            Wide = false,           -- true: the whole row instead of 211 px
+            Numeric = false,        -- true: only numbers are accepted (Min, Max)
+            Wide = false,           -- true: the whole row instead of 211 px (Classic)
             Secret = false,         -- true: shows dots while not focused
             Callback = function(text) end,
         })
@@ -29448,59 +30643,21 @@ local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
 local Binding = require("UI/Binding")
+local Field = require("UI/Controls/Field")
 local Info = require("UI/Controls/Info")
 
 return function(section, options)
     local control = { Section = section }
-    local hasLabel = options.Text ~= nil and options.Text ~= ""
+    local name = options.Text ~= nil and options.Text ~= "" and tostring(options.Text) or nil
+    local value = ""
+    local box
 
-    -- [Atlas shot] a grey (52, 53, 57) box, 211 px wide (or the whole row
-    -- with Wide = true), grey GothamBold 14 text after a 3-space indent. A
-    -- named box shows its name on the left and the value on the right.
-    local width = options.Wide and UDim.new(1, -Theme.Sizes.SliderInset) or UDim.new(0, options.Width or Theme.Sizes.ControlWidth)
     local frame = Create("Frame", {
         Name = "Textbox",
-        BackgroundColor3 = Theme.Colors.Control,
-        Size = UDim2.new(width.Scale, width.Offset, 0, Theme.Sizes.ControlHeight),
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    Style.edge(frame, 0.88)
+    })
     control.Frame = frame
-
-    if hasLabel then
-        Create.text({
-            Name = "Label",
-            Text = Theme.Sizes.TextIndent .. tostring(options.Text),
-            Font = Theme.Fonts.Bold,
-            TextSize = Theme.Sizes.TextSize,
-            TextColor3 = Theme.Colors.SubText,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            Size = UDim2.new(options.Wide and 0.35 or 0.55, 0, 1, 0),
-            Parent = frame,
-        })
-    end
-
-    local box = Create("TextBox", {
-        Name = "Input",
-        BackgroundTransparency = 1,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -(Info.has(options) and Info.SIZE + 6 or 0), 0, 0),
-        Size = hasLabel and UDim2.new(options.Wide and 0.65 or 0.45, 0, 1, 0)
-            or UDim2.new(1, -(Info.has(options) and Info.SIZE + 6 or 0), 1, 0),
-        Font = Theme.Fonts.Bold,
-        PlaceholderText = options.Placeholder or "",
-        PlaceholderColor3 = Theme.Colors.SubText,
-        Text = "",
-        TextColor3 = Theme.Colors.Text,
-        TextSize = Theme.Sizes.TextSize,
-        TextXAlignment = hasLabel and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        ClearTextOnFocus = options.ClearOnFocus == true,
-        Parent = frame,
-    }, { Create.padding(0, 9, 0, hasLabel and 4 or 9) })
-
-    local value = ""
 
     local function display()
         if options.Secret and value ~= "" then
@@ -29510,48 +30667,100 @@ return function(section, options)
         end
     end
 
-    local function apply(newValue)
+    local function set(newValue)
         if newValue == nil then
             newValue = ""
         end
         value = options.Numeric and (tonumber(newValue) or 0) or tostring(newValue)
+    end
+
+    local function apply(newValue)
+        set(newValue)
         if not box:IsFocused() then
             display()
         end
     end
 
-    apply(Binding.attach(control, options, apply))
-
-    local maid = section.Window.Maid
-    maid:Give(box.Focused:Connect(function()
-        if options.Secret then
-            box.Text = tostring(value)
-        end
-    end))
-    maid:Give(box.FocusLost:Connect(function()
+    local function commit()
         local text = box.Text
         if options.Numeric then
             local number = tonumber(text)
             if not number then
-                display() -- reject: restore the previous value
+                display() -- not a number: restore the previous value
                 return
             end
-            if options.Min then
-                number = math.max(number, options.Min)
-            end
-            if options.Max then
-                number = math.min(number, options.Max)
-            end
-            value = number
+            number = math.max(number, options.Min or number)
+            value = math.min(number, options.Max or number)
         else
             value = text
         end
         display()
         Binding.write(control, options, value)
-    end))
+    end
 
-    Info.attach(section, frame, options, { Position = UDim2.new(1, -4, 0.5, 0) })
-    section:_register(frame, options.Text or options.Placeholder)
+    set(Binding.attach(control, options, apply))
+    local focused = false
+    Theme.bind(frame, "BackgroundColor3", "Control")
+
+    Theme.layout(frame, function(_, sizes, modern)
+        frame:ClearAllChildren()
+        local width = Field.width(options, modern)
+        frame.Size = UDim2.new(width.Scale, width.Offset, 0, sizes.ControlHeight)
+        Create.corner(sizes.Corner).Parent = frame
+        local font = modern and Theme.Fonts.Regular or Theme.Fonts.Bold
+        local left = 9
+        if name then
+            local length = Create.textWidth(name, sizes.TextSize, font)
+            Create.text({
+                Name = "Label",
+                Text = name,
+                Font = font,
+                TextSize = sizes.TextSize,
+                TextColor3 = modern and "@Hint" or "@SubText",
+                Position = UDim2.fromOffset(left, 0),
+                Size = UDim2.new(0, length, 1, 0),
+                ZIndex = 2,
+                Parent = frame,
+            })
+            left += length + 8
+        end
+        local right = 9 + (not modern and Info.has(options) and Info.SIZE + 2 or 0)
+        box = Create("TextBox", {
+            Name = "Input",
+            BackgroundTransparency = 1,
+            ClipsDescendants = true,
+            Size = UDim2.fromScale(1, 1),
+            Font = font,
+            PlaceholderText = options.Placeholder or "",
+            PlaceholderColor3 = "@Disabled",
+            Text = "",
+            TextColor3 = "@Text",
+            TextSize = sizes.TextSize,
+            TextXAlignment = name and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ClearTextOnFocus = options.ClearOnFocus == true,
+            Parent = frame,
+        }, { Create.padding(0, right, 0, left) })
+        display()
+        box.Focused:Connect(function()
+            focused = true
+            Theme.restyle(frame)
+            if options.Secret then
+                box.Text = tostring(value)
+            end
+        end)
+        box.FocusLost:Connect(function()
+            focused = false
+            Theme.restyle(frame)
+            commit()
+        end)
+        Info.attach(section, frame, options, { Position = UDim2.new(1, -4, 0.5, 0) })
+    end)
+    Theme.style(frame, function(_, style, colors)
+        Style.paintEdge(frame, style, focused and colors.Accent or colors.Text, focused and 0.2 or 0.93)
+    end)
+
+    section:_register(frame, options.Text or options.Placeholder, options.Tooltip)
 
     function control:Set(newValue)
         apply(newValue)
@@ -29570,11 +30779,15 @@ BUNDLED_MODULES["UI/Create"] = function(...)
     UI/Create.lua
     Instance construction helpers used by the UI modules.
 
-        Create("TextLabel", { Text = "Hi", Parent = frame }, { Create.corner(4) })
+        Create("TextLabel", { Text = "Hi", TextColor3 = "@Text", Parent = frame }, { Create.corner(4) })
+
+    A colour written as "@Key" is a key of the theme's palette (UI/Theme.lua) and keeps following
+    it when the theme changes.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Services = require("Core/Services")
 local Theme = require("UI/Theme")
 
 local Create = {}
@@ -29585,6 +30798,8 @@ local function construct(className, properties, children)
     for property, value in pairs(properties or {}) do
         if property == "Parent" then
             parent = value
+        elseif type(value) == "string" and property ~= "Text" and string.byte(value) == 64 then -- "@Key"
+            Theme.bind(instance, property, string.sub(value, 2))
         else
             instance[property] = value
         end
@@ -29604,17 +30819,15 @@ setmetatable(Create, {
     end,
 })
 
+-- A fixed radius, or a size key of the theme ("Corner", "CardCorner", "WindowCorner") that
+-- follows the style.
 function Create.corner(radius)
-    return construct("UICorner", { CornerRadius = UDim.new(0, radius or Theme.Sizes.Corner) })
-end
-
-function Create.stroke(color, thickness, transparency)
-    return construct("UIStroke", {
-        Color = color or Theme.Colors.Stroke,
-        Thickness = thickness or 1,
-        Transparency = transparency or 0,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-    })
+    if type(radius) == "number" then
+        return construct("UICorner", { CornerRadius = UDim.new(0, radius) })
+    end
+    return Theme.layout(Instance.new("UICorner"), function(corner, sizes)
+        corner.CornerRadius = UDim.new(0, sizes[radius or "Corner"])
+    end)
 end
 
 function Create.padding(top, right, bottom, left)
@@ -29635,43 +30848,110 @@ function Create.list(padding, direction, alignment)
     })
 end
 
+-- The list used for stacked controls: its gap follows the style.
+function Create.controlList()
+    return Theme.layout(Create.list(), function(list, sizes)
+        list.Padding = UDim.new(0, sizes.ControlGap)
+    end)
+end
+
 -- Standard text label with theme defaults.
-function Create.text(properties)
+function Create.text(properties, children)
     local defaults = {
         BackgroundTransparency = 1,
         Font = Theme.Fonts.Regular,
         TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.Text,
+        TextColor3 = "@Text",
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
     }
     for key, value in pairs(properties or {}) do
         defaults[key] = value
     end
-    return construct("TextLabel", defaults)
+    return construct("TextLabel", defaults, children)
 end
 
--- A solid triangle pointing down, `size` x `size` px, drawn as one 1 px row
--- per line so it looks the same on every device (no font needed). Rotate the
--- returned frame to point it elsewhere (90 = left). [Atlas shot] folder and
--- window arrows are 12 x 12 white triangles.
-function Create.triangle(properties, size, color)
-    size = size or 12
-    local frame = construct("Frame", properties)
-    frame.BackgroundTransparency = 1
-    frame.Size = UDim2.fromOffset(size, size)
+-- Width in px of one line of text (before UI scale; scaled text can be a little wider, so do not
+-- shorten a text in a label of exactly this width). Texts with numbers in them keep changing,
+-- hence the limit on how many widths are remembered.
+local MAX_WIDTHS = 400
+local widths, remembered = {}, 0
+function Create.textWidth(text, size, font)
+    text = tostring(text)
+    local key = text .. "\0" .. size .. font.Name
+    local width = widths[key]
+    if not width then
+        local ok, bounds = pcall(function()
+            return Services.TextService:GetTextSize(text, size, font, Vector2.new(10000, 100))
+        end)
+        width = ok and math.ceil(bounds.X) + 1 or math.ceil(#text * size * 0.6)
+        if remembered >= MAX_WIDTHS then
+            table.clear(widths)
+            remembered = 0
+        end
+        widths[key] = width
+        remembered += 1
+    end
+    return width
+end
+
+--[[
+    The arrow of a folder, a list or the window. Turn the returned frame to point it elsewhere.
+      Classic  [Atlas shot] a solid 12 x 12 triangle pointing down, one 1 px row per line so it
+               looks the same on every device (no font needed)
+      Modern   a thin chevron pointing down
+    options.Kind = "chevron" draws a chevron in Classic too (Atlas's lists: 14 x 8).
+]]
+local function drawChevron(frame, spread, long, color, transparency)
+    for _, side in ipairs({ -1, 1 }) do
+        construct("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            BackgroundColor3 = color,
+            BackgroundTransparency = transparency,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, side * spread, 0.5, 0),
+            Size = UDim2.fromOffset(long, 2),
+            Rotation = side * -45,
+            ZIndex = frame.ZIndex,
+            Parent = frame,
+        }, { Create.corner(1) })
+    end
+end
+
+local function drawTriangle(frame, size, color)
     for row = 0, size - 1 do
         construct("Frame", {
             Name = "Row",
             BorderSizePixel = 0,
-            BackgroundColor3 = color or Theme.Colors.Text,
+            BackgroundColor3 = color,
             AnchorPoint = Vector2.new(0.5, 0),
             Position = UDim2.new(0.5, 0, 0, row),
-            Size = UDim2.fromOffset(size - row, 1),
+            Size = UDim2.fromOffset(size - row, row < size - 1 and 2 or 1), -- overlapping: no gaps at odd scales
+            ZIndex = frame.ZIndex,
             Parent = frame,
         })
     end
-    return frame
+end
+
+function Create.arrow(properties, options)
+    options = options or {}
+    local frame = construct("Frame", properties)
+    frame.BackgroundTransparency = 1
+    return Theme.layout(frame, function(_, _, modern)
+        frame:ClearAllChildren()
+        local transparency = options.Transparency or 0
+        if modern then
+            frame.Size = UDim2.fromOffset(12, 8)
+            drawChevron(frame, 2, 7, options.Color or "@Hint", transparency)
+        elseif options.Kind == "chevron" then
+            frame.Size = UDim2.fromOffset(14, 8)
+            drawChevron(frame, 3, 9, options.Color or "@Text", transparency)
+        else
+            frame.Size = UDim2.fromOffset(12, 12)
+            drawTriangle(frame, 12, options.Color or "@Text")
+        end
+    end)
 end
 
 -- Monotonic layout order so controls appear in creation order.
@@ -29683,6 +30963,169 @@ end
 
 return Create
 end
+BUNDLED_MODULES["UI/Drag"] = function(...)
+--[[
+    UI/Drag.lua
+    Follows a mouse button or a finger. Used by the window, the toggle button, the resize corner
+    and the sliders.
+
+        Drag.attach(handle, {
+            Begin = function(position) end,        -- pressed; return false to ignore the press
+            Move = function(delta, position) end,  -- every movement once the drag has started
+            End = function(moved, position) end,   -- released; moved = false for a tap / click
+            Cancel = function() end,               -- a finger that scrolls the page instead
+            Sideways = true,                       -- a finger must move sideways to start (sliders
+                                                   -- in a page that scrolls up and down)
+        })
+        Drag.move(handle, frame, { Moved = fn(position), Tapped = fn() })
+
+    UserInputService is only listened to while something is dragged, and only the finger that
+    started the drag counts: a second finger (camera, jump button) changes nothing.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Logger = require("Core/Logger")
+local Services = require("Core/Services")
+
+local Drag = {}
+
+local SLOP = 7 -- px a press may wander and still be a tap
+local MouseButton1, Touch = Enum.UserInputType.MouseButton1, Enum.UserInputType.Touch
+local MouseMovement = Enum.UserInputType.MouseMovement
+
+local running = {} -- stop function -> true
+
+local function call(fn, ...)
+    if not fn then
+        return nil
+    end
+    local ok, result = pcall(fn, ...)
+    if not ok then
+        Logger.error("Drag: " .. tostring(result))
+    end
+    return result
+end
+
+function Drag.attach(handle, options)
+    local busy = false
+    return handle.InputBegan:Connect(function(input)
+        local touch = input.UserInputType == Touch
+        if busy or not (touch or input.UserInputType == MouseButton1) then
+            return
+        end
+        local origin = Vector2.new(input.Position.X, input.Position.Y)
+        if call(options.Begin, origin) == false then
+            return
+        end
+        busy = true
+        local moved = false
+        local page -- the scrolling page the handle is on, held still while a finger drags
+        local connections = {}
+
+        local function stop()
+            busy = false
+            running[stop] = nil
+            for _, connection in ipairs(connections) do
+                connection:Disconnect()
+            end
+            if page then
+                page.ScrollingEnabled = true
+                page = nil
+            end
+        end
+        running[stop] = true
+
+        connections[1] = Services.UserInputService.InputChanged:Connect(function(changed)
+            if changed ~= input and (touch or changed.UserInputType ~= MouseMovement) then
+                return
+            end
+            local position = Vector2.new(changed.Position.X, changed.Position.Y)
+            local delta = position - origin
+            if not moved then
+                if math.max(math.abs(delta.X), math.abs(delta.Y)) < SLOP then
+                    return
+                end
+                if touch and options.Sideways then
+                    if math.abs(delta.Y) > math.abs(delta.X) then
+                        stop()
+                        call(options.Cancel)
+                        return
+                    end
+                    page = handle:FindFirstAncestorWhichIsA("ScrollingFrame")
+                    if page then
+                        page.ScrollingEnabled = false
+                    end
+                end
+                moved = true
+            end
+            call(options.Move, delta, position)
+        end)
+        connections[2] = Services.UserInputService.InputEnded:Connect(function(ended)
+            if ended == input or (not touch and ended.UserInputType == MouseButton1) then
+                stop()
+                call(options.End, moved, Vector2.new(ended.Position.X, ended.Position.Y))
+            end
+        end)
+    end)
+end
+
+-- Keeps at least `keep` px of a `size` px wide thing inside 0..limit.
+local function inside(low, size, limit, keep)
+    return math.clamp(low, math.min(keep - size, 0), math.max(limit - keep, 0))
+end
+
+--[[
+    The offset for `frame` (a child of the ScreenGui) that keeps it reachable: `position` moved so
+    that at least 60 px of it stay on the screen at the sides, and its top edge (the title bar)
+    never leaves the screen.
+]]
+function Drag.clamp(frame, position)
+    local screen = frame.Parent and frame.Parent.AbsoluteSize
+    if not screen or screen.X < 1 then
+        return position
+    end
+    local size, anchor = frame.AbsoluteSize, frame.AnchorPoint
+    local left = position.X.Scale * screen.X + position.X.Offset - anchor.X * size.X
+    local top = position.Y.Scale * screen.Y + position.Y.Offset - anchor.Y * size.Y
+    local x = inside(left, size.X, screen.X, math.min(60, size.X))
+    local y = math.clamp(top, 0, math.max(screen.Y - math.min(40, size.Y), 0))
+    return position + UDim2.fromOffset(x - left, y - top)
+end
+
+-- Moves `frame` with the pointer. Moved(position) runs when it was let go somewhere else,
+-- Tapped() when it was only pressed.
+function Drag.move(handle, frame, options)
+    options = options or {}
+    local start
+    return Drag.attach(handle, {
+        Begin = function()
+            start = frame.Position
+            return call(options.Pressed)
+        end,
+        Move = function(delta)
+            frame.Position = Drag.clamp(frame, start + UDim2.fromOffset(delta.X, delta.Y))
+        end,
+        End = function(moved)
+            if moved then
+                call(options.Moved, frame.Position)
+            else
+                call(options.Tapped)
+            end
+            call(options.Released, moved)
+        end,
+    })
+end
+
+-- Lets go of everything (the window is being removed).
+function Drag.stopAll()
+    for stop in pairs(table.clone(running)) do
+        stop()
+    end
+end
+
+return Drag
+end
 BUNDLED_MODULES["UI/HiveGrid"] = function(...)
 --[[
     UI/HiveGrid.lua
@@ -29691,7 +31134,6 @@ BUNDLED_MODULES["UI/HiveGrid"] = function(...)
 
         local grid = HiveGrid.new(section, { OnSelect = function(x, y) end })
         grid:Update(cells, status, planCells, edits)
-        grid:Pick("Cell 3,4", choices, function(value) end)   -- choices: { { text, value }, ... }
 
     Colours (HivePlan.cellView):
         yellow   the player's change, not in the hive yet (the planned bee is named)
@@ -29699,43 +31141,59 @@ BUNDLED_MODULES["UI/HiveGrid"] = function(...)
         green    as planned
         grey     the slot is not unlocked yet (a planned bee is named, dimmed)
         plain    a bee the plan does not mention
-    Pressing a cell calls OnSelect(x, y). Pick lays a list of choices over the grid and calls back
-    with the value of the one pressed; the X closes it.
+    Pressing a cell calls OnSelect(x, y).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local HivePlan = require("Game/HivePlan")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
 
 local HiveGrid = {}
 
-local CELL_HEIGHT = 22
-local GAP = 2
+local GAP = 3
 local TEXT_SIZE = 11
-local PICKER_COLUMNS = 3
 
+-- Classic: solid colours. Modern: a tint of the same colour with a bright edge.
 local COLORS = {
     done = Color3.fromRGB(46, 125, 50),
     changed = Color3.fromRGB(235, 196, 46),
     missing = Color3.fromRGB(170, 45, 45),
     locked = Color3.fromRGB(54, 54, 58),
 }
+local TINTS = { done = "Good", changed = "Caution", missing = "Bad" }
 local CHANGED_TEXT = Color3.fromRGB(35, 28, 0) -- dark on yellow
 
+-- Dresses a cell for its State ("done", "changed" ...; Theme.restyle after changing it).
+local function dress(entry)
+    local button, label = entry.Button, entry.Label
+    Theme.style(button, function(_, style, colors)
+        local state = entry.State
+        local key = TINTS[state]
+        if style == "Modern" then
+            button.BackgroundColor3 = key and Theme.mix(colors.Section, colors[key], 0.3) or colors.Control
+            button.BackgroundTransparency = state == "locked" and 0.75 or 0
+            Style.paintEdge(button, style, key and colors[key] or colors.Text, key and 0.45 or 0.9)
+            label.TextColor3 = colors.Text
+        else
+            button.BackgroundColor3 = COLORS[state] or colors.Control
+            button.BackgroundTransparency = 0
+            Style.paintEdge(button, style, colors.Text, 1)
+            label.TextColor3 = state == "changed" and CHANGED_TEXT or colors.Text
+        end
+        label.TextTransparency = (state == "locked" or not entry.Bee) and 0.45 or 0
+    end)
+end
+
 function HiveGrid.new(section, options)
-    options = options or {}
     local grid = { Buttons = {} }
     local rows, columns = HivePlan.ROWS, HivePlan.COLUMNS
-    local step = CELL_HEIGHT + GAP
-    local half = math.floor(step / 2)
-    local maid = section.Window.Maid
 
     local frame = Create("Frame", {
         Name = "HiveGrid",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, rows * step + half),
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
     })
@@ -29746,25 +31204,39 @@ function HiveGrid.new(section, options)
             local key = HivePlan.key(x, y)
             local button = Create("TextButton", {
                 Name = "Cell_" .. key,
-                BackgroundColor3 = COLORS.locked,
-                Position = UDim2.new((x - 1) / columns, 0, 0, (rows - y) * step + (x % 2 == 1 and half or 0)),
-                Size = UDim2.new(1 / columns, -GAP, 0, CELL_HEIGHT),
-                Font = Theme.Fonts.Bold,
+                BorderSizePixel = 0,
                 Text = "",
-                TextColor3 = Theme.Colors.Text,
-                TextSize = TEXT_SIZE,
-                TextTruncate = Enum.TextTruncate.AtEnd,
                 AutoButtonColor = false,
                 Parent = frame,
-            }, { Create.corner(Theme.Sizes.Corner) })
-            maid:Give(button.MouseButton1Click:Connect(function()
-                if options.OnSelect then
-                    options.OnSelect(x, y)
-                end
-            end))
-            grid.Buttons[key] = button
+            }, { Create.corner("Corner") })
+            local label = Create.text({
+                Name = "Bee",
+                Font = Theme.Fonts.Bold,
+                TextSize = TEXT_SIZE,
+                TextXAlignment = Enum.TextXAlignment.Center,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                Position = UDim2.fromOffset(2, 0),
+                Size = UDim2.new(1, -4, 1, 0),
+                Parent = button,
+            })
+            button.MouseButton1Click:Connect(function()
+                options.OnSelect(x, y)
+            end)
+            local entry = { Button = button, Label = label, X = x, Y = y, State = "locked" }
+            dress(entry)
+            grid.Buttons[key] = entry
         end
     end
+    Theme.layout(frame, function(_, sizes, modern)
+        local height = modern and 23 or 22
+        local step = height + GAP
+        local half = math.floor(step / 2)
+        frame.Size = UDim2.new(1, -sizes.SliderInset, 0, rows * step + half - GAP)
+        for _, cell in pairs(grid.Buttons) do
+            cell.Button.Position = UDim2.new((cell.X - 1) / columns, (cell.X - 1) * GAP / columns, 0, (rows - cell.Y) * step + (cell.X % 2 == 1 and half or 0))
+            cell.Button.Size = UDim2.new(1 / columns, -GAP * (columns - 1) / columns, 0, height)
+        end
+    end)
 
     -- cells: Game/Hive.cells(); status: HivePlan.evaluate(...).status; planCells and edits by "x,y"
     function grid:Update(cells, status, planCells, edits)
@@ -29774,111 +31246,22 @@ function HiveGrid.new(section, options)
                 byKey[HivePlan.key(cell.x, cell.y)] = cell
             end
         end
-        for key, button in pairs(grid.Buttons) do
+        for key, entry in pairs(grid.Buttons) do
             local cell = byKey[key]
             local state, beeType = HivePlan.cellView(cell, status[key], planCells[key], edits[key])
             local text
             if beeType then
                 local gifted = cell and cell.gifted and cell.type == beeType
-                text = HivePlan.shortName(beeType, 6) .. (gifted and "*" or "")
+                text = HivePlan.shortName(beeType, 7) .. (gifted and "*" or "")
             else
                 text = state == "locked" and "-" or "empty"
             end
-            button.Text = text
-            button.BackgroundColor3 = COLORS[state] or Theme.Colors.Control
-            button.TextColor3 = state == "changed" and CHANGED_TEXT or Theme.Colors.Text
-            button.TextTransparency = (state == "locked" and beeType) and 0.45 or 0
+            if entry.State ~= state or entry.Label.Text ~= text then -- only what changed is drawn
+                entry.State, entry.Bee = state, beeType
+                entry.Label.Text = text
+                Theme.restyle(entry.Button)
+            end
         end
-    end
-
-    -- the picker lies over the grid (built on first use)
-    local picker, pickerTitle, pickerList, onPick
-    local function buildPicker(choices)
-        picker = Create("TextButton", { -- a button, so that presses do not reach the cells under it
-            Name = "Picker",
-            Text = "",
-            AutoButtonColor = false,
-            BackgroundColor3 = Theme.Colors.Section,
-            Size = UDim2.fromScale(1, 1),
-            ZIndex = 5,
-            Visible = false,
-            Parent = frame,
-        }, { Create.corner(Theme.Sizes.Corner) })
-        pickerTitle = Create.text({
-            Name = "Title",
-            Font = Theme.Fonts.Bold,
-            TextSize = Theme.Sizes.TextSize,
-            TextColor3 = Theme.Colors.SubText,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            Position = UDim2.fromOffset(6, 0),
-            Size = UDim2.new(1, -30, 0, 22),
-            ZIndex = 6,
-            Parent = picker,
-        })
-        local close = Create("TextButton", {
-            Name = "Close",
-            Text = "X",
-            Font = Theme.Fonts.Bold,
-            TextSize = Theme.Sizes.TextSize,
-            TextColor3 = Theme.Colors.SubText,
-            BackgroundColor3 = Theme.Colors.Control,
-            AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, -3, 0, 2),
-            Size = UDim2.fromOffset(20, 18),
-            ZIndex = 6,
-            Parent = picker,
-        }, { Create.corner(Theme.Sizes.Corner) })
-        maid:Give(close.MouseButton1Click:Connect(function()
-            picker.Visible = false
-        end))
-        pickerList = Create("ScrollingFrame", {
-            Name = "List",
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            Position = UDim2.fromOffset(3, 24),
-            Size = UDim2.new(1, -6, 1, -27),
-            CanvasSize = UDim2.new(),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            ScrollBarThickness = 3,
-            ZIndex = 6,
-            Parent = picker,
-        }, {
-            Create("UIGridLayout", {
-                CellSize = UDim2.new(1 / PICKER_COLUMNS, -3, 0, 20),
-                CellPadding = UDim2.fromOffset(2, 2),
-                SortOrder = Enum.SortOrder.LayoutOrder,
-            }),
-        })
-        for index, choice in ipairs(choices) do
-            local button = Create("TextButton", {
-                Name = "Choice",
-                Text = choice.text,
-                Font = Theme.Fonts.Bold,
-                TextSize = TEXT_SIZE,
-                TextColor3 = Theme.Colors.SubText,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-                BackgroundColor3 = Theme.Colors.Control,
-                LayoutOrder = index,
-                ZIndex = 7,
-                Parent = pickerList,
-            }, { Create.corner(Theme.Sizes.Corner) })
-            maid:Give(button.MouseButton1Click:Connect(function()
-                picker.Visible = false
-                if onPick then
-                    onPick(choice.value)
-                end
-            end))
-        end
-    end
-
-    -- choices are the same on every call: the list is made once
-    function grid:Pick(title, choices, callback)
-        if not picker then
-            buildPicker(choices)
-        end
-        pickerTitle.Text = title
-        onPick = callback
-        picker.Visible = true
     end
 
     return grid
@@ -30054,513 +31437,142 @@ end
 BUNDLED_MODULES["UI/Library"] = function(...)
 --[[
     UI/Library.lua
-    The Atlas X interface library.
+    The Atlas X window. Colours, fonts and sizes are in UI/Theme.lua; the parts are
 
-    Layout and behaviour follow the readable Atlas UI code (tab handler 236,
-    tooltip handler 233 and the editable UI factories) and screenshots of
-    Atlas v1.0 (colours and sizes in UI/Theme.lua):
-      * blue 26 px title bar with a collapse triangle; a 95 px sidebar with
-        Search, a divider and the tab buttons; tab content at
-        (0, 95, 0, 30) sized (1, -95, 1, -30). A split tab has two panes,
-        (0.5, -47) wide, the second starting at (0.5, 48) (Atlas "<tab>2").
-        Panes scroll with a hidden 5 px scroll bar and 5 px bottom padding.
-      * Tab buttons are white at 0.96 transparency, 0.93 on hover and 0.85
-        when selected (0.15 s Linear tweens); the name is indented by 8
-        spaces with the icon in front.
-      * A tab holds collapsible sections ("folders": a grey 25 px header
-        with "   " .. name and a white triangle that points down when open
-        and left when collapsed, turned in 0.1 s); _G.uicolor and
-        _G.background work as in Atlas.
-      * Controls are 20 px high and 25 px apart: Label (17 px), Button,
-        check-mark toggle (Switch), Slider, Textbox, Dropdown, Modal and
-        horizontal rows (AddHorizontalAlignment).
-      * Hovering a control with a description shows Atlas's tooltip box in
-        the bottom-right corner for 4 s.
-      * The window can be resized from the bottom-right corner (Atlas
-        "resize" drag, clamped to a minimum size).
+        UI/TitleBar      title, running task, collapse and hide
+        UI/Sidebar       search box and tab buttons
+        UI/Tab           a tab's button and page
+        UI/Section       a folder of controls
+        UI/Controls/*    one file per control
+        UI/Tooltip       the description box behind every "?"
+        UI/Search        what the search box shows
+        UI/Chrome        shadow, border and the animated scene behind the window
+        UI/ToggleButton  the round button that opens and hides the window
+        UI/StatusPill    the running task beside that button while the window is hidden
 
-    API
+    Themes come in two styles. "Classic" is the look of Atlas v1.0: layout and behaviour from its
+    readable UI code (tab handler 236, tooltip handler 233, the editable UI factories) and from
+    screenshots. "Modern" is Atlas X's own. Both have the same controls in the same places.
+
         local window = Library.new({ Title = "Atlas X", Version = "1.0.0" })
         local tab = window:AddTab({ Name = "Farming", Split = true })
         local section = tab:AddSection("Autofarm")              -- left column
         local other = tab:AddSection("Convert", true)           -- right column
         section:AddSwitch({ Text = "Enabled", Flag = "autofarm.enabled" })
-
-    Each control lives in UI/Controls/<Name>.lua.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Services = require("Core/Services")
-local Maid = require("Core/Maid")
-local Backdrop = require("UI/Backdrop")
-local Style = require("UI/Style")
-local Logger = require("Core/Logger")
-local Env = require("Core/Env")
-local Theme = require("UI/Theme")
 local Animate = require("UI/Animate")
+local Chrome = require("UI/Chrome")
 local Create = require("UI/Create")
+local Drag = require("UI/Drag")
+local Env = require("Core/Env")
+local Logger = require("Core/Logger")
 local Logo = require("UI/Logo")
-local ClickBurst = require("UI/ClickBurst")
+local Maid = require("Core/Maid")
 local Notify = require("UI/Notify")
-local Pacer = require("Loading/Pacer")
-local TaskManager = require("Core/TaskManager")
-
-local Controls = {
-    Label = require("UI/Controls/Label"),
-    Button = require("UI/Controls/Button"),
-    Switch = require("UI/Controls/Switch"),
-    Slider = require("UI/Controls/Slider"),
-    Textbox = require("UI/Controls/Textbox"),
-    Dropdown = require("UI/Controls/Dropdown"),
-    Modal = require("UI/Controls/Modal"),
-    Row = require("UI/Controls/Row"),
-    Missing = require("UI/Controls/Missing"),
-}
+local Search = require("UI/Search")
+local Services = require("Core/Services")
+local Sidebar = require("UI/Sidebar")
+local StatusPill = require("UI/StatusPill")
+local Tab = require("UI/Tab")
+local Theme = require("UI/Theme")
+local TitleBar = require("UI/TitleBar")
+local ToggleButton = require("UI/ToggleButton")
+local Tooltip = require("UI/Tooltip")
 
 local Library = {}
 
 local Window = {}
 Window.__index = Window
 
-local Tab = {}
-Tab.__index = Tab
+local SCREEN_MARGIN = 10 -- px kept free around the window on small screens
+local RISE = 10 -- px the window rises when it is shown
 
-local Section = {}
-Section.__index = Section
-
-local function tween(instance, properties, duration)
-    local info = Theme.tweenInfo(duration) -- [Atlas] Linear, In
-    local animation = Services.TweenService:Create(instance, info, properties)
-    animation:Play()
-    return animation
-end
-Library.tween = tween
-
--- Makes `frame` draggable by `handle` (mouse and touch).
-local function makeDraggable(maid, handle, frame)
-    local dragging, dragStart, startPosition, dragInput
-    maid:Give(handle.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPosition = frame.Position
-            dragInput = input
-        end
-    end))
-    maid:Give(handle.InputEnded:Connect(function(input)
-        if input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = false
-        end
-    end))
-    maid:Give(Services.UserInputService.InputChanged:Connect(function(input)
-        if not dragging then
-            return
-        end
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            local delta = input.Position - dragStart
-            frame.Position = UDim2.new(
-                startPosition.X.Scale,
-                startPosition.X.Offset + delta.X,
-                startPosition.Y.Scale,
-                startPosition.Y.Offset + delta.Y
-            )
-        end
-    end))
-    maid:Give(Services.UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end))
-end
-Library.makeDraggable = makeDraggable
-
--------------------------------------------------------------------------------
--- Window
--------------------------------------------------------------------------------
-
-function Library.new(options)
-    options = options or {}
-    local self = setmetatable({}, Window)
-    self.Maid = Maid.new()
-    self.Tabs = {}
-    self.Controls = {} -- search registry: { Text, Frame, Section }
-    self.Visible = true
-    self.ToggleKey = Enum.KeyCode.RightShift
-    self.TabsByName = {}
-    self.MissingFrames = {} -- Atlas features Atlas X lacks ("!" controls and folders)
-    self.ShowMissing = true
-    -- Optional persistence: State.get(kind, key) / State.set(kind, key, value)
-    -- remembers the open tab and which folders are open (QoL).
-    self.State = options.State
-
-    local sizes = Theme.Sizes
-
+local function screenGui(name, order, options, maid)
     local gui = Create("ScreenGui", {
-        Name = options.GuiName or "AtlasX",
+        Name = name,
         ResetOnSpawn = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
         IgnoreGuiInset = true,
-        DisplayOrder = 50,
+        DisplayOrder = order,
     })
     Env.protectGui(gui)
     gui.Parent = options.Parent or Env.guiParent()
-    self.Gui = self.Maid:Give(gui)
+    return maid:Give(gui)
+end
 
-    -- [Atlas shot] dark window with a blue title bar and rounded corners.
-    local main = Create("Frame", {
+--[[
+    options:
+        Title, Version
+        Size        Vector2 in UI px (default Theme.Sizes.Window)
+        Scale       the user's own scale, 1 = 100 %
+        State       optional: State.get(kind, key) / State.set(kind, key, value) remember the open
+                    tab ("tab"), the folders ("folder") and where the window and its button were
+                    put ("place")
+]]
+function Library.new(options)
+    options = options or {}
+    local self = setmetatable({}, Window)
+    self.Title = options.Title or "Atlas X"
+    self.Version = options.Version and "v" .. options.Version or ""
+    self.State = options.State
+    self.Maid = Maid.new()
+    self.Tabs = {}
+    self.TabsByName = {}
+    self.Controls = {} -- what the search looks through (UI/Search)
+    self.Hidden = {} -- frames hidden on purpose -> true
+    self.Query = ""
+    self.MissingFrames = {} -- Atlas features Atlas X lacks ("!" controls and folders)
+    self.ShowMissing = true
+    self.Visible = true
+    self.Minimized = false
+    self.ToggleKey = Enum.KeyCode.RightShift
+    self.UserScale = math.clamp(options.Scale or 1, 0.5, 1.5)
+    local minimum = Theme.Sizes.MinWindow
+    self.Size = options.Size and Vector2.new(math.max(options.Size.X, minimum.X), math.max(options.Size.Y, minimum.Y)) or Theme.Sizes.Window
+
+    -- Three layers: the moving scene, the window, and the button and messages on top.
+    local name = options.GuiName or "AtlasX"
+    local behind = screenGui(name .. "Scene", 49, options, self.Maid)
+    local gui = screenGui(name, 50, options, self.Maid)
+    local hud = screenGui(name .. "Hud", 51, options, self.Maid)
+    self.Gui = gui
+    self.Hud = hud
+
+    self.Scale = Create("UIScale", { Scale = 1 })
+    self.Main = Create("Frame", {
         Name = "Main",
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0.5, 0, 0.5, 0),
-        Size = UDim2.fromOffset(sizes.Window.X, sizes.Window.Y),
-        BackgroundColor3 = Theme.Colors.Window,
+        Active = true, -- presses between the controls must not reach the game
+        BackgroundColor3 = "@Window",
+        BorderSizePixel = 0,
         ClipsDescendants = true,
+        Size = UDim2.fromOffset(self.Size.X, self.Size.Y),
         Parent = gui,
-    }, {
-        Create.corner(Theme.Sizes.WindowCorner),
-    })
-    self.Size = sizes.Window
-    self.Main = main
-    -- animated theme backdrop (stars, aurora, petals...) behind everything
-    self.Backdrop = Backdrop.new(main, gui, self)
-    self.Maid:Give(self.Backdrop)
-    Theme.addRoot(gui)
-    self.Maid:Give(Theme.onApply(function(_, palette)
-        self.Backdrop:Set(palette.Backdrop)
-    end))
-    self.Backdrop:Set(Theme.current().Backdrop)
-    self:_buildChrome(gui, main)
-    self.Scale = Create("UIScale", { Scale = 1, Parent = main })
-
-    -- Title bar ---------------------------------------------------------------
-    local topBar = Create("Frame", {
-        Name = "TopBar",
-        BorderSizePixel = 0,
-        Size = UDim2.new(1, 0, 0, sizes.TitleBarHeight),
-        ZIndex = 2,
-        Parent = main,
-    })
-    Theme.bind(topBar, "BackgroundColor3", "TopBar")
-    Theme.glass(topBar, "TopBar")
-    -- [Modern] the bar is a tinted gradient with a thin accent line under it
-    local accentLine = Create("Frame", {
-        Name = "AccentLine",
-        BorderSizePixel = 0,
-        AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.fromScale(0, 1),
-        Size = UDim2.new(1, 0, 0, 1),
-        ZIndex = 2,
-        Parent = topBar,
-    })
-    Theme.style(topBar, function(bar, style, colors)
-        if style == "Modern" then
-            bar.BackgroundColor3 = Color3.new(1, 1, 1)
-            local gradient = Style.gradient(bar)
-            gradient.Color = ColorSequence.new(Theme.mix(colors.Window, colors.Accent, 0.36), Theme.mix(colors.Window, colors.Accent2, 0.1))
-            gradient.Enabled = true
-        else
-            Style.disable(bar)
-            bar.BackgroundColor3 = colors.TopBar
-        end
-    end)
-    Theme.style(accentLine, function(line, style, colors)
-        line.Visible = style == "Modern"
-        line.BackgroundColor3 = Color3.new(1, 1, 1)
-        local gradient = Style.gradient(line)
-        gradient.Color = ColorSequence.new(colors.Accent, colors.Accent2)
-        gradient.Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.1),
-            NumberSequenceKeypoint.new(0.6, 0.35),
-            NumberSequenceKeypoint.new(1, 1),
-        })
-    end)
-    Logo.create({
-        Size = 22,
-        ZIndex = 2,
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 7, 0.5, 0),
-        Parent = topBar,
-    })
-    local titleName = options.Title or "Atlas X"
-    local titleVersion = "" -- the title is just the name (version: Config > About)
-    local title = Create.text({
-        Name = "Title",
-        Text = titleName .. titleVersion,
-        Font = Theme.Fonts.Bold,
-        TextSize = sizes.TitleTextSize,
-        Position = UDim2.fromOffset(35, 0),
-        Size = UDim2.new(0, 200, 1, 0),
-        ZIndex = 2,
-        Parent = topBar,
-    })
-    -- [Modern] the version is dimmed next to the name
-    Theme.style(title, function(label, style)
-        local modern = style == "Modern" and titleVersion ~= ""
-        label.RichText = modern
-        label.Text = modern and (titleName .. '<font transparency="0.45">' .. titleVersion .. "</font>") or (titleName .. titleVersion)
-    end)
-    -- Loading progress and the running task, right-aligned and dimmed.
-    self.StatusLabel = Create.text({
-        Name = "Status",
-        Text = "",
-        TextColor3 = Theme.Colors.Text,
-        TextTransparency = 0.35,
-        TextSize = sizes.SmallTextSize,
-        TextXAlignment = Enum.TextXAlignment.Right,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -30, 0, 0),
-        Size = UDim2.new(1, -250, 1, 0),
-        ZIndex = 2,
-        Parent = topBar,
-    })
-    -- [Atlas shot] the white triangle on the right collapses the window.
-    local collapse = Create("TextButton", {
-        Name = "Minimize",
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(1, -14, 0.5, 0),
-        Size = UDim2.fromOffset(22, 22),
-        BackgroundTransparency = 1,
-        Text = "",
-        AutoButtonColor = false,
-        ZIndex = 2,
-        Parent = topBar,
-    })
-    -- [Atlas shot] 12 x 12, centred 14 px from the right
-    self.CollapseArrow = Create.triangle({
-        Name = "Arrow",
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5),
-        ZIndex = 2,
-        Parent = collapse,
-    }, 12)
-    self.Maid:Give(collapse.MouseButton1Click:Connect(function()
-        self:SetMinimized(not self.Minimized)
-    end))
-
-    makeDraggable(self.Maid, topBar, main)
-
-    -- Sidebar ---------------------------------------------------------------
-    -- [Atlas shot] Search on top, a divider, then one button per tab: 85 x 24,
-    -- 4 px apart, white at 0.96 transparency on a (30, 30, 30) strip.
-    local sidebar = Create("ScrollingFrame", {
-        Name = "Sidebar",
-        BackgroundColor3 = Theme.Colors.Sidebar,
-        BorderSizePixel = 0,
-        Position = UDim2.fromOffset(0, sizes.TitleBarHeight),
-        Size = UDim2.new(0, sizes.SidebarWidth, 1, -sizes.TitleBarHeight),
-        CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollBarThickness = 0,
-        Parent = main,
-    }, {
-        Create.list(sizes.SidebarButtonGap),
-        Create.padding(sizes.TopBarHeight - sizes.TitleBarHeight, 5, 5, 5),
-    })
-    self.Sidebar = sidebar
-    Theme.glass(sidebar, "Sidebar")
-    -- [Modern] a faint line between the sidebar and the content
-    local sideEdge = Create("Frame", {
-        Name = "SidebarEdge",
-        BorderSizePixel = 0,
-        Position = UDim2.fromOffset(sizes.SidebarWidth - 1, sizes.TitleBarHeight),
-        Size = UDim2.new(0, 1, 1, -sizes.TitleBarHeight),
-        Parent = main,
-    })
-    Theme.style(sideEdge, function(line, style, colors)
-        line.Visible = style == "Modern"
-        line.BackgroundColor3 = colors.Text
-        line.BackgroundTransparency = 0.92
-    end)
-
-    local searchFrame = Create("Frame", {
-        Name = "SearchBox",
-        BackgroundColor3 = Theme.Colors.TabSelected,
-        BackgroundTransparency = Theme.TabTransparency.Normal,
-        Size = UDim2.new(1, 0, 0, sizes.SidebarButtonHeight),
-        LayoutOrder = -2,
-        Parent = sidebar,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    Theme.style(searchFrame, function(frame, style, colors)
-        if style == "Modern" then
-            frame.BackgroundColor3 = colors.Control
-            frame.BackgroundTransparency = 0.45
-        else
-            frame.BackgroundColor3 = colors.TabSelected
-            frame.BackgroundTransparency = Theme.TabTransparency.Normal
-        end
-        Style.edgeOf(frame, style, colors, 0.88)
-    end)
-    -- magnifier: a ring and a short handle
-    local lens = Create("Frame", {
-        Name = "Icon",
-        BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(5, 6),
-        Size = UDim2.fromOffset(9, 9),
-        Parent = searchFrame,
-    }, { Create.corner(5), Create.stroke(Theme.Colors.TabText, 1.5) })
-    Create("Frame", {
-        Name = "Handle",
-        BorderSizePixel = 0,
-        BackgroundColor3 = Theme.Colors.TabText,
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromOffset(10, 10),
-        Size = UDim2.fromOffset(5, 2),
-        Rotation = 45,
-        Parent = lens,
-    })
-    local searchBox = Create("TextBox", {
-        Name = "Search",
-        BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(21, 0),
-        Size = UDim2.new(1, -23, 1, 0),
-        Font = Theme.Fonts.Bold,
-        PlaceholderText = "Search",
-        PlaceholderColor3 = Theme.Colors.TabText,
-        Text = "",
-        TextColor3 = Theme.Colors.Text,
-        TextSize = sizes.TabTextSize,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        ClearTextOnFocus = false,
-        Parent = searchFrame,
-    })
-    self.SearchBox = searchBox
-    self.Maid:Give(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-        self:Filter(searchBox.Text)
-    end))
-    Create("Frame", {
-        Name = "Divider",
-        BorderSizePixel = 0,
-        BackgroundColor3 = Theme.Colors.SidebarDivider,
-        Size = UDim2.new(1, 0, 0, 2),
-        LayoutOrder = -1,
-        Parent = sidebar,
-    })
-
-    -- Content area (tabs are parented here).
+    }, { Create.corner("WindowCorner"), self.Scale })
+    self.Chrome = self.Maid:Give(Chrome.build(self, behind))
+    self.Backdrop = self.Chrome.Backdrop
+    self.TitleBar = TitleBar.build(self)
+    Sidebar.build(self)
     self.Content = Create("Frame", {
         Name = "Content",
         BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(sizes.SidebarWidth, sizes.TopBarHeight),
-        Size = UDim2.new(1, -sizes.SidebarWidth, 1, -sizes.TopBarHeight),
-        Parent = main,
+        Parent = self.Main,
     })
+    Theme.layout(self.Content, function(content, sizes)
+        content.Position = UDim2.fromOffset(sizes.SidebarWidth, sizes.TopBarHeight)
+        content.Size = UDim2.new(1, -sizes.SidebarWidth, 1, -sizes.TopBarHeight)
+    end)
+    self:_buildOverlay()
+    self:_buildGrip()
+    self.Toggle = ToggleButton.build(self, hud)
+    self.Pill = StatusPill.build(self, self.Toggle.Button)
+    Notify.attach(hud)
 
-    -- [QoL] tab switch: a cover in the window colour fades out over the new
-    -- page while it slides up (Tab:Select).
-    self.TabCover = Create("Frame", {
-        Name = "TabCover",
-        BorderSizePixel = 0,
-        BackgroundTransparency = 1,
-        Size = UDim2.fromScale(1, 1),
-        ZIndex = 100,
-        Visible = false,
-        Parent = self.Content,
-    })
-    Theme.bind(self.TabCover, "BackgroundColor3", "Window")
-
-    -- Overlay layer (modals) above the content.
-    self.Overlay = Create("Frame", {
-        Name = "Overlay",
-        BackgroundColor3 = Color3.new(0, 0, 0),
-        BackgroundTransparency = 0.45,
-        Size = UDim2.fromScale(1, 1),
-        Visible = false,
-        ZIndex = 20,
-        Parent = main,
-    })
-
-    -- Resize grip (bottom-right corner) ----------------------------------
-    local grip = Create("TextButton", {
-        Name = "Resize",
-        AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, 0, 1, 0),
-        Size = UDim2.fromOffset(14, 14),
-        BackgroundTransparency = 1,
-        Text = "",
-        AutoButtonColor = false,
-        ZIndex = 30,
-        Parent = main,
-    })
-    do
-        local resizing, startMouse, startSize
-        self.Maid:Give(grip.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                resizing = true
-                startMouse = input.Position
-                startSize = self.Size
-            end
-        end))
-        self.Maid:Give(Services.UserInputService.InputChanged:Connect(function(input)
-            if resizing and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-                local delta = input.Position - startMouse
-                local scale = self.Scale.Scale > 0 and self.Scale.Scale or 1
-                self:SetSize(Vector2.new(startSize.X + delta.X / scale, startSize.Y + delta.Y / scale))
-            end
-        end))
-        self.Maid:Give(Services.UserInputService.InputEnded:Connect(function(input)
-            if resizing and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-                resizing = false
-                if self.OnResized then
-                    task.spawn(self.OnResized, self.Size)
-                end
-            end
-        end))
-    end
-
-    Notify.attach(gui)
-
-    -- Mobile toggle button: the Atlas X badge (UI/Logo.lua) at the top of
-    -- the screen, where Atlas puts its own [Atlas shot].
-    self.ToggleButton = Create("TextButton", {
-        Name = "ToggleButton",
-        AnchorPoint = Vector2.new(0.5, 0),
-        Position = UDim2.new(0.5, 0, 0, 52),
-        Size = UDim2.fromOffset(48, 48),
-        BackgroundTransparency = 1,
-        Text = "",
-        AutoButtonColor = false,
-        ZIndex = 5,
-        Parent = gui,
-    })
-    -- The icon sits in a holder that the click animation squashes and turns.
-    self.ToggleHolder = Create("Frame", {
-        Name = "IconHolder",
-        BackgroundTransparency = 1,
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromScale(1, 1),
-        ZIndex = 5,
-        Parent = self.ToggleButton,
-    })
-    self.ToggleIcon = Logo.create({ Size = 48, ZIndex = 5, Parent = self.ToggleHolder })
-    makeDraggable(self.Maid, self.ToggleButton, self.ToggleButton)
-    do
-        -- Only toggle on a click, not at the end of a drag.
-        local pressPosition
-        self.Maid:Give(self.ToggleButton.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                pressPosition = input.Position
-                ClickBurst.press(self.ToggleHolder)
-            end
-        end))
-        self.Maid:Give(self.ToggleButton.InputEnded:Connect(function(input)
-            if pressPosition and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-                if (input.Position - pressPosition).Magnitude < 8 then
-                    self:SetVisible(not self.Visible)
-                    ClickBurst.release(self.ToggleHolder, self.Visible, self.ToggleTheme)
-                else
-                    ClickBurst.settle(self.ToggleHolder) -- dragged: no show
-                end
-                pressPosition = nil
-            end
-        end))
-    end
-
-    -- Keyboard toggle.
+    self.Maid:Give(Drag.stopAll)
     self.Maid:Give(Services.UserInputService.InputBegan:Connect(function(input, gameProcessed)
-        if gameProcessed then
+        if gameProcessed or self.Capturing then -- a key setting is waiting for its key
             return
         end
         if input.KeyCode == self.ToggleKey then
@@ -30570,112 +31582,132 @@ function Library.new(options)
         end
     end))
 
-    -- Fit small screens (phones): shrink the window to the viewport.
-    self.UserScale = 1
-    local camera = workspace.CurrentCamera
-    if camera then
-        self.Maid:Give(camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-            self:UpdateScale()
-        end))
-    end
     self:UpdateScale()
-
+    self:_restorePlaces()
+    gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        self:UpdateScale()
+        self:_keepOnScreen()
+    end)
     return self
 end
 
--- [Modern] a soft shadow under the window and a thin border whose accent
--- shine slowly turns. Classic (Atlas Blue) shows neither.
-local SHADOW_IMAGE = "rbxassetid://6014261993" -- 500 x 500 blurred square
-local SHADOW_SLICE = Rect.new(49, 49, 450, 450)
-local SHADOW_SPREAD = 26 -- px the shadow reaches past the window
-
-function Window:_buildChrome(gui, main)
-    local shadow = Create("ImageLabel", {
-        Name = "Shadow",
+-- Pickers and other panels over the window -------------------------------------
+function Window:_buildOverlay()
+    self.Overlay = Create("TextButton", {
+        Name = "Overlay",
+        Active = true,
+        AutoButtonColor = false,
+        BackgroundColor3 = Color3.new(0, 0, 0),
         BackgroundTransparency = 1,
-        Image = SHADOW_IMAGE,
-        ImageColor3 = Color3.new(0, 0, 0),
-        ImageTransparency = 0.55,
-        ScaleType = Enum.ScaleType.Slice,
-        SliceCenter = SHADOW_SLICE,
-        ZIndex = 0,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        Text = "",
         Visible = false,
-        Parent = gui,
-    })
-    self.Shadow = shadow
-    local function place()
-        local position, size = main.AbsolutePosition, main.AbsoluteSize
-        shadow.Position = UDim2.fromOffset(position.X - SHADOW_SPREAD, position.Y - SHADOW_SPREAD + 4)
-        shadow.Size = UDim2.fromOffset(size.X + SHADOW_SPREAD * 2, size.Y + SHADOW_SPREAD * 2)
-        shadow.Visible = main.Visible and Theme.isModern()
-    end
-    self.Maid:Give(main:GetPropertyChangedSignal("AbsolutePosition"):Connect(place))
-    self.Maid:Give(main:GetPropertyChangedSignal("AbsoluteSize"):Connect(place))
-    self.Maid:Give(main:GetPropertyChangedSignal("Visible"):Connect(place))
-
-    local border = Style.stroke(main)
-    local shine = Style.gradient(border)
-    local shineAnimated = true -- off in Lite Mode
-    local spin
-    Theme.style(main, function(_, style, colors)
-        place()
-        if style ~= "Modern" then
-            border.Enabled = false
-            if spin then
-                spin:Cancel()
-                spin = nil
-            end
-            return
-        end
-        border.Enabled = true
-        border.Thickness = 1
-        border.Color = Color3.new(1, 1, 1)
-        border.Transparency = 0
-        shine.Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, colors.Accent),
-            ColorSequenceKeypoint.new(0.5, colors.Text),
-            ColorSequenceKeypoint.new(1, colors.Accent2),
-        })
-        shine.Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.35),
-            NumberSequenceKeypoint.new(0.5, 0.88),
-            NumberSequenceKeypoint.new(1, 0.35),
-        })
-        if not spin and shineAnimated then
-            shine.Rotation = 0
-            spin = Services.TweenService:Create(shine, TweenInfo.new(14, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })
-            spin:Play()
-        end
-    end)
-    -- Lite Mode: the border's turning shine stops (and starts again when off).
-    self.SetBorderAnimated = function(_, animated)
-        shineAnimated = animated
-        if not animated and spin then
-            spin:Cancel()
-            spin = nil
-        elseif animated and not spin and border.Enabled then
-            spin = Services.TweenService:Create(shine, TweenInfo.new(14, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })
-            spin:Play()
-        end
-    end
-    self.Maid:Give(function()
-        if spin then
-            spin:Cancel()
-        end
+        ZIndex = 20,
+        Parent = self.Main,
+    }, { Create.corner("WindowCorner") })
+    self.Overlay.MouseButton1Click:Connect(function()
+        self:CloseOverlay()
     end)
 end
 
-function Window:UpdateScale()
-    local camera = workspace.CurrentCamera
-    local fit = 1
-    if camera then
-        local viewport = camera.ViewportSize
-        local size = self.Size or Theme.Sizes.Window
-        if viewport.X > 0 and viewport.Y > 0 then
-            fit = math.min(1, (viewport.X - 20) / size.X, (viewport.Y - 20) / size.Y)
+-- Dims the window and shows the panel build(overlay) makes; a press beside it closes it.
+function Window:OpenOverlay(build, onClose)
+    self:CloseOverlay()
+    self:HideTooltip()
+    self.Overlay.Visible = true
+    Animate.tween(self.Overlay, { BackgroundTransparency = 0.4 }, 0.15)
+    self.OverlayPanel = build(self.Overlay)
+    self.OnOverlayClosed = onClose
+end
+
+function Window:CloseOverlay()
+    local panel, onClose = self.OverlayPanel, self.OnOverlayClosed
+    self.OverlayPanel, self.OnOverlayClosed = nil, nil
+    if panel then
+        panel:Destroy()
+        self.Overlay.Visible = false
+        self.Overlay.BackgroundTransparency = 1
+        if onClose then
+            onClose()
         end
     end
-    self.Scale.Scale = math.max(0.4, fit * self.UserScale)
+end
+
+-- Place, size and scale --------------------------------------------------------
+
+-- [Atlas] "resize" drag from the bottom-right corner.
+function Window:_buildGrip()
+    local grip = Create("TextButton", {
+        Name = "Resize",
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.fromScale(1, 1),
+        Size = UDim2.fromOffset(20, 20),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 30,
+        Parent = self.Main,
+    })
+    self.Grip = grip
+    for index = 1, 2 do -- two short strokes across the corner
+        Create("Frame", {
+            Name = "Stroke",
+            BorderSizePixel = 0,
+            BackgroundColor3 = "@Text",
+            BackgroundTransparency = 0.6,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(1, -4 - index * 2, 1, -4 - index * 2),
+            Size = UDim2.fromOffset(index * 4 + 1, 1),
+            Rotation = -45,
+            ZIndex = 30,
+            Parent = grip,
+        })
+    end
+    local startSize
+    Drag.attach(grip, {
+        Begin = function()
+            startSize = self.Size
+        end,
+        Move = function(delta)
+            self:SetSize(startSize + delta / self:PixelScale())
+        end,
+        End = function(moved)
+            if moved and self.OnResized then
+                task.spawn(self.OnResized, self.Size)
+            end
+        end,
+    })
+end
+
+-- Screen px per UI px.
+function Window:PixelScale()
+    return math.max(self.Scale.Scale, 0.01)
+end
+
+-- Shrinks the window to a small screen and applies the user's own scale; its middle stays.
+function Window:UpdateScale()
+    local screen, size = self.Gui.AbsoluteSize, self.Size
+    local fit, most = 1, math.huge
+    if screen.X > 1 and screen.Y > 1 then
+        most = math.min((screen.X - SCREEN_MARGIN) / size.X, (screen.Y - SCREEN_MARGIN) / size.Y)
+        fit = math.min(1, (screen.X - 2 * SCREEN_MARGIN) / size.X, (screen.Y - 2 * SCREEN_MARGIN) / size.Y)
+    end
+    local scale = math.max(0.4, math.min(fit * self.UserScale, most))
+    local change = (self.Scale.Scale - scale) / 2
+    self.Scale.Scale = scale
+    if self.Place and change ~= 0 then
+        self:_put(self.Place + UDim2.fromOffset(size.X * change, size.Y * change))
+        self.Toggle:Place()
+    end
+end
+
+-- The open window on the screen: left, top, right, bottom (px).
+function Window:Bounds()
+    local screen, size = self.Gui.AbsoluteSize, self.Size * self.Scale.Scale
+    local left = self.Place.X.Scale * screen.X + self.Place.X.Offset
+    local top = self.Place.Y.Scale * screen.Y + self.Place.Y.Offset
+    return left, top, left + size.X, top + size.Y
 end
 
 function Window:SetUserScale(scale)
@@ -30683,75 +31715,7 @@ function Window:SetUserScale(scale)
     self:UpdateScale()
 end
 
--- Lite Mode for the window: no turning logo rings, no turning border shine
--- (the animated background follows ui.animatedbg and Lite, see Tabs/Special).
-function Window:SetLite(enabled)
-    Logo.Still = enabled == true
-    if self.SetBorderAnimated then
-        self:SetBorderAnimated(enabled ~= true)
-    end
-end
-
-function Window:SetVisible(visible)
-    self.Visible = visible
-    self.Main.Visible = visible
-    self:HideTooltip()
-    if visible and self.SelectedTab then
-        self.SelectedTab:_refresh()
-    end
-end
-
--- Optional key that flips Stop Everything (QoL). nil or "None" clears it.
-function Window:SetStopKey(keyName)
-    if keyName == nil or keyName == "" or keyName == "None" then
-        self.StopKey = nil
-        return true
-    end
-    local ok, keyCode = pcall(function()
-        return Enum.KeyCode[keyName]
-    end)
-    if ok and keyCode then
-        self.StopKey = keyCode
-        return true
-    end
-    return false
-end
-
--- Missing Atlas features ("!" controls and folders) -------------------------
-function Window:_trackMissing(frame)
-    table.insert(self.MissingFrames, frame)
-    if not self.ShowMissing then
-        frame.Visible = false
-    end
-end
-
--- Shows or hides every "!" control and folder (Debug > Show Missing Features).
-function Window:SetShowMissing(show)
-    self.ShowMissing = show ~= false
-    for _, frame in ipairs(self.MissingFrames) do
-        if frame.Parent then
-            frame.Visible = self.ShowMissing
-        end
-    end
-    if self.SearchBox and self.SearchBox.Text ~= "" then
-        self:Filter(self.SearchBox.Text)
-    end
-end
-
-function Window:_isMissing(frame)
-    return frame:GetAttribute("Missing") ~= nil
-end
-
--- [Atlas shot] the title bar triangle points down while open and left
--- while the window is collapsed to its title bar.
-function Window:SetMinimized(minimized)
-    self.Minimized = minimized
-    local height = minimized and Theme.Sizes.TitleBarHeight or self.Size.Y
-    tween(self.Main, { Size = UDim2.fromOffset(self.Size.X, height) }, 0.2)
-    tween(self.CollapseArrow, { Rotation = minimized and 90 or 0 }, Theme.SectionTweenTime)
-end
-
--- Window size in pixels (before UI scale), clamped to Theme.Sizes.MinWindow.
+-- Window size in UI px, at least Theme.Sizes.MinWindow.
 function Window:SetSize(size)
     local minimum = Theme.Sizes.MinWindow
     size = Vector2.new(math.max(math.floor(size.X), minimum.X), math.max(math.floor(size.Y), minimum.Y))
@@ -30762,209 +31726,249 @@ function Window:SetSize(size)
     self:UpdateScale()
 end
 
-function Window:SetToggleKey(keyName)
-    local ok, keyCode = pcall(function()
-        return Enum.KeyCode[keyName]
-    end)
-    if ok and keyCode then
-        self.ToggleKey = keyCode
-        return true
-    end
-    return false
+function Window:_put(place)
+    self.Place = place
+    self.Main.Position = place
 end
 
--- The picture on the toggle button: a name from Logo.Icons ("Atlas X" or any of the game's bees, "Windy Bee" ...).
-function Window:SetToggleIcon(name)
-    if self.ToggleIconName == name and self.ToggleIcon and self.ToggleIcon.Parent then
+-- The middle of the screen, or where they were left last time.
+function Window:_restorePlaces()
+    local size = self.Size * self.Scale.Scale / 2
+    local places = {}
+    if self.State then
+        for _, key in ipairs({ "window", "button" }) do
+            local stored = self.State.get("place", key)
+            if type(stored) == "table" and #stored == 4 then
+                places[key] = UDim2.new(stored[1], stored[2], stored[3], stored[4])
+            end
+        end
+    end
+    self:_put(places.window or UDim2.new(0.5, -math.floor(size.X), 0.5, -math.floor(size.Y)))
+    if places.button then
+        self.Toggle:Choose(places.button)
+    end
+    self:_keepOnScreen()
+end
+
+function Window:_keepOnScreen()
+    self:_put(Drag.clamp(self.Main, self.Place))
+    if self.Toggle.Chosen then
+        self.Toggle:Choose(Drag.clamp(self.Toggle.Button, self.Toggle.Button.Position))
+    else
+        self.Toggle:Place()
+    end
+end
+
+-- "window" or "button" was dragged somewhere else.
+function Window:_rememberPlace(key, frame)
+    local place = frame.Position
+    if key == "window" then
+        self.Place = place
+        self.Toggle:Place()
+    end
+    if self.State then
+        self.State.set("place", key, { place.X.Scale, place.X.Offset, place.Y.Scale, place.Y.Offset })
+    end
+end
+
+-- Shown, hidden, collapsed -------------------------------------------------------
+
+-- Nothing in the scene moves while it cannot be seen.
+function Window:_updateMotion()
+    self.Chrome:SetActive(self:IsOpen())
+end
+
+-- True while the pages are on screen.
+function Window:IsOpen()
+    return self.Visible and not self.Minimized
+end
+
+function Window:SetVisible(visible)
+    if visible == self.Visible then
         return
     end
-    if self.ToggleIcon then
-        self.ToggleIcon:Destroy()
+    self.Visible = visible
+    self.Main.Position = self.Place
+    self.Main.Visible = visible
+    self:HideTooltip()
+    if visible then
+        self.Main.Position = self.Place + UDim2.fromOffset(0, RISE)
+        self.Rising = Animate.tween(self.Main, { Position = self.Place }, 0.2)
+        if self.SelectedTab then
+            self.SelectedTab:_refresh()
+        end
+    else
+        self:CloseOverlay()
+        if self.SearchBox:IsFocused() then
+            self.SearchBox:ReleaseFocus()
+        end
     end
-    self.ToggleIconName = name
-    self.ToggleTheme = Logo.themeFor(name) -- the click effect of this icon (nil = the Atlas X badge)
-    self.ToggleIcon = Logo.createIcon(name, { Size = 48, ZIndex = 5, Parent = self.ToggleHolder })
+    self:_updateMotion()
+    self.Toggle:Update()
+    self.Pill:Update()
+end
+
+-- The title bar's cross: says how to get the window back.
+function Window:HideByUser()
+    self:SetVisible(false)
+    local ways = {}
+    if Services.UserInputService.KeyboardEnabled then
+        table.insert(ways, "press " .. self.ToggleKey.Name)
+    end
+    if self.Toggle.Button.Visible then
+        table.insert(ways, "tap the round button")
+    end
+    local text = table.concat(ways, " or ")
+    self:Notify(self.Title, "Hidden, still running. To open it again " .. text .. ".", 4)
+end
+
+-- [Atlas shot] collapses the window to its title bar.
+function Window:SetMinimized(minimized)
+    if minimized == self.Minimized then
+        return
+    end
+    self.Minimized = minimized
+    self:HideTooltip()
+    self:CloseOverlay()
+    self.Grip.Visible = not minimized
+    self.TitleBar:SetCollapsed(minimized)
+    Animate.tween(self.Main, { Size = UDim2.fromOffset(self.Size.X, minimized and Theme.Sizes.TitleBarHeight or self.Size.Y) }, 0.2)
+    if not minimized and self.SelectedTab then
+        self.SelectedTab:_refresh()
+    end
+    self:_updateMotion()
+    self.Toggle:Update()
+end
+
+-- Lite Mode: no turning rings, no turning border shine (the animated background follows
+-- ui.animatedbg and Lite, see Tabs/Special).
+function Window:SetLite(enabled)
+    Logo.Still = enabled == true
+    self.Chrome:SetAnimated(enabled ~= true)
+end
+
+-- Keys --------------------------------------------------------------------------
+local function keyCode(name)
+    local ok, key = pcall(function()
+        return Enum.KeyCode[name]
+    end)
+    return ok and key or nil
+end
+
+function Window:SetToggleKey(keyName)
+    local key = keyCode(keyName)
+    if key then
+        self.ToggleKey = key
+    end
+    return key ~= nil
+end
+
+-- Optional key that flips Stop Everything (QoL). nil or "None" clears it.
+function Window:SetStopKey(keyName)
+    if keyName == nil or keyName == "" or keyName == "None" then
+        self.StopKey = nil
+        return true
+    end
+    local key = keyCode(keyName)
+    if key then
+        self.StopKey = key
+    end
+    return key ~= nil
+end
+
+-- Missing Atlas features ("!" controls and folders) --------------------------------
+function Window:_trackMissing(frame)
+    table.insert(self.MissingFrames, frame)
+    if not self.ShowMissing then
+        Search.setShown(self, frame, false)
+    end
+end
+
+-- Shows or hides every "!" control and folder (Debug > Show Missing Features).
+function Window:SetShowMissing(show)
+    show = show ~= false
+    if show == self.ShowMissing then
+        return
+    end
+    self.ShowMissing = show
+    for _, frame in ipairs(self.MissingFrames) do
+        self.Hidden[frame] = not show or nil
+        frame.Visible = show
+    end
+    if self.Query ~= "" then
+        Search.run(self, self.Query)
+    end
+end
+
+-- Small things ---------------------------------------------------------------------
+
+-- The picture on the toggle button: a name from Logo.Icons.
+function Window:SetToggleIcon(name)
+    self.Toggle:SetIcon(name)
 end
 
 function Window:SetToggleButtonVisible(visible)
-    self.ToggleButton.Visible = visible
+    self.Toggle:SetEnabled(visible)
 end
 
-function Window:SetStatus(text)
-    self.StatusLabel.Text = tostring(text or "")
+-- What is going on, in the title bar and the pill. kind: "run", "pause", "load" or "idle".
+function Window:SetStatus(text, kind)
+    self.TitleBar:SetStatus(text, kind)
+    self.Pill:SetStatus(text, kind)
+end
+
+-- The thin loading line under the title bar (0-1); nil removes it.
+function Window:SetProgress(alpha)
+    self.TitleBar:SetProgress(alpha)
 end
 
 function Window:Notify(title, text, duration)
     Notify.show(title, text, duration)
 end
 
---[[
-    [Atlas] tooltip (handler 233): a dark box in the bottom-right corner of
-    the window with the control's name and its description. A new tooltip
-    replaces the old one; each disappears after 4 s. `source` (optional) is the
-    "?" button that asked for it, so that pressing it again hides the box.
-]]
-function Window:ShowTooltip(title, text, source)
-    if text == nil then
-        title, text = "", title -- ShowTooltip(text)
-    end
-    if not text or text == "" then
-        return
-    end
-    self:HideTooltip()
-    text = tostring(text)
-    local _, lines = string.gsub(text, "\n", " ")
-    local box = Create("Frame", {
-        Name = "Tooltip",
-        BackgroundColor3 = Theme.Colors.Tooltip,
-        BackgroundTransparency = 0.3,
-        AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, -8, 1, -8),
-        Size = UDim2.fromOffset(lines ~= 2 and 250 or 270, lines == 2 and 80 or 60),
-        AutomaticSize = Enum.AutomaticSize.Y, -- long Atlas X descriptions wrap instead of overflowing
-        ZIndex = 40,
-        Parent = self.Main,
-    }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 0, 8, 7) })
-    Create.text({
-        Name = "Title",
-        Text = tostring(title or ""),
-        Font = Theme.Fonts.Bold,
-        TextSize = 14,
-        TextColor3 = Theme.Colors.Text,
-        Position = UDim2.fromOffset(10, lines > 0 and 7.5 or 10),
-        Size = UDim2.fromOffset(230, 20),
-        ZIndex = 41,
-        Parent = box,
-    })
-    Create.text({
-        Name = "Description",
-        Text = text,
-        Font = Theme.Fonts.Regular,
-        TextSize = 13,
-        TextColor3 = Theme.Colors.Text,
-        TextWrapped = true,
-        TextYAlignment = Enum.TextYAlignment.Top,
-        Position = UDim2.fromOffset(10, lines == 2 and 37.5 or (lines == 1 and 27.5 or 30)),
-        Size = UDim2.fromOffset(230, 20),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        ZIndex = 41,
-        Parent = box,
-    })
-    self.Tooltip = box
-    self.TooltipSource = source
-    task.delay(4, function()
-        if box.Parent then
-            box:Destroy()
-        end
-        if self.Tooltip == box then
-            self.Tooltip = nil
-            self.TooltipSource = nil
-        end
-    end)
+function Window:ShowTooltip(title, text, source, note)
+    Tooltip.show(self, title, text, source, note)
 end
 
 function Window:HideTooltip()
-    if self.Tooltip then
-        self.Tooltip:Destroy()
-        self.Tooltip = nil
-    end
-    self.TooltipSource = nil
+    Tooltip.hide(self)
 end
 
--- Hides every control whose label does not contain `query`. [QoL] Tabs with
--- matches show how many on their button, and when the open tab has none
--- the first tab that does is opened.
 function Window:Filter(query)
-    query = string.lower(query or "")
-    local sectionHasMatch = {}
-    local tabMatches = {}
-    for _, entry in ipairs(self.Controls) do
-        if entry.Frame.Parent then
-            local missing = self:_isMissing(entry.Frame)
-            local match = query == ""
-                or string.find(string.lower(entry.Text), query, 1, true) ~= nil
-                or string.find(string.lower(entry.Section.Name), query, 1, true) ~= nil
-            if missing and not self.ShowMissing then
-                match = false
-            end
-            entry.Frame.Visible = match
-            if match then
-                sectionHasMatch[entry.Section] = true
-                tabMatches[entry.Section.Tab] = (tabMatches[entry.Section.Tab] or 0) + 1
-            end
-        end
-    end
-    local firstTab
-    for _, tab in ipairs(self.Tabs) do
-        for _, section in ipairs(tab.Sections) do
-            local visible = query == "" or sectionHasMatch[section] == true
-            if section.Missing and not self.ShowMissing then
-                visible = false
-            end
-            section.Frame.Visible = visible
-            if query ~= "" and sectionHasMatch[section] and section.Collapsed then
-                section:SetCollapsed(false, true)
-            end
-        end
-        local count = tabMatches[tab] or 0
-        tab.Count.Text = (query ~= "" and count > 0) and tostring(count) or ""
-        if query ~= "" and count > 0 and not firstTab then
-            firstTab = tab
-        end
-    end
-    if query ~= "" and firstTab and not tabMatches[self.SelectedTab] then
-        firstTab:Select(true)
-    end
+    Search.run(self, query)
 end
 
 function Window:Destroy()
     self.Maid:Clean()
 end
 
--------------------------------------------------------------------------------
--- Tabs
--------------------------------------------------------------------------------
-
--- [Atlas] tab page: ScrollingFrame with a hidden 5 px scroll bar,
--- automatic canvas height and 5 px bottom padding. [Atlas shot] folders are
--- 5 px apart; the left pane's folders start 5 px in, the right pane's 3 px.
-local function makeColumn(name, position, size, parent, paddingLeft, paddingRight)
-    return Create("ScrollingFrame", {
-        Name = name,
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        Position = position,
-        Size = size,
-        CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollBarThickness = 5,
-        ScrollBarImageTransparency = 1,
-        ScrollingDirection = Enum.ScrollingDirection.Y,
-        VerticalScrollBarInset = Enum.ScrollBarInset.None,
-        Parent = parent,
-    }, {
-        Create.list(Theme.Sizes.SectionGap),
-        Create.padding(1, paddingRight or 3, 5, paddingLeft or 5),
-    })
-end
-
+-- Tabs -------------------------------------------------------------------------------
 --[[
     options:
         Name     tab title
         Split    true = two columns (sections choose a column)
-        Selected true = open this tab (first tab is selected automatically)
+        Selected true = open this tab (the first tab is selected automatically)
         Custom   true = no columns; build your own content in tab.Frame
 ]]
--- [Loading] Creates the sidebar button and the empty page of a tab without
--- building its contents, so the whole sidebar appears at once. AddTab with
--- the same name later fills it in.
+function Window:_createTab(options)
+    local tab = Tab.new(self, options)
+    table.insert(self.Tabs, tab)
+    self.TabsByName[options.Name] = tab
+    if options.Selected or #self.Tabs == 1 then
+        tab:Select()
+    end
+    return tab
+end
+
+-- [Loading] The sidebar button and the empty page of a tab, so that the whole sidebar appears at
+-- once. AddTab with the same name later fills it in.
 function Window:ReserveTab(options)
     local tab = self:_createTab(options)
     tab.Built = false
     tab.Placeholder = Create.text({
         Name = "Loading",
         Text = "Loading " .. options.Name .. "...",
-        TextColor3 = Theme.Colors.SubText,
+        TextColor3 = "@Hint",
         TextXAlignment = Enum.TextXAlignment.Center,
         Size = UDim2.fromScale(1, 1),
         Parent = tab.Frame,
@@ -30987,461 +31991,7 @@ function Window:AddTab(options)
     return tab
 end
 
-function Window:_createTab(options)
-    Pacer.step() -- [load spread] the tab counts as one UI op
-    local tab = setmetatable({}, Tab)
-    tab.Window = self
-    tab.Name = options.Name
-    tab.Sections = {}
-    tab.Refreshers = {}
-
-    -- [Atlas] / [Atlas shot] tab button: white at 0.96 transparency,
-    -- GothamBold 12. Atlas X shows the name only (no letter icon in front).
-    local button = Create("TextButton", {
-        Name = options.Name,
-        BackgroundColor3 = Theme.Colors.TabSelected,
-        BackgroundTransparency = Theme.TabTransparency.Normal,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.SidebarButtonHeight),
-        Font = Theme.Fonts.Bold,
-        Text = options.Name,
-        TextColor3 = Theme.Colors.TabText,
-        TextSize = Theme.Sizes.TabTextSize,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        AutoButtonColor = false,
-        LayoutOrder = #self.Tabs + 1,
-        Parent = self.Sidebar,
-    }, { Create.corner(Theme.Sizes.Corner), Create.padding(0, 0, 0, Theme.Sizes.TabTextInset) })
-    -- [QoL] search result count
-    tab.Count = Create.text({
-        Name = "Count",
-        Text = "",
-        Font = Theme.Fonts.Bold,
-        TextSize = Theme.Sizes.SmallTextSize,
-        TextXAlignment = Enum.TextXAlignment.Right,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -5, 0, 0),
-        Size = UDim2.new(0, 24, 1, 0),
-        Parent = button,
-    })
-    Theme.bind(tab.Count, "TextColor3", "Text")
-    -- [Modern] a short accent pill left of the selected tab's name
-    tab.Indicator = Create("Frame", {
-        Name = "Indicator",
-        BorderSizePixel = 0,
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, -Theme.Sizes.TabTextInset + 2, 0.5, 0),
-        Size = UDim2.fromOffset(3, 12),
-        Visible = false,
-        ZIndex = 2,
-        Parent = button,
-    }, { Create.corner(2) })
-    Theme.style(tab.Indicator, function(pill, _, colors)
-        pill.BackgroundColor3 = Color3.new(1, 1, 1)
-        local gradient = Style.gradient(pill)
-        gradient.Color = ColorSequence.new(colors.Accent2, colors.Accent)
-        gradient.Rotation = 90
-    end)
-    Theme.style(button, function(target, style, colors)
-        if style == "Modern" then
-            target.BackgroundColor3 = Color3.new(1, 1, 1)
-            local gradient = Style.gradient(target)
-            gradient.Color = ColorSequence.new(colors.Accent, Theme.mix(colors.Accent2, colors.Window, 0.5))
-            gradient.Rotation = 0
-            gradient.Enabled = true
-        else
-            Style.disable(target)
-            target.BackgroundColor3 = colors.TabSelected
-        end
-        tab:_paint()
-    end)
-    Style.shieldText(button) -- the tab's gradient must not tint its name
-    tab.Button = button
-    tab.Label = button
-
-    local frame = Create("Frame", {
-        Name = "Tab_" .. options.Name,
-        BackgroundTransparency = 1,
-        Size = UDim2.fromScale(1, 1),
-        Visible = false,
-        Parent = self.Content,
-    })
-    tab.Frame = frame
-
-    if not options.Custom then
-        if options.Split then
-            -- [Atlas] panes (0.5, -47) wide at x = 95 and x = (0.5, 48) of the
-            -- window; inside the content area (which starts at x = 95) that is
-            -- (0.5, 0.5) wide at x = 0 and x = (0.5, 0.5).
-            tab.Left = makeColumn("Left", UDim2.new(), UDim2.new(0.5, 0.5, 1, 0), frame, 5, 3)
-            tab.Right = makeColumn("Right", UDim2.new(0.5, 0.5, 0, 0), UDim2.new(0.5, 0.5, 1, 0), frame, 3, 4)
-        else
-            tab.Left = makeColumn("Page", UDim2.new(), UDim2.fromScale(1, 1), frame, 5, 4)
-        end
-        tab.Page = tab.Left
-    end
-
-    -- [Atlas] atlasCreateHoverHighlightHandler / atlasCreateHoverFadeHandler
-    self.Maid:Give(button.MouseEnter:Connect(function()
-        if self.SelectedTab ~= tab then
-            tween(button, { BackgroundTransparency = Theme.TabTransparency.Hover })
-        end
-    end))
-    self.Maid:Give(button.MouseLeave:Connect(function()
-        if self.SelectedTab ~= tab then
-            tween(button, { BackgroundTransparency = Theme.TabTransparency.Normal })
-        end
-    end))
-    self.Maid:Give(button.MouseButton1Click:Connect(function()
-        tab:Select(true)
-        if self.State then
-            self.State.set("tab", "selected", tab.Name)
-        end
-    end))
-
-    table.insert(self.Tabs, tab)
-    self.TabsByName[options.Name] = tab
-    if options.Selected or #self.Tabs == 1 then
-        tab:Select()
-    end
-    return tab
-end
-
--- [Atlas] atlasSwitchSelectedTab: hide the old page, fade the old button
--- to 0.96, highlight the new one at 0.85 and show its page.
-local TAB_SLIDE = 10 -- px a page rises while it fades in
-local TAB_COVER_START = 0.25 -- cover transparency when a page starts to appear
-local TAB_TIME = 0.22
-
--- `animate` (a click, a search jump): the new page slides up and fades in.
-function Tab:Select(animate)
-    local window = self.Window
-    if window.SelectedTab == self then
-        return
-    end
-    local previous = window.SelectedTab
-    for _, other in ipairs(window.Tabs) do
-        local selected = other == self
-        other.Frame.Visible = selected
-        if not selected then
-            other.Frame.Position = UDim2.new()
-        end
-        if selected or other == previous then
-            tween(other.Button, { BackgroundTransparency = selected and Theme.TabTransparency.Selected or Theme.TabTransparency.Normal })
-        end
-        if other.Indicator then
-            other.Indicator.Visible = selected and Theme.isModern()
-        end
-    end
-    window.SelectedTab = self
-
-    if animate and previous and window.Visible then
-        window.TabAnimation = (window.TabAnimation or 0) + 1
-        local token = window.TabAnimation
-        for _, running in ipairs(window.TabTweens or {}) do
-            running:Cancel()
-        end
-        local cover = window.TabCover
-        cover.BackgroundTransparency = TAB_COVER_START
-        cover.Visible = true
-        self.Frame.Position = UDim2.fromOffset(0, TAB_SLIDE)
-        local slide = Animate.tween(self.Frame, { Position = UDim2.new() }, TAB_TIME)
-        local fade = Animate.tween(cover, { BackgroundTransparency = 1 }, TAB_TIME)
-        window.TabTweens = { slide, fade }
-        fade.Completed:Connect(function(playback)
-            if playback == Enum.PlaybackState.Completed and window.TabAnimation == token then
-                cover.Visible = false
-            end
-        end)
-    end
-
-    if not self.Built and window.OnTabRequested then
-        task.spawn(window.OnTabRequested, self) -- [Loading] build this tab next
-    end
-    self:_refresh()
-end
-
--- Sets the tab button's look for its state right away (after a theme
--- change).
-function Tab:_paint()
-    local selected = self.Window.SelectedTab == self
-    if self.Button then
-        self.Button.BackgroundTransparency = selected and Theme.TabTransparency.Selected or Theme.TabTransparency.Normal
-    end
-    if self.Indicator then
-        self.Indicator.Visible = selected and Theme.isModern()
-    end
-end
-
--- [Loading] status loops: `fn` runs every `interval` seconds, but only while
--- this tab is open and the window is shown, and once right away when the
--- tab is opened.
-function Tab:Loop(name, interval, fn)
-    table.insert(self.Refreshers, fn)
-    TaskManager:Loop(name, interval, function()
-        if self.Frame.Visible and self.Window.Visible then
-            fn()
-        end
-    end)
-end
-
-function Tab:_refresh()
-    for _, fn in ipairs(self.Refreshers) do
-        task.spawn(fn)
-    end
-end
-
--- Creates a section ("folder"). `right` puts it in the right column of a
--- split tab; `collapsed` starts it closed (Atlas starts most folders closed).
---
--- options.Missing marks a folder Atlas X does not have yet: " !" after its
--- name. [QoL] a folder opened or closed by the user stays that way next time.
-function Tab:AddSection(name, right, collapsed, options)
-    Pacer.step() -- [load spread] pace section creation
-    options = options or {}
-    local column = (right and self.Right) or self.Left
-    local section = setmetatable({}, Section)
-    section.Name = name
-    section.Tab = self
-    section.Missing = options.Missing == true
-    section.StateKey = self.Name .. "/" .. name
-    local window = self.Window
-    if window.State then
-        local stored = window.State.get("folder", section.StateKey)
-        if stored ~= nil then
-            collapsed = stored == true
-        end
-    end
-    section.Window = self.Window
-    section.Collapsed = false
-
-    -- [Atlas] folder: _G.background gives it 0.4 transparency, _G.uicolor
-    -- recolours its header. [Atlas shot] a (42, 42, 42) header bar with the
-    -- title in grey GothamBold 14 and a white triangle on the right, over a
-    -- (27, 27, 29) body; no underline.
-    local uicolor, background = Theme.atlasOverrides()
-    local frame = Create("Frame", {
-        Name = "Section_" .. name,
-        BackgroundColor3 = Theme.Colors.Section,
-        Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        LayoutOrder = Create.nextOrder(),
-        Parent = column,
-    }, {
-        Create.corner(Theme.Sizes.Corner),
-        Create.list(0),
-    })
-    Theme.glass(frame, "Section", background and 0.4 or 0)
-    section.Frame = frame
-
-    local header = Create("TextButton", {
-        Name = "TextButton",
-        BackgroundColor3 = uicolor or Theme.Colors.SectionHeader,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.SectionHeaderHeight),
-        Font = Theme.Fonts.Bold,
-        Text = Theme.Sizes.TextIndent .. name .. (section.Missing and Controls.Missing.MARK or ""), -- [Atlas] "   " .. name
-        TextColor3 = Theme.Colors.SubText,
-        TextSize = Theme.Sizes.TextSize,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        AutoButtonColor = false,
-        LayoutOrder = 1,
-        Parent = frame,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    section.Header = header
-    Style.shieldText(header) -- the header wash fades toward transparent: keep the title out of it
-    -- squares off the header's bottom corners while the folder is open
-    local fill = Create("Frame", {
-        Name = "Fill",
-        BorderSizePixel = 0,
-        BackgroundColor3 = header.BackgroundColor3,
-        AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.new(0, 0, 1, 0),
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.Corner),
-        Parent = header,
-    })
-    section.HeaderFill = fill
-    -- [Modern] glass card with a fine edge; the header is a soft accent
-    -- wash with a thin line under it and an accent pill before the name.
-    Style.edge(frame, 0.9)
-    local divider = Create("Frame", {
-        Name = "Divider",
-        BorderSizePixel = 0,
-        AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.fromScale(0, 1),
-        Size = UDim2.new(1, 0, 0, 1),
-        Parent = fill,
-    })
-    local pill = Create("Frame", {
-        Name = "Pill",
-        BorderSizePixel = 0,
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 6, 0.5, 0),
-        Size = UDim2.fromOffset(3, 12),
-        ZIndex = 2,
-        Parent = header,
-    }, { Create.corner(2) })
-    Theme.style(header, function(target, style, colors)
-        local modern = style == "Modern"
-        if modern then
-            target.BackgroundColor3 = colors.Accent
-            local gradient = Style.gradient(target)
-            gradient.Color = ColorSequence.new(Color3.new(1, 1, 1))
-            gradient.Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 0.8),
-                NumberSequenceKeypoint.new(0.55, 0.95),
-                NumberSequenceKeypoint.new(1, 1),
-            })
-            gradient.Enabled = true
-        else
-            Style.disable(target)
-            target.BackgroundColor3 = uicolor or colors.SectionHeader
-        end
-        fill.BackgroundColor3 = target.BackgroundColor3
-        fill.BackgroundTransparency = modern and 1 or 0
-        divider.Visible = modern
-        divider.BackgroundColor3 = colors.Text
-        divider.BackgroundTransparency = 0.9
-        pill.Visible = modern
-        pill.BackgroundColor3 = Color3.new(1, 1, 1)
-        local pillGradient = Style.gradient(pill)
-        pillGradient.Color = ColorSequence.new(colors.Accent2, colors.Accent)
-        pillGradient.Rotation = 90
-    end)
-    -- [Atlas shot] a 12 x 12 white triangle centred 15 px from the right
-    local arrow = Create.triangle({
-        Name = "Arrow",
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(1, -15, 0.5, 0),
-        Rotation = 0, -- down = open; 90 (pointing left) = collapsed
-        ZIndex = 2,
-        Parent = header,
-    }, 12)
-    section.Arrow = arrow
-
-    local padding = Theme.Sizes.SectionPadding
-    local box = Create("Frame", {
-        Name = "Box",
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        LayoutOrder = 3,
-        Parent = frame,
-    }, {
-        Create.list(Theme.Sizes.ControlGap),
-        Create.padding(padding.Top, padding.Right, padding.Bottom, padding.Left),
-    })
-    section.Box = box
-
-    self.Window.Maid:Give(header.MouseButton1Click:Connect(function()
-        section:SetCollapsed(not section.Collapsed)
-    end))
-
-    table.insert(self.Sections, section)
-    if section.Missing then
-        frame:SetAttribute("Missing", name)
-        window:_trackMissing(frame)
-    end
-    if collapsed then
-        section.Collapsed = true
-        box.Visible = false
-        fill.Visible = false
-        arrow.Rotation = 90
-    end
-    return section
-end
-Tab.AddFolder = Tab.AddSection -- Atlas name
-
--------------------------------------------------------------------------------
--- Sections
--------------------------------------------------------------------------------
-
--- [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the
--- arrow in 0.1 s; a collapsed folder is 25 px high. [Atlas shot] the
--- triangle points down while open and left while collapsed.
--- `temporary` (search) does not remember the change.
-function Section:SetCollapsed(collapsed, temporary)
-    self.Collapsed = collapsed
-    if temporary then
-        -- search opening a folder: no animation
-        Animate.set(self.Box, not collapsed)
-        self.HeaderFill.Visible = not collapsed
-    elseif collapsed then
-        -- [QoL] the folder folds shut; the header keeps its square bottom
-        -- corners until it is closed
-        Animate.reveal(self.Box, false, function()
-            if self.Collapsed then
-                self.HeaderFill.Visible = false
-            end
-        end)
-    else
-        self.HeaderFill.Visible = true
-        Animate.reveal(self.Box, true)
-    end
-    Animate.tween(self.Arrow, { Rotation = collapsed and 90 or 0 }, Theme.SectionTweenTime * 2)
-    local state = self.Window.State
-    if state and not temporary then
-        state.set("folder", self.StateKey, collapsed)
-    end
-end
-
--- Registers a control for search and tooltips (used by UI/Controls/*).
-function Section:_register(frame, text)
-    -- A description is shown only by the control's "?" button (UI/Controls/Info), never by
-    -- hovering or tapping the control: turning a switch on must not pop it up.
-    table.insert(self.Window.Controls, { Text = tostring(text or ""), Frame = frame, Section = self })
-end
-
-function Section:AddLabel(textOrOptions)
-    Pacer.step()
-    return Controls.Label(self, type(textOrOptions) == "table" and textOrOptions or { Text = textOrOptions })
-end
-
-function Section:AddButton(options)
-    Pacer.step()
-    return Controls.Button(self, options)
-end
-
-function Section:AddSwitch(options)
-    Pacer.step()
-    return Controls.Switch(self, options)
-end
-Section.AddToggle = Section.AddSwitch
-
-function Section:AddSlider(options)
-    Pacer.step()
-    return Controls.Slider(self, options)
-end
-
-function Section:AddTextbox(options)
-    Pacer.step()
-    return Controls.Textbox(self, options)
-end
-
-function Section:AddDropdown(options)
-    Pacer.step()
-    return Controls.Dropdown(self, options)
-end
-
-function Section:AddModal(options)
-    Pacer.step()
-    return Controls.Modal(self, options)
-end
-
-function Section:AddRow()
-    Pacer.step()
-    return Controls.Row(self)
-end
-
--- An Atlas control Atlas X does not have yet (see UI/Controls/Missing.lua).
-function Section:AddMissing(kind, name, options)
-    Pacer.step()
-    return Controls.Missing.build(self, kind, name, options)
-end
-Section.AddHorizontalAlignment = Section.AddRow -- Atlas name
-
 Library.Window = Window
-Library.Tab = Tab
-Library.Section = Section
 Library.Notify = Notify.show
 Library.Logger = Logger
 
@@ -31450,25 +32000,27 @@ end
 BUNDLED_MODULES["UI/LogView"] = function(...)
 --[[
     UI/LogView.lua
-    A scrolling list of log lines: one wrapped TextLabel per line, coloured by level, following
-    the newest line while the view is at the bottom. Used by the Console tab; it has no source
-    of its own: the owner pushes entries in (view:Add) or replaces them (view:SetEntries).
+    A scrolling list of log lines, one wrapped TextLabel per line, coloured by level. It follows the
+    newest line while the view is at the bottom. The owner pushes the lines in; they are only drawn
+    while the view is live, so a closed console costs nothing.
 
         local view = LogView.new(parent, {
             Name = "ActionLog",
             Position = UDim2.fromOffset(6, 34),
             Size = UDim2.new(1, -12, 1, -40),
-            Colors = { Info = Color3 ... },     -- level -> text colour
+            Colors = { Info = Color3 or "Good" ... },     -- level -> text colour or palette key
         })
         view:Add({ time = "12:00:01", level = "Info", message = "..." })
+        view:SetLive(true)
 
-    An entry is { time, level, message }. Only the newest MAX_LINES lines are kept.
+    Only the newest MAX_LINES lines are kept.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
 
 local LogView = {}
 
@@ -31476,15 +32028,16 @@ local MAX_LINES = 200
 local MAX_MESSAGE = 600 -- characters of one line; a stack trace does not need more
 
 function LogView.new(parent, options)
-    options = options or {}
     local colors = options.Colors or {}
     local frame = Create("Frame", {
-        Name = options.Name or "LogView",
-        BackgroundColor3 = Theme.Colors.Section,
-        Position = options.Position or UDim2.fromOffset(6, 6),
-        Size = options.Size or UDim2.new(1, -12, 1, -12),
+        Name = options.Name,
+        BorderSizePixel = 0,
+        Position = options.Position,
+        Size = options.Size,
         Parent = parent,
-    }, { Create.corner(Theme.Sizes.Corner) })
+    }, { Create.corner("CardCorner") })
+    Style.surface(frame, "Section", 0.92)
+    Theme.glass(frame, "Section")
 
     local scroll = Create("ScrollingFrame", {
         Name = "ScrollingFrame",
@@ -31494,79 +32047,96 @@ function LogView.new(parent, options)
         CanvasSize = UDim2.new(),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ScrollBarThickness = 4,
-        ScrollBarImageColor3 = Theme.Colors.Stroke,
+        ScrollBarImageColor3 = "@Text",
+        ScrollBarImageTransparency = 0.7,
         Parent = frame,
-    }, { Create.list(1), Create.padding(6, 8, 6, 8) })
+    }, { Create.list(1), Create.padding(6, 8, 6, 9) })
 
-    local view = { Frame = frame, Entries = {} }
+    local view = { Frame = frame, Entries = {}, Live = false }
     local labels = {}
     local order = 0
-
-    local function nearBottom()
-        local maxScroll = scroll.AbsoluteCanvasSize.Y - scroll.AbsoluteWindowSize.Y
-        return maxScroll <= 0 or scroll.CanvasPosition.Y >= maxScroll - 30
-    end
 
     local function lineText(entry)
         return ("[%s] [%s] %s"):format(entry.time, entry.level, string.sub(entry.message, 1, MAX_MESSAGE))
     end
 
-    local function push(entry, follow)
+    local function toBottom()
+        task.defer(function()
+            scroll.CanvasPosition = Vector2.new(0, scroll.AbsoluteCanvasSize.Y)
+        end)
+    end
+
+    local function draw(entry)
         order += 1
-        table.insert(view.Entries, entry)
-        local label = Create.text({
+        local color = colors[entry.level] or "Text"
+        table.insert(labels, Create.text({
             Name = "Line",
             Text = lineText(entry),
-            TextColor3 = colors[entry.level] or Theme.Colors.Text,
+            TextColor3 = type(color) == "string" and "@" .. color or color,
             TextSize = 14, -- [Atlas] console lines: Ubuntu 14
             TextWrapped = true,
             Font = Theme.Fonts.Console,
-            Size = UDim2.new(1, 0, 0, 0),
+            Size = UDim2.fromScale(1, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
             LayoutOrder = order,
             Parent = scroll,
-        })
-        table.insert(labels, label)
-        if #labels > MAX_LINES then
-            table.remove(labels, 1):Destroy()
-            table.remove(view.Entries, 1)
-        end
-        if follow then
-            task.defer(function()
-                scroll.CanvasPosition = Vector2.new(0, math.max(scroll.AbsoluteCanvasSize.Y, 0))
-            end)
-        end
+        }))
     end
 
-    -- Adds one line; the view scrolls along when it was at the bottom.
-    function view:Add(entry)
-        push(entry, nearBottom())
-    end
-
-    function view:Clear()
+    local function wipe()
         for _, label in ipairs(labels) do
             label:Destroy()
         end
         table.clear(labels)
-        table.clear(view.Entries)
     end
 
-    -- Replaces every line with `entries` (the newest MAX_LINES) and scrolls to the end.
-    function view:SetEntries(entries)
-        view:Clear()
-        local first = math.max(1, #entries - MAX_LINES + 1)
-        for index = first, #entries do
-            push(entries[index], false)
+    function view:Add(entry)
+        table.insert(view.Entries, entry)
+        if #view.Entries > MAX_LINES then
+            table.remove(view.Entries, 1)
         end
-        task.defer(function()
-            scroll.CanvasPosition = Vector2.new(0, math.max(scroll.AbsoluteCanvasSize.Y, 0))
-        end)
+        if view.Live then
+            local below = scroll.AbsoluteCanvasSize.Y - scroll.AbsoluteWindowSize.Y - scroll.CanvasPosition.Y
+            draw(entry)
+            if #labels > MAX_LINES then
+                table.remove(labels, 1):Destroy()
+            end
+            if below < 30 then -- was at the bottom
+                toBottom()
+            end
+        end
+    end
+
+    -- Draws the lines (the view is open) or drops them (it is closed).
+    function view:SetLive(live)
+        if live ~= view.Live then
+            view.Live = live
+            wipe()
+            if live then
+                for _, entry in ipairs(view.Entries) do
+                    draw(entry)
+                end
+                toBottom()
+            end
+        end
+    end
+
+    -- Replaces every line with `entries`.
+    function view:SetEntries(entries)
+        local live = view.Live
+        view:SetLive(false)
+        view.Entries = table.move(entries, math.max(1, #entries - MAX_LINES + 1), #entries, 1, {})
+        view:SetLive(live)
+    end
+
+    function view:Clear()
+        view:SetEntries({})
     end
 
     function view:Text()
         local parts = {}
-        for _, entry in ipairs(view.Entries) do
-            table.insert(parts, lineText(entry))
+        for index, entry in ipairs(view.Entries) do
+            parts[index] = lineText(entry)
         end
         return table.concat(parts, "\n")
     end
@@ -31588,11 +32158,11 @@ BUNDLED_MODULES["UI/Logo"] = function(...)
         Logo.create({ Size = 44, Parent = button, ZIndex = 5 })
         Logo.createIcon("Windy Bee", { Size = 48, Parent = button })
 
-    Icons (Logo.Icons): "Atlas X" (the badge) or any of the game's 46 bees in the
-    same ring. Bee pictures are the game's own thumbnails; each bee has its own
-    theme (UI/IconThemes.lua): ring, glow and face in the bee's colours, a
-    ring speed, an optional pulse / bob, and its own click effect
-    (UI/ClickBurst.lua reads Logo.themeFor(name)).
+    Icons (Logo.Icons): "Atlas X" (the badge) or one of the special bees in
+    UI/IconThemes.lua in the same ring. Bee pictures are the game's own
+    thumbnails; each bee has its own theme there: ring, glow and face in the
+    bee's colours, a ring speed, an optional pulse / bob, and its own click
+    effect (UI/ClickBurst.lua reads Logo.themeFor(name)).
 
     Roblox has no polygon shapes, so the hexagon is three rectangles of
     side x side*sqrt(3) rotated 0, 60 and 120 degrees about the centre.
@@ -31840,36 +32410,47 @@ end
 BUNDLED_MODULES["UI/Notify"] = function(...)
 --[[
     UI/Notify.lua
-    Toast notifications (bottom-right), Atlas `Notify(title, text)`.
-    Drawn like Atlas's message box (handler 233): a dark box at 0.3
-    transparency, 250 px wide, an 8 px margin from the corner, a
-    GothamBold 14 white title and a GothamSemibold 13 white text; each
-    disappears after 4 s.
+    Messages in the bottom-right corner of the screen, Atlas `Notify(title, text)`.
+      Classic  like Atlas's message box (handler 233): a dark box at 0.3 transparency, 250 px wide,
+               GothamBold 14 title and 13 px text
+      Modern   a card with an accent bar that slides in from the edge
+
+    Each goes away after 4 s (or `duration`), or when it is clicked with a mouse; on a touch screen
+    they let touches through, because the jump button is in that corner. The same message shown
+    again is counted ("x3") instead of stacked.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Services = require("Core/Services")
-local Theme = require("UI/Theme")
+local Animate = require("UI/Animate")
 local Create = require("UI/Create")
+local Services = require("Core/Services")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
 
 local Notify = {}
 
-local MAX_VISIBLE = 5
+local MAX_VISIBLE = 4
+local WIDTH = 260
+local SLIDE = WIDTH + 24 -- px a card travels from beyond the screen's edge
+
 local container
 local enabled = true
+local toasts = {} -- { Key, Frame, Card, Title, Count, EndsAt }, oldest first
 
 function Notify.attach(screenGui)
+    toasts = {}
     container = Create("Frame", {
         Name = "Notifications",
         BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, -8, 1, -8),
-        Size = UDim2.new(0, 250, 1, -16),
+        Position = UDim2.new(1, -10, 1, -10),
+        Size = UDim2.new(0, WIDTH, 1, -20),
         Parent = screenGui,
     }, {
         Create("UIListLayout", {
-            Padding = UDim.new(0, 6),
+            FillDirection = Enum.FillDirection.Vertical,
+            Padding = UDim.new(0, 8),
             VerticalAlignment = Enum.VerticalAlignment.Bottom,
             HorizontalAlignment = Enum.HorizontalAlignment.Right,
             SortOrder = Enum.SortOrder.LayoutOrder,
@@ -31881,194 +32462,1138 @@ function Notify.setEnabled(value)
     enabled = value
 end
 
-function Notify.show(title, text, duration)
-    if not container or not container.Parent or not enabled then
+local function remove(toast, atOnce)
+    local index = table.find(toasts, toast)
+    if not index then
         return
     end
-
-    -- Drop the oldest toast when too many are visible.
-    local toasts = {}
-    for _, child in ipairs(container:GetChildren()) do
-        if child:IsA("Frame") then
-            table.insert(toasts, child)
-        end
+    table.remove(toasts, index)
+    if atOnce then
+        toast.Frame:Destroy()
+        return
     end
-    if #toasts >= MAX_VISIBLE then
-        table.sort(toasts, function(a, b)
-            return a.LayoutOrder < b.LayoutOrder
-        end)
-        toasts[1]:Destroy()
-    end
+    Animate.tween(toast.Card, { Position = UDim2.fromOffset(SLIDE, 0) }, 0.25)
+    task.delay(0.25, function()
+        toast.Frame:Destroy()
+    end)
+end
 
-    local toast = Create("Frame", {
-        Name = "Toast",
-        BackgroundColor3 = Theme.Colors.Tooltip,
-        BackgroundTransparency = 0.3,
-        Size = UDim2.new(1, 0, 0, 60),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        LayoutOrder = Create.nextOrder(),
-        Parent = container,
-    }, {
-        Create.corner(Theme.Sizes.Corner),
-    })
-
-    local content = Create("Frame", {
-        Name = "Content",
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        Parent = toast,
-    }, {
-        Create.padding(10, 10, 10, 17), -- [Atlas] 7 px padding + text at x = 10
-        Create.list(0),
-    })
-
-    Create.text({
-        Name = "Title",
-        Text = tostring(title),
-        Font = Theme.Fonts.Bold,
-        TextSize = 14,
-        TextColor3 = Theme.Colors.Text,
-        Size = UDim2.new(1, 0, 0, 20),
-        LayoutOrder = 1,
-        Parent = content,
-    })
-    Create.text({
-        Name = "Body",
-        Text = tostring(text or ""),
-        Font = Theme.Fonts.Regular,
-        TextColor3 = Theme.Colors.Text,
-        TextSize = 13,
-        TextWrapped = true,
-        Size = UDim2.new(1, 0, 0, 20),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        LayoutOrder = 2,
-        Parent = content,
-    })
-
-    task.delay(duration or 4, function()
-        if toast.Parent then
-            local tween = Services.TweenService:Create(toast, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
-            tween:Play()
-            task.wait(0.25)
-            toast:Destroy()
+-- Waits for the end of `toast`, which moves when the same message comes again.
+local function expire(toast)
+    task.spawn(function()
+        while table.find(toasts, toast) do
+            local left = toast.EndsAt - os.clock()
+            if left <= 0 then
+                remove(toast)
+                return
+            end
+            task.wait(left)
         end
     end)
 end
 
+local function build(title, text)
+    local modern = Theme.isModern()
+    -- The outer frame takes the room in the stack; the card inside slides.
+    local frame = Create("Frame", {
+        Name = "Toast",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = Create.nextOrder(),
+        Parent = container,
+    })
+    local touch = Services.UserInputService.TouchEnabled
+    local card = Create(touch and "Frame" or "TextButton", {
+        Name = "Card",
+        BackgroundColor3 = modern and "@Section" or "@Tooltip",
+        BackgroundTransparency = modern and 0.03 or 0.3,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(modern and SLIDE or 0, 0),
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Parent = frame,
+    }, { Create.corner(modern and 10 or Theme.Sizes.Corner) })
+    if not touch then
+        card.Text = ""
+        card.AutoButtonColor = false
+    end
+    Style.edge(card, 0.88)
+    if modern then
+        Style.accent(Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            Position = UDim2.fromOffset(6, 10),
+            Size = UDim2.new(0, 3, 1, -20),
+            Parent = card,
+        }, { Create.corner(2) }), "Accent", nil, 90)
+    end
+    local content = Create("Frame", {
+        Name = "Content",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Parent = card,
+    }, { Create.padding(10, 12, 11, 17), Create.list(3) })
+    local titleLabel = Create.text({
+        Name = "Title",
+        Text = title,
+        Font = Theme.Fonts.Bold,
+        TextSize = modern and 13 or 14,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Size = UDim2.new(1, 0, 0, 16),
+        LayoutOrder = 1,
+        Parent = content,
+    })
+    if text ~= "" then
+        Create.text({
+            Name = "Body",
+            Text = text,
+            TextColor3 = modern and "@SubText" or "@Text",
+            TextSize = modern and 12 or 13,
+            TextWrapped = true,
+            Size = UDim2.new(1, 0, 0, 14),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            LayoutOrder = 2,
+            Parent = content,
+        })
+    end
+    return frame, card, titleLabel
+end
+
+function Notify.show(title, text, duration)
+    if not container or not container.Parent or not enabled then
+        return
+    end
+    title, text = tostring(title), tostring(text or "")
+    local endsAt = os.clock() + (duration or 4)
+    local key = title .. "\n" .. text
+    for _, toast in ipairs(toasts) do
+        if toast.Key == key then
+            toast.Count += 1
+            toast.EndsAt = math.max(toast.EndsAt, endsAt)
+            toast.Title.Text = ("%s  x%d"):format(title, toast.Count)
+            return
+        end
+    end
+    if #toasts >= MAX_VISIBLE then
+        remove(toasts[1], true)
+    end
+    local toast = { Key = key, Count = 1, EndsAt = endsAt }
+    toast.Frame, toast.Card, toast.Title = build(title, text)
+    table.insert(toasts, toast)
+    if toast.Card:IsA("TextButton") then
+        toast.Card.MouseButton1Click:Connect(function()
+            remove(toast)
+        end)
+    end
+    Animate.tween(toast.Card, { Position = UDim2.new() }, 0.3)
+    expire(toast)
+end
+
 return Notify
 end
-BUNDLED_MODULES["UI/Style"] = function(...)
+BUNDLED_MODULES["UI/OptionList"] = function(...)
 --[[
-    UI/Style.lua
-    How each kind of element is dressed for the current theme style
-    (Theme.Style): "Classic" is Atlas's flat look and leaves elements exactly
-    as Atlas draws them; "Modern" adds gradients, fine edges and accents.
+    UI/OptionList.lua
+    The scrolling list of choices of a dropdown or a picker.
 
-    Every helper registers with Theme.style(), so the dressing follows theme
-    changes. Gradients and strokes it adds are named "ThemeGradient" and
-    "ThemeStroke" and are only enabled in the Modern style.
-
-        Style.button(button)          accent gradient fill
-        Style.edge(frame)             a faint light edge (inputs, cards)
-        Style.check(box, getValue)    check box: accent gradient when on
-        Style.fill(indicator)         slider fill gradient
+        local list = OptionList.new({
+            Parent = frame, Name = "List", Position = ..., Size = ...,  -- properties of the page
+        }, {
+            Columns = 1,                       -- 2: two side by side (Modern picker)
+            IsSelected = function(option) end,
+            Pick = function(option) end,       -- pressed
+        })
+        list:Show(options, "query")   -- builds the rows (only when the options or query changed)
+        list:Mark()                   -- shows the current selection on the rows
+        list.Height                   -- px the rows need
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Theme = require("UI/Theme")
+local Create = require("UI/Create")
+local Style = require("UI/Style")
+
+local OptionList = {}
+OptionList.__index = OptionList
+
+local GAP = 3
+
+function OptionList.new(properties, spec)
+    local sizes, modern = Theme.Sizes, Theme.isModern()
+    local self = setmetatable({ Spec = spec, Rows = {}, Height = 0 }, OptionList)
+    self.RowHeight = modern and 24 or 20 -- [Atlas] DropdownButton: UDim2.new(1, 0, 0, 20)
+    self.Gap = modern and GAP or sizes.ControlGap
+    self.Columns = modern and spec.Columns or 1
+    properties.BackgroundTransparency = 1
+    properties.BorderSizePixel = 0
+    properties.CanvasSize = UDim2.new()
+    properties.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    properties.ScrollingDirection = Enum.ScrollingDirection.Y
+    properties.ScrollBarThickness = properties.ScrollBarThickness or 3
+    properties.ScrollBarImageColor3 = "@SubText"
+    properties.ScrollBarImageTransparency = 0.5
+    self.Frame = Create("ScrollingFrame", properties)
+    if self.Columns > 1 then
+        Create("UIGridLayout", {
+            CellPadding = UDim2.fromOffset(self.Gap, self.Gap),
+            CellSize = UDim2.new(1 / self.Columns, -self.Gap - 3, 0, self.RowHeight),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Parent = self.Frame,
+        })
+    else
+        Create.list(self.Gap).Parent = self.Frame
+    end
+    return self
+end
+
+local function paint(self, row)
+    local selected = self.Spec.IsSelected(row.Option) == true
+    if selected == row.Selected then
+        return
+    end
+    row.Selected = selected
+    local button = row.Button
+    if Theme.isModern() then
+        button.TextColor3 = Theme.Colors[selected and "Text" or "SubText"]
+        button.BackgroundColor3 = Theme.Colors[selected and "Accent" or "Control"]
+        button.BackgroundTransparency = selected and 0.72 or 0.5
+        if selected and not row.Mark then
+            row.Mark = Create.text({
+                Name = "Mark",
+                Text = Theme.CheckMark,
+                TextColor3 = "@Text",
+                TextSize = 14,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, 18, 0, 0), -- into the button's right padding
+                Size = UDim2.new(0, 16, 1, 0),
+                Parent = button,
+            })
+        elseif row.Mark then
+            row.Mark.Visible = selected
+        end
+    else
+        -- [Atlas] "   " .. (selected and "✓ " or "") .. name, GothamBold 14, grey 200
+        button.Text = Theme.TextIndent .. (selected and (Theme.CheckMark .. " ") or "") .. tostring(row.Option)
+        button.TextColor3 = Theme.Colors[selected and "Text" or "SubText"]
+    end
+end
+
+function OptionList:Mark()
+    for _, row in ipairs(self.Rows) do
+        paint(self, row)
+    end
+end
+
+function OptionList:Show(options, query)
+    query = string.lower(query or "")
+    for _, row in ipairs(self.Rows) do
+        row.Button:Destroy()
+    end
+    self.Rows = {}
+    local sizes, modern = Theme.Sizes, Theme.isModern()
+    for _, option in ipairs(options) do
+        local text = tostring(option)
+        if query == "" or string.find(string.lower(text), query, 1, true) then
+            local button = Create("TextButton", {
+                Name = "Option",
+                BackgroundColor3 = "@Control",
+                Size = UDim2.new(1, modern and -6 or -4, 0, self.RowHeight),
+                Font = modern and Theme.Fonts.Regular or Theme.Fonts.Bold,
+                Text = text,
+                TextSize = sizes.LabelTextSize,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                AutoButtonColor = false,
+                LayoutOrder = #self.Rows + 1,
+                Parent = self.Frame,
+            }, { Create.corner(sizes.Corner) })
+            if modern then
+                Create.padding(0, 26, 0, 9).Parent = button
+            end
+            button:SetAttribute("Option", text)
+            local row = { Option = option, Button = button }
+            table.insert(self.Rows, row)
+            button.MouseButton1Click:Connect(function()
+                self.Spec.Pick(option)
+            end)
+            if modern then
+                Style.hover(button, function(over)
+                    button.BackgroundTransparency = over and 0.2 or (row.Selected and 0.72 or 0.5)
+                end)
+            end
+        end
+    end
+    local lines = math.ceil(#self.Rows / self.Columns)
+    self.Height = math.max(lines * (self.RowHeight + self.Gap) - self.Gap, 0)
+    self:Mark()
+end
+
+return OptionList
+end
+BUNDLED_MODULES["UI/Preferences"] = function(...)
+--[[
+    UI/Preferences.lua
+    Connects the window to its settings (`ui.*` and Lite Mode): theme, size, scale, place, keys,
+    toggle button, messages. The controls for them are in Config > Interface, Special > Appearance
+    and Debug.
+
+        local window = Library.new(Preferences.windowOptions())   -- applies the theme first, so the
+                                                                  -- window is built in it
+        Preferences.attach(window)
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Binder = require("Features/Binder")
+local Config = require("Configuration/ConfigManager")
+local Info = require("Configuration/Info")
+local Logger = require("Core/Logger")
+local Logo = require("UI/Logo")
+local Notify = require("UI/Notify")
+local Player = require("Game/Player")
+local Stats = require("Features/Home/Stats")
+local Theme = require("UI/Theme")
+local Util = require("Core/Util")
+
+local Preferences = {}
+
+local PLACES = { window = "ui.windowplace", button = "ui.buttonplace" }
+
+-- What the window remembers: the open tab, the folders you opened or closed (folders you never
+-- touched keep the default the tab gives them) and where the window and its button are.
+local State = {}
+
+function State.get(kind, key)
+    if kind == "tab" then
+        return Config.get("ui.lasttab")
+    elseif kind == "place" then
+        return Config.get(PLACES[key])
+    end
+    local folders = Config.get("ui.folders")
+    local stored = type(folders) == "table" and folders[key] or nil
+    if stored == "closed" then
+        return true
+    elseif stored == "open" then
+        return false
+    end
+    return nil
+end
+
+function State.set(kind, key, value)
+    if kind == "tab" then
+        Config.set("ui.lasttab", value)
+    elseif kind == "place" then
+        Config.set(PLACES[key], value)
+    else
+        local folders = Util.deepCopy(Config.get("ui.folders") or {})
+        folders[key] = value and "closed" or "open"
+        Config.set("ui.folders", folders)
+    end
+end
+
+function Preferences.windowOptions()
+    Logger.debugEnabled = Config.get("ui.debuglog") == true
+    Logo.Still = Config.get("special.lite") == true
+    local theme = Config.get("ui.theme")
+    if Theme.Aliases[theme] then -- renamed since it was saved
+        theme = Theme.Aliases[theme]
+        Config.set("ui.theme", theme)
+    end
+    Theme.apply(theme)
+    local width, height = tonumber(Config.get("ui.width")), tonumber(Config.get("ui.height"))
+    if width == 620 and height == 400 then
+        width, height = nil, nil -- the default size of the first versions
+    end
+    return {
+        Title = Info.Name,
+        Version = Info.Version,
+        State = State,
+        Size = width and height and Vector2.new(width, height) or nil,
+        Scale = (tonumber(Config.get("ui.scale")) or 100) / 100,
+    }
+end
+
+function Preferences.attach(window)
+    -- An icon that is no longer offered goes back to the badge.
+    if not table.find(Logo.Icons, Config.get("ui.toggleicon")) then
+        Config.set("ui.toggleicon", Logo.Icons[1])
+    end
+    window.OnResized = function(size)
+        Config.set("ui.width", math.floor(size.X))
+        Config.set("ui.height", math.floor(size.Y))
+    end
+
+    Binder.watch("ui.theme", Theme.apply)
+    local function updateBackground()
+        window.Backdrop:SetAnimated(Config.get("ui.animatedbg") ~= false and not Config.get("special.lite"))
+    end
+    Binder.watch("ui.animatedbg", updateBackground)
+    Binder.watch("special.lite", function(enabled)
+        window:SetLite(enabled == true)
+        updateBackground()
+    end)
+    Binder.watch("ui.scale", function(scale)
+        window:SetUserScale((tonumber(scale) or 100) / 100)
+    end)
+    Binder.watch("ui.toggleicon", function(name)
+        window:SetToggleIcon(name)
+    end)
+    Binder.watch("ui.mobilebutton", function(visible)
+        window:SetToggleButtonVisible(visible ~= false)
+    end)
+    window.Pill.Detail = function()
+        return ("%s / h   Bag %d%%"):format(Util.formatNumber(Stats.honeyPerHour()), math.floor(Player.pollenPercent()))
+    end
+    Binder.watch("ui.ministatus", function(enabled)
+        window.Pill:SetEnabled(enabled ~= false)
+    end)
+    Binder.watch("ui.showmissing", function(show)
+        window:SetShowMissing(show ~= false)
+    end)
+    Binder.watch("ui.notifications", function(enabled)
+        Notify.setEnabled(enabled ~= false)
+    end)
+    Binder.watch("ui.debuglog", function(enabled)
+        Logger.debugEnabled = enabled == true
+    end)
+    Binder.watch("ui.togglekey", function(key)
+        if not window:SetToggleKey(key) then
+            Logger.warn("Unknown key '" .. tostring(key) .. "' (use names like RightShift, LeftControl, K)")
+        end
+    end)
+    Binder.watch("ui.stopkey", function(key)
+        if not window:SetStopKey(key) then
+            Logger.warn("Unknown key '" .. tostring(key) .. "' for Stop Everything (use names like F6, P, or None)")
+        end
+    end)
+end
+
+return Preferences
+end
+BUNDLED_MODULES["UI/Search"] = function(...)
+--[[
+    UI/Search.lua
+    The search box: shows only the controls whose name, or whose folder's name, holds what was
+    typed. When no name does, the descriptions are looked through. Tabs with matches show how many
+    they have; when the open tab has none, the first tab that does is opened.
+
+    It also decides whether a control is on screen at all: one that is hidden on purpose
+    (Section:SetShown, a missing feature while those are hidden) is never brought up by a search.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Util = require("Core/Util")
+
+local Search = {}
+
+function Search.add(window, section, frame, text, tooltip)
+    table.insert(window.Controls, {
+        Frame = frame,
+        Text = string.lower(tostring(text or "")),
+        Tooltip = string.lower(tostring(tooltip or "")),
+        Section = section.Root or section,
+        Group = section.Root and section or nil, -- a branch (UI/Branch) inside the folder
+    })
+end
+
+local function setVisible(window, frame, shown)
+    shown = shown and not window.Hidden[frame]
+    if frame.Visible ~= shown then
+        frame.Visible = shown
+    end
+end
+
+-- Hides or shows one control for good (whatever the search says).
+function Search.setShown(window, frame, shown)
+    window.Hidden[frame] = not shown or nil
+    if window.Query ~= "" then
+        Search.run(window, window.Query)
+    else
+        frame.Visible = shown
+    end
+end
+
+local function matches(window, query, field)
+    local found, any = {}, false
+    for index, entry in ipairs(window.Controls) do
+        local hit = string.find(entry[field], query, 1, true) ~= nil
+            or (field == "Text" and string.find(entry.Section.SearchName, query, 1, true) ~= nil)
+        if hit and not window.Hidden[entry.Frame] and not window.Hidden[entry.Section.Frame] then
+            found[index] = true
+            any = true
+        end
+    end
+    return any and found or nil
+end
+
+function Search.run(window, query)
+    query = Util.trim(string.lower(query or ""))
+    window.Query = query
+    local all = query == ""
+    local found = not all and (matches(window, query, "Text") or matches(window, query, "Tooltip")) or {}
+
+    local frames, sections, groups, counts = {}, {}, {}, {}
+    for index, entry in ipairs(window.Controls) do
+        local hit = all or found[index] == true
+        frames[entry.Frame] = frames[entry.Frame] or hit -- the buttons of a row share its frame
+        if entry.Group then
+            groups[entry.Group] = groups[entry.Group] or hit
+        end
+        if hit then
+            sections[entry.Section] = true
+            counts[entry.Section.Tab] = (counts[entry.Section.Tab] or 0) + 1
+        end
+    end
+    for frame, shown in pairs(frames) do
+        setVisible(window, frame, shown)
+    end
+    for group, shown in pairs(groups) do
+        setVisible(window, group.Frame, shown)
+        group:Layout()
+    end
+
+    local firstTab
+    for _, tab in ipairs(window.Tabs) do
+        for _, section in ipairs(tab.Sections) do
+            setVisible(window, section.Frame, all or sections[section] == true)
+            if not all and sections[section] and section.Collapsed then
+                section.OpenedBySearch = true
+                section:SetCollapsed(false, true)
+            elseif all and section.OpenedBySearch then
+                section:SetCollapsed(true, true)
+            end
+        end
+        local count = counts[tab] or 0
+        tab:SetCount((not all and count > 0) and count or nil)
+        if not all and count > 0 and not firstTab then
+            firstTab = tab
+        end
+    end
+    if firstTab and not counts[window.SelectedTab] then
+        firstTab:Select(true)
+    end
+end
+
+return Search
+end
+BUNDLED_MODULES["UI/Section"] = function(...)
+--[[
+    UI/Section.lua
+    A folder: a header that opens and closes it and a box with controls. Made by Tab:AddSection.
+
+      Classic  [Atlas shot] a (42, 42, 42) header bar, title in grey GothamBold 14 after three
+               spaces, a white triangle (down = open, left = closed), over a (27, 27, 29) body
+      Modern   a glass card; a closed folder tells how many of its switches are on
+
+        section:AddSwitch({ Text = "Enabled", Flag = "autofarm.enabled" })
+        section:SetShown(control.Frame, false)    -- hide a control (the search keeps it hidden)
+
+    Each control lives in UI/Controls/<Name>.lua.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Animate = require("UI/Animate")
+local Create = require("UI/Create")
+local Pacer = require("Loading/Pacer")
+local Search = require("UI/Search")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local Controls = {
+    Heading = require("UI/Controls/Heading"),
+    Label = require("UI/Controls/Label"),
+    Button = require("UI/Controls/Button"),
+    Switch = require("UI/Controls/Switch"),
+    Slider = require("UI/Controls/Slider"),
+    Textbox = require("UI/Controls/Textbox"),
+    Dropdown = require("UI/Controls/Dropdown"),
+    Modal = require("UI/Controls/Modal"),
+    Keybind = require("UI/Controls/Keybind"),
+    Row = require("UI/Controls/Row"),
+    Missing = require("UI/Controls/Missing"),
+}
+
+local Section = {}
+Section.__index = Section
+
+local INFO_COLUMN = 13 -- px the "?" column adds to the right padding (Modern)
+
+local function buildHeader(self)
+    local window = self.Window
+    local uicolor = Theme.atlasOverrides() -- [Atlas] _G.uicolor recolours the header
+    local header = Create("TextButton", {
+        Name = "TextButton",
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = 1,
+        Parent = self.Frame,
+    }, { Create.corner("CardCorner") })
+    self.Header = header
+    -- squares off the header's bottom corners while the folder is open (Classic)
+    self.HeaderFill = Create("Frame", {
+        Name = "Fill",
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.fromScale(0, 1),
+        Parent = header,
+    })
+    local title = Create.text({
+        Name = "Title",
+        Font = Theme.Fonts.Bold,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 2,
+        Parent = header,
+    })
+    self.OnLabel = Create.text({
+        Name = "On",
+        Text = "",
+        TextColor3 = "@Good",
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -30, 0, 0),
+        Size = UDim2.new(0, 50, 1, 0),
+        Visible = false,
+        ZIndex = 2,
+        Parent = header,
+    })
+    self.Arrow = Create.arrow({
+        Name = "Arrow",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Rotation = 0, -- down = open; 90 (pointing left) = collapsed
+        ZIndex = 2,
+        Parent = header,
+    })
+    local name = self.Name .. (self.Missing and Controls.Missing.MARK or "")
+    Theme.layout(header, function(_, sizes, modern)
+        header.Size = UDim2.new(1, 0, 0, sizes.SectionHeaderHeight)
+        header.BackgroundTransparency = modern and 1 or 0
+        self.HeaderFill.Size = UDim2.new(1, 0, 0, sizes.CardCorner)
+        title.Text = modern and name or Theme.TextIndent .. name -- [Atlas] "   " .. name
+        title.TextSize = sizes.TextSize
+        title.Position = UDim2.fromOffset(modern and sizes.SectionPadding.Left or 0, 0)
+        title.Size = UDim2.new(1, modern and -90 or -30, 1, 0)
+        -- [Atlas shot] centred 15 px from the right
+        self.Arrow.Position = UDim2.new(1, modern and -17 or -15, 0.5, 0)
+        self:_showState()
+    end)
+    Theme.style(header, function(_, style, colors)
+        header.BackgroundColor3 = uicolor or colors.SectionHeader
+        self.HeaderFill.BackgroundColor3 = header.BackgroundColor3
+        title.TextColor3 = style == "Modern" and colors.Text or colors.SubText
+        title.TextTransparency = (self.Missing and style == "Modern") and 0.5 or 0
+    end)
+    header.MouseButton1Click:Connect(function()
+        if window.Query ~= "" then
+            self.OpenedBySearch = false -- opened or closed by hand during a search
+        end
+        self:SetCollapsed(not self.Collapsed)
+    end)
+end
+
+function Section.new(tab, name, column, collapsed, options)
+    local window = tab.Window
+    local self = setmetatable({
+        Name = name,
+        SearchName = string.lower(name),
+        Tab = tab,
+        Window = window,
+        Missing = options.Missing == true,
+        StateKey = tab.Name .. "/" .. name,
+        Collapsed = collapsed == true,
+        On = 0, -- switches that are on
+    }, Section)
+
+    -- [Atlas] _G.background gives folders 0.4 transparency
+    local _, background = Theme.atlasOverrides()
+    self.Frame = Create("Frame", {
+        Name = "Section_" .. name,
+        BackgroundColor3 = "@Section",
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = Create.nextOrder(),
+        Parent = column,
+    }, { Create.corner("CardCorner"), Create.list(0) })
+    Theme.glass(self.Frame, "Section", background and 0.4 or 0)
+    Style.edge(self.Frame, 0.92)
+
+    buildHeader(self)
+
+    local padding = Create.padding(0)
+    self.Box = Create("Frame", {
+        Name = "Box",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Visible = not self.Collapsed,
+        LayoutOrder = 3,
+        Parent = self.Frame,
+    }, { Create.controlList(), padding })
+    Theme.layout(padding, function(_, sizes, modern)
+        local around = sizes.SectionPadding
+        padding.PaddingTop = UDim.new(0, modern and 1 or around.Top)
+        padding.PaddingRight = UDim.new(0, around.Right + (modern and self.HasInfo and INFO_COLUMN or 0))
+        padding.PaddingBottom = UDim.new(0, around.Bottom)
+        padding.PaddingLeft = UDim.new(0, around.Left)
+    end)
+    self.Padding = padding
+
+    if self.Missing then
+        self.Frame:SetAttribute("Missing", name)
+        window:_trackMissing(self.Frame)
+    end
+    self:_showState()
+    return self
+end
+
+-- The header's look for open / closed, without animation.
+function Section:_showState()
+    self.HeaderFill.Visible = not self.Collapsed and not Theme.isModern()
+    self.Arrow.Rotation = self.Collapsed and 90 or 0
+    self:_showOn()
+end
+
+function Section:_showOn()
+    local shown = self.Collapsed and self.On > 0 and Theme.isModern()
+    self.OnLabel.Visible = shown
+    if shown then
+        self.OnLabel.Text = self.On .. " on"
+    end
+end
+
+-- A switch of this folder went on (1) or off (-1).
+function Section:_switched(change)
+    local owner = self.Root or self
+    owner.On += change
+    owner:_showOn()
+end
+
+-- [Modern] makes room for the column of "?" buttons at the right edge (UI/Controls/Info).
+function Section:_infoColumn()
+    local owner = self.Root or self
+    if not owner.HasInfo then
+        owner.HasInfo = true
+        owner.Padding.PaddingRight = UDim.new(0, Theme.Sizes.SectionPadding.Right + INFO_COLUMN)
+    end
+end
+
+--[[
+    [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the arrow; Atlas X folds the
+    folder smoothly. The state is remembered, except when `temporary` (the search opens folders
+    and closes them again).
+]]
+function Section:SetCollapsed(collapsed, temporary)
+    self.Collapsed = collapsed
+    if temporary then
+        Animate.set(self.Box, not collapsed)
+        self.OpenedBySearch = not collapsed
+        self:_showState()
+        return
+    end
+    if collapsed then
+        -- the header keeps its square bottom corners until the folder is closed
+        Animate.reveal(self.Box, false, function()
+            if self.Collapsed then
+                self.HeaderFill.Visible = false
+            end
+        end)
+    else
+        self.HeaderFill.Visible = not Theme.isModern()
+        Animate.reveal(self.Box, true)
+    end
+    Animate.tween(self.Arrow, { Rotation = collapsed and 90 or 0 }, Theme.SectionTweenTime * 2)
+    self:_showOn()
+    local state = self.Window.State
+    if state then
+        state.set("folder", self.StateKey, collapsed)
+    end
+end
+
+-- Hides or shows one control or branch; a search never brings a hidden one up.
+function Section:SetShown(frame, shown)
+    Search.setShown(self.Window, frame, shown)
+end
+
+-- Registers a control for the search (used by UI/Controls/*).
+function Section:_register(frame, text, tooltip)
+    Search.add(self.Window, self, frame, text, tooltip)
+end
+
+-- One method per control. Each counts as one step of the paced start-up (Loading/Pacer).
+for _, kind in ipairs({ "Button", "Switch", "Slider", "Textbox", "Dropdown", "Modal", "Keybind", "Row" }) do
+    local build = Controls[kind]
+    Section["Add" .. kind] = function(self, options)
+        Pacer.step()
+        return build(self, options)
+    end
+end
+Section.AddToggle = Section.AddSwitch
+Section.AddHorizontalAlignment = Section.AddRow -- Atlas name
+
+function Section:AddLabel(textOrOptions)
+    Pacer.step()
+    return Controls.Label(self, type(textOrOptions) == "table" and textOrOptions or { Text = textOrOptions })
+end
+
+function Section:AddHeading(text)
+    Pacer.step()
+    return Controls.Heading(self, text)
+end
+
+-- An Atlas control Atlas X does not have yet (see UI/Controls/Missing.lua).
+function Section:AddMissing(kind, name, options)
+    Pacer.step()
+    return Controls.Missing.build(self, kind, name, options)
+end
+
+return Section
+end
+BUNDLED_MODULES["UI/Sidebar"] = function(...)
+--[[
+    UI/Sidebar.lua
+    Search box and tab buttons.
+      Classic  [Atlas shot] a (30, 30, 30) strip, 95 px wide: Search on top, a divider, then one
+               24 px button per tab, 4 px apart
+      Modern   a floating card with the search box on top and the tabs under it
+
+    window.Sidebar is the page the tab buttons are put on, window.SearchBox the search text box.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Create = require("UI/Create")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local Sidebar = {}
+
+local MARGIN = 8 -- px around the card (Modern)
+
+local function buildSearch(window, panel)
+    local frame = Create("Frame", { Name = "SearchBox", BorderSizePixel = 0, Parent = panel }, { Create.corner("Corner") })
+    -- magnifier: a ring and a short handle
+    Create("Frame", {
+        Name = "Icon",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 6, 0.5, -1),
+        Size = UDim2.fromOffset(9, 9),
+        Parent = frame,
+    }, {
+        Create.corner(5),
+        Create("UIStroke", { Color = "@TabText", Thickness = 1.5 }),
+        Create("Frame", {
+            Name = "Handle",
+            BorderSizePixel = 0,
+            BackgroundColor3 = "@TabText",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(10, 10),
+            Size = UDim2.fromOffset(5, 2),
+            Rotation = 45,
+        }),
+    })
+    local box = Create("TextBox", {
+        Name = "Search",
+        BackgroundTransparency = 1,
+        ClipsDescendants = true,
+        Position = UDim2.fromOffset(22, 0),
+        Size = UDim2.new(1, -40, 1, 0),
+        PlaceholderText = "Search",
+        PlaceholderColor3 = "@TabText",
+        Text = "",
+        TextColor3 = "@Text",
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ClearTextOnFocus = false,
+        Parent = frame,
+    })
+    local clear = Create("TextButton", {
+        Name = "Clear",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.fromScale(1, 0),
+        Size = UDim2.new(0, 20, 1, 0),
+        Text = "x",
+        Font = Theme.Fonts.Bold,
+        TextColor3 = "@Hint",
+        TextSize = 13,
+        AutoButtonColor = false,
+        Visible = false,
+        ZIndex = 2,
+        Parent = frame,
+    })
+    box:GetPropertyChangedSignal("Text"):Connect(function()
+        clear.Visible = box.Text ~= ""
+        window:Filter(box.Text)
+    end)
+    clear.MouseButton1Click:Connect(function()
+        box.Text = ""
+    end)
+    Theme.layout(frame, function(_, sizes, modern)
+        box.Font = modern and Theme.Fonts.Regular or Theme.Fonts.Bold
+        box.TextSize = sizes.TabTextSize
+        frame.Position = modern and UDim2.fromOffset(6, 6) or UDim2.fromOffset(5, sizes.TopBarHeight - sizes.TitleBarHeight)
+        frame.Size = UDim2.new(1, modern and -12 or -10, 0, sizes.SidebarButtonHeight)
+    end)
+    Theme.style(frame, function(_, style, colors)
+        local modern = style == "Modern"
+        frame.BackgroundColor3 = modern and colors.Control or colors.TabSelected
+        frame.BackgroundTransparency = modern and 0.35 or 0.96
+        Style.paintEdge(frame, style, colors.Text, 0.93)
+    end)
+    window.SearchBox = box
+end
+
+function Sidebar.build(window)
+    local panel = Create("Frame", {
+        Name = "Sidebar",
+        BackgroundColor3 = "@Sidebar",
+        BorderSizePixel = 0,
+        Parent = window.Main,
+    })
+    local corner = Create.corner(0)
+    corner.Parent = panel
+    -- Classic: only the lower left corner is round, like the window's
+    local fills = {}
+    for index = 1, 2 do
+        fills[index] = Create("Frame", { Name = "Fill", BorderSizePixel = 0, BackgroundColor3 = "@Sidebar", ZIndex = 0, Parent = panel })
+    end
+    Theme.glass(panel, "Sidebar")
+    Style.edge(panel, 0.93)
+    buildSearch(window, panel)
+    local divider = Create("Frame", {
+        Name = "Divider",
+        BorderSizePixel = 0,
+        BackgroundColor3 = "@SidebarDivider",
+        Parent = panel,
+    })
+    local list = Create.list(0)
+    window.Sidebar = Create("ScrollingFrame", {
+        Name = "Tabs",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 0,
+        Parent = panel,
+    }, { list })
+    Theme.layout(panel, function(_, sizes, modern)
+        corner.CornerRadius = UDim.new(0, modern and sizes.CardCorner or sizes.WindowCorner)
+        local round = sizes.WindowCorner
+        fills[1].Size = UDim2.new(1, 0, 0, round)
+        fills[2].Position = UDim2.new(1, -round, 0, round)
+        fills[2].Size = UDim2.new(0, round, 1, -round)
+        for _, fill in ipairs(fills) do
+            fill.Visible = not modern
+        end
+        local pad, top
+        if modern then
+            panel.Position = UDim2.fromOffset(MARGIN, sizes.TitleBarHeight)
+            panel.Size = UDim2.new(0, sizes.SidebarWidth - 2 * MARGIN, 1, -sizes.TitleBarHeight - MARGIN)
+            pad, top = 6, 6 + sizes.SidebarButtonHeight + 6
+        else
+            panel.Position = UDim2.fromOffset(0, sizes.TitleBarHeight)
+            panel.Size = UDim2.new(0, sizes.SidebarWidth, 1, -sizes.TitleBarHeight)
+            pad = 5
+            local below = sizes.TopBarHeight - sizes.TitleBarHeight + sizes.SidebarButtonHeight + sizes.SidebarButtonGap
+            divider.Position = UDim2.fromOffset(pad, below)
+            divider.Size = UDim2.new(1, -2 * pad, 0, 2)
+            top = below + 2 + sizes.SidebarButtonGap
+        end
+        divider.Visible = not modern
+        list.Padding = UDim.new(0, sizes.SidebarButtonGap)
+        window.Sidebar.Position = UDim2.fromOffset(pad, top)
+        window.Sidebar.Size = UDim2.new(1, -2 * pad, 1, -top - pad)
+    end)
+    return panel
+end
+
+return Sidebar
+end
+BUNDLED_MODULES["UI/StatusPill"] = function(...)
+--[[
+    UI/StatusPill.lua
+    What Atlas X is doing, beside the toggle button while the window is hidden: the running task
+    with its coloured dot and a line of numbers. It hangs on the button, so it moves with it; on the
+    right half of the screen it stands on the button's left. Pressing it opens the window.
+
+        local pill = StatusPill.build(window, toggleButton)
+        pill.Detail = function() return "3.4B / h   Bag 62%" end    -- asked for every 2 s while shown
+        pill:SetStatus("Farming Rose Field", "run")                 -- kinds as in UI/TitleBar
+        pill:SetEnabled(true)
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Animate = require("UI/Animate")
+local Create = require("UI/Create")
+local Style = require("UI/Style")
+local TaskManager = require("Core/TaskManager")
+local Theme = require("UI/Theme")
+local TitleBar = require("UI/TitleBar")
+
+local StatusPill = {}
+StatusPill.__index = StatusPill
+
+local HEIGHT, GAP = 36, 8
+local LEFT, RIGHT = 24, 12 -- px around the text
+local MIN_TEXT, MAX_TEXT = 70, 210
+local REFRESH = 2 -- s
+
+function StatusPill.build(window, anchor)
+    local self = setmetatable({ Window = window, Anchor = anchor, Enabled = false, Text = "", Kind = "idle" }, StatusPill)
+    local frame = Create("TextButton", {
+        Name = "StatusPill",
+        BackgroundColor3 = "@Tooltip",
+        BackgroundTransparency = 0.15,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        Visible = false,
+        ZIndex = 4,
+        Parent = anchor,
+    }, { Create.corner(HEIGHT / 2) })
+    Style.edge(frame, 0.86)
+    self.Frame = frame
+    self.Dot = Create("Frame", {
+        Name = "Dot",
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(12, 10),
+        Size = UDim2.fromOffset(6, 6),
+        ZIndex = 4,
+        Parent = frame,
+    }, { Create.corner(3) })
+    local function line(name, y, height, properties)
+        properties.Name = name
+        properties.Text = ""
+        properties.TextTruncate = Enum.TextTruncate.AtEnd
+        properties.Position = UDim2.fromOffset(LEFT, y)
+        properties.Size = UDim2.new(1, -LEFT - RIGHT, 0, height)
+        properties.ZIndex = 4
+        properties.Parent = frame
+        return Create.text(properties)
+    end
+    self.Title = line("Status", 5, 14, { Font = Theme.Fonts.Bold, TextSize = 12 })
+    self.Numbers = line("Numbers", 19, 12, { TextSize = 11, TextColor3 = "@SubText" })
+    frame.MouseButton1Click:Connect(function()
+        window:SetVisible(true)
+    end)
+    self:_show()
+    return self
+end
+
+local function setText(label, text)
+    if label.Text ~= text then
+        label.Text = text
+    end
+end
+
+function StatusPill:_show()
+    if not self.Frame.Visible then
+        return
+    end
+    local numbers = self.Detail and self.Detail() or ""
+    setText(self.Title, self.Text)
+    setText(self.Numbers, numbers)
+    if self.Shown ~= self.Kind then
+        self.Shown = self.Kind
+        Theme.bind(self.Dot, "BackgroundColor3", TitleBar.DOTS[self.Kind] or "Disabled")
+    end
+    local wide = math.max(Create.textWidth(self.Text, 12, Theme.Fonts.Bold), Create.textWidth(numbers, 11, Theme.Fonts.Regular))
+    local width = math.clamp(math.ceil(wide * 1.04) + 2, MIN_TEXT, MAX_TEXT) + LEFT + RIGHT
+    self.Frame.Size = UDim2.fromOffset(width, HEIGHT)
+end
+
+function StatusPill:SetStatus(text, kind)
+    self.Text, self.Kind = text, kind
+    self:_show()
+end
+
+function StatusPill:SetEnabled(enabled)
+    self.Enabled = enabled
+    self:Update()
+end
+
+-- Shown while the window is hidden.
+function StatusPill:Update()
+    local shown = self.Enabled and not self.Window.Visible
+    if shown == self.Frame.Visible then
+        return
+    end
+    self.Frame.Visible = shown
+    if not shown then
+        TaskManager:Cancel("ui.pill")
+        return
+    end
+    local anchor = self.Anchor
+    local screen = self.Window.Hud.AbsoluteSize.X
+    local leftSide = anchor.AbsolutePosition.X + anchor.AbsoluteSize.X / 2 > screen * 0.6
+    self.Frame.AnchorPoint = Vector2.new(leftSide and 1 or 0, 0.5)
+    local place = UDim2.new(leftSide and 0 or 1, leftSide and -GAP or GAP, 0.5, 0)
+    self.Frame.Position = place + UDim2.fromOffset(leftSide and 10 or -10, 0)
+    Animate.tween(self.Frame, { Position = place }, 0.2)
+    TaskManager:Loop("ui.pill", REFRESH, function()
+        self:_show()
+    end)
+end
+
+return StatusPill
+end
+BUNDLED_MODULES["UI/Style"] = function(...)
+--[[
+    UI/Style.lua
+    How the parts of the window are dressed in the two styles (Theme.Style): "Classic" is Atlas's
+    flat look, "Modern" has quiet fills with fine edges and one accent gradient for what is on or
+    important. Everything here follows theme changes by itself (Theme.style / Theme.bind).
+
+        Style.surface(box, "Control", 0.93)   a filled box with a fine edge (Modern)
+        Style.accent(frame, "Accent")         the accent gradient (Modern) or a flat colour (Classic)
+        Style.button(button, getKind)         "primary", "danger" or plain, with hover
+        Style.hover(button, fn)               fn(true / false); a finger does not hover
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Animate = require("UI/Animate")
+local Services = require("Core/Services")
+local Theme = require("UI/Theme")
 
 local Style = {}
 
 local WHITE = Color3.new(1, 1, 1)
+local BLACK = Color3.new(0, 0, 0)
 
-function Style.sequence(a, b)
-    return ColorSequence.new(a, b)
+local function child(instance, className, name)
+    local found = instance:FindFirstChild(name)
+    if not found then
+        found = Instance.new(className)
+        found.Name = name
+        found.Parent = instance
+    end
+    return found
 end
 
--- The element's own UIGradient (made on first use).
+-- The element's own UIGradient / UIStroke (made on first use).
 function Style.gradient(instance)
-    local gradient = instance:FindFirstChild("ThemeGradient")
-    if not gradient then
-        gradient = Instance.new("UIGradient")
-        gradient.Name = "ThemeGradient"
-        gradient.Parent = instance
-    end
-    return gradient
+    return child(instance, "UIGradient", "ThemeGradient")
 end
 
---[[
-    A UIGradient also colours the text of the TextButton it sits on (accent
-    purple/pink on tab names, and the see-through end of the header wash
-    fading the folder titles). Style.shieldText draws the text in a child
-    label instead, which the gradient does not touch: the button keeps its
-    real Text (sizing, search, code reading it) but its own text is made
-    invisible, and a child label above it follows Text, TextColor3, Font,
-    TextSize, alignment, RichText and wrapping.
-]]
-local MIRRORED = {
-    "Text", "TextColor3", "Font", "FontFace", "TextSize", "TextXAlignment", "TextYAlignment",
-    "RichText", "TextWrapped", "TextTruncate", "LineHeight",
-}
-
-function Style.shieldText(instance)
-    if instance:FindFirstChild("TextMirror") then
-        return
-    end
-    local mirror = Instance.new("TextLabel")
-    mirror.Name = "TextMirror"
-    mirror.BackgroundTransparency = 1
-    mirror.BorderSizePixel = 0
-    mirror.Size = UDim2.fromScale(1, 1)
-    mirror.Active = false
-    mirror.ZIndex = instance.ZIndex + 1
-    local function sync(property)
-        local ok, value = pcall(function()
-            return instance[property]
-        end)
-        if ok then
-            pcall(function()
-                mirror[property] = value
-            end)
-        end
-    end
-    for _, property in ipairs(MIRRORED) do
-        sync(property)
-        instance:GetPropertyChangedSignal(property):Connect(function()
-            sync(property)
-        end)
-    end
-    instance:GetPropertyChangedSignal("ZIndex"):Connect(function()
-        mirror.ZIndex = instance.ZIndex + 1
-    end)
-    instance.TextTransparency = 1
-    mirror.Parent = instance
-end
-
--- The element's own UIStroke (made on first use).
 function Style.stroke(instance)
     local stroke = instance:FindFirstChild("ThemeStroke")
     if not stroke then
-        stroke = Instance.new("UIStroke")
-        stroke.Name = "ThemeStroke"
+        stroke = child(instance, "UIStroke", "ThemeStroke")
         stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-        stroke.Parent = instance
     end
     return stroke
 end
-
-local function disable(instance)
-    local gradient = instance:FindFirstChild("ThemeGradient")
-    if gradient then
-        gradient.Enabled = false
-    end
-    local stroke = instance:FindFirstChild("ThemeStroke")
-    if stroke then
-        stroke.Enabled = false
-    end
-end
-Style.disable = disable
 
 local function luminance(color)
     return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
@@ -32079,35 +33604,49 @@ end
 function Style.onAccent(colors)
     local bright = math.max(luminance(colors.Accent), luminance(colors.Accent2 or colors.Accent))
     if bright > 0.55 then
-        return Theme.mix(colors.Window, Color3.new(0, 0, 0), 0.4)
+        return Theme.mix(colors.Window, BLACK, 0.4)
     end
     return colors.Text
 end
 
--- Fills `instance` with the accent gradient (Modern) or `classicKey`
--- (Classic).
-local function accentFill(instance, style, colors, classicKey, rotation)
+-- Paints `instance` with the accent gradient (Modern; `transparency` 0-1) or the flat colour
+-- `classicKey` (Classic). A gradient also tints the text of the object it sits on, so text
+-- belongs on a child label.
+function Style.paintAccent(instance, style, colors, classicKey, transparency, rotation)
     if style == "Modern" then
-        instance.BackgroundColor3 = WHITE
         local gradient = Style.gradient(instance)
-        gradient.Color = Style.sequence(colors.Accent, colors.Accent2)
-        gradient.Transparency = NumberSequence.new(0)
+        gradient.Color = ColorSequence.new(colors.Accent, colors.Accent2)
         gradient.Rotation = rotation or 0
         gradient.Enabled = true
+        instance.BackgroundColor3 = WHITE
     else
-        disable(instance)
-        instance.BackgroundColor3 = colors[classicKey]
+        Style.plain(instance)
+        instance.BackgroundColor3 = colors[classicKey or "Accent"]
+    end
+    if transparency then
+        instance.BackgroundTransparency = style == "Modern" and transparency or 0
     end
 end
-Style.accentFill = accentFill
 
--- A faint light edge.
-local function edge(instance, style, colors, transparency)
-    if style == "Modern" then
+function Style.plain(instance)
+    local gradient = instance:FindFirstChild("ThemeGradient")
+    if gradient then
+        gradient.Enabled = false
+    end
+end
+
+function Style.accent(instance, classicKey, transparency, rotation)
+    return Theme.style(instance, function(target, style, colors)
+        Style.paintAccent(target, style, colors, classicKey, transparency, rotation)
+    end)
+end
+
+-- A fine light edge in the Modern style (transparency 1 = none).
+function Style.paintEdge(instance, style, color, transparency)
+    if style == "Modern" and transparency < 1 then
         local stroke = Style.stroke(instance)
-        stroke.Color = colors.Text
-        stroke.Thickness = 1
-        stroke.Transparency = transparency or 0.9
+        stroke.Color = color
+        stroke.Transparency = transparency
         stroke.Enabled = true
     else
         local stroke = instance:FindFirstChild("ThemeStroke")
@@ -32116,68 +33655,322 @@ local function edge(instance, style, colors, transparency)
         end
     end
 end
-Style.edgeOf = edge
 
-function Style.button(button)
-    return Theme.style(button, function(instance, style, colors)
-        accentFill(instance, style, colors, "Accent", 0)
-        edge(instance, style, colors, 0.82)
-        instance.TextColor3 = style == "Modern" and Style.onAccent(colors) or colors.Text
-    end)
-end
-
--- Inputs (dropdowns, textboxes, slider bars): a fine edge in Modern.
 function Style.edge(instance, transparency)
     return Theme.style(instance, function(target, style, colors)
-        edge(target, style, colors, transparency)
+        Style.paintEdge(target, style, colors.Text, transparency or 0.92)
     end)
 end
 
--- Check box: Classic keeps Atlas's dark-accent box; Modern shows a plain
--- box with an edge while off and an accent gradient while on.
-function Style.check(box, getValue)
-    return Theme.style(box, function(instance, style, colors)
-        local mark = instance:FindFirstChild("Checkmark")
+-- A box that holds something: filled with palette colour `key`, a fine edge in Modern.
+function Style.surface(instance, key, edge)
+    Theme.bind(instance, "BackgroundColor3", key or "Control")
+    return Style.edge(instance, edge or 0.93)
+end
+
+-- fn(true) when the mouse comes over `button`, fn(false) when it leaves. A finger does not
+-- hover: it would leave the button lit after a tap.
+function Style.hover(button, fn)
+    button.MouseEnter:Connect(function()
+        if Services.UserInputService:GetLastInputType() ~= Enum.UserInputType.Touch then
+            fn(true)
+        end
+    end)
+    button.MouseLeave:Connect(function()
+        fn(false)
+    end)
+end
+
+-- Fades a surface between its resting and its hover colour.
+function Style.hoverFill(button, key, hoverKey)
+    Style.hover(button, function(over)
+        Animate.tween(button, { BackgroundColor3 = Theme.Colors[over and hoverKey or key] }, 0.12)
+    end)
+end
+
+--[[
+    A button. Modern: "primary" is the accent gradient, "danger" a red tint, anything else a quiet
+    fill. Classic: every button is Atlas's blue one. `label` is the TextLabel (or the button
+    itself) that shows the text; give primary buttons their own label (see paintAccent). `mark` is
+    a "?" on the button, if any.
+]]
+function Style.button(button, label, kind, mark)
+    local over = false
+    Theme.style(button, function(_, style, colors)
+        local text = colors.Text
+        if style ~= "Modern" then
+            Style.plain(button)
+            Style.paintEdge(button, style, WHITE, 1)
+            button.BackgroundColor3 = colors.Accent
+            button.BackgroundTransparency = over and 0.15 or 0
+        elseif kind == "primary" then
+            Style.paintAccent(button, style, colors)
+            Style.paintEdge(button, style, WHITE, over and 0.55 or 0.8)
+            button.BackgroundTransparency = 0
+            text = Style.onAccent(colors)
+        else
+            Style.plain(button)
+            local fill = kind == "danger" and Theme.mix(colors.Control, colors.Bad, 0.22) or colors.Control
+            button.BackgroundColor3 = over and Theme.mix(fill, colors.Text, 0.1) or fill
+            button.BackgroundTransparency = 0
+            Style.paintEdge(button, style, kind == "danger" and colors.Bad or colors.Text, kind == "danger" and 0.7 or 0.9)
+            text = kind == "danger" and Theme.mix(colors.Text, colors.Bad, 0.35) or colors.Text
+        end
+        label.TextColor3 = text
         if mark then
-            mark.TextColor3 = (style == "Modern" and getValue()) and Style.onAccent(colors) or colors.Text
-        end
-        if style == "Modern" then
-            if getValue() then
-                accentFill(instance, style, colors, "ToggleBox", 45)
-                edge(instance, style, colors, 1)
-            else
-                local gradient = instance:FindFirstChild("ThemeGradient")
-                if gradient then
-                    gradient.Enabled = false
-                end
-                instance.BackgroundColor3 = colors.Control
-                edge(instance, style, colors, 0.82)
-            end
-        else
-            disable(instance)
-            instance.BackgroundColor3 = colors.ToggleBox
+            mark.TextColor3 = text
+            mark.BackgroundColor3 = text
         end
     end)
-end
-
--- Slider fill: Atlas's grey bar (Classic) or a soft accent gradient.
-function Style.fill(indicator)
-    return Theme.style(indicator, function(instance, style, colors)
-        if style == "Modern" then
-            instance.BackgroundColor3 = WHITE
-            local gradient = Style.gradient(instance)
-            gradient.Color = Style.sequence(colors.Accent, colors.Accent2)
-            gradient.Transparency = NumberSequence.new(0.35)
-            gradient.Rotation = 0
-            gradient.Enabled = true
-        else
-            disable(instance)
-            instance.BackgroundColor3 = colors.SliderFill
-        end
+    Style.hover(button, function(value)
+        over = value
+        Theme.restyle(button)
     end)
 end
 
 return Style
+end
+BUNDLED_MODULES["UI/Tab"] = function(...)
+--[[
+    UI/Tab.lua
+    A tab: its button in the sidebar and its page. Made by Window:AddTab / Window:ReserveTab.
+
+      Classic  [Atlas] buttons are white at 0.96 transparency, 0.93 on hover and 0.85 when selected
+               (0.15 s Linear tweens), GothamBold 12
+      Modern   plain names; the open tab has a soft fill and an accent bar
+
+    A split tab has two columns that scroll on their own.
+
+        tab:AddSection("Autofarm", right, collapsed)
+        tab:Loop("home.status", 1, fn)     -- runs only while the tab is on screen
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Animate = require("UI/Animate")
+local Create = require("UI/Create")
+local Pacer = require("Loading/Pacer")
+local Section = require("UI/Section")
+local Services = require("Core/Services")
+local Style = require("UI/Style")
+local TaskManager = require("Core/TaskManager")
+local Theme = require("UI/Theme")
+
+local Tab = {}
+Tab.__index = Tab
+
+local SLIDE = 8 -- px a page rises when its tab is opened
+local SLIDE_TIME = 0.18
+
+local function buildButton(self, order)
+    local window = self.Window
+    local button = Create("TextButton", {
+        Name = self.Name,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = order,
+        Parent = window.Sidebar,
+    }, { Create.corner("Corner") })
+    self.Button = button
+    self.Label = Create.text({
+        Name = "Label",
+        Text = self.Name,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Parent = button,
+    })
+    self.Count = Create.text({ -- how many matches a search has here
+        Name = "Count",
+        Text = "",
+        Font = Theme.Fonts.Bold,
+        TextSize = 11,
+        TextColor3 = "@Good",
+        TextXAlignment = Enum.TextXAlignment.Right,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -7, 0, 0),
+        Size = UDim2.new(0, 24, 1, 0),
+        Parent = button,
+    })
+    self.Indicator = Create("Frame", {
+        Name = "Indicator",
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 2, 0.5, 0),
+        Size = UDim2.fromOffset(3, 13),
+        Visible = false,
+        Parent = button,
+    }, { Create.corner(2) })
+    Style.accent(self.Indicator, "Accent", nil, 90)
+    Theme.layout(button, function(_, sizes, modern)
+        button.Size = UDim2.new(1, 0, 0, sizes.SidebarButtonHeight)
+        self.Label.TextSize = sizes.TabTextSize
+        self.Label.Position = UDim2.fromOffset(modern and 11 or 8, 0)
+        self.Label.Size = UDim2.new(1, modern and -15 or -10, 1, 0)
+    end)
+    Theme.style(button, function()
+        self:_paint()
+    end)
+    Style.hover(button, function(over)
+        self.Over = over
+        self:_paint(true)
+    end)
+    button.MouseButton1Click:Connect(function()
+        self:Select(true)
+        if window.State then
+            window.State.set("tab", "selected", self.Name)
+        end
+    end)
+end
+
+-- [Atlas] a page scrolls with a hidden scroll bar; folders are 5 px apart, the left pane's start
+-- 5 px in, the right pane's 3 px. Modern: 8 px apart, with a thin bar.
+local function buildColumn(name, parent, left, right)
+    local padding = Create.padding(0)
+    local list = Create.list(0)
+    local column = Create("ScrollingFrame", {
+        Name = name,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        VerticalScrollBarInset = Enum.ScrollBarInset.None,
+        ScrollBarImageColor3 = "@Text",
+        Parent = parent,
+    }, { list, padding })
+    Theme.layout(column, function(_, sizes, modern)
+        list.Padding = UDim.new(0, sizes.SectionGap)
+        column.ScrollBarThickness = modern and 3 or 5
+        column.ScrollBarImageTransparency = modern and 0.75 or 1
+        padding.PaddingTop = UDim.new(0, 1)
+        padding.PaddingBottom = UDim.new(0, modern and 8 or 5)
+        padding.PaddingLeft = UDim.new(0, modern and (left and 1 or 4) or (left and 5 or 3))
+        padding.PaddingRight = UDim.new(0, modern and (right and 9 or 4) or (right and 4 or 3))
+        -- [Atlas] panes (0.5, 0.5) wide at x = 0 and x = (0.5, 0.5) of the content area
+        if left and right then
+            column.Size = UDim2.fromScale(1, 1)
+        else
+            column.Position = left and UDim2.new() or UDim2.fromScale(0.5, 0)
+            column.Size = UDim2.fromScale(0.5, 1)
+        end
+    end)
+    return column
+end
+
+function Tab.new(window, options)
+    Pacer.step() -- [load spread] the tab counts as one step
+    local self = setmetatable({
+        Window = window,
+        Name = options.Name,
+        Sections = {},
+        Refreshers = {},
+    }, Tab)
+    buildButton(self, #window.Tabs + 1)
+    self.Frame = Create("Frame", {
+        Name = "Tab_" .. options.Name,
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+        Visible = false,
+        Parent = window.Content,
+    })
+    if not options.Custom then
+        if options.Split then
+            self.Left = buildColumn("Left", self.Frame, true, false)
+            self.Right = buildColumn("Right", self.Frame, false, true)
+        else
+            self.Left = buildColumn("Page", self.Frame, true, true)
+        end
+        self.Page = self.Left
+    end
+    return self
+end
+
+function Tab:_paint(animate)
+    local modern, colors = Theme.isModern(), Theme.Colors
+    local selected = self.Window.SelectedTab == self
+    local transparency
+    if modern then
+        self.Button.BackgroundColor3 = selected and colors.Control or colors.Text
+        transparency = selected and 0.15 or (self.Over and 0.94 or 1)
+        self.Label.Font = selected and Theme.Fonts.Bold or Theme.Fonts.Regular
+        self.Label.TextColor3 = (selected or self.Over) and colors.Text or colors.TabText
+    else
+        self.Button.BackgroundColor3 = colors.TabSelected
+        transparency = selected and 0.85 or (self.Over and 0.93 or 0.96)
+        self.Label.Font = Theme.Fonts.Bold
+        self.Label.TextColor3 = colors.TabText
+    end
+    self.Indicator.Visible = selected and modern
+    if animate then
+        Services.TweenService:Create(self.Button, Theme.tweenInfo(), { BackgroundTransparency = transparency }):Play()
+    else
+        self.Button.BackgroundTransparency = transparency
+    end
+end
+
+function Tab:SetCount(count)
+    self.Count.Text = count and tostring(count) or ""
+end
+
+-- Opens the tab. `animate` (a click, a search): the page slides up into place.
+function Tab:Select(animate)
+    local window = self.Window
+    local previous = window.SelectedTab
+    if previous == self then
+        return
+    end
+    window.SelectedTab = self
+    if previous then
+        previous.Frame.Visible = false
+        previous:_paint(true)
+    end
+    self:_paint(animate)
+    self.Frame.Visible = true
+    if animate and previous and window.Visible then
+        self.Frame.Position = UDim2.fromOffset(0, SLIDE)
+        Animate.tween(self.Frame, { Position = UDim2.new() }, SLIDE_TIME)
+    end
+    if not self.Built and window.OnTabRequested then
+        task.spawn(window.OnTabRequested, self) -- [Loading] build this tab next
+    end
+    self:_refresh()
+end
+
+-- [Loading] status loops: `fn` runs every `interval` seconds, but only while this tab is open and
+-- the window is shown, and once right away when the tab is opened.
+function Tab:Loop(name, interval, fn)
+    table.insert(self.Refreshers, fn)
+    TaskManager:Loop(name, interval, function()
+        if self.Frame.Visible and self.Window:IsOpen() then
+            fn()
+        end
+    end)
+end
+
+function Tab:_refresh()
+    for _, fn in ipairs(self.Refreshers) do
+        task.spawn(fn)
+    end
+end
+
+-- Creates a section ("folder"). `right` puts it in the right column of a split tab; `collapsed`
+-- starts it closed (Atlas starts most folders closed). options.Missing marks a folder Atlas X does
+-- not have yet: " !" after its name. [QoL] a folder you opened or closed stays that way next time.
+function Tab:AddSection(name, right, collapsed, options)
+    Pacer.step() -- [load spread]
+    options = options or {}
+    local state = self.Window.State
+    local stored = state and state.get("folder", self.Name .. "/" .. name)
+    if stored ~= nil then
+        collapsed = stored == true
+    end
+    local section = Section.new(self, name, (right and self.Right) or self.Left, collapsed, options)
+    table.insert(self.Sections, section)
+    return section
+end
+Tab.AddFolder = Tab.AddSection -- Atlas name
+
+return Tab
 end
 BUNDLED_MODULES["UI/Theme"] = function(...)
 --[[
@@ -32186,10 +33979,17 @@ BUNDLED_MODULES["UI/Theme"] = function(...)
     Atlas's UI.
 
     Change colours here, or add a theme to `Theme.Themes` (and `Theme.Order`)
-    and it appears in Config > Interface > Theme. Theme.apply(name) recolours
-    the whole window live: every colour that belongs to the old palette is
-    swapped for the matching colour of the new one.
+    and it appears in Special > Appearance > Theme. Theme.apply(name) changes
+    the whole window live: colours bound to a palette key (Theme.bind, or
+    "@Key" in Create), glass surfaces (Theme.glass), dressing functions
+    (Theme.style) and, between the Classic and the Modern style, sizes
+    (Theme.Sizes and Theme.layout) are applied again.
 ]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 
 local Theme = {}
 
@@ -32224,6 +34024,11 @@ Theme.Colors = {
     Tooltip = Color3.fromRGB(1, 1, 1), -- [Atlas] tooltip box ImageColor3 (0.0039, 0.0039, 0.0039)
     Accent = Color3.fromRGB(42, 74, 123), -- [Atlas shot] title bar and buttons; Atlas's _G.uicolor overrides it
     ToggleBox = Color3.fromRGB(36, 57, 86), -- [Atlas shot] check box (the accent 40% of the way to the folder colour)
+    -- [Atlas X]
+    Hint = Color3.fromRGB(207, 207, 209), -- notes and the names in "name: value" lines (Modern: dimmer)
+    Good = Color3.fromRGB(74, 222, 128), -- running, done, balanced
+    Caution = Color3.fromRGB(251, 191, 36), -- paused, attention
+    Bad = Color3.fromRGB(248, 113, 113), -- failed, full, delete buttons
 }
 
 -- Theme presets are defined further down (Theme.Themes).
@@ -32236,7 +34041,10 @@ Theme.Fonts = {
     Console = Enum.Font.Ubuntu, -- [Atlas] console lines, TextSize 14
 }
 
-Theme.Sizes = {
+-- Sizes in px, one table per style. Theme.Sizes is the LIVE one: its values are swapped when a
+-- theme of the other style is applied, so read it when you need it (never copy a value into a
+-- constant) and place things that depend on it with Theme.layout().
+local CLASSIC_SIZES = {
     Window = Vector2.new(790, 420), -- [Atlas shot] about 790 x 420
     MinWindow = Vector2.new(560, 300), -- [Atlas X] smallest size when resizing
     TitleBarHeight = 26, -- [Atlas shot] blue title bar
@@ -32258,9 +34066,8 @@ Theme.Sizes = {
     TitleTextSize = 15, -- [Atlas shot] "Atlas v1.0"
     SmallTextSize = 12,
     Corner = 7, -- controls and folders (Atlas used 4; rounder on the owner's request)
+    CardCorner = 7,
     WindowCorner = 12, -- the main window (Atlas used 6)
-    TabTextInset = 8, -- px before the tab name (Atlas put a letter icon there)
-    TextIndent = "   ", -- [Atlas] folder, slider and dropdown titles start with 3 spaces
     -- [Atlas shot] folder body: controls start 10 px from the left and top;
     -- text may run to 6 px from the right, sliders stop 16 px from it
     -- (SliderInset); 9 px below the last control.
@@ -32268,15 +34075,42 @@ Theme.Sizes = {
     SliderInset = 10,
 }
 
+-- The Modern style is roomier (easier to press on a phone) and lets every control run the full
+-- width of its card, so the right edges line up.
+local MODERN_SIZES = {
+    Window = CLASSIC_SIZES.Window,
+    MinWindow = CLASSIC_SIZES.MinWindow,
+    TitleBarHeight = 40,
+    TopBarHeight = 40,
+    SidebarWidth = 126, -- 8 margin + 110 card + 8 gap
+    SidebarButtonHeight = 25, -- all 12 tabs fit the default window
+    SidebarButtonGap = 2,
+    ControlHeight = 24,
+    ControlGap = 6,
+    LabelHeight = 16,
+    SectionHeaderHeight = 32,
+    SectionGap = 8,
+    ControlWidth = 211, -- not used: Modern controls fill the card
+    WideControlWidth = 263,
+    ButtonPadding = 10,
+    TextSize = 13,
+    LabelTextSize = 13,
+    TabTextSize = 13,
+    TitleTextSize = 15,
+    SmallTextSize = 12,
+    Corner = 7,
+    CardCorner = 10,
+    WindowCorner = 14,
+    SectionPadding = { Top = 9, Right = 11, Bottom = 11, Left = 11 },
+    SliderInset = 0,
+}
+
+Theme.Sizes = table.clone(CLASSIC_SIZES)
+Theme.TextIndent = "   " -- [Atlas] folder, slider and dropdown titles start with 3 spaces (Classic)
+
 Theme.TweenTime = 0.15 -- [Atlas] tab buttons: TweenInfo.new(0.15, Linear, In)
 Theme.SectionTweenTime = 0.1 -- [Atlas] folder collapse / arrow rotation
 Theme.SliderTweenTime = 0.08 -- [Atlas] slider indicator
-
--- [Atlas] tab button BackgroundTransparency (atlasCreateHoverFadeHandler,
--- atlasCreateHoverHighlightHandler, atlasSwitchSelectedTab); on the
--- (30, 30, 30) sidebar these give the (39, 39, 39) and (64, 64, 64) seen in
--- screenshots.
-Theme.TabTransparency = { Normal = 0.96, Hover = 0.93, Selected = 0.85 }
 
 Theme.CheckMark = utf8.char(10003) -- [Atlas] toggles and list items show a check mark
 
@@ -32310,12 +34144,10 @@ end
 -- A theme is:
 --   Colors    a full palette (every key of Theme.Colors, plus Accent2, the
 --             second colour of gradients);
---   Style     "Classic" (Atlas's flat look; Atlas Blue only) or "Modern"
---             (window shadow and border, tinted title bar with an accent
---             line, glass cards with fine edges, a pill on the selected tab,
---             gradient buttons and check boxes; see UI/Style.lua);
---   Glass     how see-through the title bar, sidebar and folder bodies are,
---             so the backdrop shows through;
+--   Style     "Classic" (Atlas's flat look; Classic Blue only) or "Modern"
+--             (roomier rows, floating cards on the scene, sliding toggles,
+--             quiet buttons with one accent; see UI/Style.lua);
+--   Glass     how see-through the sidebar and the cards are;
 --   Backdrop  what UI/Backdrop.lua draws behind the window.
 
 local function rgb(r, g, b)
@@ -32344,6 +34176,7 @@ local function derive(spec)
         Text = text,
         SubText = Theme.mix(text, spec.window, 0.08), -- toggle names, values: near full brightness so scenes behind never swallow them
         TabText = Theme.mix(text, spec.window, 0.03),
+        Hint = Theme.mix(text, spec.window, 0.27),
         Disabled = Theme.mix(text, spec.window, 0.42),
         TabSelected = Theme.mix(accent, WHITE, 0.25),
         Danger = Theme.Colors.Danger,
@@ -32352,13 +34185,17 @@ local function derive(spec)
         Accent = accent,
         Accent2 = spec.accent2 or accent,
         ToggleBox = Theme.mix(accent, spec.section, 0.4),
+        Good = Theme.Colors.Good,
+        Caution = Theme.Colors.Caution,
+        Bad = Theme.Colors.Bad,
     }
 end
 
-local MODERN_GLASS = { TopBar = 0.12, Sidebar = 0.34, Section = 0.26 }
--- bright scenes show less through, so text stays readable
-local BRIGHT_GLASS = { TopBar = 0.08, Sidebar = 0.18, Section = 0.14 }
-local NO_GLASS = { TopBar = 0, Sidebar = 0, Section = 0 }
+-- The scene is seen between the cards and behind the title bar; the cards themselves let only a
+-- hint of it through, so it never competes with the text on them.
+local MODERN_GLASS = { Sidebar = 0.2, Section = 0.12 }
+local BRIGHT_GLASS = { Sidebar = 0.12, Section = 0.07 } -- bright scenes
+local NO_GLASS = { Sidebar = 0, Section = 0 }
 
 local function modern(spec, backdrop, glass)
     return { Colors = derive(spec), Style = "Modern", Glass = glass or MODERN_GLASS, Backdrop = backdrop }
@@ -32523,39 +34360,24 @@ Theme.Glass = table.clone(NO_GLASS)
 Theme.Style = "Classic"
 Theme.Colors.Accent2 = ATLAS.Accent2
 
--- Tab button transparency per style. [Atlas] Classic: white at 0.96 / 0.93 /
--- 0.85. Modern: the button is an accent gradient, hidden until hovered.
-local TAB_TRANSPARENCY = {
-    Classic = { Normal = 0.96, Hover = 0.93, Selected = 0.85 },
-    Modern = { Normal = 1, Hover = 0.9, Selected = 0.62 },
-}
-
--- The registries hold their instances strongly: a weak key would let Lua
--- collect an instance's wrapper while the instance is still on screen, and
--- its entry would silently vanish. Entries of destroyed instances (no
--- parent) are dropped on the next theme change.
--- Instance properties that follow a theme colour.
-local bound = {}
--- Instances whose BackgroundTransparency follows Theme.Glass[key] (never
--- below `floor`).
-local glassed = {}
--- Instances restyled by a function on every theme change (UI/Style.lua).
-local styled = {}
--- Roots whose descendants are recoloured when the theme changes.
-local roots = {}
+-- Everything that follows the theme is registered here; Theme.apply walks these lists instead of
+-- the whole window. Util.instanceMap keeps entries while the instance is on screen and drops
+-- those of destroyed instances by itself (tooltips, list items, notifications come and go).
+local bound = Util.instanceMap() -- instance -> { property = colour key }
+local glassed = Util.instanceMap() -- instance -> { Key, Floor }
+local styled = Util.instanceMap() -- instance -> { fn, ... }
+local placed = Util.instanceMap() -- instance -> { fn, ... }
 local listeners = {}
 
-local function prune(registry)
-    for instance in pairs(registry) do
-        if instance.Parent == nil then
-            registry[instance] = nil
-        end
-    end
-end
-
+-- The colour property follows Theme.Colors[colorKey]. Create() does this for you: write
+-- BackgroundColor3 = "@Section".
 function Theme.bind(instance, property, colorKey)
-    bound[instance] = bound[instance] or {}
-    bound[instance][property] = colorKey
+    local properties = bound[instance]
+    if not properties then
+        properties = {}
+        bound[instance] = properties
+    end
+    properties[property] = colorKey
     instance[property] = Theme.Colors[colorKey]
     return instance
 end
@@ -32567,27 +34389,46 @@ function Theme.glass(instance, key, floor)
     return instance
 end
 
+local function add(registry, instance, fn)
+    local list = registry[instance]
+    if list then
+        table.insert(list, fn)
+    else
+        registry[instance] = { fn }
+    end
+end
+
+local function run(what, fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then
+        Logger.debug(("Theme %s failed: %s"):format(what, tostring(err)))
+    end
+end
+
 -- fn(instance, style, colors) dresses `instance` for the current theme; it
 -- runs now and after every theme change (and on Theme.restyle(instance)).
 function Theme.style(instance, fn)
-    styled[instance] = fn
-    pcall(fn, instance, Theme.Style, Theme.Colors)
+    add(styled, instance, fn)
+    run("style", fn, instance, Theme.Style, Theme.Colors)
     return instance
 end
 
 function Theme.restyle(instance)
-    local fn = styled[instance]
-    if fn then
-        pcall(fn, instance, Theme.Style, Theme.Colors)
+    for _, fn in ipairs(styled[instance] or {}) do
+        run("style", fn, instance, Theme.Style, Theme.Colors)
     end
+end
+
+-- fn(instance, sizes, modern) places `instance`; it runs now and when a theme of the other style
+-- (Classic / Modern) is applied: the two have different sizes.
+function Theme.layout(instance, fn)
+    add(placed, instance, fn)
+    run("layout", fn, instance, Theme.Sizes, Theme.Style == "Modern")
+    return instance
 end
 
 function Theme.isModern()
     return Theme.Style == "Modern"
-end
-
-function Theme.addRoot(instance)
-    roots[instance] = true
 end
 
 -- fn(name, theme) runs after every theme change; returns a function that
@@ -32606,139 +34447,1085 @@ function Theme.current()
     return Theme.Themes[Theme.Current]
 end
 
--- Colours are compared by their 0-255 values (an instance stores floats).
-local function key(color)
-    return math.floor(color.R * 255 + 0.5) * 65536 + math.floor(color.G * 255 + 0.5) * 256 + math.floor(color.B * 255 + 0.5)
+-- Calls fn(instance, entry) for everything registered so far. A copy is walked: layout functions
+-- rebuild parts of the window, which registers new instances while this runs.
+local function each(registry, fn)
+    for instance, entry in pairs(table.clone(registry)) do
+        if instance.Parent then
+            fn(instance, entry)
+        end
+    end
 end
 
--- Which palette keys a property can hold, in priority order (when two keys
--- share a colour in the old palette, the first wins; anything ambiguous is
--- bound or styled explicitly, which runs after the sweep).
-local MAPS = {
-    Background = {
-        "Window", "Sidebar", "SidebarDivider", "Section", "SectionHeader", "Control", "ControlHover",
-        "SliderFill", "Stroke", "Text", "Tooltip", "Accent", "ToggleBox", "SubText", "TabText",
-    },
-    Text = { "Text", "SubText", "TabText", "Disabled", "Accent" },
-    Stroke = { "Stroke", "Text", "SubText", "TabText", "Disabled", "Control", "Accent" },
-}
-
-local SKIP = { Backdrop = true, AtlasXLogo = true, Shadow = true }
-
-local COLOR_PROPERTIES = {
-    { "GuiObject", "BackgroundColor3", "Background" },
-    { "TextLabel", "TextColor3", "Text" },
-    { "TextButton", "TextColor3", "Text" },
-    { "TextBox", "TextColor3", "Text" },
-    { "TextBox", "PlaceholderColor3", "Text" },
-    { "ImageLabel", "ImageColor3", "Text" },
-    { "ImageButton", "ImageColor3", "Text" },
-    { "ScrollingFrame", "ScrollBarImageColor3", "Stroke" },
-    { "UIStroke", "Color", "Stroke" },
-}
-
-local function recolor(instance, maps)
-    for _, entry in ipairs(COLOR_PROPERTIES) do
-        if instance:IsA(entry[1]) then
-            local replacement = maps[entry[3]][key(instance[entry[2]])]
-            if replacement then
-                instance[entry[2]] = replacement
+local function refresh(theme, styleChanged)
+    if styleChanged then
+        each(placed, function(instance, list)
+            for _, fn in ipairs(list) do
+                run("layout", fn, instance, Theme.Sizes, Theme.Style == "Modern")
             end
-        end
+        end)
     end
-    for _, child in ipairs(instance:GetChildren()) do
-        if not SKIP[child.Name] then
-            recolor(child, maps)
+    each(bound, function(instance, properties)
+        for property, colorKey in pairs(properties) do
+            instance[property] = Theme.Colors[colorKey]
         end
+    end)
+    each(glassed, function(instance, info)
+        instance.BackgroundTransparency = math.max(info.Floor, Theme.Glass[info.Key] or 0)
+    end)
+    each(styled, function(instance, list)
+        for _, fn in ipairs(list) do
+            run("style", fn, instance, Theme.Style, Theme.Colors)
+        end
+    end)
+    for _, listener in ipairs(table.clone(listeners)) do
+        run("listener", listener, Theme.Current, theme)
     end
 end
 
-local function refreshAll(new)
-    prune(bound)
-    prune(glassed)
-    prune(styled)
-    prune(roots)
-    for instance, properties in pairs(bound) do
-        if instance.Parent then
-            for property, colorKey in pairs(properties) do
-                pcall(function()
-                    instance[property] = Theme.Colors[colorKey]
-                end)
-            end
-        end
-    end
-    for instance, info in pairs(glassed) do
-        if instance.Parent then
-            pcall(function()
-                instance.BackgroundTransparency = math.max(info.Floor, Theme.Glass[info.Key] or 0)
-            end)
-        end
-    end
-    for instance, fn in pairs(styled) do
-        if instance.Parent then
-            pcall(fn, instance, Theme.Style, Theme.Colors)
-        end
-    end
-    for _, listener in ipairs(listeners) do
-        pcall(listener, Theme.Current, new)
-    end
-end
-
--- Switches to the theme called `name`: every colour in the interface changes
--- to the matching colour of the new palette, then bound, glass and styled
--- instances are refreshed.
 -- Saved configs from before the rename.
 Theme.Aliases = { ["Atlas Blue"] = "Classic Blue" }
 
+-- Switches to the theme called `name`. Returns false for an unknown one.
 function Theme.apply(name)
     name = Theme.Aliases[name] or name
-    local new = Theme.Themes[name]
-    if not new then
+    local theme = Theme.Themes[name]
+    if not theme then
         return false
     end
-    if name ~= Theme.Current then
-        local maps = {}
-        for property, keys in pairs(MAPS) do
-            local map = {}
-            for _, colorKey in ipairs(keys) do
-                local oldKey = key(Theme.Colors[colorKey])
-                if map[oldKey] == nil then
-                    map[oldKey] = new.Colors[colorKey]
-                end
-            end
-            maps[property] = map
-        end
-        Theme.Current = name
-        for colorKey, color in pairs(new.Colors) do
-            Theme.Colors[colorKey] = color
-        end
-        for glassKey, value in pairs(new.Glass) do
-            Theme.Glass[glassKey] = value
-        end
-        Theme.Style = new.Style
-        local tabs = TAB_TRANSPARENCY[new.Style]
-        Theme.TabTransparency.Normal = tabs.Normal
-        Theme.TabTransparency.Hover = tabs.Hover
-        Theme.TabTransparency.Selected = tabs.Selected
-        for root in pairs(roots) do
-            if root.Parent then
-                pcall(recolor, root, maps)
-            end
+    if name == Theme.Current then
+        return true
+    end
+    local styleChanged = theme.Style ~= Theme.Style
+    Theme.Current = name
+    Theme.Style = theme.Style
+    for key, color in pairs(theme.Colors) do
+        Theme.Colors[key] = color
+    end
+    for key, value in pairs(theme.Glass) do
+        Theme.Glass[key] = value
+    end
+    if styleChanged then
+        for key, value in pairs(theme.Style == "Modern" and MODERN_SIZES or CLASSIC_SIZES) do
+            Theme.Sizes[key] = value
         end
     end
-    refreshAll(new)
+    refresh(theme, styleChanged)
     return true
 end
-
-Theme.setAccent = Theme.apply -- old name
 
 function Theme.names()
     return table.clone(Theme.Order)
 end
 
-Theme.accentNames = Theme.names -- old name
-
 return Theme
+end
+BUNDLED_MODULES["UI/TitleBar"] = function(...)
+--[[
+    UI/TitleBar.lua
+    The bar at the top of the window; dragging it moves the window.
+      Classic  [Atlas shot] 26 px, blue, "Atlas X", the running task dimmed on the right, a small
+               cross that hides the window and a white triangle that collapses it
+      Modern   40 px on top of the scene: name, version, the running task with a coloured dot, a
+               chevron that collapses the window and a cross that hides it
+
+        local bar = TitleBar.build(window)
+        bar:SetStatus("Farming Pepper Patch", "run")    -- "run", "pause", "load" or "idle"
+        bar:SetProgress(0.4)                            -- the loading line; nil hides it
+        bar:SetCollapsed(true)
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Animate = require("UI/Animate")
+local Create = require("UI/Create")
+local Drag = require("UI/Drag")
+local Logo = require("UI/Logo")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local TitleBar = {}
+TitleBar.__index = TitleBar
+
+TitleBar.DOTS = { run = "Good", pause = "Caution", load = "Accent2", idle = "Disabled" }
+local MAX_STATUS = 276 -- px, what the smallest window has room for beside the title
+
+-- A small square button with a drawing in it (Modern).
+local function iconButton(parent, name, x, draw, onClick)
+    local button = Create("TextButton", {
+        Name = name,
+        BackgroundColor3 = "@Text",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(1, x, 0.5, 0),
+        Size = UDim2.fromOffset(28, 26),
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 3,
+        Parent = parent,
+    }, { Create.corner(8) })
+    draw(button)
+    Style.hover(button, function(over)
+        Animate.tween(button, { BackgroundTransparency = over and 0.88 or 1 }, 0.12)
+    end)
+    button.MouseButton1Click:Connect(onClick)
+    return button
+end
+
+-- The two bars of the "hide" cross.
+local function cross(button, length, color)
+    for _, angle in ipairs({ -45, 45 }) do
+        Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            BackgroundColor3 = color,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(length, 2),
+            Rotation = angle,
+            ZIndex = 3,
+            Parent = button,
+        }, { Create.corner(1) })
+    end
+end
+
+function TitleBar.build(window)
+    local self = setmetatable({ Window = window, Text = "", Kind = "idle" }, TitleBar)
+    local bar = Create("Frame", {
+        Name = "TopBar",
+        BorderSizePixel = 0,
+        BackgroundColor3 = "@TopBar",
+        ZIndex = 2,
+        Parent = window.Main,
+    })
+    self.Frame = bar
+
+    Theme.layout(bar, function(_, sizes, modern)
+        bar:ClearAllChildren()
+        bar.Size = UDim2.new(1, 0, 0, sizes.TitleBarHeight)
+        bar.BackgroundTransparency = modern and 1 or 0
+        self.Fill = nil
+        if not modern then
+            -- round like the window's corners; the strip squares the lower ones off while it is open
+            Create.corner("WindowCorner").Parent = bar
+            self.Fill = Create("Frame", {
+                Name = "Fill",
+                BorderSizePixel = 0,
+                BackgroundColor3 = "@TopBar",
+                AnchorPoint = Vector2.new(0, 1),
+                Position = UDim2.fromScale(0, 1),
+                Size = UDim2.new(1, 0, 0, sizes.WindowCorner),
+                Visible = not window.Minimized,
+                Parent = bar,
+            })
+        end
+        Logo.create({
+            Size = modern and 24 or 22,
+            Animated = false,
+            ZIndex = 2,
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, modern and 12 or 7, 0.5, 0),
+            Parent = bar,
+        })
+        local left = modern and 44 or 35
+        local titleWidth = Create.textWidth(window.Title, sizes.TitleTextSize, Theme.Fonts.Bold)
+        Create.text({
+            Name = "Title",
+            Text = window.Title,
+            Font = Theme.Fonts.Bold,
+            TextSize = sizes.TitleTextSize,
+            Position = UDim2.fromOffset(left, 0),
+            Size = UDim2.new(0, titleWidth + 4, 1, 0),
+            ZIndex = 2,
+            Parent = bar,
+        })
+        local function toggleCollapsed()
+            window:SetMinimized(not window.Minimized)
+        end
+        if modern then
+            if window.Version ~= "" then
+                Create.text({
+                    Name = "Version",
+                    BackgroundColor3 = "@Text",
+                    BackgroundTransparency = 0.9,
+                    AnchorPoint = Vector2.new(0, 0.5),
+                    Position = UDim2.new(0, left + titleWidth + 8, 0.5, 0),
+                    Size = UDim2.fromOffset(Create.textWidth(window.Version, 10, Theme.Fonts.Bold) + 10, 15),
+                    Text = window.Version,
+                    Font = Theme.Fonts.Bold,
+                    TextSize = 10,
+                    TextColor3 = "@Hint",
+                    TextXAlignment = Enum.TextXAlignment.Center,
+                    ZIndex = 2,
+                    Parent = bar,
+                }, { Create.corner(5) })
+            end
+            local row = Create("Frame", {
+                Name = "StatusRow",
+                BackgroundTransparency = 1,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, -76, 0, 0),
+                Size = UDim2.new(1, -76 - 190, 1, 0),
+                ZIndex = 2,
+                Parent = bar,
+            }, {
+                Create("UIListLayout", {
+                    FillDirection = Enum.FillDirection.Horizontal,
+                    HorizontalAlignment = Enum.HorizontalAlignment.Right,
+                    VerticalAlignment = Enum.VerticalAlignment.Center,
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                    Padding = UDim.new(0, 7),
+                }),
+            })
+            self.Dot = Create("Frame", {
+                Name = "Dot",
+                BorderSizePixel = 0,
+                Size = UDim2.fromOffset(7, 7),
+                LayoutOrder = 1,
+                ZIndex = 2,
+                Parent = row,
+            }, { Create.corner(4) })
+            self.Label = Create.text({
+                Name = "Status",
+                TextColor3 = "@SubText",
+                TextSize = sizes.SmallTextSize,
+                LayoutOrder = 2,
+                ZIndex = 2,
+                Parent = row,
+            })
+            local arrow
+            iconButton(bar, "Minimize", -54, function(button)
+                arrow = Create.arrow({
+                    Name = "Arrow",
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.fromScale(0.5, 0.5),
+                    ZIndex = 3,
+                    Parent = button,
+                }, { Color = "@SubText" })
+            end, toggleCollapsed)
+            self.Arrow, self.Open, self.Closed = arrow, 180, 0
+            iconButton(bar, "Hide", -23, function(button)
+                cross(button, 12, "@SubText")
+            end, function()
+                window:HideByUser()
+            end)
+        else
+            self.Dot = nil
+            self.Label = Create.text({
+                Name = "Status",
+                TextTransparency = 0.35,
+                TextSize = sizes.SmallTextSize,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, -52, 0, 0),
+                Size = UDim2.new(1, -250, 1, 0),
+                ZIndex = 2,
+                Parent = bar,
+            })
+            -- [Atlas shot] the white triangle on the right (12 x 12, centred 14 px from the edge)
+            -- points down while the window is open and left while it is collapsed
+            local function plainButton(name, x, onClick)
+                local button = Create("TextButton", {
+                    Name = name,
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.new(1, x, 0.5, 0),
+                    Size = UDim2.fromOffset(22, 22),
+                    BackgroundTransparency = 1,
+                    Text = "",
+                    AutoButtonColor = false,
+                    ZIndex = 2,
+                    Parent = bar,
+                })
+                button.MouseButton1Click:Connect(onClick)
+                return button
+            end
+            cross(plainButton("Hide", -37, function()
+                window:HideByUser()
+            end), 11, "@Text")
+            local collapse = plainButton("Minimize", -14, toggleCollapsed)
+            self.Arrow, self.Open, self.Closed = Create.arrow({
+                Name = "Arrow",
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.5),
+                ZIndex = 2,
+                Parent = collapse,
+            }), 0, 90
+        end
+        self.Progress = Create("Frame", {
+            Name = "Progress",
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.fromScale(0, 1),
+            Size = UDim2.fromOffset(0, 2),
+            Visible = false,
+            ZIndex = 3,
+            Parent = bar,
+        })
+        Style.accent(self.Progress, "Text")
+        self.Arrow.Rotation = window.Minimized and self.Closed or self.Open
+        self:_showStatus()
+    end)
+
+    Drag.move(bar, window.Main, {
+        Pressed = function()
+            if window.Rising then -- pressed while the window still slides into place
+                window.Rising:Cancel()
+                window.Main.Position = window.Place
+            end
+        end,
+        Moved = function()
+            window:_rememberPlace("window", window.Main)
+        end,
+    })
+    return self
+end
+
+function TitleBar:_showStatus()
+    local label = self.Label
+    label.Text = self.Text
+    if self.Dot then
+        local width = Create.textWidth(self.Text, label.TextSize, label.Font)
+        label.Size = UDim2.new(0, math.min(width, MAX_STATUS), 1, 0)
+        label.TextTruncate = width > MAX_STATUS and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None
+        Theme.bind(self.Dot, "BackgroundColor3", TitleBar.DOTS[self.Kind] or "Disabled")
+        self.Dot.Visible = self.Text ~= ""
+    end
+end
+
+function TitleBar:SetStatus(text, kind)
+    text = tostring(text or "")
+    if text ~= self.Text or kind ~= self.Kind then
+        self.Text, self.Kind = text, kind
+        self:_showStatus()
+    end
+end
+
+function TitleBar:SetProgress(alpha)
+    local line = self.Progress
+    line.Visible = alpha ~= nil
+    if alpha then
+        line.Size = UDim2.new(math.clamp(alpha, 0, 1), 0, 0, 2)
+    end
+end
+
+function TitleBar:SetCollapsed(collapsed)
+    if self.Fill then
+        self.Fill.Visible = not collapsed
+    end
+    Animate.tween(self.Arrow, { Rotation = collapsed and self.Closed or self.Open })
+end
+
+return TitleBar
+end
+BUNDLED_MODULES["UI/Toggle"] = function(...)
+--[[
+    UI/Toggle.lua
+    The part of a switch that shows on or off.
+      Classic  [Atlas] a dark-blue rounded box with a check mark (utf8.char(10003)) when on
+      Modern   a pill whose knob slides to the right; accent gradient when on
+
+        local toggle = Toggle.new(parent, { AnchorPoint = ..., Position = ... })
+        toggle:Set(true, animate)
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Animate = require("UI/Animate")
+local Create = require("UI/Create")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local Toggle = {}
+Toggle.__index = Toggle
+
+Toggle.WIDTH, Toggle.HEIGHT = 30, 16 -- Modern
+local KNOB = 12
+
+function Toggle.new(parent, properties)
+    local self = setmetatable({ Value = false }, Toggle)
+    local modern = Theme.isModern()
+    properties.Name = "Box"
+    properties.BorderSizePixel = 0
+    properties.Parent = parent
+    if modern then
+        properties.Size = UDim2.fromOffset(Toggle.WIDTH, Toggle.HEIGHT)
+        self.Frame = Create("Frame", properties, { Create.corner(Toggle.HEIGHT / 2) })
+        self.Knob = Create("Frame", {
+            Name = "Knob",
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(0, 2, 0.5, 0),
+            Size = UDim2.fromOffset(KNOB, KNOB),
+            ZIndex = 2,
+            Parent = self.Frame,
+        }, { Create.corner(KNOB / 2) })
+    else
+        local size = Theme.Sizes.ControlHeight
+        properties.Size = UDim2.fromOffset(size, size)
+        self.Frame = Create("Frame", properties, { Create.corner(Theme.Sizes.Corner) })
+        self.Mark = Create.text({
+            Name = "Checkmark",
+            Text = "",
+            Font = Theme.Fonts.Medium,
+            TextSize = 18,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            Size = UDim2.fromScale(1, 1),
+            Parent = self.Frame,
+        })
+    end
+    Theme.style(self.Frame, function(frame, style, colors)
+        if style ~= "Modern" then
+            frame.BackgroundColor3 = colors.ToggleBox
+        elseif self.Value then
+            Style.paintAccent(frame, style, colors)
+            self.Knob.BackgroundColor3 = Style.onAccent(colors)
+        else
+            Style.plain(frame)
+            frame.BackgroundColor3 = Theme.mix(colors.Control, colors.Text, 0.12)
+            self.Knob.BackgroundColor3 = colors.Hint
+        end
+    end)
+    return self
+end
+
+function Toggle:Set(value, animate)
+    value = value == true
+    if value == self.Value then
+        return
+    end
+    self.Value = value
+    if self.Mark then
+        self.Mark.Text = value and Theme.CheckMark or ""
+        return
+    end
+    local goal = UDim2.new(value and 1 or 0, value and -(KNOB + 2) or 2, 0.5, 0)
+    if animate then
+        Animate.tween(self.Knob, { Position = goal }, 0.16)
+    else
+        self.Knob.Position = goal
+    end
+    Theme.restyle(self.Frame)
+end
+
+return Toggle
+end
+BUNDLED_MODULES["UI/ToggleButton"] = function(...)
+--[[
+    UI/ToggleButton.lua
+    The round button that opens and hides the window (needed on phones), at the top of the screen
+    where Atlas puts its own [Atlas shot]. Drag it anywhere: it stays there next time. Until then it
+    keeps off the window: on a small screen it stands beside it, and when there is no room at all it
+    waits until the window is hidden. It lives in its own ScreenGui, so its turning ring never makes
+    the game redraw the whole window.
+
+        local toggle = ToggleButton.build(window, hud)
+        toggle:SetIcon("Windy Bee")      -- a name from Logo.Icons
+        toggle:Choose(UDim2)             -- a place the user gave it
+        toggle:Place()                   -- the window or the screen changed
+        toggle:SetEnabled(true) / :Update()
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Animate = require("UI/Animate")
+local ClickBurst = require("UI/ClickBurst")
+local Create = require("UI/Create")
+local Drag = require("UI/Drag")
+local Logo = require("UI/Logo")
+local Services = require("Core/Services")
+
+local ToggleButton = {}
+ToggleButton.__index = ToggleButton
+
+local SIZE = 48
+local TOP = 52 -- px from the top of the screen
+local CLEAR = 6 -- px it keeps from the window
+local SIDE_HEIGHT = 0.3 -- beside the window: this far down the screen
+
+function ToggleButton.build(window, hud)
+    local self = setmetatable({ Window = window, Enabled = true }, ToggleButton)
+    local button = Create("TextButton", {
+        Name = "ToggleButton",
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, TOP),
+        Size = UDim2.fromOffset(SIZE, SIZE),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 5,
+        Parent = hud,
+    })
+    self.Button = button
+    -- The icon sits in a holder that the click animation squashes and turns.
+    self.Holder = Create("Frame", {
+        Name = "IconHolder",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 5,
+        Parent = button,
+    })
+    Drag.move(button, button, {
+        Pressed = function()
+            if self.Moving then
+                self.Moving:Cancel()
+            end
+            ClickBurst.press(self.Holder)
+        end,
+        Tapped = function()
+            window:SetVisible(not window.Visible)
+            ClickBurst.release(self.Holder, window.Visible, self.Theme)
+        end,
+        Moved = function()
+            ClickBurst.settle(self.Holder) -- dragged: no show
+            self:Choose(button.Position)
+            window:_rememberPlace("button", button)
+        end,
+    })
+    self:SetIcon(nil)
+    return self
+end
+
+-- The user put it here: it never moves by itself again.
+function ToggleButton:Choose(position)
+    self.Chosen, self.Covering = true, false
+    self.Button.Position = position
+    self:Update()
+end
+
+function ToggleButton:Place()
+    local screen = self.Window.Hud.AbsoluteSize
+    if self.Chosen or screen.X < 2 then
+        return
+    end
+    local left, top, right, bottom = self.Window:Bounds()
+    local place = UDim2.new(0.5, 0, 0, TOP)
+    local middle, half = screen.X / 2, SIZE / 2 + CLEAR
+    self.Covering = middle + half > left and middle - half < right and TOP - CLEAR < bottom and TOP + SIZE + CLEAR > top
+    if self.Covering then
+        local room = SIZE + 2 * CLEAR
+        local x = left >= room and left / 2 or screen.X - right >= room and (screen.X + right) / 2 or nil
+        if x then
+            place = UDim2.fromOffset(math.floor(x), math.floor(screen.Y * SIDE_HEIGHT))
+            self.Covering = false
+        end
+    end
+    if place ~= self.Button.Position then
+        self.Moving = Animate.tween(self.Button, { Position = place }, 0.2)
+    end
+    self:Update()
+end
+
+function ToggleButton:SetEnabled(enabled)
+    self.Enabled = enabled
+    self:Update()
+end
+
+-- Shown or not. Without a keyboard it always comes back while the window is hidden.
+function ToggleButton:Update()
+    local window = self.Window
+    local needed = not window.Visible and not Services.UserInputService.KeyboardEnabled
+    self.Button.Visible = needed or (self.Enabled and not (self.Covering and window:IsOpen()))
+end
+
+-- A name from Logo.Icons ("Atlas X", "Windy Bee" ...); anything else is the Atlas X badge.
+function ToggleButton:SetIcon(name)
+    if self.Icon and self.IconName == name then
+        return
+    end
+    if self.Icon then
+        self.Icon:Destroy()
+    end
+    self.IconName = name
+    self.Theme = Logo.themeFor(name) -- the click effect of this icon (nil = the Atlas X badge)
+    self.Icon = Logo.createIcon(name, { Size = SIZE, ZIndex = 5, Parent = self.Holder })
+end
+
+return ToggleButton
+end
+BUNDLED_MODULES["UI/Tooltip"] = function(...)
+--[[
+    UI/Tooltip.lua
+    [Atlas] The description box (handler 233): a dark box in the bottom-right corner of the window
+    with a control's name and its description. A new one replaces the old one; it goes away by
+    itself after a while (4 s, longer for a long text), when it is pressed, or when the "?" that
+    opened it is pressed again (window.TooltipSource). `note` is a dimmer last line.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Animate = require("UI/Animate")
+local Create = require("UI/Create")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local Tooltip = {}
+
+local MIN_SECONDS, LETTERS_PER_SECOND = 4, 16
+
+function Tooltip.hide(window)
+    local box = window.Tooltip
+    window.Tooltip = nil
+    window.TooltipSource = nil
+    if box then
+        box:Destroy()
+    end
+end
+
+function Tooltip.show(window, title, text, source, note)
+    if text == nil then
+        title, text = "", title -- ShowTooltip(text)
+    end
+    if not text or text == "" then
+        return
+    end
+    Tooltip.hide(window)
+    text = tostring(text)
+    local modern = Theme.isModern()
+    local width = modern and 300 or 250
+    local box = Create("TextButton", {
+        Name = "Tooltip",
+        BackgroundColor3 = "@Tooltip",
+        BackgroundTransparency = modern and 0.06 or 0.3,
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, modern and -14 or -8, 1, modern and -14 or -8),
+        Size = UDim2.fromOffset(width, 0),
+        AutomaticSize = Enum.AutomaticSize.Y, -- long descriptions wrap instead of overflowing
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 40,
+        Parent = window.Main,
+    }, {
+        Create.corner(modern and 10 or Theme.Sizes.Corner),
+        Create.padding(10, 12, 11, 12),
+        Create.list(4),
+    })
+    Style.edge(box, 0.86)
+    if title ~= "" then
+        Create.text({
+            Name = "Title",
+            Text = tostring(title),
+            Font = Theme.Fonts.Bold,
+            TextSize = modern and 13 or 14,
+            TextWrapped = true,
+            Size = UDim2.new(1, 0, 0, 16),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            LayoutOrder = 1,
+            ZIndex = 41,
+            Parent = box,
+        })
+    end
+    Create.text({
+        Name = "Description",
+        Text = text,
+        TextSize = modern and 12 or 13,
+        TextColor3 = modern and "@SubText" or "@Text",
+        TextWrapped = true,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        Size = UDim2.new(1, 0, 0, 16),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = 2,
+        ZIndex = 41,
+        Parent = box,
+    })
+    if note then
+        Create.text({
+            Name = "Note",
+            Text = note,
+            TextSize = modern and 11 or 12,
+            TextColor3 = "@Hint",
+            Size = UDim2.new(1, 0, 0, 14),
+            LayoutOrder = 3,
+            ZIndex = 41,
+            Parent = box,
+        })
+    end
+    window.Tooltip = box
+    window.TooltipSource = source
+    if modern then
+        local place = box.Position
+        box.Position = place + UDim2.fromOffset(0, 8)
+        Animate.tween(box, { Position = place }, 0.18)
+    end
+    local function close()
+        if window.Tooltip == box then
+            Tooltip.hide(window)
+        end
+    end
+    box.MouseButton1Click:Connect(close)
+    task.delay(math.max(MIN_SECONDS, #text / LETTERS_PER_SECOND), close)
+end
+
+return Tooltip
+end
+BUNDLED_MODULES["UI/Widgets"] = function(...)
+--[[
+    UI/Widgets.lua
+    Read-only displays for a card (Home uses them all):
+
+        local now = Widgets.headline(section)               -- a state dot, a bold line, a dim note
+        now:Set("Farming Rose Field", "Good", "note")
+        local tiles = Widgets.tiles(section, { { "Honey / hour", "Honey" }, { "Uptime" } })
+        tiles:Set("Honey", "5M")
+        local bag = Widgets.meter(section, "Bag")
+        bag:Set(0.62, "620K / 1M")
+        local chart = Widgets.columns(section, { Text = "Honey per 10 min", Count = 18, From = "3 h ago" })
+        chart:Set({ 0, 120000, ... }, Util.formatNumber)    -- oldest first, the last one is still growing
+        local lines = Widgets.lines(section, 5)
+        lines:Set({ { "Wealth Clock", "12m 30s", "Good" }, ... })
+
+    Every Set only touches what changed, so a page can refresh once a second.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Create = require("UI/Create")
+local Pacer = require("Loading/Pacer")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local Widgets = {}
+
+local SMALL = 11 -- text size of names above and beside the numbers
+
+-- A transparent block of the card, `height` px high.
+local function block(section, name, height)
+    Pacer.step()
+    local frame = Create("Frame", {
+        Name = name,
+        BackgroundTransparency = 1,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    })
+    Theme.layout(frame, function(_, sizes)
+        frame.Size = UDim2.new(1, -sizes.SliderInset, 0, height)
+    end)
+    return frame
+end
+
+local function setText(label, text)
+    text = tostring(text)
+    if label.Text ~= text then
+        label.Text = text
+    end
+end
+
+function Widgets.headline(section)
+    local widget = { Frame = block(section, "Headline", 20) }
+    local dot = Create("Frame", {
+        Name = "Dot",
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 1, 0.5, 0),
+        Size = UDim2.fromOffset(8, 8),
+        Parent = widget.Frame,
+    }, { Create.corner(4) })
+    local label = Create.text({
+        Name = "Text",
+        Font = Theme.Fonts.Bold,
+        TextSize = 14,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(17, 0),
+        Parent = widget.Frame,
+    })
+    local note = Create.text({
+        Name = "Note",
+        TextSize = 12,
+        TextColor3 = "@Hint",
+        TextXAlignment = Enum.TextXAlignment.Right,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.fromScale(1, 0),
+        Parent = widget.Frame,
+    })
+    local state
+
+    function widget:Set(text, color, noteText)
+        noteText = noteText or ""
+        if note.Text ~= noteText or label.Text ~= text then
+            local width = noteText ~= "" and Create.textWidth(noteText, 12, note.Font) or 0
+            note.Text = noteText
+            note.Size = UDim2.new(0, width, 1, 0)
+            label.Text = text
+            label.Size = UDim2.new(1, -17 - (width > 0 and width + 8 or 0), 1, 0)
+        end
+        if color ~= state then
+            state = color
+            Theme.bind(dot, "BackgroundColor3", color)
+        end
+    end
+    widget:Set("", "Disabled")
+    return widget
+end
+
+-- rows: a list of rows, each a list of tile names.
+function Widgets.tiles(section, rows)
+    local HEIGHT, GAP = 40, 5
+    local widget = { Frame = block(section, "Tiles", #rows * (HEIGHT + GAP) - GAP), Values = {} }
+    for y, names in ipairs(rows) do
+        for x, name in ipairs(names) do
+            local tile = Create("Frame", {
+                Name = name,
+                BackgroundColor3 = "@Control",
+                BorderSizePixel = 0,
+                Position = UDim2.new((x - 1) / #names, (x - 1) * GAP / #names, 0, (y - 1) * (HEIGHT + GAP)),
+                Size = UDim2.new(1 / #names, -GAP * (#names - 1) / #names, 0, HEIGHT),
+                Parent = widget.Frame,
+            }, { Create.corner("Corner") })
+            Theme.layout(tile, function(_, _, modern)
+                tile.BackgroundTransparency = modern and 0.5 or 0
+            end)
+            Create.text({
+                Name = "Name",
+                Text = name,
+                TextSize = SMALL,
+                TextColor3 = "@Hint",
+                Position = UDim2.fromOffset(9, 6),
+                Size = UDim2.new(1, -14, 0, 12),
+                Parent = tile,
+            })
+            widget.Values[name] = Create.text({
+                Name = "Value",
+                Text = "-",
+                Font = Theme.Fonts.Bold,
+                TextSize = 15,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                Position = UDim2.fromOffset(9, 19),
+                Size = UDim2.new(1, -14, 0, 16),
+                Parent = tile,
+            })
+        end
+    end
+
+    function widget:Set(name, text)
+        setText(widget.Values[name], text)
+    end
+    return widget
+end
+
+function Widgets.meter(section, name)
+    local widget = { Frame = block(section, "Meter", 25) }
+    Create.text({
+        Name = "Name",
+        Text = name,
+        TextSize = 12,
+        TextColor3 = "@Hint",
+        Size = UDim2.new(0.5, 0, 0, 14),
+        Parent = widget.Frame,
+    })
+    local value = Create.text({
+        Name = "Value",
+        Text = "",
+        Font = Theme.Fonts.Bold,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        Position = UDim2.fromScale(0.3, 0),
+        Size = UDim2.new(0.7, 0, 0, 14),
+        Parent = widget.Frame,
+    })
+    local track = Create("Frame", {
+        Name = "Track",
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 19),
+        Size = UDim2.new(1, 0, 0, 6),
+        Parent = widget.Frame,
+    }, { Create.corner(3) })
+    Theme.style(track, function(_, _, colors)
+        track.BackgroundColor3 = Theme.mix(colors.Section, colors.Accent, 0.25)
+    end)
+    local fill = Create("Frame", { Name = "Fill", BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = track }, { Create.corner(3) })
+    Style.accent(fill)
+    local shown
+
+    function widget:Set(alpha, text)
+        alpha = math.floor(math.clamp(alpha, 0, 1) * 200 + 0.5) / 200
+        if alpha ~= shown then
+            shown = alpha
+            fill.Size = UDim2.fromScale(alpha, 1)
+            fill.Visible = alpha > 0
+        end
+        setText(value, text)
+    end
+    widget:Set(0, "")
+    return widget
+end
+
+--[[
+    A small column chart: one series, so no legend; the title says what it is. The newest column is
+    in the accent colour, the others in a dimmer step of it. The best value stands on the right of
+    the title; pointing at a column (or tapping it) shows that column's value there instead.
+]]
+function Widgets.columns(section, options)
+    local TITLE, PLOT, AXIS = 16, 40, 13
+    local count = options.Count
+    local widget = { Frame = block(section, "Columns", TITLE + PLOT + AXIS) }
+    local function small(properties)
+        properties.TextSize = SMALL
+        properties.TextColor3 = properties.TextColor3 or "@Hint"
+        properties.Parent = widget.Frame
+        return Create.text(properties)
+    end
+    small({ Name = "Title", Text = options.Text, Size = UDim2.new(0.6, 0, 0, 12) })
+    local caption = small({
+        Name = "Caption",
+        Text = "",
+        TextXAlignment = Enum.TextXAlignment.Right,
+        Position = UDim2.fromScale(0.4, 0),
+        Size = UDim2.new(0.6, 0, 0, 12),
+    })
+    small({ Name = "From", Text = options.From, Position = UDim2.fromOffset(0, TITLE + PLOT + 2), Size = UDim2.new(0.5, 0, 0, 11) })
+    small({
+        Name = "To",
+        Text = "now",
+        TextXAlignment = Enum.TextXAlignment.Right,
+        Position = UDim2.new(0.5, 0, 0, TITLE + PLOT + 2),
+        Size = UDim2.new(0.5, 0, 0, 11),
+    })
+    local plot = Create("Frame", {
+        Name = "Plot",
+        BackgroundTransparency = 1,
+        ClipsDescendants = true, -- cuts the rounded lower ends off at the baseline
+        Position = UDim2.fromOffset(0, TITLE),
+        Size = UDim2.new(1, 0, 0, PLOT),
+        Parent = widget.Frame,
+    })
+    Create("Frame", {
+        Name = "Baseline",
+        BorderSizePixel = 0,
+        BackgroundColor3 = "@SidebarDivider",
+        Position = UDim2.new(0, 0, 0, TITLE + PLOT),
+        Size = UDim2.new(1, 0, 0, 1),
+        Parent = widget.Frame,
+    })
+    local values, format = {}, tostring
+    local best = ""
+    local pointed = nil -- the column the caption is about
+
+    local function showCaption()
+        local value = pointed and values[pointed]
+        setText(caption, value and options.Describe(count - pointed, format(value)) or best)
+    end
+
+    local bars = {}
+    for index = 1, count do
+        local slot = Create("TextButton", {
+            Name = "Slot",
+            BackgroundTransparency = 1,
+            Text = "",
+            AutoButtonColor = false,
+            Position = UDim2.fromScale((index - 1) / count, 0),
+            Size = UDim2.fromScale(1 / count, 1),
+            Parent = plot,
+        })
+        local bar = Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, 1, 1, 3),
+            Visible = false,
+            Parent = slot,
+        }, { Create.corner(3) })
+        Theme.style(bar, function(_, _, colors)
+            bar.BackgroundColor3 = index == count and colors.Accent or Theme.mix(colors.Section, colors.Accent, pointed == index and 0.8 or 0.5)
+        end)
+        bars[index] = bar
+        local function point(on)
+            pointed = on and index or (pointed ~= index and pointed or nil)
+            Theme.restyle(bar)
+            showCaption()
+        end
+        slot.MouseEnter:Connect(function()
+            point(true)
+        end)
+        slot.MouseLeave:Connect(function()
+            point(false)
+        end)
+    end
+
+    -- list: oldest first; formatValue(number) -> text
+    function widget:Set(list, formatValue)
+        format = formatValue or format
+        local top = 0
+        for _, value in ipairs(list) do
+            top = math.max(top, value)
+        end
+        for index, bar in ipairs(bars) do
+            local value = list[#list - count + index]
+            values[index] = value
+            local height = (value and top > 0) and math.floor(value / top * PLOT + 0.5) or 0
+            if height == 0 and value and value > 0 then
+                height = 1
+            end
+            bar.Visible = height > 0
+            bar.Size = UDim2.new(1, -2, 0, height + 3)
+        end
+        best = top > 0 and ("best " .. format(top)) or options.Empty or ""
+        showCaption()
+    end
+    return widget
+end
+
+-- `count` lines with a name on the left and a value on the right.
+function Widgets.lines(section, count)
+    local HEIGHT = 19
+    local widget = { Frame = block(section, "Lines", HEIGHT) }
+    local rows = {}
+    for index = 1, count do
+        local position = UDim2.fromOffset(0, (index - 1) * HEIGHT)
+        rows[index] = {
+            Name = Create.text({
+                Name = "Name",
+                Text = "",
+                TextColor3 = "@SubText",
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                Position = position,
+                Size = UDim2.new(1, -100, 0, HEIGHT),
+                Parent = widget.Frame,
+            }),
+            Value = Create.text({
+                Name = "Value",
+                Text = "",
+                Font = Theme.Fonts.Bold,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, 0, 0, position.Y.Offset),
+                Size = UDim2.fromOffset(96, HEIGHT),
+                Parent = widget.Frame,
+            }),
+        }
+        Theme.layout(rows[index].Name, function(label, sizes)
+            label.TextSize = sizes.SmallTextSize
+            rows[index].Value.TextSize = sizes.SmallTextSize
+        end)
+    end
+    local shown
+
+    -- list: { { name, value, palette key of the value's colour or nil }, ... }
+    function widget:Set(list)
+        local used = math.clamp(#list, 1, count)
+        if used ~= shown then
+            shown = used
+            widget.Frame.Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, used * HEIGHT)
+        end
+        for index, row in ipairs(rows) do
+            local line = list[index]
+            setText(row.Name, line and line[1] or "")
+            setText(row.Value, line and line[2] or "")
+            local color = line and line[3] or "Text"
+            if row.Color ~= color then
+                row.Color = color
+                Theme.bind(row.Value, "TextColor3", color)
+            end
+        end
+    end
+    Theme.layout(widget.Frame, function(frame, sizes)
+        frame.Size = UDim2.new(1, -sizes.SliderInset, 0, (shown or 1) * HEIGHT)
+    end)
+    return widget
+end
+
+return Widgets
 end
 
 local DEFAULT_OPTIONS = {
@@ -32751,10 +35538,12 @@ local MAX_PARALLEL_DOWNLOADS = 8
 local DOWNLOAD_TIMEOUT_SECONDS = 60 -- whole remote prefetch, all modules
 local STALE_LOAD_SECONDS = 120 -- a load older than this may be taken over
 local ENTRY_MODULE = "Loading/Bootstrap"
+-- A build that has been in use, by commit: raised once a newer one has proved itself in the game.
+local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/25516d1d2d48c890b2da97efdcca23f242e45312/Misc/BSS/AtlasX/dist/AtlasX.lua"
 
 local globals = (type(getgenv) == "function" and getgenv()) or _G
 
-local function notifyFailure(message)
+local function notify(message)
     warn("[Atlas X] " .. message)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
@@ -32970,6 +35759,25 @@ local function launch(placeholder, run)
     })
 end
 
+-- This build could not start: keeps the reason and runs PREVIOUS_BUILD. False when that is not possible.
+local function startPrevious(reason)
+    pcall(function()
+        if not isfolder("AtlasX") then
+            makefolder("AtlasX")
+        end
+        writefile("AtlasX/start-error.txt", reason)
+    end)
+    local ok, chunk = pcall(function()
+        return loadstring(httpGet(PREVIOUS_BUILD), "=AtlasX/previous")
+    end)
+    if not ok or type(chunk) ~= "function" then
+        return false
+    end
+    notify("This version did not start, so the one before it runs. The reason is in AtlasX/start-error.txt")
+    chunk()
+    return true
+end
+
 -- True when `handle` belongs to the run that owns `token`.
 local function ownedBy(handle, token)
     return type(handle) == "table" and handle.LaunchToken == token
@@ -32983,7 +35791,7 @@ local function run()
             local startedAt = tonumber(existing.LoadingStartedAt)
             local stale = startedAt ~= nil and os.clock() - startedAt > STALE_LOAD_SECONDS
             if not stale then
-                notifyFailure("Atlas X is already loading")
+                notify("Atlas X is already loading")
                 return
             end
             warn("[Atlas X] previous load is stuck; starting a new one")
@@ -33009,7 +35817,10 @@ local function run()
                 globals.AtlasX = nil
             end
         end
-        notifyFailure("failed to start: " .. tostring(err))
+        warn("[Atlas X] failed to start: " .. tostring(err))
+        if not (BUNDLED_MODULES and startPrevious(tostring(err))) then
+            notify("failed to start: " .. tostring(err))
+        end
     end
 end
 

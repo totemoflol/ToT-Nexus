@@ -11,7 +11,6 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
-local Theme = require("UI/Theme")
 local AutoPlanters = require("Features/Planters/AutoPlanters")
 
 return function(window)
@@ -23,7 +22,7 @@ return function(window)
         Text = "Planter Method",
         Flag = "planters.method",
         Options = { "Manual", "Nectar" },
-        Width = Theme.Sizes.WideControlWidth,
+        Wide = true,
         Tooltip = "Manual: each slot's own field. Nectar: the field of the nectar (from Nectar Priority) with the least buff time left; the slot keeps its planter and harvest time",
     })
     main:AddSwitch({

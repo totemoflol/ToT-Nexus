@@ -46,6 +46,7 @@ local Remotes = require("Game/Remotes")
 local Convert = {}
 
 local converting = false
+local requested = false -- Convert Now was pressed
 local fullSince = nil
 local MAX_CONVERT_SECONDS = 600
 
@@ -184,8 +185,100 @@ local function resetToHive(hivePosition)
     return false
 end
 
+-- The way to the hive is never given up as "locked", and when it fails HIVE_TRIES times in a row the
+-- character respawns there: with a full bag nothing else can go on.
+local HIVE_TRIES = 3
+local failedTrips = 0
+
+local function goToHive(hivePosition, go)
+    local arrived, why = Movement.to(hivePosition, {
+        tolerance = 5,
+        label = "the hive",
+        neverLocked = true,
+        shouldContinue = go,
+    })
+    if arrived then
+        failedTrips = 0
+        return true
+    end
+    if why == "cancelled" then
+        return false
+    end
+    failedTrips += 1
+    if failedTrips >= HIVE_TRIES then
+        failedTrips = 0
+        Logger.warn(("Could not get to the hive %d times: respawning there"):format(HIVE_TRIES))
+        return resetToHive(hivePosition)
+    end
+    Runner.setStatus("Could not get to the hive; trying again")
+    local resume = os.clock() + 3
+    while os.clock() < resume and go() do
+        task.wait(0.5)
+    end
+    return false
+end
+
+-- Makes honey until the bag is empty (or MAX_CONVERT_SECONDS passed). False when it has to stop.
+local STANDSTILL_SECONDS = 30
+
+local function emptyBag(hivePosition, go)
+    local deadline = os.clock() + MAX_CONVERT_SECONDS
+    local lastPress = -math.huge
+    local lowest, lowestAt = Player.pollen(), os.clock()
+    while Player.pollen() > 0 and os.clock() < deadline do
+        if not go() then
+            return false
+        end
+        local now, pollen = os.clock(), Player.pollen()
+        if pollen < lowest then
+            lowest, lowestAt = pollen, now
+        elseif now - lowestAt > STANDSTILL_SECONDS then
+            Logger.warnEvery(300, "Converting stands still: stopping honey making and starting it again")
+            Input.pressActivateButton(1)
+            task.wait(1)
+            lowestAt, lastPress = now, -math.huge
+        end
+        -- Re-check the button every few seconds (honey making can stop
+        -- when bees return or the player is bumped off the hive pad).
+        if now - lastPress > 4 then
+            if Movement.distanceTo(hivePosition) > 8 and not goToHive(hivePosition, go) then
+                return false
+            end
+            startHoneyMaking()
+            lastPress = os.clock()
+        end
+        task.wait(0.5)
+    end
+    return go()
+end
+
+-- The hive balloon, when its settings ask for it. False when it has to stop.
+local function emptyBalloon(go)
+    if Config.get("convert.convertHiveBalloon") ~= true then
+        return true
+    end
+    Runner.setStatus("Converting hive balloon")
+    local balloon = Hive.balloonPollen()
+    local wanted = Config.get("convert.alwaysConvertBalloon") == true
+        or balloon > (tonumber(Config.get("convert.convertHiveBalloonAt")) or 0)
+        or (Config.get("convert.convert6xBubbleBloat") == true and Hive.bubbleBloatFill() > 0.8)
+    local deadline = os.clock() + MAX_CONVERT_SECONDS
+    while wanted and balloon > 0 and os.clock() < deadline do
+        if not go() then
+            return false
+        end
+        startHoneyMaking()
+        task.wait(2)
+        balloon = Hive.balloonPollen()
+    end
+    return true
+end
+
 function Convert.run(job)
     converting = true
+    local function go()
+        return Runner.shouldContinue(job)
+    end
     local okRun, err = pcall(function()
         if Config.get("convert.instantToggle") and tryInstantConverter(job) then
             Stats.increment("conversions")
@@ -194,7 +287,8 @@ function Convert.run(job)
 
         local hivePosition = Player.hivePosition()
         if not hivePosition or not Hive.owned() then
-            Logger.warn("No hive to convert at (enable Hive > Auto claim hive)")
+            Logger.warnEvery(120, "No hive to convert at (enable Hive > Auto Claim Hive)")
+            Runner.setStatus("The bag is full, but you have no hive")
             task.wait(5)
             return
         end
@@ -207,48 +301,17 @@ function Convert.run(job)
         if Config.get("convert.resetWhenConverting") == true then
             resetToHive(hivePosition)
         end
-        if not Movement.to(hivePosition, { tolerance = 5 }) then
+        if not goToHive(hivePosition, go) then
             return
         end
+        Runner.setStatus("Converting honey")
         task.wait(0.4)
-
-        local deadline = os.clock() + MAX_CONVERT_SECONDS
-        local lastPress = 0
-        while Player.pollen() > 0 and os.clock() < deadline do
-            if not Player.alive() or not FarmState.wantsConvert() then
-                return
-            end
-            -- Re-check the button every few seconds (honey making can stop
-            -- when bees return or the player is bumped off the hive pad).
-            if os.clock() - lastPress > 4 then
-                if Movement.distanceTo(hivePosition) > 8 then
-                    Movement.to(hivePosition, { tolerance = 5 })
-                end
-                startHoneyMaking()
-                lastPress = os.clock()
-            end
-            task.wait(0.5)
+        if not emptyBag(hivePosition, go) then
+            return
         end
-
         task.wait(0.5) -- let the last pollen count settle before the balloon check
-
-        if Config.get("convert.convertHiveBalloon") then
-            Runner.setStatus("Converting hive balloon")
-            local threshold = Config.get("convert.convertHiveBalloonAt")
-            local balloonDeadline = os.clock() + MAX_CONVERT_SECONDS
-            local balloon = Hive.balloonPollen()
-            local always = Config.get("convert.alwaysConvertBalloon") == true
-            local bloatAtSix = Config.get("convert.convert6xBubbleBloat") == true and Hive.bubbleBloatFill() > 0.8
-            if balloon > 0 and (always or bloatAtSix or balloon > threshold) then
-                while balloon > 0 and os.clock() < balloonDeadline do
-                    if not Player.alive() or not FarmState.wantsConvert() then
-                        return
-                    end
-                    startHoneyMaking()
-                    task.wait(2)
-                    balloon = Hive.balloonPollen()
-                end
-            end
+        if not emptyBalloon(go) then
+            return
         end
 
         Stats.increment("conversions")
@@ -259,6 +322,7 @@ function Convert.run(job)
         wearMask(Config.get("convert.defaultMask"))
     end
     converting = false
+    requested = false
     fullSince = nil
     if not okRun then
         error(err, 0)
@@ -282,8 +346,7 @@ function Convert.coconutStep()
     if Player.pollen() <= 0 or Player.pollenPercent() < (tonumber(Config.get("convert.coconutAt")) or 85) then
         return
     end
-    local stats = GameModules.stats()
-    local count = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.Coconut) or 0
+    local count = GameModules.itemCount("Coconut")
     if count <= 0 then
         return
     end
@@ -301,22 +364,25 @@ function Convert.init()
     Runner.register({
         Name = "Converting",
         Priority = 100,
+        TripPauseMax = 0, -- waits by itself (goToHive)
         Ready = function()
-            return FarmState.wantsConvert() and not FarmState.noConvert() and (converting or bagIsFull())
+            return requested or (FarmState.wantsConvert() and not FarmState.noConvert() and (converting or bagIsFull()))
         end,
         Run = Convert.run,
     })
 end
 
--- Manual convert button (Farming tab): converts once even when Autofarm is off.
+-- The Convert Now button: the next thing the character does, also with Autofarm off.
 function Convert.convertNow()
-    local hivePosition = Player.hivePosition()
-    if not hivePosition then
-        return false, "No hive"
+    if Runner.isPaused() then
+        return false, "Stop Everything is on"
+    elseif not (Player.hivePosition() and Hive.owned()) then
+        return false, "you have no hive"
+    elseif Player.pollen() <= 0 then
+        return false, "the bag is empty"
     end
-    Movement.to(hivePosition, { tolerance = 5 })
-    task.wait(0.4)
-    return startHoneyMaking()
+    requested = true
+    return true
 end
 
 return Convert

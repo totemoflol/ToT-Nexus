@@ -22,7 +22,10 @@ local Player = require("Game/Player")
 
 local FollowPlayer = {}
 
+local REFUSED_WAIT = 15 -- seconds before trying again after the game sent the character back
+
 local statusText = "Off"
+local blockedUntil = 0
 
 -- Names of the other players in the server (Follow Player list).
 function FollowPlayer.playerNames()
@@ -71,7 +74,7 @@ local function ready()
         statusText = ("%s is in %s (blacklisted)"):format(Config.get("follow.player"), field)
         return false
     end
-    return true
+    return os.clock() >= blockedUntil
 end
 
 function FollowPlayer.run(job)
@@ -85,7 +88,7 @@ function FollowPlayer.run(job)
         statusText = "Following " .. tostring(name)
         local keep = math.max(tonumber(Config.get("follow.distance")) or 8, 3)
         if Movement.distanceTo(root.Position) > keep then
-            Movement.to(root.Position, {
+            local ok, why = Movement.to(root.Position, {
                 mode = Config.get("vars.movement"),
                 tolerance = keep,
                 timeout = 6,
@@ -94,6 +97,12 @@ function FollowPlayer.run(job)
                     return Runner.shouldContinue(job)
                 end,
             })
+            if not ok and (why == "zone locked" or why == "sent back by the game") then
+                statusText = ("%s is where the game does not let you in"):format(tostring(name))
+                blockedUntil = os.clock() + REFUSED_WAIT
+                return
+            end
+            task.wait() -- never loop without yielding
         else
             task.wait(0.25)
         end
@@ -104,7 +113,7 @@ function FollowPlayer.init()
     Runner.register({
         Name = "Following player",
         Priority = 55,
-        Flag = "follow.enabled",
+        TripPauseMax = 0, -- the player followed moves on: only REFUSED_WAIT
         Ready = ready,
         Run = FollowPlayer.run,
     })

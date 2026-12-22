@@ -1,35 +1,46 @@
 --[[
     UI/Notify.lua
-    Toast notifications (bottom-right), Atlas `Notify(title, text)`.
-    Drawn like Atlas's message box (handler 233): a dark box at 0.3
-    transparency, 250 px wide, an 8 px margin from the corner, a
-    GothamBold 14 white title and a GothamSemibold 13 white text; each
-    disappears after 4 s.
+    Messages in the bottom-right corner of the screen, Atlas `Notify(title, text)`.
+      Classic  like Atlas's message box (handler 233): a dark box at 0.3 transparency, 250 px wide,
+               GothamBold 14 title and 13 px text
+      Modern   a card with an accent bar that slides in from the edge
+
+    Each goes away after 4 s (or `duration`), or when it is clicked with a mouse; on a touch screen
+    they let touches through, because the jump button is in that corner. The same message shown
+    again is counted ("x3") instead of stacked.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Services = require("Core/Services")
-local Theme = require("UI/Theme")
+local Animate = require("UI/Animate")
 local Create = require("UI/Create")
+local Services = require("Core/Services")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
 
 local Notify = {}
 
-local MAX_VISIBLE = 5
+local MAX_VISIBLE = 4
+local WIDTH = 260
+local SLIDE = WIDTH + 24 -- px a card travels from beyond the screen's edge
+
 local container
 local enabled = true
+local toasts = {} -- { Key, Frame, Card, Title, Count, EndsAt }, oldest first
 
 function Notify.attach(screenGui)
+    toasts = {}
     container = Create("Frame", {
         Name = "Notifications",
         BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, -8, 1, -8),
-        Size = UDim2.new(0, 250, 1, -16),
+        Position = UDim2.new(1, -10, 1, -10),
+        Size = UDim2.new(0, WIDTH, 1, -20),
         Parent = screenGui,
     }, {
         Create("UIListLayout", {
-            Padding = UDim.new(0, 6),
+            FillDirection = Enum.FillDirection.Vertical,
+            Padding = UDim.new(0, 8),
             VerticalAlignment = Enum.VerticalAlignment.Bottom,
             HorizontalAlignment = Enum.HorizontalAlignment.Right,
             SortOrder = Enum.SortOrder.LayoutOrder,
@@ -41,79 +52,133 @@ function Notify.setEnabled(value)
     enabled = value
 end
 
+local function remove(toast, atOnce)
+    local index = table.find(toasts, toast)
+    if not index then
+        return
+    end
+    table.remove(toasts, index)
+    if atOnce then
+        toast.Frame:Destroy()
+        return
+    end
+    Animate.tween(toast.Card, { Position = UDim2.fromOffset(SLIDE, 0) }, 0.25)
+    task.delay(0.25, function()
+        toast.Frame:Destroy()
+    end)
+end
+
+-- Waits for the end of `toast`, which moves when the same message comes again.
+local function expire(toast)
+    task.spawn(function()
+        while table.find(toasts, toast) do
+            local left = toast.EndsAt - os.clock()
+            if left <= 0 then
+                remove(toast)
+                return
+            end
+            task.wait(left)
+        end
+    end)
+end
+
+local function build(title, text)
+    local modern = Theme.isModern()
+    -- The outer frame takes the room in the stack; the card inside slides.
+    local frame = Create("Frame", {
+        Name = "Toast",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = Create.nextOrder(),
+        Parent = container,
+    })
+    local touch = Services.UserInputService.TouchEnabled
+    local card = Create(touch and "Frame" or "TextButton", {
+        Name = "Card",
+        BackgroundColor3 = modern and "@Section" or "@Tooltip",
+        BackgroundTransparency = modern and 0.03 or 0.3,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(modern and SLIDE or 0, 0),
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Parent = frame,
+    }, { Create.corner(modern and 10 or Theme.Sizes.Corner) })
+    if not touch then
+        card.Text = ""
+        card.AutoButtonColor = false
+    end
+    Style.edge(card, 0.88)
+    if modern then
+        Style.accent(Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            Position = UDim2.fromOffset(6, 10),
+            Size = UDim2.new(0, 3, 1, -20),
+            Parent = card,
+        }, { Create.corner(2) }), "Accent", nil, 90)
+    end
+    local content = Create("Frame", {
+        Name = "Content",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Parent = card,
+    }, { Create.padding(10, 12, 11, 17), Create.list(3) })
+    local titleLabel = Create.text({
+        Name = "Title",
+        Text = title,
+        Font = Theme.Fonts.Bold,
+        TextSize = modern and 13 or 14,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Size = UDim2.new(1, 0, 0, 16),
+        LayoutOrder = 1,
+        Parent = content,
+    })
+    if text ~= "" then
+        Create.text({
+            Name = "Body",
+            Text = text,
+            TextColor3 = modern and "@SubText" or "@Text",
+            TextSize = modern and 12 or 13,
+            TextWrapped = true,
+            Size = UDim2.new(1, 0, 0, 14),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            LayoutOrder = 2,
+            Parent = content,
+        })
+    end
+    return frame, card, titleLabel
+end
+
 function Notify.show(title, text, duration)
     if not container or not container.Parent or not enabled then
         return
     end
-
-    -- Drop the oldest toast when too many are visible.
-    local toasts = {}
-    for _, child in ipairs(container:GetChildren()) do
-        if child:IsA("Frame") then
-            table.insert(toasts, child)
+    title, text = tostring(title), tostring(text or "")
+    local endsAt = os.clock() + (duration or 4)
+    local key = title .. "\n" .. text
+    for _, toast in ipairs(toasts) do
+        if toast.Key == key then
+            toast.Count += 1
+            toast.EndsAt = math.max(toast.EndsAt, endsAt)
+            toast.Title.Text = ("%s  x%d"):format(title, toast.Count)
+            return
         end
     end
     if #toasts >= MAX_VISIBLE then
-        table.sort(toasts, function(a, b)
-            return a.LayoutOrder < b.LayoutOrder
-        end)
-        toasts[1]:Destroy()
+        remove(toasts[1], true)
     end
-
-    local toast = Create("Frame", {
-        Name = "Toast",
-        BackgroundColor3 = Theme.Colors.Tooltip,
-        BackgroundTransparency = 0.3,
-        Size = UDim2.new(1, 0, 0, 60),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        LayoutOrder = Create.nextOrder(),
-        Parent = container,
-    }, {
-        Create.corner(Theme.Sizes.Corner),
-    })
-
-    local content = Create("Frame", {
-        Name = "Content",
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        Parent = toast,
-    }, {
-        Create.padding(10, 10, 10, 17), -- [Atlas] 7 px padding + text at x = 10
-        Create.list(0),
-    })
-
-    Create.text({
-        Name = "Title",
-        Text = tostring(title),
-        Font = Theme.Fonts.Bold,
-        TextSize = 14,
-        TextColor3 = Theme.Colors.Text,
-        Size = UDim2.new(1, 0, 0, 20),
-        LayoutOrder = 1,
-        Parent = content,
-    })
-    Create.text({
-        Name = "Body",
-        Text = tostring(text or ""),
-        Font = Theme.Fonts.Regular,
-        TextColor3 = Theme.Colors.Text,
-        TextSize = 13,
-        TextWrapped = true,
-        Size = UDim2.new(1, 0, 0, 20),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        LayoutOrder = 2,
-        Parent = content,
-    })
-
-    task.delay(duration or 4, function()
-        if toast.Parent then
-            local tween = Services.TweenService:Create(toast, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
-            tween:Play()
-            task.wait(0.25)
-            toast:Destroy()
-        end
-    end)
+    local toast = { Key = key, Count = 1, EndsAt = endsAt }
+    toast.Frame, toast.Card, toast.Title = build(title, text)
+    table.insert(toasts, toast)
+    if toast.Card:IsA("TextButton") then
+        toast.Card.MouseButton1Click:Connect(function()
+            remove(toast)
+        end)
+    end
+    Animate.tween(toast.Card, { Position = UDim2.new() }, 0.3)
+    expire(toast)
 end
 
 return Notify

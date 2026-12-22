@@ -30,14 +30,17 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Binder = require("Features/Binder")
 local TaskManager = require("Core/TaskManager")
 local Services = require("Core/Services")
+local Overrides = require("Core/Overrides")
+local Util = require("Core/Util")
+local Config = require("Configuration/ConfigManager")
 local Remotes = require("Game/Remotes")
 
 local Lite = {}
 
 local SCAN_CHUNK = 2000 -- instances looked at per frame during the first sweep
 
-local saved = nil
-local looks = setmetatable({}, { __mode = "k" }) -- emitter / beam / trail -> true
+local active = false
+local looks = Util.instanceMap() -- emitter / beam / trail -> true
 
 local function isLook(instance)
     return (instance:IsA("ParticleEmitter") and instance.Name ~= "PuffshroomSpores")
@@ -46,58 +49,37 @@ local function isLook(instance)
 end
 
 local function switchOff(instance)
-    if isLook(instance) and instance.Enabled then
+    if active and isLook(instance) and instance.Enabled then
         looks[instance] = true
         instance.Enabled = false
     end
 end
 
-local function remember(instance, properties)
-    local record = { instance = instance, values = {} }
-    for _, property in ipairs(properties) do
-        local ok, value = pcall(function()
-            return instance[property]
-        end)
-        if ok then
-            record.values[property] = value
-        end
-    end
-    table.insert(saved.records, record)
-    return record
-end
-
-local function set(instance, property, value)
-    pcall(function()
-        instance[property] = value
-    end)
+local function hold(instance, property, value)
+    Overrides.set("lite", instance, property, value)
 end
 
 local function start()
-    saved = { records = {} }
+    active = true
     local lighting = Services.Lighting
 
     -- graphics
     pcall(function()
-        local rendering = settings().Rendering
-        saved.quality = rendering.QualityLevel
-        rendering.QualityLevel = Enum.QualityLevel.Level01
+        hold(settings().Rendering, "QualityLevel", Enum.QualityLevel.Level01)
     end)
-    remember(lighting, { "GlobalShadows", "FogEnd", "FogStart" })
-    set(lighting, "GlobalShadows", false)
-    set(lighting, "FogEnd", math.huge)
-    set(lighting, "FogStart", math.huge)
+    hold(lighting, "GlobalShadows", false)
+    hold(lighting, "FogEnd", math.huge)
+    hold(lighting, "FogStart", math.huge)
 
     -- post effects and haze
     local function lightsOut(parent)
         for _, child in ipairs(parent:GetChildren()) do
             if child:IsA("PostEffect") then
-                remember(child, { "Enabled" })
-                set(child, "Enabled", false)
+                hold(child, "Enabled", false)
             elseif child:IsA("Atmosphere") then
-                remember(child, { "Density", "Haze", "Glare" })
-                set(child, "Density", 0)
-                set(child, "Haze", 0)
-                set(child, "Glare", 0)
+                hold(child, "Density", 0)
+                hold(child, "Haze", 0)
+                hold(child, "Glare", 0)
             end
         end
     end
@@ -109,21 +91,19 @@ local function start()
     -- water and grass
     local terrain = workspace:FindFirstChildOfClass("Terrain")
     if terrain then
-        remember(terrain, { "WaterWaveSize", "WaterWaveSpeed", "WaterReflectance", "WaterTransparency", "Decoration" })
-        set(terrain, "WaterWaveSize", 0)
-        set(terrain, "WaterWaveSpeed", 0)
-        set(terrain, "WaterReflectance", 0)
-        set(terrain, "Decoration", false)
+        hold(terrain, "WaterWaveSize", 0)
+        hold(terrain, "WaterWaveSpeed", 0)
+        hold(terrain, "WaterReflectance", 0)
+        hold(terrain, "Decoration", false)
     end
 
     -- pollen pop-ups
     Remotes.setPlayerSetting("PollenPopUps", false)
-    saved.popups = true
 
     -- particles
     task.spawn(function()
         for index, instance in ipairs(workspace:GetDescendants()) do
-            if saved == nil then
+            if not active then
                 return -- switched off while sweeping
             end
             switchOff(instance)
@@ -133,42 +113,34 @@ local function start()
         end
     end)
     TaskManager:Add("lite.particles", workspace.DescendantAdded:Connect(function(instance)
-        task.defer(switchOff, instance)
+        if isLook(instance) then
+            task.defer(switchOff, instance)
+        end
     end))
 end
 
 local function stop()
     TaskManager:Cancel("lite.particles")
-    local state = saved
-    saved = nil
-    if not state then
+    if not active then
         return
     end
-    pcall(function()
-        if state.quality then
-            settings().Rendering.QualityLevel = state.quality
-        end
-    end)
-    for _, record in ipairs(state.records) do
-        if record.instance.Parent then
-            for property, value in pairs(record.values) do
-                set(record.instance, property, value)
-            end
-        end
-    end
+    active = false
+    Overrides.release("lite")
+    -- the bees' trails stay off while Hide Bees hides them for good
+    local bees = Config.get("antilag.hidebees") == true and workspace:FindFirstChild("Bees") or nil
     for instance in pairs(looks) do
-        if instance.Parent then
-            set(instance, "Enabled", true)
+        if instance.Parent and not (bees and instance:IsDescendantOf(bees)) then
+            pcall(function()
+                instance.Enabled = true
+            end)
         end
     end
     table.clear(looks)
-    if state.popups then
-        Remotes.setPlayerSetting("PollenPopUps", true)
-    end
+    Remotes.setPlayerSetting("PollenPopUps", Config.get("misc.disablepopups") ~= true)
 end
 
 function Lite.active()
-    return saved ~= nil
+    return active
 end
 
 function Lite.init()

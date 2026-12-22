@@ -93,10 +93,7 @@ end
 -- ---------------------------------------------------------------------------
 -- stock, prices, budget
 
-local function itemCount(name)
-    local stats = GameModules.stats()
-    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs[name]) or 0
-end
+local itemCount = GameModules.itemCount
 
 function HiveBuilder.royalJellyLeft()
     local budget = tonumber(Config.get("hive.rjbudget")) or 0
@@ -237,7 +234,6 @@ end
 -- ---------------------------------------------------------------------------
 -- the Runner job
 
-HiveBuilder.itemCount = itemCount
 HiveBuilder.buy = buy
 
 local function nearHive()
@@ -342,7 +338,6 @@ function HiveBuilder.init()
     Runner.register({
         Name = "Hive builder",
         Priority = 79, -- below the planters (80), above the hunter (70). No StuckWatch: it stands at the hive on purpose
-        Flag = "hive.autobuild",
         Ready = ready,
         Run = run,
     })

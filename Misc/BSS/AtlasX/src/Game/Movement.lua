@@ -52,12 +52,13 @@ local RecordedRoutes = require("Game/RecordedRoutes")
 local BakedRoutes = require("Game/BakedRoutes")
 local Glide = require("Game/Glide")
 local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 
 local Movement = {}
 
 local generation = 0
 local noclipConnection = nil
-local savedCollisions = setmetatable({}, { __mode = "k" })
+local savedCollisions = Util.instanceMap()
 local noclipParts = {}
 local noclipCleanup = nil -- disconnects the DescendantAdded watcher
 -- { target = Vector3, bees = number }: targets the game sent us back from.
@@ -74,6 +75,9 @@ local REPORT_DISTANCE = 60
 local BLOCKED_RADIUS = 40
 
 Movement.lastResult = nil
+-- The last trip that says something about the place it went to: 60+ studs, or one the game refused.
+-- Short hops and cancelled trips are left out. Features/Runner.lua reads it after a job's run.
+Movement.lastTrip = nil
 
 local function humanoidState(state)
     local humanoid = Player.humanoid()
@@ -848,9 +852,9 @@ local function walkTo(token, target, options)
         end
         if not result then
             if info ~= "cancelled" then
-                Logger.debug("Walk route: " .. tostring(info) .. ", walking straight")
+                Logger.debug("Walk route: " .. tostring(info))
             end
-            return nil
+            return nil, info
         end
         return result, info
     end
@@ -864,7 +868,7 @@ local function walkTo(token, target, options)
         Logger.info(("Walk route: %s (baked), %d steps, %d studs"):format(bakedName, #baked, bakedLength))
         deadline = math.max(deadline, os.clock() + bakedLength / walkSpeed * 2 + 6)
     elseif planned then
-        local okStraight, straight = pcall(WalkPath.straightOk, root.Position, target)
+        local okStraight, straight = pcall(WalkPath.straightOk, root.Position, target, planYield(token, options))
         if okStraight and not straight then
             local result, info = plan(false)
             if result then
@@ -880,7 +884,7 @@ local function walkTo(token, target, options)
                 -- the planned way is longer than the straight line: more time
                 deadline = math.max(deadline, os.clock() + info.length / walkSpeed * 2 + 6)
             end
-            if not Movement.isCurrent(token) then
+            if not Movement.isCurrent(token) or info == "cancelled" then
                 return false, "cancelled"
             end
             -- No walkable way (a cannon trip, a gate, a wall too high): say so at once
@@ -941,9 +945,9 @@ local function walkTo(token, target, options)
                         return false, "cancelled"
                     end
                     -- walk the rest: plan again from wherever the character is
-                    local result = plan(true)
+                    local result, info = plan(true)
                     if not result then
-                        return false, "stuck"
+                        return false, info == "cancelled" and info or "stuck"
                     end
                     steps, index = result, 1
                     deadline = math.max(deadline, os.clock() + 12)
@@ -973,9 +977,9 @@ local function walkTo(token, target, options)
                 table.insert(blockedPoints, ahead)
                 Logger.info(("Walk stuck at %s, planning around it (%d/%d)"):format(formatPosition(current.Position), replans, MAX_REPLANS))
             end
-            local result = plan(true)
+            local result, info = plan(true)
             if not result then
-                return false, "stuck"
+                return false, info == "cancelled" and info or "stuck"
             end
             steps, index = result, 1
             deadline = math.max(deadline, os.clock() + 12)
@@ -996,6 +1000,7 @@ end
 -- field for the rest of the session, which left the farmer idle.
 local BLOCK_STRIKES = 2
 local BLOCK_SECONDS = 600
+local BLOCK_NOTE_SECONDS = 300 -- a locked zone is mentioned in the log at most this often
 
 local function blockedEntry(target)
     for index = #blockedTargets, 1, -1 do
@@ -1044,7 +1049,10 @@ local function report(result, options)
     if result.reason == "cancelled" then
         return -- superseded by another move or stopped on purpose
     end
-    if not options.label and result.distance < REPORT_DISTANCE then
+    if result.distance >= REPORT_DISTANCE or result.sentTo or result.blockedBees then
+        Movement.lastTrip = result
+    end
+    if result.noted or (not options.label and result.distance < REPORT_DISTANCE) then
         return
     end
     if options.quiet and result.ok then
@@ -1057,7 +1065,10 @@ local function report(result, options)
     end
     local line = ("[%s FAIL] %s: %s after %.1f s"):format(result.mode == "Walk" and "Walk" or "Tween", name, result.reason, result.seconds)
     if result.sentTo then
-        line ..= (" (sent to %s; %d bees, this zone probably needs more)"):format(formatPosition(result.sentTo), Hive.beeCount())
+        line ..= (" (sent to %s%s)"):format(
+            formatPosition(result.sentTo),
+            options.neverLocked and "" or ("; %d bees, this zone probably needs more"):format(Hive.beeCount())
+        )
     elseif result.blockedBees then
         line ..= (" (the game sent you back from here with %d bees; skipped until you have more)"):format(result.blockedBees)
     end
@@ -1077,6 +1088,9 @@ end
         shouldContinue  function; returning false aborts the move
         label           name used in the [Tween OK] / [Tween FAIL] log line
         quiet           true: no [Tween OK] line
+        neverLocked     true: a place that is never closed (the own hive): always tried again
+        fallbackTween   a walk that fails: nil = fly there when there is no way or it stays stuck,
+                        true = after any failure, false = never
 ]]
 function Movement.to(target, options)
     options = options or {}
@@ -1088,10 +1102,15 @@ function Movement.to(target, options)
     local startPosition = Player.position()
     local startTime = os.clock()
     local mode = options.mode or Config.get("vars.movement")
-    local blocked = blockedEntry(target)
+    local blocked = not options.neverLocked and blockedEntry(target)
     if blocked then
+        local noted = blocked.notedAt ~= nil and startTime - blocked.notedAt < BLOCK_NOTE_SECONDS
+        if not noted then
+            blocked.notedAt = startTime
+        end
         report({
             ok = false,
+            noted = noted,
             reason = "zone locked",
             blockedBees = blocked.bees,
             target = target,
@@ -1099,31 +1118,31 @@ function Movement.to(target, options)
             distance = startPosition and (startPosition - target).Magnitude or 0,
             seconds = 0,
         }, options)
+        task.wait() -- see the end of this function
         return false, "zone locked"
     end
     local ok, reason, sentTo
     if mode == "Walk" then
+        local fallback = options.fallbackTween
         ok, reason, sentTo = walkTo(token, target, options)
         if not ok and Movement.isCurrent(token) then
             haltWalk() -- given up or interrupted: the walk order must not stay
         end
         if reason == "sent back by the game" then
-            options.fallbackTween = nil -- the game said no; flying there would be sent back too
-        end
-        -- No walkable way, or stuck even after replanning: fly there instead
-        -- (over or around obstacles, Game/Route.lua).
-        if not ok and not options.fallbackTween and options.fallbackTween ~= false
-            and (reason == "no path" or reason == "stuck") then
+            fallback = false -- the game said no; flying there would be sent back too
+        elseif not ok and fallback == nil and (reason == "no path" or reason == "stuck") then
+            -- No walkable way, or stuck even after replanning: fly there instead
+            -- (over or around obstacles, Game/Route.lua).
             Logger.info(("Walk %s: flying to %s instead"):format(reason, options.label or formatPosition(target)))
-            options.fallbackTween = true
+            fallback = true
         end
-        if not ok and options.fallbackTween and Movement.isCurrent(token) then
+        if not ok and fallback and Movement.isCurrent(token) then
             ok, reason, sentTo = tweenTo(token, target, options)
         end
     else
         ok, reason, sentTo = tweenTo(token, target, options)
     end
-    if sentTo then
+    if sentTo and not options.neverLocked then
         rememberBlocked(target)
     end
     report({
@@ -1135,6 +1154,9 @@ function Movement.to(target, options)
         distance = startPosition and (startPosition - target).Magnitude or 0,
         seconds = os.clock() - startTime,
     }, options)
+    if not ok then
+        task.wait() -- a trip can fail at once: a caller that tries again in a loop must not freeze the game
+    end
     return ok, reason
 end
 

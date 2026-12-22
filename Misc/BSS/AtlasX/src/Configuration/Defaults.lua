@@ -99,7 +99,7 @@ return {
         defaultMask = "None", -- mask to put back after converting / fighting
         instantToggle = false, -- use an instant converter instead of walking to the hive
         instantType = "Micro-Converter",
-        standInPrecise = false, -- Precise Convert: stand in the purple targets (Atlas default true). It needs the effect hook; every kick report so far had it on, so it starts off
+        standInPrecise = false, -- Precise Convert: stand in the purple targets (Atlas default true). Off: most kick reports had it on
         standInPreciseAt = 75, -- ...once the bag is this % full (Atlas default.json: 75)
     },
 
@@ -333,7 +333,8 @@ return {
         theme = "Classic Blue",
         animatedbg = true, -- Atlas X: moving theme backgrounds (off = still picture)
         mobilebutton = true,
-        toggleicon = "Atlas X", -- toggle button picture: Atlas X, Windy Bee, Precise Bee, Buoyant Bee
+        ministatus = true, -- the running task beside the toggle button while the window is hidden
+        toggleicon = "Atlas X", -- toggle button picture: a name from UI/IconThemes ("Windy Bee" ...)
         notifications = true,
         scale = 100, -- %
         width = 790, -- window size in pixels, Atlas's size (resize from the bottom-right corner)
@@ -344,6 +345,8 @@ return {
         stopkey = "None", -- key that flips Stop Everything (Config > Interface)
         lasttab = "Home", -- the tab that opens on load (remembered)
         folders = {}, -- folders you opened or closed: { ["Tab/Folder"] = "open" | "closed" }
+        windowplace = {}, -- where you dragged the window: { x scale, x px, y scale, y px }
+        buttonplace = {}, -- the same for the toggle button
     },
 
     sprouts = {

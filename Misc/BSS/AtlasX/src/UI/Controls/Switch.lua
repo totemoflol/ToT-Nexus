@@ -1,11 +1,8 @@
 --[[
     UI/Controls/Switch.lua
-    On/off toggle drawn like Atlas's: a 20 px row with a check box on the
-    left that shows a check mark (utf8.char(10003)) when on (Atlas option
-    toggles: checkmark.Text = enabled and "✓" or ""), and the name after it.
-    [Atlas shot] the box is 20 x 20, dark blue (the accent darkened), the
-    name GothamMedium 14 in light grey; a toggle with a description has a
-    round "?" on the right that shows it (the only way it is shown).
+    On/off switch; the whole row can be pressed. Classic: Atlas's check box on the left ([Atlas
+    shot] 20 x 20, dark blue, a check mark when on) and the name after it. Modern: the name on the
+    left and a sliding toggle on the right. Its description is shown by the "?" only.
 
         section:AddSwitch({
             Text = "Autofarm",
@@ -24,17 +21,21 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Style = require("UI/Style")
+local Toggle = require("UI/Toggle")
 local Binding = require("UI/Binding")
 local Info = require("UI/Controls/Info")
+
+local DETAIL_WIDTH = 70
 
 return function(section, options)
     local control = { Section = section }
     local value = false
+    local toggle, detail
+    local detailText = ""
 
     local frame = Create("TextButton", {
         Name = "Switch",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, Theme.Sizes.ControlHeight),
         Text = "",
         AutoButtonColor = false,
         LayoutOrder = Create.nextOrder(),
@@ -42,79 +43,70 @@ return function(section, options)
     })
     control.Frame = frame
 
-    local box = Create("Frame", {
-        Name = "Box",
-        Size = UDim2.fromOffset(Theme.Sizes.ControlHeight, Theme.Sizes.ControlHeight),
-        Parent = frame,
-    }, { Create.corner(Theme.Sizes.Corner) })
-    Style.check(box, function()
-        return value
-    end)
-    local checkmark = Create.text({
-        Name = "Checkmark",
-        Text = "",
-        Font = Theme.Fonts.Medium,
-        TextSize = 18,
-        TextColor3 = Theme.Colors.Text,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        Size = UDim2.fromScale(1, 1),
-        Parent = box,
-    })
-
-    local hasInfo = Info.has(options)
-    local detailWidth = options.Detail and 62 or 0
-    Create.text({
-        Name = "Label",
-        Text = tostring(options.Text or ""),
-        Font = Theme.Fonts.Regular,
-        TextSize = Theme.Sizes.TextSize,
-        TextColor3 = Theme.Colors.SubText,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(Theme.Sizes.ControlHeight + 5, 0),
-        Size = UDim2.new(1, -(Theme.Sizes.ControlHeight + 5) - (hasInfo and 32 or 0) - detailWidth, 1, 0),
-        Parent = frame,
-    })
-
-    -- a small text on the right (a timer, a count ...), set with control:SetDetail
-    local detail
-    if options.Detail then
-        detail = Create.text({
-            Name = "Detail",
-            Text = "",
-            Font = Theme.Fonts.Regular,
-            TextSize = 11,
-            TextColor3 = Theme.Colors.SubText,
-            TextXAlignment = Enum.TextXAlignment.Right,
-            AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, hasInfo and -30 or -8, 0, 0),
-            Size = UDim2.new(0, detailWidth, 1, 0),
-            Parent = frame,
-        })
-    end
-
-    -- round "?" button on the right: the only way the description is shown
-    Info.attach(section, frame, options, { Position = UDim2.new(1, -12, 0.5, 0), ZIndex = 2 })
-
-    local function render()
-        checkmark.Text = value and Theme.CheckMark or ""
-        Theme.restyle(box)
-    end
-
     local function apply(newValue)
-        value = newValue == true
-        render()
+        newValue = newValue == true
+        if newValue ~= value then
+            value = newValue
+            section:_switched(value and 1 or -1)
+        end
+        toggle:Set(value, true)
     end
 
     value = Binding.attach(control, options, apply) == true
-    render()
+    if value then
+        section:_switched(1)
+    end
 
-    section.Window.Maid:Give(frame.MouseButton1Click:Connect(function()
-        value = not value
-        render()
+    Theme.layout(frame, function(_, sizes, modern)
+        frame:ClearAllChildren()
+        frame.Size = UDim2.new(1, 0, 0, sizes.ControlHeight)
+        local left, right -- px taken at both sides of the name
+        if modern then
+            toggle = Toggle.new(frame, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5) })
+            left, right = 0, Toggle.WIDTH + 8
+        else
+            toggle = Toggle.new(frame, {})
+            left, right = sizes.ControlHeight + 5, Info.has(options) and 32 or 0
+        end
+        toggle:Set(value)
+        if options.Detail then
+            detail = Create.text({
+                Name = "Detail",
+                Text = detailText,
+                TextSize = 11,
+                TextColor3 = modern and "@Hint" or "@SubText",
+                TextXAlignment = Enum.TextXAlignment.Right,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, -math.max(right, 8), 0, 0),
+                Size = UDim2.new(0, DETAIL_WIDTH, 1, 0),
+                Parent = frame,
+            })
+            right += DETAIL_WIDTH
+        end
+        local label = Create.text({
+            Name = "Label",
+            Text = tostring(options.Text or ""),
+            TextSize = sizes.TextSize,
+            TextColor3 = "@SubText",
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Position = UDim2.fromOffset(left, 0),
+            Size = UDim2.new(1, -left - right, 1, 0),
+            Parent = frame,
+        })
+        Info.attach(section, frame, options, { Position = UDim2.new(1, -12, 0.5, 0) })
+        if modern then
+            Style.hover(label, function(over)
+                label.TextColor3 = Theme.Colors[over and "Text" or "SubText"]
+            end)
+        end
+    end)
+
+    frame.MouseButton1Click:Connect(function()
+        apply(not value)
         Binding.write(control, options, value)
-    end))
+    end)
 
-    section:_register(frame, options.Text)
+    section:_register(frame, options.Text, options.Tooltip)
 
     function control:Set(newValue)
         apply(newValue)
@@ -126,8 +118,10 @@ return function(section, options)
     end
 
     function control:SetDetail(text)
-        if detail then
-            detail.Text = tostring(text)
+        text = tostring(text)
+        if detail and text ~= detailText then
+            detailText = text
+            detail.Text = text
         end
     end
 

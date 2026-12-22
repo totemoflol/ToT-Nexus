@@ -38,23 +38,30 @@ function Fields.zone(name)
     return zones and zones:FindFirstChild(name)
 end
 
--- Field names present in the game (falls back to the static list).
-function Fields.names()
-    local zones = workspace:FindFirstChild("FlowerZones")
-    if not zones then
-        return table.clone(Data.Fields)
+-- The farmable field names in the game, sorted; read again every NAMES_TTL seconds.
+local NAMES_TTL = 5
+local lastNames, namesAt = nil, -math.huge
+
+local function present()
+    if lastNames and os.clock() - namesAt < NAMES_TTL then
+        return lastNames
     end
     local names = {}
-    for _, zone in ipairs(zones:GetChildren()) do
+    local zones = workspace:FindFirstChild("FlowerZones")
+    for _, zone in ipairs(zones and zones:GetChildren() or {}) do
         if zone:IsA("BasePart") and not Fields.NOT_FARMABLE[zone.Name] then
             table.insert(names, zone.Name)
         end
     end
-    if #names == 0 then
-        return table.clone(Data.Fields)
-    end
     table.sort(names)
+    lastNames, namesAt = names, os.clock()
     return names
+end
+
+-- Field names present in the game (falls back to the static list).
+function Fields.names()
+    local names = present()
+    return table.clone(#names > 0 and names or Data.Fields)
 end
 
 -- Same as names() with "None" first (optional field slots).
@@ -99,7 +106,10 @@ end
 
 -- Name of the field containing `position`, or nil.
 function Fields.at(position)
-    for _, name in ipairs(Fields.names()) do
+    if not position then
+        return nil
+    end
+    for _, name in ipairs(present()) do
         if Fields.contains(name, position) then
             return name
         end

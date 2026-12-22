@@ -57,17 +57,12 @@ function FightItems.wanted(fight)
         or (Config.get("combat.starsaw") == true and listed("combat.wlstarsaw", fight))
 end
 
-local function stingerCount()
-    local stats = GameModules.stats()
-    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.Stinger) or 0
-end
-
 -- Uses a Stinger when the cooldown allows. Returns true when one was used.
 function FightItems.use(reason)
     if os.clock() - lastStinger < COOLDOWN then
         return false
     end
-    if stingerCount() <= 0 then
+    if GameModules.itemCount("Stinger") <= 0 then
         return false
     end
     lastStinger = os.clock()

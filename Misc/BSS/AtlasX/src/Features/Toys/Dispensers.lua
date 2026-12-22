@@ -103,7 +103,7 @@ local function unneededReason(name)
         return nil
     end
     if name == "Free Robo Pass Dispenser" then
-        return "Atlas X has no Robo Bear challenge"
+        return not (Config.get("rbc.enabled") and Config.get("rbc.autostart")) and "Robo Bear Challenge > Auto Start is off" or nil
     elseif name == "Free Ant Pass Dispenser" then
         return Config.get("ant.enabled") ~= true and "the Ant Challenge is off" or nil
     end
@@ -183,18 +183,23 @@ function Dispensers.resetTimers()
     save()
 end
 
+-- { { Name, Seconds (<= 0: ready), Skipped = why it is left out or nil }, ... } of the selected toys.
+function Dispensers.timers()
+    local list = {}
+    local now = os.time()
+    for _, name in ipairs(selectedToys()) do
+        local skip = skipped[name] -- what the job found; nothing is read from the game here
+        table.insert(list, { Name = name, Seconds = (nextUse[name] or 0) - now, Skipped = skip and skip.reason or nil })
+    end
+    return list
+end
+
 -- "Wealth Clock: ready" style lines for the Toys tab.
 function Dispensers.describe()
     local lines = {}
-    local now = os.time()
-    for _, name in ipairs(selectedToys()) do
-        local remaining = (nextUse[name] or 0) - now
-        local skip = skipped[name] -- what the job found; nothing is read from the game here
-        if skip and skip.reason then
-            table.insert(lines, name .. ": skipped, " .. skip.reason)
-        else
-            table.insert(lines, name .. ": " .. (remaining > 0 and Util.formatDuration(remaining) or "ready"))
-        end
+    for _, toy in ipairs(Dispensers.timers()) do
+        local state = toy.Skipped and ("skipped, " .. toy.Skipped) or toy.Seconds > 0 and Util.formatDuration(toy.Seconds) or "ready"
+        table.insert(lines, toy.Name .. ": " .. state)
     end
     if #lines == 0 then
         return "No toys selected (or Toys is off)"
@@ -208,7 +213,7 @@ function Dispensers.init()
         Name = "Toys",
         Priority = 90,
         StuckWatch = true,
-        Flag = "toys.enabled",
+        TripPauseMax = 0, -- each toy waits by itself (retryDelay)
         Ready = function()
             return nextDueToy() ~= nil
         end,

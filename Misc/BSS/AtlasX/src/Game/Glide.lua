@@ -41,6 +41,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Slice = require("Core/Slice")
 local Player = require("Game/Player")
 local Input = require("Game/Input")
 local GameModules = require("Game/GameModules")
@@ -423,7 +424,6 @@ local MIN_SIDEWAYS = 10
 local PREP_GROUND = 1.0 -- seconds to jump and open the glider from the ground
 local INTERIOR_STEP = 30
 local MAX_PLANS = 24 -- flights checked per walk
-local SLICE = 0.004 -- seconds of planning before the frame is given back
 local SHORTCUT_CACHE_SECONDS = 600
 local shortcutCache, shortcutCount = {}, 0
 local JUMP_COST = 0.3 -- seconds a jump step costs a walker
@@ -431,13 +431,6 @@ local FLIGHT_START = 0.7 -- seconds a recorded flight (jump) takes
 
 local function flatDistance(a, b)
     return math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2)
-end
-
-local function planYield(yieldFn)
-    if yieldFn and yieldFn() == false then
-        return false
-    end
-    return true
 end
 
 --[[
@@ -465,6 +458,9 @@ function Glide.shortcuts(start, steps, walkSpeed, yieldFn)
         return nil
     end
     local result, info = Glide.shortcutsUncached(start, steps, walkSpeed, yieldFn, stats)
+    if info == "cancelled" then
+        return nil -- called off half-way: says nothing about this walk
+    end
     if shortcutCount >= 40 then
         shortcutCache, shortcutCount = {}, 0
     end
@@ -553,18 +549,15 @@ function Glide.shortcutsUncached(start, steps, walkSpeed, yieldFn, stats)
 
     -- Check the flights (the Blockcast plans), at most MAX_PLANS of them ----------
     local valid = {}
-    local sliceStart = os.clock()
+    local slice = Slice.new(yieldFn)
     for index = 1, math.min(#candidates, MAX_PLANS) do
         local edge = candidates[index]
         local plan, wasCached = Glide.plan(edge.from, nodes[edge.b].pos, stats.speed, stats.float)
         if plan and plan.reach and plan.clear then
             valid[#valid + 1] = edge
         end
-        if not wasCached and os.clock() - sliceStart >= SLICE then
-            if not planYield(yieldFn) then
-                return nil
-            end
-            sliceStart = os.clock()
+        if not wasCached and not slice() then
+            return nil, "cancelled"
         end
     end
     if #valid == 0 then

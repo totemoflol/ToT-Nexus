@@ -1,113 +1,49 @@
 --[[
     UI/Style.lua
-    How each kind of element is dressed for the current theme style
-    (Theme.Style): "Classic" is Atlas's flat look and leaves elements exactly
-    as Atlas draws them; "Modern" adds gradients, fine edges and accents.
+    How the parts of the window are dressed in the two styles (Theme.Style): "Classic" is Atlas's
+    flat look, "Modern" has quiet fills with fine edges and one accent gradient for what is on or
+    important. Everything here follows theme changes by itself (Theme.style / Theme.bind).
 
-    Every helper registers with Theme.style(), so the dressing follows theme
-    changes. Gradients and strokes it adds are named "ThemeGradient" and
-    "ThemeStroke" and are only enabled in the Modern style.
-
-        Style.button(button)          accent gradient fill
-        Style.edge(frame)             a faint light edge (inputs, cards)
-        Style.check(box, getValue)    check box: accent gradient when on
-        Style.fill(indicator)         slider fill gradient
+        Style.surface(box, "Control", 0.93)   a filled box with a fine edge (Modern)
+        Style.accent(frame, "Accent")         the accent gradient (Modern) or a flat colour (Classic)
+        Style.button(button, getKind)         "primary", "danger" or plain, with hover
+        Style.hover(button, fn)               fn(true / false); a finger does not hover
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Animate = require("UI/Animate")
+local Services = require("Core/Services")
 local Theme = require("UI/Theme")
 
 local Style = {}
 
 local WHITE = Color3.new(1, 1, 1)
+local BLACK = Color3.new(0, 0, 0)
 
-function Style.sequence(a, b)
-    return ColorSequence.new(a, b)
+local function child(instance, className, name)
+    local found = instance:FindFirstChild(name)
+    if not found then
+        found = Instance.new(className)
+        found.Name = name
+        found.Parent = instance
+    end
+    return found
 end
 
--- The element's own UIGradient (made on first use).
+-- The element's own UIGradient / UIStroke (made on first use).
 function Style.gradient(instance)
-    local gradient = instance:FindFirstChild("ThemeGradient")
-    if not gradient then
-        gradient = Instance.new("UIGradient")
-        gradient.Name = "ThemeGradient"
-        gradient.Parent = instance
-    end
-    return gradient
+    return child(instance, "UIGradient", "ThemeGradient")
 end
 
---[[
-    A UIGradient also colours the text of the TextButton it sits on (accent
-    purple/pink on tab names, and the see-through end of the header wash
-    fading the folder titles). Style.shieldText draws the text in a child
-    label instead, which the gradient does not touch: the button keeps its
-    real Text (sizing, search, code reading it) but its own text is made
-    invisible, and a child label above it follows Text, TextColor3, Font,
-    TextSize, alignment, RichText and wrapping.
-]]
-local MIRRORED = {
-    "Text", "TextColor3", "Font", "FontFace", "TextSize", "TextXAlignment", "TextYAlignment",
-    "RichText", "TextWrapped", "TextTruncate", "LineHeight",
-}
-
-function Style.shieldText(instance)
-    if instance:FindFirstChild("TextMirror") then
-        return
-    end
-    local mirror = Instance.new("TextLabel")
-    mirror.Name = "TextMirror"
-    mirror.BackgroundTransparency = 1
-    mirror.BorderSizePixel = 0
-    mirror.Size = UDim2.fromScale(1, 1)
-    mirror.Active = false
-    mirror.ZIndex = instance.ZIndex + 1
-    local function sync(property)
-        local ok, value = pcall(function()
-            return instance[property]
-        end)
-        if ok then
-            pcall(function()
-                mirror[property] = value
-            end)
-        end
-    end
-    for _, property in ipairs(MIRRORED) do
-        sync(property)
-        instance:GetPropertyChangedSignal(property):Connect(function()
-            sync(property)
-        end)
-    end
-    instance:GetPropertyChangedSignal("ZIndex"):Connect(function()
-        mirror.ZIndex = instance.ZIndex + 1
-    end)
-    instance.TextTransparency = 1
-    mirror.Parent = instance
-end
-
--- The element's own UIStroke (made on first use).
 function Style.stroke(instance)
     local stroke = instance:FindFirstChild("ThemeStroke")
     if not stroke then
-        stroke = Instance.new("UIStroke")
-        stroke.Name = "ThemeStroke"
+        stroke = child(instance, "UIStroke", "ThemeStroke")
         stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-        stroke.Parent = instance
     end
     return stroke
 end
-
-local function disable(instance)
-    local gradient = instance:FindFirstChild("ThemeGradient")
-    if gradient then
-        gradient.Enabled = false
-    end
-    local stroke = instance:FindFirstChild("ThemeStroke")
-    if stroke then
-        stroke.Enabled = false
-    end
-end
-Style.disable = disable
 
 local function luminance(color)
     return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
@@ -118,35 +54,49 @@ end
 function Style.onAccent(colors)
     local bright = math.max(luminance(colors.Accent), luminance(colors.Accent2 or colors.Accent))
     if bright > 0.55 then
-        return Theme.mix(colors.Window, Color3.new(0, 0, 0), 0.4)
+        return Theme.mix(colors.Window, BLACK, 0.4)
     end
     return colors.Text
 end
 
--- Fills `instance` with the accent gradient (Modern) or `classicKey`
--- (Classic).
-local function accentFill(instance, style, colors, classicKey, rotation)
+-- Paints `instance` with the accent gradient (Modern; `transparency` 0-1) or the flat colour
+-- `classicKey` (Classic). A gradient also tints the text of the object it sits on, so text
+-- belongs on a child label.
+function Style.paintAccent(instance, style, colors, classicKey, transparency, rotation)
     if style == "Modern" then
-        instance.BackgroundColor3 = WHITE
         local gradient = Style.gradient(instance)
-        gradient.Color = Style.sequence(colors.Accent, colors.Accent2)
-        gradient.Transparency = NumberSequence.new(0)
+        gradient.Color = ColorSequence.new(colors.Accent, colors.Accent2)
         gradient.Rotation = rotation or 0
         gradient.Enabled = true
+        instance.BackgroundColor3 = WHITE
     else
-        disable(instance)
-        instance.BackgroundColor3 = colors[classicKey]
+        Style.plain(instance)
+        instance.BackgroundColor3 = colors[classicKey or "Accent"]
+    end
+    if transparency then
+        instance.BackgroundTransparency = style == "Modern" and transparency or 0
     end
 end
-Style.accentFill = accentFill
 
--- A faint light edge.
-local function edge(instance, style, colors, transparency)
-    if style == "Modern" then
+function Style.plain(instance)
+    local gradient = instance:FindFirstChild("ThemeGradient")
+    if gradient then
+        gradient.Enabled = false
+    end
+end
+
+function Style.accent(instance, classicKey, transparency, rotation)
+    return Theme.style(instance, function(target, style, colors)
+        Style.paintAccent(target, style, colors, classicKey, transparency, rotation)
+    end)
+end
+
+-- A fine light edge in the Modern style (transparency 1 = none).
+function Style.paintEdge(instance, style, color, transparency)
+    if style == "Modern" and transparency < 1 then
         local stroke = Style.stroke(instance)
-        stroke.Color = colors.Text
-        stroke.Thickness = 1
-        stroke.Transparency = transparency or 0.9
+        stroke.Color = color
+        stroke.Transparency = transparency
         stroke.Enabled = true
     else
         local stroke = instance:FindFirstChild("ThemeStroke")
@@ -155,64 +105,76 @@ local function edge(instance, style, colors, transparency)
         end
     end
 end
-Style.edgeOf = edge
 
-function Style.button(button)
-    return Theme.style(button, function(instance, style, colors)
-        accentFill(instance, style, colors, "Accent", 0)
-        edge(instance, style, colors, 0.82)
-        instance.TextColor3 = style == "Modern" and Style.onAccent(colors) or colors.Text
-    end)
-end
-
--- Inputs (dropdowns, textboxes, slider bars): a fine edge in Modern.
 function Style.edge(instance, transparency)
     return Theme.style(instance, function(target, style, colors)
-        edge(target, style, colors, transparency)
+        Style.paintEdge(target, style, colors.Text, transparency or 0.92)
     end)
 end
 
--- Check box: Classic keeps Atlas's dark-accent box; Modern shows a plain
--- box with an edge while off and an accent gradient while on.
-function Style.check(box, getValue)
-    return Theme.style(box, function(instance, style, colors)
-        local mark = instance:FindFirstChild("Checkmark")
+-- A box that holds something: filled with palette colour `key`, a fine edge in Modern.
+function Style.surface(instance, key, edge)
+    Theme.bind(instance, "BackgroundColor3", key or "Control")
+    return Style.edge(instance, edge or 0.93)
+end
+
+-- fn(true) when the mouse comes over `button`, fn(false) when it leaves. A finger does not
+-- hover: it would leave the button lit after a tap.
+function Style.hover(button, fn)
+    button.MouseEnter:Connect(function()
+        if Services.UserInputService:GetLastInputType() ~= Enum.UserInputType.Touch then
+            fn(true)
+        end
+    end)
+    button.MouseLeave:Connect(function()
+        fn(false)
+    end)
+end
+
+-- Fades a surface between its resting and its hover colour.
+function Style.hoverFill(button, key, hoverKey)
+    Style.hover(button, function(over)
+        Animate.tween(button, { BackgroundColor3 = Theme.Colors[over and hoverKey or key] }, 0.12)
+    end)
+end
+
+--[[
+    A button. Modern: "primary" is the accent gradient, "danger" a red tint, anything else a quiet
+    fill. Classic: every button is Atlas's blue one. `label` is the TextLabel (or the button
+    itself) that shows the text; give primary buttons their own label (see paintAccent). `mark` is
+    a "?" on the button, if any.
+]]
+function Style.button(button, label, kind, mark)
+    local over = false
+    Theme.style(button, function(_, style, colors)
+        local text = colors.Text
+        if style ~= "Modern" then
+            Style.plain(button)
+            Style.paintEdge(button, style, WHITE, 1)
+            button.BackgroundColor3 = colors.Accent
+            button.BackgroundTransparency = over and 0.15 or 0
+        elseif kind == "primary" then
+            Style.paintAccent(button, style, colors)
+            Style.paintEdge(button, style, WHITE, over and 0.55 or 0.8)
+            button.BackgroundTransparency = 0
+            text = Style.onAccent(colors)
+        else
+            Style.plain(button)
+            local fill = kind == "danger" and Theme.mix(colors.Control, colors.Bad, 0.22) or colors.Control
+            button.BackgroundColor3 = over and Theme.mix(fill, colors.Text, 0.1) or fill
+            button.BackgroundTransparency = 0
+            Style.paintEdge(button, style, kind == "danger" and colors.Bad or colors.Text, kind == "danger" and 0.7 or 0.9)
+            text = kind == "danger" and Theme.mix(colors.Text, colors.Bad, 0.35) or colors.Text
+        end
+        label.TextColor3 = text
         if mark then
-            mark.TextColor3 = (style == "Modern" and getValue()) and Style.onAccent(colors) or colors.Text
-        end
-        if style == "Modern" then
-            if getValue() then
-                accentFill(instance, style, colors, "ToggleBox", 45)
-                edge(instance, style, colors, 1)
-            else
-                local gradient = instance:FindFirstChild("ThemeGradient")
-                if gradient then
-                    gradient.Enabled = false
-                end
-                instance.BackgroundColor3 = colors.Control
-                edge(instance, style, colors, 0.82)
-            end
-        else
-            disable(instance)
-            instance.BackgroundColor3 = colors.ToggleBox
+            mark.TextColor3 = text
+            mark.BackgroundColor3 = text
         end
     end)
-end
-
--- Slider fill: Atlas's grey bar (Classic) or a soft accent gradient.
-function Style.fill(indicator)
-    return Theme.style(indicator, function(instance, style, colors)
-        if style == "Modern" then
-            instance.BackgroundColor3 = WHITE
-            local gradient = Style.gradient(instance)
-            gradient.Color = Style.sequence(colors.Accent, colors.Accent2)
-            gradient.Transparency = NumberSequence.new(0.35)
-            gradient.Rotation = 0
-            gradient.Enabled = true
-        else
-            disable(instance)
-            instance.BackgroundColor3 = colors.SliderFill
-        end
+    Style.hover(button, function(value)
+        over = value
+        Theme.restyle(button)
     end)
 end
 

@@ -13,13 +13,17 @@
     Job fields:
         Name      shown in the status bar
         Priority  higher runs first
-        Flag      optional setting that enables the job
-        Ready()   returns true when the job wants to run
+        Ready()   returns true when the job wants to run (its own switch included)
         Run(job)  does the work; may yield; should return reasonably often
         StuckWatch  optional: a trip job. If three runs in a row last 15 s or
                   more without the character moving 5 studs, the job is
                   paused for 5 minutes (so a trip that cannot happen never
                   keeps the character away from farming)
+        TripPauseMax  optional: longest pause (seconds, default 600) after runs
+                  that ended because the place could not be reached. Such a job
+                  is paused for 20 s, then 40, 80 ..., so that one locked field
+                  or unreachable monster never keeps the others waiting.
+                  0 = never paused (the job has its own waiting rules)
 
     Features that do NOT move the character (item use, hive rolling,
     webhook ...) run as TaskManager loops instead.
@@ -72,6 +76,9 @@ local STUCK_DISTANCE = 5
 local STUCK_RUNS = 3
 local STUCK_PAUSE = 300
 local stuckRuns = {} -- job -> consecutive runs without movement
+local TRIP_PAUSE = 20
+local TRIP_PAUSE_MAX = 600
+local tripFails = {} -- job -> runs in a row that ended with a failed trip
 
 local function isReady(job)
     if job.PausedUntil and os.clock() < job.PausedUntil then
@@ -97,9 +104,30 @@ local function pickJob()
     return nil
 end
 
+-- A run whose last trip failed (locked zone, sent back, no way there) pauses the job for a while.
+local function checkTrip(job, tripBefore)
+    local trip = Movement.lastTrip
+    if trip == nil or trip == tripBefore or job.TripPauseMax == 0 then
+        return
+    end
+    if trip.ok then
+        tripFails[job] = nil
+        return
+    end
+    local fails = (tripFails[job] or 0) + 1
+    tripFails[job] = fails
+    local seconds = math.min(TRIP_PAUSE * 2 ^ (fails - 1), job.TripPauseMax or TRIP_PAUSE_MAX)
+    Runner.pause(job, seconds)
+    Logger.info(("%s: could not get there (%s); next try in %d s"):format(job.Name, tostring(trip.reason), seconds))
+end
+
 -- Status text (Home tab, top bar).
 function Runner.setStatus(text)
-    statusText = tostring(text)
+    text = tostring(text)
+    if text == statusText then
+        return
+    end
+    statusText = text
     for _, listener in ipairs(statusListeners) do
         task.spawn(listener, statusText)
     end
@@ -174,8 +202,10 @@ local function loop()
             Runner.setStatus(job.Name)
             local started = os.clock()
             local startPosition = job.StuckWatch and Player.position() or nil
+            local tripBefore = Movement.lastTrip
             local ok, err = xpcall(job.Run, debug.traceback, job)
             currentJob = nil
+            table.clear(readyAt) -- what this run changed (a wait, a finished task) counts for the next job at once
             if startPosition then
                 local endPosition = Player.position()
                 local moved = endPosition and (endPosition - startPosition).Magnitude or math.huge
@@ -190,6 +220,7 @@ local function loop()
                     stuckRuns[job] = nil
                 end
             end
+            checkTrip(job, tripBefore)
             if not ok then
                 Logger.error(job.Name .. " failed: " .. tostring(err))
                 task.wait(2)
@@ -197,10 +228,7 @@ local function loop()
                 task.wait(0.5) -- job returned instantly; avoid a busy loop
             end
         else
-            local idleText = paused and "Stopped" or "Idle"
-            if statusText ~= idleText then
-                Runner.setStatus(idleText)
-            end
+            Runner.setStatus(paused and "Stopped" or "Idle")
             task.wait(0.5)
         end
         task.wait()

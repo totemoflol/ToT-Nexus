@@ -357,12 +357,20 @@ function MemoryMatch.run(job)
     Logger.success("Memory Match: " .. lastResult)
 end
 
-function MemoryMatch.status()
-    local lines = { "Last game: " .. lastResult }
+-- { { Name, Seconds (<= 0: ready) }, ... } of the games that are switched on.
+function MemoryMatch.timers()
+    local list = {}
     local now = os.time()
     for _, entry in ipairs(selectedGames()) do
-        local remaining = (nextPlay[entry.name] or 0) - now
-        table.insert(lines, entry.name .. ": " .. (remaining > 0 and Util.formatDuration(remaining) or "ready"))
+        table.insert(list, { Name = entry.name, Seconds = (nextPlay[entry.name] or 0) - now })
+    end
+    return list
+end
+
+function MemoryMatch.status()
+    local lines = { "Last game: " .. lastResult }
+    for _, game in ipairs(MemoryMatch.timers()) do
+        table.insert(lines, game.Name .. ": " .. (game.Seconds > 0 and Util.formatDuration(game.Seconds) or "ready"))
     end
     return table.concat(lines, "\n")
 end
@@ -372,7 +380,7 @@ function MemoryMatch.init()
     Runner.register({
         Name = "Memory Match",
         Priority = 88,
-        Flag = "memorymatch.enabled",
+        TripPauseMax = 0, -- each board waits by itself
         Ready = function()
             return nextDueGame() ~= nil
         end,

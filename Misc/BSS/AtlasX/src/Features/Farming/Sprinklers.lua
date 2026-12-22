@@ -45,6 +45,7 @@ local LAYOUTS = {
 }
 
 local REPLACE_AFTER = 20 * 60 -- re-place in the same field after 20 minutes
+local RETRY_AFTER = 60 -- ... or after a minute when none was seen to appear
 local PLACED_RADIUS = 8 -- studs: a gadget this close to the spot counts as placed
 local CONFIRM_SECONDS = 2 -- how long to wait for the gadget to appear
 
@@ -164,7 +165,7 @@ function Sprinklers.place(field, shouldContinue)
 
     lastField = field
     lastSprinkler = sprinkler
-    lastPlaced = os.clock()
+    lastPlaced = os.clock() - (placed > 0 and 0 or REPLACE_AFTER - RETRY_AFTER)
     if placed == #points then
         Logger.success(("[Sprinkler OK] placed %d %s in %s"):format(placed, sprinkler, field))
     else

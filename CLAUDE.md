@@ -43,7 +43,10 @@ window with a stand-in font and picture. NOT run in Roblox.
 ## Atlas X layout (`Misc/BSS/AtlasX/`)
 
 - `Main.lua` is the loader: `Source = "remote"` fetches `src/` files.
-  `dist/AtlasX.lua` is the single-file bundle.
+  `dist/AtlasX.lua` is the single-file bundle. When the bundle fails to
+  start, `Main.lua` runs `PREVIOUS_BUILD` (a bundle by commit) instead and
+  writes the reason to `AtlasX/start-error.txt`. Raise that commit once a
+  newer build has been seen working in the game.
 - Loadstring for the owner:
   `loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Misc/BSS/AtlasX/dist/AtlasX.lua"))()`
 - Every module starts with `local require = ...` and requires by path,
@@ -72,8 +75,11 @@ window with a stand-in font and picture. NOT run in Roblox.
     its setting.
   - `Runner.lua` runs one job at a time, by priority: claim hive 200,
     convert 100, RBC 95, toys 90, Memory Match 88, wind shrine 85,
-    planters 80, hunter 70, boss 68, puffshrooms 65, bug run 60,
-    follow 55, autofarm 10.
+    quests 83, Blender 82, planters 80, hive builder 79, basic bees 78,
+    hunter 70, boss 68, Ant Challenge 66, puffshrooms 65, bug run 60,
+    follow 55, autofarm 10. A job whose trip failed is paused 20 s, then
+    40, 80 ... 600 (`TripPauseMax`; 0 = the job has its own waits, usually
+    `Core/Backoff`, one per target).
   - `Farming/FarmState.setOverride(source, field, priority, reason)`
     sends Autofarm to another field. Quest farming uses priority 20 and
     sprouts 40.
@@ -83,8 +89,20 @@ window with a stand-in font and picture. NOT run in Roblox.
     on Atlas's 1–12 scale.
   - Also `Fields`, `Bosses` (timer labels, ContentText first),
     `Monsters`, `Remotes`, `Player`.
-- `src/UI/` is a library styled after Atlas's UI. `src/Tabs/*.lua` holds
-  one file per tab; `Tabs/Order.lua` sets their order.
+- `src/Core/`: also `Backoff` (growing waits per target), `Overrides`
+  (game properties that more than one feature changes: always go through
+  it for Lighting, Terrain and the quality level) and `Slice` (long
+  planning spread over frames).
+- `src/UI/` is the window; the head of `Library.lua` lists its parts.
+  `Theme.lua` has colours, fonts and sizes, `Preferences.lua` connects the
+  window to its settings. Two styles with the same controls: Classic
+  (Atlas's flat look) and Modern (glass cards on a scene). Build whatever
+  differs between them inside `Theme.layout(frame, fn)`: it runs again when
+  the theme changes style. Three ScreenGuis: `AtlasXScene` (moving
+  background), `AtlasX` (window), `AtlasXHud` (round button, Mini Status,
+  messages), because Roblox redraws a whole ScreenGui when anything in it
+  moves. `src/Tabs/*.lua` holds one file per tab; `Tabs/Order.lua` sets
+  their order.
   - Atlas features Atlas X lacks are drawn in Atlas's place with
     `Section:AddMissing(kind, name)`, shown dimmed with " !".
   - A folder where every control is missing uses `{ Missing = true }`.
@@ -142,7 +160,7 @@ Tested live 2026-12-12 (commits 5ae9a2d, 6a83198):
   Preset 1, save, reload; all 186 UI flags have defaults.
 - Backups of the owner's configs from before the migration:
   `AtlasX_Dev/backup/` in the executor workspace.
-- Build script: recreated in the session scratchpad each time (see below).
+- Build script: `Misc/BSS/tools/atlasx_build.py` (see below).
 
 Changed 2026-12-13 (commits 473afa5..9df79e0):
 - Auto Progression: GetCost can return a list (honey + materials) for
@@ -1433,6 +1451,39 @@ Mobs starts a fight, on Autofarm / Puffshrooms travel to a field with a mob, and
 the spawner (cave spawners use the nearest of the mob's `Data.MonsterFields`). Offline only (Superbia needs
 reconnecting).
 
+Changed 2026-12-22 (owner: "fix up everything and better designs and qol and optimisation updates"). NOT run in
+Roblox: Superbia refused the sign-in all day. Everything below was checked in an offline copy of Roblox (API, layout,
+physics, a small map and the game's modules, all mocked; see "Build and tests"), so real map geometry, server answers
+and how it looks on the owner's screen are open.
+Fixed (found by reading and by the offline runs):
+- A trip that cannot work no longer repeats for ever. Runner pauses the job after a failed trip; planters,
+  puffshrooms, hunter, bosses, bug run, wind shrine, quests, Memory Match, Blender, dispensers, Follow Player and the
+  hive features wait per target (`Core/Backoff`) and give up after 3 deaths or failures.
+- Convert: the hive is never a "locked zone"; three failed trips = respawn there; honey making is started again after
+  30 s without progress. Autofarm uses the best open field while the chosen one is locked.
+- Lite Mode and Anti Lag undid each other's graphics settings: both go through `Core/Overrides`. Hide BSS UI also hid
+  Atlas X's windows on executors without a hidden place for them. Buy Hive Slots switched itself off when honey was
+  short (it waits now). The bee roller used up Royal Jelly with no target chosen, on locked cells and after the last
+  egg (it stops and says why).
+- Walk / glide planning ran partly in one frame (0.3-0.5 s): all of it is spread out (`Core/Slice`). A plan that was
+  called off counted as "no path" and started a needless flight; it ends as "cancelled" now.
+- Missing game modules are looked for again after 30 s. The session record is written every 15 s (was 4), a kick at once.
+Design: nearly all of `src/UI/` rewritten and split into smaller files. Modern = floating glass cards on the scene, 790x420. Home is a
+dashboard (Status with tiles, bag meter and honey per 10 min; Up Next; Quick Actions; Balance). Headings inside long
+folders, "3 on" counts on closed ones, Config and Debug regrouped.
+Quality of life: key boxes for the toggle key and Stop Everything (`ui.stopkey`), delete / reset buttons ask for a
+second press, the default value in every "?" box, Mini Status beside the round button while the window is hidden
+(`ui.ministatus`, Special > Appearance), window and button places remembered, the round button keeps off the window on
+phones, real loading progress in the hub's window (`handle.Stage` / `handle.Progress`).
+Measured offline, before -> after: bundle load at 13 FPS 6.2 -> 1.9 s, separate files 7.6 -> 3.5 s; connections 2324 ->
+884, GUI objects 5250 -> 4890; farming 0.18-0.21 -> 0.08-0.11 ms per frame; longest frame while planning a long walk at
+13 FPS 476 -> 80 ms; a hidden window costs next to nothing.
+Offline checks: start from both sources, all 198 switches on and off, 4 farming sessions of 4 minutes, 10 feature
+scenarios, 20 UI checks, touch at 4 phone and tablet sizes, unload and reload leave nothing behind, a config written by the old
+build gives the same settings in the new one and the other way round, a bundle that breaks at the start falls back to
+the previous build, the hub's 15 scenarios. First things to look at in the game: the window on the owner's screen,
+`[Tween OK]` / `[Tween FAIL]` lines, `Avoid Mobs: ...` lines, one hive conversion.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
@@ -1490,24 +1541,10 @@ A dev loader is installed in the executor workspace:
 
 ## Build and tests
 
-No build script is in the repo. Recreate it (Python):
-- Modules: every `src/**/*.lua` except `Manifest`, as paths without
-  `.lua`, sorted.
-- `src/Manifest.lua`: the header comment
-  `--[[\n    src/Manifest.lua (generated by tools/build.py - do not edit)\n    Every module Main.lua downloads in remote mode.\n]]\n\nreturn {\n`,
-  then `    "<path>",\n` per module, then `}\n`.
-- `dist/AtlasX.lua`: the line
-  `-- Atlas X single-file build (generated by tools/build.py). Source: Misc/BSS/AtlasX/src`,
-  then `Main.lua` with its line `local BUNDLED_MODULES = nil -- @@ATLASX_BUNDLE@@`
-  replaced by `local BUNDLED_MODULES = {}`, a line
-  `-- Embedded modules (generated by tools/build.py from src/; edit src/, not this file)`,
-  and per module `BUNDLED_MODULES["<path>"] = function(...)\n<source>end\n`.
-- Check: rebuilding from unchanged sources must give a byte-identical
-  bundle.
-
-Check syntax with `luau-compile` and lint with `luau-analyze` (official
-Luau release, `luau-ubuntu.zip` from the GitHub releases). Unknown Roblox
-globals are expected.
+- `python3 Misc/BSS/tools/atlasx_build.py Misc/BSS/AtlasX` writes `src/Manifest.lua` and `dist/AtlasX.lua`. Run it
+  after every change in `src/` or `Main.lua`; a rebuild of unchanged sources is byte-identical.
+- Check syntax with `luau-compile` and lint with `luau-analyze` (official Luau release, `luau-ubuntu.zip` from the
+  GitHub releases). Unknown Roblox globals are expected.
 
 ## Commits
 

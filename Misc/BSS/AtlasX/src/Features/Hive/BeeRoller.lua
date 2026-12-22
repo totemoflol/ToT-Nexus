@@ -20,13 +20,17 @@ local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Data = require("Game/Data")
+local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local Remotes = require("Game/Remotes")
 local Notify = require("UI/Notify")
 
 local BeeRoller = {}
 
+local MAX_UNCHANGED = 5 -- uses in a row after which the cell was still the same
+
 local uses = 0
+local unchanged = 0
 
 -- True when `cell` satisfies the configured targets.
 function BeeRoller.matches(cell)
@@ -80,9 +84,22 @@ local function step()
         return false
     end
 
-    local mode = Config.get("hive.rollermode")
+    local basic = Config.get("hive.rollermode") == "Gifted Basic"
+    if not basic and next(Config.get("hive.targets") or {}) == nil then
+        finish("Choose at least one target bee first", false)
+        return false
+    end
+    if cell.locked or (not basic and Hive.isEmptyType(cell.type)) then
+        finish(("Cell %d,%d is %s"):format(x, y, cell.locked and "locked" or "empty: a Royal Jelly needs a bee"), false)
+        return false
+    end
     -- for a Gifted Basic the two alternate: the game takes no Basic egg on a Basic Bee
-    local item = (mode == "Gifted Basic" and cell.type ~= "BasicBee") and "Basic" or "RoyalJelly"
+    local item = (basic and cell.type ~= "BasicBee") and "Basic" or "RoyalJelly"
+    local count, known = GameModules.itemCount(item)
+    if known and count <= 0 then
+        finish(("No %s left after %d uses"):format(item == "Basic" and "Basic Eggs" or "Royal Jelly", uses), false)
+        return false
+    end
     local beforeType = cell.type
     local ok, err = Remotes.event("ConstructHiveCellFromEgg", x, y, item, 1, false)
     if not ok then
@@ -97,15 +114,22 @@ local function step()
     while os.clock() < deadline do
         local now = Hive.cellAt(x, y)
         if now and (now.type ~= beforeType or now.gifted ~= cell.gifted or BeeRoller.matches(now)) then
-            break
+            unchanged = 0
+            return true
         end
         task.wait(0.2)
     end
+    unchanged += 1
+    if unchanged >= MAX_UNCHANGED then
+        finish(("Cell %d,%d did not change %d times in a row; stopping"):format(x, y, unchanged), false)
+        return false
+    end
+    return true
 end
 
 function BeeRoller.init()
     Binder.toggle("hive.roller", function()
-        uses = 0
+        uses, unchanged = 0, 0
         disablePrompts()
         TaskManager:Loop("hive.roller", 0.6, step)
     end, function()

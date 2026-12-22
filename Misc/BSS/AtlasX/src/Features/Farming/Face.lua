@@ -41,6 +41,7 @@ local Services = require("Core/Services")
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
 local Runner = require("Features/Runner")
 local FarmState = require("Features/Farming/FarmState")
 local Fields = require("Game/Fields")
@@ -81,7 +82,7 @@ Face.Methods = { "Shift Lock", "BodyGyro" }
 local connection = nil
 local gyro = nil
 local lastShiftPress = 0
-local flameSeen = setmetatable({}, { __mode = "k" }) -- flame -> os.clock() first seen
+local flameSeen = Util.instanceMap() -- flame -> os.clock() first seen
 
 local function flat(a, b)
     return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude

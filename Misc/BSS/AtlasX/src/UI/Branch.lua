@@ -10,7 +10,7 @@
         local pick  = group:AddDropdown({ ... })     -- the last row may open its list
         group:Layout()                               -- draws the lines; call again after
                                                      -- showing / hiding a row
-        group.Frame.Visible = false                  -- hides the whole branch
+        section:SetShown(group.Frame, false)         -- hides the whole branch
 
     The rows have their normal height (Theme.Sizes.ControlHeight) plus the list gap;
     the lines are drawn from those numbers, so a dropdown that opens does not
@@ -19,69 +19,71 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Theme = require("UI/Theme")
 local Create = require("UI/Create")
+local Theme = require("UI/Theme")
 
 local Branch = {}
 
-local INDENT = 22 -- studs of shift for the rows
-local LINE_X = 8 -- x of the vertical line (inside the holder)
-local TICK_LENGTH = 10
+local INDENT = 20 -- px the rows are moved in
+local LINE_X = 6 -- x of the vertical line (inside the holder)
+local TICK_LENGTH = 9
 
 function Branch.group(section)
-    local holder = Create("Frame", {
-        Name = "Branch",
-        BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        LayoutOrder = Create.nextOrder(),
-        Parent = section.Box,
-    })
-    local inner = Create("Frame", {
+    local rows = Create("Frame", {
         Name = "Rows",
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(INDENT, 0),
         Size = UDim2.new(1, -INDENT, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
-        Parent = holder,
-    }, { Create.list(Theme.Sizes.ControlGap) })
+    }, { Create.controlList() })
+    local holder = Create("Frame", {
+        Name = "Branch",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    }, { rows })
 
-    -- The rows are added through a section-like table whose Box is the inner frame.
-    local group = setmetatable({ Box = inner, Frame = holder, Rows = inner, _lines = {} }, { __index = section })
+    -- The rows are added through a section-like table whose Box is the inner frame; Root is the
+    -- folder it is in (search, "?" column, count of switches that are on).
+    local group = setmetatable({ Box = rows, Frame = holder, Rows = rows, Root = section }, { __index = section })
+    local lines = {}
 
-    local function line(name, position, size)
-        return Create("Frame", {
+    local function line(name, x, y, width, height)
+        table.insert(lines, Create("Frame", {
             Name = name,
-            BackgroundColor3 = Theme.Colors.Disabled,
+            BackgroundColor3 = "@Disabled",
             BackgroundTransparency = 0.25,
             BorderSizePixel = 0,
-            Position = position,
-            Size = size,
+            Position = UDim2.fromOffset(x, y),
+            Size = UDim2.fromOffset(width, height),
             Parent = holder,
-        })
+        }))
     end
 
     -- Draws the vertical line and one tick per visible row (the last one ends the line).
     function group:Layout()
-        for _, instance in ipairs(self._lines) do
+        for _, instance in ipairs(lines) do
             instance:Destroy()
         end
-        self._lines = {}
-        local rowHeight = Theme.Sizes.ControlHeight
-        local step = rowHeight + Theme.Sizes.ControlGap
-        local visible = 0
-        for _, child in ipairs(inner:GetChildren()) do
+        table.clear(lines)
+        local height = Theme.Sizes.ControlHeight
+        local middle = math.floor(height / 2)
+        local last
+        for _, child in ipairs(rows:GetChildren()) do
             if child:IsA("GuiObject") and child.Visible then
-                visible += 1
-                local middle = (visible - 1) * step + math.floor(rowHeight / 2)
-                table.insert(self._lines, line("Tick", UDim2.fromOffset(LINE_X, middle), UDim2.fromOffset(TICK_LENGTH, 1)))
+                last = last and last + height + Theme.Sizes.ControlGap or middle
+                line("Tick", LINE_X, last, TICK_LENGTH, 1)
             end
         end
-        if visible > 0 then
-            local lastMiddle = (visible - 1) * step + math.floor(rowHeight / 2)
-            table.insert(self._lines, line("Stem", UDim2.fromOffset(LINE_X, 0), UDim2.fromOffset(1, lastMiddle + 1)))
+        if last then
+            line("Stem", LINE_X, 0, 1, last + 1)
         end
     end
+    Theme.layout(holder, function()
+        group:Layout()
+    end)
 
     return group
 end

@@ -10,12 +10,14 @@
     means every boss), go to where it spawns and stay there, moving around
     and jumping, while the bees fight it. The fight ends when the timer
     starts counting again (the boss is down) or after MAX_FIGHT seconds;
-    a boss that did not go down is left alone for RETRY_AFTER seconds.
+    a boss that did not go down is left alone for RETRY_AFTER seconds, one
+    whose place could not be reached a little longer each time (`trips`).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Bosses = require("Game/Bosses")
@@ -53,7 +55,19 @@ local PLATFORM_TASK = "bossplatform"
 
 local platformFailed = {} -- boss name -> true once the platform fight did not defeat it (the next one is on foot)
 
+local MAX_DEATHS = 3
 local retryAt = {}
+local deaths = {} -- boss name -> deaths since the last win
+local trips = Backoff.new(60, 1800) -- boss name -> its place could not be reached
+
+-- The trip to `boss` failed: true when the fight is given up for now.
+local function tripFailed(boss, why)
+    if why == "cancelled" then
+        return false
+    end
+    Logger.warn(("%s: could not get there (%s); trying again in %d s"):format(boss.Name, tostring(why), trips:Fail(boss.Name)))
+    return true
+end
 
 -- Top of the boss's territory box (the part named boss.Territory under workspace.Territories), or nil.
 local function territoryTop(boss)
@@ -68,6 +82,7 @@ end
 
 -- Stands on an invisible platform above `center` until the boss is gone (`continue`
 -- returns false), the fight time is over, or the character cannot get there.
+-- Returns whether it stood there and, when not, whether the place cannot be reached at all.
 local function fightOnPlatform(boss, center, continue)
     local height = PLATFORM_HEIGHT
     local ceiling = territoryTop(boss)
@@ -111,13 +126,17 @@ local function fightOnPlatform(boss, center, continue)
     for _, leg in ipairs(legs) do
         local arrived, why = Movement.to(leg, options)
         if not arrived then
-            if why ~= "cancelled" then
+            if why == "zone locked" or why == "sent back by the game" then
+                return false, tripFailed(boss, why)
+            elseif why ~= "cancelled" then
                 Logger.warn(boss.Name .. ": could not get onto the platform (" .. tostring(why) .. ")")
             end
             return false
         end
     end
+    trips:Clear(boss.Name)
     Logger.info(boss.Name .. ": standing on the platform")
+    FightItems.begin(boss.Name, BossKiller.MAX_FIGHT)
     local started = os.clock()
     while continue() and os.clock() - started < BossKiller.MAX_FIGHT do
         local root, humanoid = Player.root(), Player.humanoid()
@@ -133,7 +152,8 @@ local function fightOnPlatform(boss, center, continue)
 end
 
 local function wanted(boss)
-    return Config.get(boss.Flag) == true and Bosses.isUp(boss) and os.clock() >= (retryAt[boss.Name] or 0)
+    return Config.get(boss.Flag) == true and not trips:Waiting(boss.Name) and os.clock() >= (retryAt[boss.Name] or 0)
+        and Bosses.isUp(boss)
 end
 
 function BossKiller.next()
@@ -178,7 +198,6 @@ function BossKiller.run(job)
     Logger.info("Fighting " .. boss.Name)
     Runner.setStatus("Fighting " .. boss.Name)
     local masked = wearDemonMask(boss)
-    FightItems.begin(boss.Name, BossKiller.MAX_FIGHT)
 
     local started = os.clock()
     local continue = function()
@@ -188,13 +207,15 @@ function BossKiller.run(job)
     -- Tween method: on a platform above the field. A fight that cannot start, or ends
     -- with the boss still up, makes the next one on foot (the platform is a guess).
     local onPlatform = boss.Method ~= nil and Config.get(boss.Method) == "Tween" and not platformFailed[boss.Name]
+    local gaveUp = false
     if onPlatform then
-        local okPlatform, stood = pcall(fightOnPlatform, boss, center, continue)
+        local okPlatform, stood, unreachable = pcall(fightOnPlatform, boss, center, continue)
+        gaveUp = okPlatform and unreachable == true
         TaskManager:Cancel(PLATFORM_TASK)
         if not okPlatform then
             Logger.warn(boss.Name .. ": platform fight failed (" .. tostring(stood) .. ")")
         end
-        if (not okPlatform or not stood or Bosses.isUp(boss)) and Runner.shouldContinue(job) then
+        if not gaveUp and (not okPlatform or not stood or Bosses.isUp(boss)) and Runner.shouldContinue(job) then
             platformFailed[boss.Name] = true
             Logger.warn(boss.Name .. " was not defeated from the platform; the next fight is on foot")
         end
@@ -208,8 +229,14 @@ function BossKiller.run(job)
             target = center + Vector3.new(math.cos(angle) * CIRCLE_RADIUS, 0, math.sin(angle) * CIRCLE_RADIUS)
         end
         if Movement.distanceTo(center) > 60 then
-            Movement.to(target, { tolerance = 6, shouldContinue = continue })
+            local arrived, why = Movement.to(target, { tolerance = 6, label = boss.Name, shouldContinue = continue })
+            if not arrived and tripFailed(boss, why) then
+                gaveUp = true
+                break
+            end
         else
+            trips:Clear(boss.Name)
+            FightItems.begin(boss.Name, BossKiller.MAX_FIGHT) -- once it is near: a Stinger lasts 30 s
             Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 3, shouldContinue = continue })
         end
         Input.jump()
@@ -218,7 +245,15 @@ function BossKiller.run(job)
 
     FightItems.finish()
     if not Bosses.isUp(boss) then
+        deaths[boss.Name] = nil
         Logger.success("Defeated " .. boss.Name)
+    elseif not gaveUp and not Player.alive() then
+        deaths[boss.Name] = (deaths[boss.Name] or 0) + 1
+        if deaths[boss.Name] >= MAX_DEATHS then
+            deaths[boss.Name] = nil
+            retryAt[boss.Name] = os.clock() + BossKiller.RETRY_AFTER
+            Logger.warn(("%s: died %d times; leaving it for %d min"):format(boss.Name, MAX_DEATHS, BossKiller.RETRY_AFTER // 60))
+        end
     elseif os.clock() - started >= BossKiller.MAX_FIGHT then
         Logger.warn(boss.Name .. " was not defeated; trying again later")
         retryAt[boss.Name] = os.clock() + BossKiller.RETRY_AFTER
@@ -235,6 +270,7 @@ function BossKiller.init()
     Runner.register({
         Name = "Boss",
         Priority = 68,
+        TripPauseMax = 0, -- each boss waits by itself (trips)
         Ready = function()
             return BossKiller.next() ~= nil
         end,

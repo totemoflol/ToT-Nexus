@@ -9,11 +9,11 @@
         Logo.create({ Size = 44, Parent = button, ZIndex = 5 })
         Logo.createIcon("Windy Bee", { Size = 48, Parent = button })
 
-    Icons (Logo.Icons): "Atlas X" (the badge) or any of the game's 46 bees in the
-    same ring. Bee pictures are the game's own thumbnails; each bee has its own
-    theme (UI/IconThemes.lua): ring, glow and face in the bee's colours, a
-    ring speed, an optional pulse / bob, and its own click effect
-    (UI/ClickBurst.lua reads Logo.themeFor(name)).
+    Icons (Logo.Icons): "Atlas X" (the badge) or one of the special bees in
+    UI/IconThemes.lua in the same ring. Bee pictures are the game's own
+    thumbnails; each bee has its own theme there: ring, glow and face in the
+    bee's colours, a ring speed, an optional pulse / bob, and its own click
+    effect (UI/ClickBurst.lua reads Logo.themeFor(name)).
 
     Roblox has no polygon shapes, so the hexagon is three rectangles of
     side x side*sqrt(3) rotated 0, 60 and 120 degrees about the centre.

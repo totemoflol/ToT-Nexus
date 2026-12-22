@@ -42,6 +42,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Util = require("Core/Util")
 local Fields = require("Game/Fields")
 local Player = require("Game/Player")
 local PreciseTargets = require("Game/PreciseTargets")
@@ -161,7 +162,7 @@ end
 
 -- Leaves: flowers that get a LeafBurst / Sparkles child (Atlas handler 214).
 -- Watched with events because scanning every flower would be slow.
-local leafFlowers = setmetatable({}, { __mode = "k" })
+local leafFlowers = Util.instanceMap()
 local leafConnections = {}
 
 local function isLeafMarker(instance)
@@ -206,7 +207,7 @@ local function colorNear(a, b)
 end
 
 -- When a Crosshair part was first looked at: about when it appeared (they live ~2.7 s).
-local firstSeenAt = setmetatable({}, { __mode = "k" })
+local firstSeenAt = Util.instanceMap()
 
 function Tokens.preciseAge(part)
     local at = firstSeenAt[part]
@@ -291,7 +292,7 @@ local GROUPS_KEPT = 12
 Tokens.finishGroups = false -- follows autofarm.precisegroup (set by Autofarm)
 
 local groups = {} -- oldest first: { parts = { part ... }, at = when the newest member was first seen }
-local groupOf = setmetatable({}, { __mode = "k" }) -- part -> its group
+local groupOf = Util.instanceMap() -- part -> its group
 local lockedGroup, lockedAt = nil, 0
 
 local function assignGroup(part)
@@ -520,11 +521,11 @@ end
 -- Game/TokenKinds) the farmer takes before other tokens. Set by Autofarm from
 -- the setting; nil = no priority.
 local priorityIds = nil
-local priorityCache = setmetatable({}, { __mode = "k" }) -- token part -> true / false
+local priorityCache = Util.instanceMap() -- token part -> true / false
 
 function Tokens.setPriority(ids)
     priorityIds = ids
-    priorityCache = setmetatable({}, { __mode = "k" })
+    priorityCache = Util.instanceMap()
 end
 
 local function isPriority(part)
@@ -558,7 +559,7 @@ end
 
 -- Recently visited targets are skipped for a few seconds so the farmer does
 -- not walk to the same token repeatedly while it fades.
-local visited = setmetatable({}, { __mode = "k" }) -- part -> os.clock() until which it is skipped
+local visited = Util.instanceMap() -- part -> os.clock() until which it is skipped
 local SKIP_SECONDS = 3
 
 function Tokens.markVisited(part, seconds)

@@ -1,102 +1,131 @@
 --[[
     UI/Console.lua
-    Log view (Atlas "Atlas Console": timestamped lines, coloured by tag,
-    auto-scrolling).
+    The floating console (Atlas's "Show Atlas Console", Debug > Show Console): Atlas X's log in a
+    window of its own that can be dragged.
 
-    The view is a Frame named "Console" holding a ScrollingFrame named
-    "ScrollingFrame" with one TextLabel per line - the structure the Atlas
-    Hive Monitor in this repository searches for, so it works with Atlas X.
+    It holds a Frame named "Console" with a ScrollingFrame named "ScrollingFrame" and one TextLabel
+    per line, kept up to date even while it is hidden: the structure the Hive Monitor in this
+    repository reads.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Logger = require("Core/Logger")
-local Theme = require("UI/Theme")
+local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
+local Drag = require("UI/Drag")
+local Env = require("Core/Env")
+local Logger = require("Core/Logger")
+local LogView = require("UI/LogView")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
 
 local Console = {}
 
-local MAX_LINES = 200
+local BAR = 30 -- px
 
-function Console.build(parent, maid)
-    local frame = Create("Frame", {
-        Name = "Console",
-        BackgroundColor3 = Theme.Colors.Section,
-        Position = UDim2.fromOffset(6, 36),
-        Size = UDim2.new(1, -12, 1, -42),
+-- The level colours: Atlas's in the Classic style, the theme's softer ones in Modern.
+function Console.colors()
+    if Theme.isModern() then
+        return { Info = "SubText", Success = "Good", Warn = "Caution", Error = "Bad", Debug = "Hint", Action = "Accent2", Output = "SubText" }
+    end
+    local colors = table.clone(Logger.Colors)
+    colors.Action = Color3.fromRGB(120, 200, 255) -- a change of Atlas X's status
+    colors.Output = colors.Info
+    return colors
+end
+
+-- Puts `text` on the clipboard and says so.
+function Console.copy(window, text)
+    if Env.setclipboard then
+        Env.setclipboard(text)
+        window:Notify("Console", "Copied to the clipboard")
+    else
+        window:Notify("Console", "Clipboard is not available in this executor")
+    end
+end
+
+-- A small button for a console's bar. `right`: px from the right edge, else `left`.
+function Console.button(parent, text, place, onClick)
+    local button = Create("TextButton", {
+        Name = text,
+        AnchorPoint = Vector2.new(place.Right and 1 or 0, 0.5),
+        Position = UDim2.new(place.Right and 1 or 0, place.Right and -place.Right or place.Left, 0.5, 0),
+        Size = UDim2.fromOffset(place.Width or 56, 20),
+        Text = "",
+        AutoButtonColor = false,
         Parent = parent,
-    }, { Create.corner(Theme.Sizes.Corner) })
-
-    local scroll = Create("ScrollingFrame", {
-        Name = "ScrollingFrame",
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
+    }, { Create.corner("Corner") })
+    local label = Create.text({
+        Name = "Label",
+        Text = text,
+        Font = Theme.Fonts.Bold,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Center,
         Size = UDim2.fromScale(1, 1),
-        CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollBarThickness = 4,
-        ScrollBarImageColor3 = Theme.Colors.Stroke,
+        ZIndex = 2,
+        Parent = button,
+    })
+    if place.Plain then
+        return button, label
+    end
+    Style.button(button, label)
+    button.MouseButton1Click:Connect(onClick)
+    return button, label
+end
+
+function Console.build(window)
+    local frame = Create("Frame", {
+        Name = "ConsoleWindow",
+        Active = true,
+        AnchorPoint = Vector2.new(0, 1),
+        Position = UDim2.new(0, 12, 1, -12),
+        Size = UDim2.fromOffset(440, 260),
+        BackgroundColor3 = "@Window",
+        BorderSizePixel = 0,
+        Visible = false,
+        Parent = window.Hud,
+    }, { Create.corner("CardCorner") })
+    Style.edge(frame, 0.85)
+    local bar = Create("Frame", {
+        Name = "TopBar",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, BAR),
         Parent = frame,
-    }, { Create.list(1), Create.padding(6, 8, 6, 8) })
+    })
+    Create.text({
+        Name = "Title",
+        Text = "Console",
+        Font = Theme.Fonts.Bold,
+        TextSize = 13,
+        Position = UDim2.fromOffset(12, 0),
+        Size = UDim2.new(1, -200, 1, 0),
+        Parent = bar,
+    })
+    Drag.move(bar, frame)
 
-    local lines = {}
-    local order = 0
+    local view = LogView.new(frame, {
+        Name = "Console",
+        Position = UDim2.fromOffset(6, BAR),
+        Size = UDim2.new(1, -12, 1, -BAR - 6),
+        Colors = Console.colors(),
+    })
+    view:SetEntries(Logger.history())
+    view:SetLive(true)
+    window.Maid:Give(Logger.subscribe(function(entry)
+        view:Add(entry)
+    end))
+    window.Maid:Give(Logger.onClear(function()
+        view:Clear()
+    end))
 
-    local function nearBottom()
-        local maxScroll = scroll.AbsoluteCanvasSize.Y - scroll.AbsoluteWindowSize.Y
-        return maxScroll <= 0 or scroll.CanvasPosition.Y >= maxScroll - 30
-    end
-
-    local function addLine(entry)
-        local follow = nearBottom()
-        order += 1
-        local label = Create.text({
-            Name = "Line",
-            Text = ("[%s] [%s] %s"):format(entry.time, entry.level, entry.message),
-            TextColor3 = Logger.Colors[entry.level] or Theme.Colors.Text,
-            TextSize = 14, -- [Atlas] console lines: Ubuntu 14
-            TextWrapped = true,
-            Font = Theme.Fonts.Console,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = order,
-            Parent = scroll,
-        })
-        table.insert(lines, label)
-        if #lines > MAX_LINES then
-            table.remove(lines, 1):Destroy()
-        end
-        if follow then
-            task.defer(function()
-                scroll.CanvasPosition = Vector2.new(0, math.max(scroll.AbsoluteCanvasSize.Y, 0))
-            end)
-        end
-    end
-
-    for _, entry in ipairs(Logger.history()) do
-        addLine(entry)
-    end
-    maid:Give(Logger.subscribe(addLine))
-
-    local console = { Frame = frame }
-
-    function console.clear()
-        for _, label in ipairs(lines) do
-            label:Destroy()
-        end
-        table.clear(lines)
-        Logger.clear()
-    end
-
-    function console.text()
-        local parts = {}
-        for _, entry in ipairs(Logger.history()) do
-            table.insert(parts, ("[%s] [%s] %s"):format(entry.time, entry.level, entry.message))
-        end
-        return table.concat(parts, "\n")
-    end
-
-    return console
+    Console.button(bar, "Close", { Right = 6 }, function()
+        Config.set("ui.console", false)
+    end)
+    Console.button(bar, "Copy", { Right = 66 }, function()
+        Console.copy(window, view:Text())
+    end)
+    Console.button(bar, "Clear", { Right = 126 }, Logger.clear)
+    return frame
 end
 
 return Console

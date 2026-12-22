@@ -24,6 +24,7 @@ local nextVials = 0
 local VIAL_ITEM = "Cloud Vial"
 local VIAL_MIN = 3 -- Atlas donates Cloud Vials once it has 3
 local VIAL_RECHECK = 300 -- seconds between two vial donations
+local TRIP_WAIT = 15 -- seconds before another try when the shrine was not reached
 
 local function shrinePosition()
     for _, folderName in ipairs({ "NPCs", "Toys" }) do
@@ -40,16 +41,21 @@ local function shrinePosition()
 end
 
 -- Donates `amount` of `item` (walking to the shrine first when it can be found).
+-- Nothing is given away unless the character got there: returns false, "trip".
 function WindShrine.donateItem(job, item, amount)
     local position = shrinePosition()
     if position and job then
         Runner.setStatus("Donating to Wind Shrine")
-        Movement.to(position, {
+        local arrived = Movement.to(position, {
             tolerance = 8,
+            label = "Wind Shrine",
             shouldContinue = function()
                 return Runner.shouldContinue(job)
             end,
         })
+        if not arrived then
+            return false, "trip"
+        end
     end
     local ok, err = Remotes.event("WindShrineDonation", item, amount)
     if ok then
@@ -65,21 +71,25 @@ end
 function WindShrine.donate(job)
     local item = Config.get("toys.windshrineitem")
     local amount = math.max(math.floor(Config.get("toys.windshrineamount")), 1)
-    local ok = WindShrine.donateItem(job, item, amount)
-    nextDonation = os.clock() + math.max(Config.get("toys.windshrineinterval"), 1) * 60
+    local ok, why = WindShrine.donateItem(job, item, amount)
+    local wait = math.max(Config.get("toys.windshrineinterval"), 1) * 60
+    nextDonation = os.clock() + (why == "trip" and TRIP_WAIT or wait) -- the Runner adds its own, growing wait
     return ok
 end
 
 -- Combat > Donate Vials: with 3 or more Cloud Vials, give all of them to the shrine.
 local function vialCount()
-    local stats = GameModules.stats()
-    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.CloudVial) or 0
+    return (GameModules.itemCount("CloudVial"))
 end
 
 function WindShrine.donateVials(job)
     local count = vialCount()
     if count >= VIAL_MIN then
-        WindShrine.donateItem(job, VIAL_ITEM, count)
+        local _, why = WindShrine.donateItem(job, VIAL_ITEM, count)
+        if why == "trip" then
+            nextVials = os.clock() + TRIP_WAIT
+            return
+        end
     end
     nextVials = os.clock() + VIAL_RECHECK
 end
@@ -89,7 +99,6 @@ function WindShrine.init()
         Name = "Wind Shrine",
         Priority = 85,
         StuckWatch = true,
-        Flag = "toys.windshrine",
         Ready = function()
             -- Quest Settings > Do Wind Shrine asks for it while a donation task is active
             return (Config.get("toys.windshrine") == true or QuestFarming.wants("windshrine"))
@@ -101,7 +110,6 @@ function WindShrine.init()
         Name = "Wind Shrine (Cloud Vials)",
         Priority = 85,
         StuckWatch = true,
-        Flag = "combat.donatevials",
         Ready = function()
             return Config.get("combat.donatevials") == true and os.clock() >= nextVials and vialCount() >= VIAL_MIN
         end,

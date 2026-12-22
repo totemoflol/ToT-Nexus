@@ -31,6 +31,10 @@
         been stuck for STALE_LOAD_SECONDS (for example a download that never
         answered) no longer blocks new runs: the new run takes over and the
         stuck one stops at its next checkpoint.
+
+    When the bundle does not start
+        The build in PREVIOUS_BUILD runs instead, so that farming goes on, and
+        the reason is written to AtlasX/start-error.txt (executor workspace).
 ]]
 
 -- Replaced by tools/build.py with a table of embedded modules in dist/AtlasX.lua.
@@ -46,10 +50,12 @@ local MAX_PARALLEL_DOWNLOADS = 8
 local DOWNLOAD_TIMEOUT_SECONDS = 60 -- whole remote prefetch, all modules
 local STALE_LOAD_SECONDS = 120 -- a load older than this may be taken over
 local ENTRY_MODULE = "Loading/Bootstrap"
+-- A build that has been in use, by commit: raised once a newer one has proved itself in the game.
+local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/25516d1d2d48c890b2da97efdcca23f242e45312/Misc/BSS/AtlasX/dist/AtlasX.lua"
 
 local globals = (type(getgenv) == "function" and getgenv()) or _G
 
-local function notifyFailure(message)
+local function notify(message)
     warn("[Atlas X] " .. message)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
@@ -265,6 +271,25 @@ local function launch(placeholder, run)
     })
 end
 
+-- This build could not start: keeps the reason and runs PREVIOUS_BUILD. False when that is not possible.
+local function startPrevious(reason)
+    pcall(function()
+        if not isfolder("AtlasX") then
+            makefolder("AtlasX")
+        end
+        writefile("AtlasX/start-error.txt", reason)
+    end)
+    local ok, chunk = pcall(function()
+        return loadstring(httpGet(PREVIOUS_BUILD), "=AtlasX/previous")
+    end)
+    if not ok or type(chunk) ~= "function" then
+        return false
+    end
+    notify("This version did not start, so the one before it runs. The reason is in AtlasX/start-error.txt")
+    chunk()
+    return true
+end
+
 -- True when `handle` belongs to the run that owns `token`.
 local function ownedBy(handle, token)
     return type(handle) == "table" and handle.LaunchToken == token
@@ -278,7 +303,7 @@ local function run()
             local startedAt = tonumber(existing.LoadingStartedAt)
             local stale = startedAt ~= nil and os.clock() - startedAt > STALE_LOAD_SECONDS
             if not stale then
-                notifyFailure("Atlas X is already loading")
+                notify("Atlas X is already loading")
                 return
             end
             warn("[Atlas X] previous load is stuck; starting a new one")
@@ -304,7 +329,10 @@ local function run()
                 globals.AtlasX = nil
             end
         end
-        notifyFailure("failed to start: " .. tostring(err))
+        warn("[Atlas X] failed to start: " .. tostring(err))
+        if not (BUNDLED_MODULES and startPrevious(tostring(err))) then
+            notify("failed to start: " .. tostring(err))
+        end
     end
 end
 

@@ -186,14 +186,14 @@ function Blender.busy()
 end
 
 local function ready()
-    if os.clock() < blockedUntil or Toys.blockedReason("Blender") then
+    if Config.get("progression.enabled") ~= true or os.clock() < blockedUntil then
         return false
     end
     local state, left = Blender.order()
-    if state then
-        return left <= 0 -- a finished order waits to be claimed
+    if state and left > 0 or not state and wanted == nil then
+        return false -- still crafting, or nothing to craft
     end
-    return wanted ~= nil and Config.get("progression.enabled") == true
+    return Toys.blockedReason("Blender") == nil -- a finished order to claim, or one to place
 end
 
 local function call(...)
@@ -287,7 +287,7 @@ function Blender.init()
         Name = "Blender",
         Priority = 82, -- between planters (80) and the wind shrine (85)
         StuckWatch = true,
-        Flag = "progression.enabled",
+        TripPauseMax = 0, -- waits by itself (blockedUntil)
         Ready = ready,
         Run = run,
     })

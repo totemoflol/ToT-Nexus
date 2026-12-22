@@ -25,6 +25,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Binder = require("Features/Binder")
 local TaskManager = require("Core/TaskManager")
 local Services = require("Core/Services")
+local Util = require("Core/Util")
 local Player = require("Game/Player")
 
 local Anonymous = {}
@@ -34,8 +35,8 @@ local TASK = "anonymous"
 local WORKSPACE_ROOTS = { "Honeycombs", "HivePlatforms", "Leaderboards" }
 local LEADERBOARD_WORDS = { "leaderboard", "scoreboard" } -- models in workspace.Toys
 
-local originals = setmetatable({}, { __mode = "k" }) -- label -> the game's text
-local watched = setmetatable({}, { __mode = "k" }) -- label -> its change connection
+local originals = Util.instanceMap() -- label -> the game's text
+local watched = Util.instanceMap() -- label -> its change connection
 local connections = {}
 local playerListWasOn = nil
 

@@ -37,25 +37,28 @@ local BUFF_SECONDS = 60 -- how long the buff lasts (a full bar)
 local MAX_STACKS = 10 -- "x10"
 local READ_TTL = 0.5 -- seconds a reading is reused (the target lists ask every frame)
 
-local iconId = nil -- digits of the buff's picture; false once the lookup failed
+local ICON_RETRY = 30 -- seconds before the buff is looked up again after a miss
+
+local iconId = nil -- digits of the buff's picture
+local iconMissedAt = -math.huge
 local readAt, reading = -math.huge, nil
 local lastFresh = nil
 
 -- The picture id of the Precision buff, from the game's own Buffs module.
 local function resolveIcon()
-    if iconId ~= nil then
-        return iconId or nil
+    if iconId or os.clock() - iconMissedAt < ICON_RETRY then
+        return iconId
     end
     local buffs = GameModules.get("Buffs")
     local ok, definition = pcall(function()
         return buffs.Get(BUFF_NAME)
     end)
-    local id = ok and type(definition) == "table" and definition.Icon and tostring(definition.Icon):match("%d+")
-    iconId = id or false
-    if not id then
-        Logger.warn("Precise Refresh: the game's Precision buff was not found; Precise targets are always touched")
+    iconId = ok and type(definition) == "table" and definition.Icon and tostring(definition.Icon):match("%d+") or nil
+    if not iconId then
+        iconMissedAt = os.clock()
+        Logger.warnEvery(3600, "Precise Refresh: the game's Precision buff was not found; Precise targets are always touched")
     end
-    return id
+    return iconId
 end
 
 -- The stack count written in a buff tile ("x10" -> 10), or nil.

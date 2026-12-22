@@ -92,8 +92,7 @@ local function beeCount()
 end
 
 local function count(item)
-    local stats = GameModules.stats()
-    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs[item]) or 0
+    return (GameModules.itemCount(item))
 end
 
 local function busy()
@@ -434,6 +433,7 @@ end
 function AntChallenge.init()
     Runner.register({
         Name = "Ant Challenge",
+        TripPauseMax = 0, -- waits by itself (nextTry, nextBuy, nextVisit)
         Priority = PRIORITY,
         Ready = AntChallenge.ready,
         Run = AntChallenge.run,

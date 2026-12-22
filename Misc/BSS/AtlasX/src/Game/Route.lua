@@ -26,11 +26,13 @@
 
     Cost: a free line is one Blockcast. A blocked one takes about one raycast
     per 3.3 studs of the trip (three probes per sample), a few more per
-    candidate detour, spread over frames through options.yield. Results are
+    candidate detour, spread over frames (Core/Slice.lua). Results are
     cached for CACHE_SECONDS by rounded start and goal.
 ]]
 
-local require = ... -- module loader passed in by Main.lua (see Main.lua); this module needs none
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Slice = require("Core/Slice")
 
 local Route = {}
 
@@ -52,7 +54,6 @@ local AROUND_WHEN_CLIMB_OVER = 25 -- try detours when over needs this much extra
 local REFINE_ROUNDS = 4
 local CACHE_SECONDS = 600
 local CACHE_LIMIT = 48
-local SLICE_SECONDS = 0.004 -- planning work per frame before it yields
 local OUTLINE_STEP = 4 -- studs between the heights of an outline
 local OUTLINE_SLOPE = 1.5 -- studs up or down per stud along the line, onto and off an obstacle
 local OUTLINE_ROUNDS = 16
@@ -110,18 +111,12 @@ end
 
 -- Work budget: yields now and then so planning never holds a frame.
 local function makeBudget(yieldFn)
-    local budget = { rays = 0, cancelled = false, sliceStart = os.clock() }
+    local budget = { rays = 0, cancelled = false }
+    local slice = Slice.new(yieldFn)
     function budget.tick()
         budget.rays += 1
-        if os.clock() - budget.sliceStart >= SLICE_SECONDS then
-            if yieldFn then
-                if yieldFn() == false then
-                    budget.cancelled = true
-                end
-            else
-                task.wait()
-            end
-            budget.sliceStart = os.clock()
+        if not slice() then
+            budget.cancelled = true
         end
         return not budget.cancelled
     end

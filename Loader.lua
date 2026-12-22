@@ -8,8 +8,10 @@
     In any other game it lists the supported ones.
 
     A script gets one argument, `context`:
-        context.status(text, seconds)  what it is doing, and how long the window
-                                       may wait for it before closing
+        context.status(text, seconds, share)
+                                       what it is doing, how long the window may
+                                       wait for it before closing, and how much
+                                       of it is done (0 to 1, optional)
         context.cancelled()            true once the window was closed
 ]]
 
@@ -196,9 +198,9 @@ end
 
 -- Downloads and runs the script. Returns true, or false and the reason.
 local function launch(entry, waitForScript, window)
-    local function step(index, state, text)
+    local function step(index, state, text, share)
         if window then
-            window:SetStep(index, state, text)
+            window:SetStep(index, state, text, share)
         end
     end
 
@@ -217,10 +219,10 @@ local function launch(entry, waitForScript, window)
     local finished, problem, abandoned = false, nil, false
     local deadline = os.clock() + START_SECONDS
     local context = {
-        status = function(text, seconds)
+        status = function(text, seconds, share)
             deadline = os.clock() + (seconds or START_SECONDS)
             if not finished and not abandoned then
-                step(2, "active", text)
+                step(2, "active", text, share)
             end
         end,
         cancelled = function()

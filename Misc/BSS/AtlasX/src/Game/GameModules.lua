@@ -19,7 +19,10 @@ local Logger = require("Core/Logger")
 
 local GameModules = {}
 
-local cache = {} -- path -> module table, or false when it failed to load
+local RETRY_SECONDS = 30 -- a module that was not there (yet) or did not load is tried again after this
+
+local cache = {} -- path -> module table
+local missingAt = {} -- path -> os.clock() of the last failed try
 local warned = {}
 
 local function warnOnce(key, message)
@@ -33,20 +36,24 @@ end
 function GameModules.get(path)
     local cached = cache[path]
     if cached ~= nil then
-        return cached or nil
+        return cached
+    end
+    local missed = missingAt[path]
+    if missed and os.clock() - missed < RETRY_SECONDS then
+        return nil
     end
     local node = Services.ReplicatedStorage
     for part in string.gmatch(path, "[^/]+") do
         node = node and node:FindFirstChild(part)
     end
     if not node or not node:IsA("ModuleScript") then
-        cache[path] = false
+        missingAt[path] = os.clock()
         Logger.debug("Game module not found: " .. path)
         return nil
     end
     local ok, result = pcall(require, node)
     if not ok or type(result) ~= "table" then
-        cache[path] = false
+        missingAt[path] = os.clock()
         warnOnce(path, "Could not load game module " .. path .. ": " .. tostring(result))
         return nil
     end
@@ -86,7 +93,24 @@ function GameModules.stats()
     return nil
 end
 
--- Honey cost of a shop item from ItemPackages.GetCost, or nil.
+--[[
+    How many of the inventory item `name` the player holds ("Red Extract" is
+    kept as "RedExtract"). 0 also when the stats cannot be read or the item is
+    not in the game's list; the second result says whether it was in there.
+]]
+function GameModules.itemCount(name)
+    local stats = GameModules.stats()
+    local items = stats and stats.Eggs
+    if type(items) ~= "table" then
+        return 0, false
+    end
+    local count = items[name]
+    if count == nil then
+        count = items[(string.gsub(name, "%W", ""))]
+    end
+    return tonumber(count) or 0, count ~= nil
+end
+
 --[[
     What the shop asks for one `itemType` of `category`, from
     ItemPackages.GetCost. The game answers with one cost
@@ -157,6 +181,7 @@ end
 -- Clears the cache (Atlas X reload).
 function GameModules.reset()
     cache = {}
+    missingAt = {}
     warned = {}
 end
 

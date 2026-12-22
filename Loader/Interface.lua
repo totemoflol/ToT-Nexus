@@ -4,7 +4,8 @@
     the other. One accent colour, taken from the game's catalog entry.
 
     Interface.new{ Entry, Catalog, Version, OnClose } -> window
-        window:SetStep(index, "active" | "done" | "failed", text)
+        window:SetStep(index, "active" | "done" | "failed", text, share)
+                                          share: how much of the step is done (0 to 1), if known
         window:ShowError(message, retry)
         window:ShowCatalog(join)          game not supported: the list of games
         window:SetGameName(name) / :SetCatalogIcon(index, image) / :SetAdmin(open)
@@ -342,13 +343,20 @@ function Window:_buildSteps()
     end
 end
 
-function Window:SetStep(index, state, label)
+function Window:SetStep(index, state, label, share)
     local step = self.Steps and self.Steps[index]
     if self.Closed or not step then
         return
     end
     if label then
         step.Label.Text = label
+    end
+    if share and state == "active" and share ~= step.Share then
+        -- The rest of this step's part of the bar, from wherever the bar is: it never goes back.
+        step.Share = share
+        step.From = step.From or self.Fill.Size.X.Scale
+        local goal = step.From + (index / STEPS - step.From) * math.clamp(share, 0, 1)
+        tween(self.Fill, 0.25, { Size = UDim2.fromScale(goal, 1) })
     end
     if step.State == state then
         return
@@ -378,8 +386,10 @@ function Window:SetStep(index, state, label)
         TweenService:Create(step.Spinner,
             TweenInfo.new(0.9, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1), { Rotation = 360 }):Play()
         tween(step.Label, 0.2, { TextColor3 = Colors.Text })
-        -- Creeps on while the step runs; only "done" fills the step's share.
-        tween(self.Fill, 8, { Size = UDim2.fromScale((index - 0.25) / STEPS, 1) })
+        if not share then
+            -- Creeps on while the step runs; only "done" fills the step's share.
+            tween(self.Fill, 8, { Size = UDim2.fromScale((index - 0.25) / STEPS, 1) })
+        end
     elseif state == "done" then
         step.Time.Text = ("%.1f s"):format(os.clock() - (step.Started or os.clock()))
         step.Ring.Color = self.Accent

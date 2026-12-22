@@ -18,7 +18,9 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 local Runner = require("Features/Runner")
 local Autofarm = require("Features/Farming/Autofarm")
 local Safety = require("Features/Farming/Safety")
@@ -35,8 +37,9 @@ local CIRCLE_RADIUS = 7
 local TOKEN_RADIUS = 28
 local SCAN_CACHE_SECONDS = 2
 
-local reported = setmetatable({}, { __mode = "k" }) -- model -> true once logged
-local abandoned = setmetatable({}, { __mode = "k" }) -- model -> true after a timeout
+local reported = Util.instanceMap() -- model -> true once logged
+local abandoned = Util.instanceMap() -- model -> true after a timeout
+local trips = Backoff.new(60, 900) -- puffshrooms the character could not get to
 local scanCache, scanTime = nil, -1
 
 local function folders()
@@ -118,7 +121,7 @@ function Puffshrooms.targets()
     if scanCache and os.clock() - scanTime < SCAN_CACHE_SECONDS then
         local alive = {}
         for _, info in ipairs(scanCache) do
-            if info.model.Parent and not abandoned[info.model] then
+            if info.model.Parent and not abandoned[info.model] and not trips:Waiting(info.model) then
                 table.insert(alive, info)
             end
         end
@@ -127,7 +130,7 @@ function Puffshrooms.targets()
     local found = {}
     for _, folder in ipairs(folders()) do
         for _, model in ipairs(folder:GetChildren()) do
-            if not abandoned[model] then
+            if not abandoned[model] and not trips:Waiting(model) then
                 local info = Puffshrooms.describe(model)
                 if info and allowed(info) then
                     table.insert(found, info)
@@ -174,16 +177,22 @@ function Puffshrooms.run(job)
     local continue = function()
         return Runner.shouldContinue(job) and model.Parent ~= nil
     end
-    local there
+    local there, why
     if Config.get("combat.avoidmobs") and #MobAvoidance.threats(info.field, true) > 0 then
         -- a mob there: to the middle, never into it
-        there = MobAvoidance.flyToMiddle(info.field, continue, info.field)
+        there, why = MobAvoidance.flyToMiddle(info.field, continue, info.field)
     else
-        there = Movement.to(info.position + Vector3.new(0, 3, 0), { tolerance = 6, shouldContinue = continue })
+        there, why = Movement.to(info.position + Vector3.new(0, 3, 0), { tolerance = 6, shouldContinue = continue })
     end
     if not there then
+        if why ~= "cancelled" then
+            Logger.warn(("Puffshroom in %s: could not get there (%s); trying again in %d s"):format(
+                info.field, tostring(why), trips:Fail(model)))
+            scanCache = nil
+        end
         return
     end
+    trips:Clear(model)
 
     local started = os.clock()
     local maxSeconds = math.max(Config.get("puffshrooms.maxtime"), 1) * 60
@@ -224,7 +233,7 @@ function Puffshrooms.init()
     Runner.register({
         Name = "Puffshrooms",
         Priority = 65,
-        Flag = "puffshrooms.enabled",
+        TripPauseMax = 0, -- each puffshroom waits by itself (trips)
         Ready = function()
             return active() and Player.alive() and Puffshrooms.targets()[1] ~= nil
         end,

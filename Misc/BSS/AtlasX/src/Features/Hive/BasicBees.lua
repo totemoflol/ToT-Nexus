@@ -62,7 +62,7 @@ end
 
 -- true when the item is owned, or can be bought now within what the step may spend
 local function canGet(item, rolling)
-    if HiveBuilder.itemCount(item) >= 1 then
+    if GameModules.itemCount(item) >= 1 then
         return true
     end
     local price = GameModules.price(item, "Eggs")
@@ -117,7 +117,7 @@ local function goToHive(job)
 end
 
 local function use(action)
-    if HiveBuilder.itemCount(action.item) < 1 then
+    if GameModules.itemCount(action.item) < 1 then
         local bought, why = HiveBuilder.buy(action.item)
         if not bought then
             return false, why
@@ -222,7 +222,6 @@ function BasicBees.init()
     Runner.register({
         Name = "Basic bees",
         Priority = 78, -- below the hive builder (79), above the hunter (70). No StuckWatch: it stands at the hive on purpose
-        Flag = "progression.enabled",
         Ready = ready,
         Run = run,
     })

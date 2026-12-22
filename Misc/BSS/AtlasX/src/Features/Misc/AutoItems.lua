@@ -12,6 +12,7 @@ local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
+local GameModules = require("Game/GameModules")
 local Remotes = require("Game/Remotes")
 
 local AutoItems = {}
@@ -23,13 +24,18 @@ local function step()
     for _, item in ipairs(Util.setToList(Config.get("items.list"))) do
         if os.clock() - (lastUse[item] or -math.huge) >= interval then
             lastUse[item] = os.clock()
-            local ok, err = Remotes.useItem(item)
-            if ok then
-                Logger.debug("Used " .. item)
+            local count, known = GameModules.itemCount(item)
+            if known and count <= 0 then
+                Logger.warnEvery(1800, ("Auto Items: you have no %s left"):format(item))
             else
-                Logger.warn("Could not use " .. item .. ": " .. tostring(err))
+                local ok, err = Remotes.useItem(item)
+                if ok then
+                    Logger.debug("Used " .. item)
+                else
+                    Logger.warn("Could not use " .. item .. ": " .. tostring(err))
+                end
+                task.wait(0.3)
             end
-            task.wait(0.3)
         end
     end
 end

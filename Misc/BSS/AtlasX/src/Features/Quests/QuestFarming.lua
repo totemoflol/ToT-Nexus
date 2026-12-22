@@ -287,8 +287,7 @@ local function gooMethod()
 end
 
 local function gumdropCount()
-    local stats = GameModules.stats()
-    return stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.Gumdrops) or 0
+    return (GameModules.itemCount("Gumdrops"))
 end
 
 -- True while the task being farmed is a Collect Goo task and the method is Gumdrops.

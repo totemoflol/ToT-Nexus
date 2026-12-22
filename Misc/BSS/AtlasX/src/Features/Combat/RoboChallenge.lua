@@ -24,8 +24,10 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
 local Runner = require("Features/Runner")
 local Autofarm = require("Features/Farming/Autofarm")
 local Data = require("Game/Data")
@@ -45,17 +47,28 @@ local START_WORDS = { "Start", "Begin", "Yes", "Start Challenge", "Okay", "OK" }
 local nextStartAttempt = 0
 local inChallengeBefore = false
 local roundText = nil
-local pickedButtons = setmetatable({}, { __mode = "k" })
+local pickedButtons = Util.instanceMap()
+local unreachable = Backoff.new(15, 60) -- challenge mobs the character could not get to
 
 -- Challenge state ---------------------------------------------------------------
 
+local foundLabel = nil -- the label found last: looked at first, the whole PlayerGui only every LABEL_SCAN
+local LABEL_SCAN = 2
+local lastLabelScan = -math.huge
+
 local function roundLabel()
+    if foundLabel and foundLabel.Parent and foundLabel.Text ~= "" and Input.isShown(foundLabel) then
+        return foundLabel
+    end
+    foundLabel = nil
     local playerGui = Player.get():FindFirstChild("PlayerGui")
-    if not playerGui then
+    if not playerGui or os.clock() - lastLabelScan < LABEL_SCAN then
         return nil
     end
+    lastLabelScan = os.clock()
     for _, object in ipairs(playerGui:GetDescendants()) do
         if object.Name == "RoundLabel" and object:IsA("TextLabel") and object.Text ~= "" and Input.isShown(object) then
+            foundLabel = object
             return object
         end
     end
@@ -82,7 +95,7 @@ function RoboChallenge.targets()
         for _, mob in ipairs(Data.RoboMobs) do
             if string.find(monster.Name, mob.name, 1, true) then
                 -- "Gold Cogmower" also contains "Cogmower": first entry wins.
-                if Config.get("rbc." .. mob.flag) then
+                if Config.get("rbc." .. mob.flag) and not unreachable:Waiting(monster) then
                     table.insert(found, monster)
                 end
                 break
@@ -206,33 +219,35 @@ local function startDue()
     return Config.get("rbc.autostart") == true and (starting or os.clock() >= nextStartAttempt)
 end
 
+-- Returns true when it was only interrupted and should be tried again soon.
 local function attemptStart(job)
     local npcs = workspace:FindFirstChild("NPCs")
     local bear = npcs and npcs:FindFirstChild("Robo Bear")
     local platform = bear and (bear:FindFirstChild("Platform") or bear:FindFirstChildWhichIsA("BasePart", true))
     if not platform then
         Logger.warn("Robo Bear Challenge: Robo Bear not found")
-        return
+        return false
     end
     Runner.setStatus("Starting Robo Bear Challenge")
-    local arrived = Movement.to(platform.Position + Vector3.new(0, 3, 0), {
+    local arrived, why = Movement.to(platform.Position + Vector3.new(0, 3, 0), {
         tolerance = 6,
+        label = "Robo Bear",
         shouldContinue = function()
             return Runner.shouldContinue(job)
         end,
     })
     if not arrived then
-        return
+        return why == "cancelled" -- a job that comes first took the character: soon again
     end
     task.wait(0.3)
     if not Input.pressActivateButton(2) then
         Logger.warn("Robo Bear Challenge: could not talk to Robo Bear")
-        return
+        return false
     end
     task.wait(0.6)
     for _ = 1, 15 do
         if RoboChallenge.inChallenge() then
-            return
+            return false
         end
         local button = Input.findButton(START_WORDS)
         if button then
@@ -246,17 +261,19 @@ local function attemptStart(job)
         Logger.warn("Robo Bear Challenge: did not start (no Robo Pass?). Trying again in "
             .. Config.get("rbc.startinterval") .. " min")
     end
+    return false
 end
 
 -- One start attempt. The job stays ready while it runs (`starting`); the
 -- next attempt is scheduled afterwards, whatever the outcome.
 local function startChallenge(job)
     starting = true
-    local ok, err = pcall(attemptStart, job)
+    local ok, result = pcall(attemptStart, job)
     starting = false
-    nextStartAttempt = os.clock() + math.max(Config.get("rbc.startinterval"), 1) * 60
+    local soon = ok and result == true
+    nextStartAttempt = os.clock() + (soon and 5 or math.max(Config.get("rbc.startinterval"), 1) * 60)
     if not ok then
-        error(err, 0)
+        error(result, 0)
     end
 end
 
@@ -265,7 +282,6 @@ local function fight(job, monster)
         return Runner.shouldContinue(job) and Monsters.alive(monster) and RoboChallenge.inChallenge()
     end
     Runner.setStatus("RBC: fighting " .. monster.Name)
-    FightItems.begin("Robo Party", 90)
     local angle = 0
     local started = os.clock()
     while continue() and os.clock() - started < 60 do
@@ -276,8 +292,13 @@ local function fight(job, monster)
         angle += math.pi / 3
         local target = center + Vector3.new(math.cos(angle) * FIGHT_RADIUS, 0, math.sin(angle) * FIGHT_RADIUS)
         if Movement.distanceTo(center) > 40 then
-            Movement.to(target, { tolerance = 6, shouldContinue = continue })
+            local arrived, why = Movement.to(target, { tolerance = 6, shouldContinue = continue })
+            if not arrived and why ~= "cancelled" then
+                unreachable:Fail(monster) -- the next one first
+                return
+            end
         else
+            FightItems.begin("Robo Party", 90)
             Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 2, shouldContinue = continue })
         end
         Input.jump()
@@ -330,7 +351,7 @@ function RoboChallenge.init()
     Runner.register({
         Name = "Robo Bear Challenge",
         Priority = 95,
-        Flag = "rbc.enabled",
+        TripPauseMax = 0, -- never handed over in the arena: leaving ends the challenge
         Ready = function()
             return Config.get("rbc.enabled") == true and (RoboChallenge.inChallenge() or startDue())
         end,

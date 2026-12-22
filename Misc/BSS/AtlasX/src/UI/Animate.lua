@@ -20,6 +20,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Util = require("Core/Util")
 
 local Animate = {}
 
@@ -29,7 +30,7 @@ Animate.Direction = Enum.EasingDirection.Out
 local MIN_RETARGET_TIME = 0.06 -- seconds left when the content changes mid-animation
 local RETARGET_DISTANCE = 1 -- pixels the content must change by to restart the tween
 
-local states = setmetatable({}, { __mode = "k" })
+local states = Util.instanceMap()
 
 local function info(duration)
     return TweenInfo.new(duration or Animate.Time, Animate.Style, Animate.Direction)

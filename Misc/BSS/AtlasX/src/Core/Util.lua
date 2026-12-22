@@ -220,6 +220,17 @@ function Util.countSet(set)
     return count
 end
 
+-- "None", the chosen names (up to `names` of them) or "5 selected".
+function Util.summarizeSet(set, names)
+    local list = Util.setToList(set)
+    if #list == 0 then
+        return "None"
+    elseif #list <= names then
+        return table.concat(list, ", ")
+    end
+    return #list .. " selected"
+end
+
 function Util.trim(text)
     return (tostring(text):gsub("^%s+", ""):gsub("%s+$", ""))
 end
@@ -245,6 +256,45 @@ function Util.waitFor(predicate, timeout, step)
         task.wait(step or 0.1)
     end
     return nil
+end
+
+--[[
+    A table for notes about Instances: `map[part] = value`. A weak-key table
+    does not work for that: the game hands scripts a new wrapper for an
+    Instance nothing holds on to, so the entry vanishes while the Instance is
+    still there. This one keeps every entry and drops those of destroyed
+    instances now and then (when it has doubled since the last look). An
+    Instance without a parent is dropped at the second look only: it may just
+    have been made and not be placed yet.
+]]
+local SWEEP_MIN = 64
+
+function Util.instanceMap()
+    local count, sweepAt = 0, SWEEP_MIN
+    local orphans = {}
+    return setmetatable({}, {
+        __newindex = function(map, instance, value) -- a new key only
+            rawset(map, instance, value)
+            count += 1
+            if count < sweepAt then
+                return
+            end
+            count = 0
+            local seen = {}
+            for key in pairs(map) do
+                if key.Parent == nil and orphans[key] then
+                    map[key] = nil
+                else
+                    if key.Parent == nil then
+                        seen[key] = true
+                    end
+                    count += 1
+                end
+            end
+            orphans = seen
+            sweepAt = math.max(count * 2, SWEEP_MIN)
+        end,
+    })
 end
 
 return Util

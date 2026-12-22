@@ -363,6 +363,7 @@ end
 function BugRun.init()
     Runner.register({
         Name = "Bug run",
+        TripPauseMax = 0, -- each spawner waits by itself (retryAt)
         Priority = 60,
         Ready = function()
             return busy or (Player.healthShare() >= HEALTH_START and BugRun.next() ~= nil)

@@ -16,15 +16,30 @@ local Player = require("Game/Player")
 
 local Hive = {}
 
+-- Reading every cell costs about 300 lookups and many features ask, so an answer is
+-- used again for this long (loops that wait for a hatched bee look every 0.2 s).
+local CELLS_TTL = 0.25
+
+local ownedHive = nil -- the last answer: looked at first
+
+local function ownedBy(hive, player)
+    local owner = hive:FindFirstChild("Owner")
+    return owner ~= nil and owner.Value == player
+end
+
 function Hive.owned()
+    local localPlayer = Player.get()
+    if ownedHive and ownedHive.Parent and ownedBy(ownedHive, localPlayer) then
+        return ownedHive
+    end
+    ownedHive = nil
     local honeycombs = workspace:FindFirstChild("Honeycombs")
     if not honeycombs then
         return nil
     end
-    local localPlayer = Player.get()
     for _, hive in ipairs(honeycombs:GetChildren()) do
-        local owner = hive:FindFirstChild("Owner")
-        if owner and owner.Value == localPlayer then
+        if ownedBy(hive, localPlayer) then
+            ownedHive = hive
             return hive
         end
     end
@@ -93,16 +108,20 @@ function Hive.describeCell(cell)
     }
 end
 
+local lastCells, cellsAt = nil, -math.huge
+
+-- Every cell of the own hive (describeCell). Shared by everyone who asks: read it, never change it.
 function Hive.cells()
-    local hive = Hive.owned()
-    local cellsFolder = hive and hive:FindFirstChild("Cells")
-    if not cellsFolder then
-        return {}
+    if lastCells and os.clock() - cellsAt < CELLS_TTL then
+        return lastCells
     end
     local cells = {}
-    for _, cell in ipairs(cellsFolder:GetChildren()) do
+    local hive = Hive.owned()
+    local cellsFolder = hive and hive:FindFirstChild("Cells")
+    for _, cell in ipairs(cellsFolder and cellsFolder:GetChildren() or {}) do
         table.insert(cells, Hive.describeCell(cell))
     end
+    lastCells, cellsAt = cells, os.clock()
     return cells
 end
 

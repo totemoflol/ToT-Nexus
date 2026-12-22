@@ -79,6 +79,13 @@ return function(window)
 
     -- Left column ------------------------------------------------------------
     local toys = tab:AddSection("Dispensers", false, true)
+    toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
+    toys:AddSwitch({
+        Text = "Only What Progression Needs",
+        Flag = "toys.onlyneeded",
+        Tooltip = "With Auto Progression on, skip dispensers the route has no use for. Ones you cannot use or reach are always skipped",
+    })
+    toys:AddHeading("Claim")
     toySwitch(toys, "Treat Dispenser", "Treat Dispenser")
     toySwitch(toys, "Strawberry Dispenser", "Strawberry Dispenser")
     toySwitch(toys, "Coconut Dispenser", "Coconut Dispenser")
@@ -89,28 +96,25 @@ return function(window)
     -- Atlas X
     toySwitch(toys, "Honey Dispenser", "Honey Dispenser")
     toySwitch(toys, "Blueberry Dispenser", "Blueberry Dispenser")
+    toys:AddHeading("Boosters")
     toys:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
     toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
     toys:AddMissing("Dropdown", "Booster Field Blacklist")
-    toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
-    toys:AddSwitch({
-        Text = "Only What Progression Needs",
-        Flag = "toys.onlyneeded",
-        Tooltip = "With Auto Progression on, skip dispensers the route has no use for. Ones you cannot use or reach are always skipped",
-    })
+    toys:AddHeading("Timers")
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
 
     local memory = tab:AddSection("Memory Match", false, true)
+    memory:AddSwitch({ Text = "Auto Memory Match", Flag = "memorymatch.enabled", Tooltip = "Master switch: play the games switched on below when they are ready" })
+    memory:AddHeading("Games")
     gameSwitch(memory, "Memory Match", "memorymatch.basic")
     gameSwitch(memory, "Mega Memory Match", "memorymatch.mega")
     gameSwitch(memory, "Extreme Memory Match", "memorymatch.extreme")
     gameSwitch(memory, "Winter Memory Match", "memorymatch.winter")
     -- Atlas X
     gameSwitch(memory, "Night Memory Match", "memorymatch.night")
-    memory:AddSwitch({ Text = "Auto Memory Match", Flag = "memorymatch.enabled", Tooltip = "Master switch: play the games ticked above when they are ready" })
     local memoryStatus = memory:AddLabel({ Text = MemoryMatch.status(), Sub = true })
-    memory:AddButton({ Text = "Reset Memory Match Timers", Callback = MemoryMatch.resetTimers })
+    memory:AddButton({ Text = "Reset Timers", Callback = MemoryMatch.resetTimers })
 
     local shrine = tab:AddSection("Wind Shrine", false, true)
     shrine:AddSwitch({ Text = "Auto Wind Shrine", Flag = "toys.windshrine" })
@@ -140,6 +144,7 @@ return function(window)
     shrine:AddSlider({ Text = "Every", Flag = "toys.windshrineinterval", Min = 5, Max = 240, Step = 5, Suffix = "m" })
     shrine:AddButton({
         Text = "Donate Now",
+        Kind = "primary",
         Callback = function()
             WindShrine.donate(nil)
         end,
@@ -164,14 +169,26 @@ return function(window)
     -- [Atlas shot] status lines, Auto Progression, Show Blender Messages, an
     -- "Import Route" box and Export / Reset Route buttons.
     local progression = tab:AddSection("Progression")
-    progression:AddLabel("Default route is built in.")
-    local progressionStatus = progression:AddLabel(AutoProgression.status())
     progression:AddSwitch({
         Text = "Auto Progression",
         Flag = "progression.enabled",
-        Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes",
+        Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes. A route is built in; paste your own under Route",
     })
-    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Not available." })
+    local progressionStatus = progression:AddLabel({ Text = AutoProgression.status(), Sub = true })
+    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
+    progression:AddSwitch({
+        Text = "Farm Best Field",
+        Flag = "progression.bestfield",
+        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
+    })
+    progression:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
+    progression:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
+    progression:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
+    progression:AddHeading("Bees")
+    progression:AddSwitch({ Text = "No Basic Bees", Flag = "progression.nobasic", Tooltip = "A Royal Jelly on every plain Basic Bee, bought when the honey is there (250k each). Gifted Basic Bees are left alone" })
+    progression:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
+    progression:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
+    progression:AddHeading("Route")
     local routeBox
     routeBox = progression:AddTextbox({
         Placeholder = "Import Route",
@@ -185,7 +202,8 @@ return function(window)
             routeBox:Set("")
         end,
     })
-    progression:AddButton({
+    local routeButtons = progression:AddRow()
+    routeButtons:AddButton({
         Text = "Export Route",
         Callback = function()
             local json = AutoProgression.exportRoute()
@@ -197,26 +215,13 @@ return function(window)
             end
         end,
     })
-    progression:AddButton({
+    routeButtons:AddButton({
         Text = "Reset Route",
         Callback = function()
             AutoProgression.resetRoute()
             window:Notify("Auto Progression", "Using the built-in route")
         end,
     })
-    -- Atlas X
-    progression:AddSwitch({ Text = "No Basic Bees", Flag = "progression.nobasic", Tooltip = "A Royal Jelly on every plain Basic Bee, bought when the honey is there (250k each). Gifted Basic Bees are left alone" })
-    progression:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
-    progression:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
-    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
-    progression:AddSwitch({
-        Text = "Farm Best Field",
-        Flag = "progression.bestfield",
-        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
-    })
-    progression:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
-    progression:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
-    progression:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
     progression:AddButton({
         Text = "Reset Progress",
         Callback = function()
@@ -224,6 +229,7 @@ return function(window)
             window:Notify("Auto Progression", "Route progress reset")
         end,
     })
+    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Not available." })
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open, these four

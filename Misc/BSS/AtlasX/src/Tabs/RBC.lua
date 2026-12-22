@@ -52,16 +52,16 @@ return function(window)
     })
 
     -- Atlas warned when a list switch was turned on with nothing selected.
-    Config.onChanged("rbc.upgradesenabled", function(enabled)
+    window.Maid:Give(Config.onChanged("rbc.upgradesenabled", function(enabled)
         if enabled and #RoboChallenge.parseList(Config.get("rbc.upgrades")) == 0 then
             window:Notify("Auto Buy Upgrades", "No upgrades selected")
         end
-    end)
-    Config.onChanged("rbc.materialsenabled", function(enabled)
+    end))
+    window.Maid:Give(Config.onChanged("rbc.materialsenabled", function(enabled)
         if enabled and #RoboChallenge.parseList(Config.get("rbc.materials")) == 0 then
             window:Notify("Auto Use Materials", "No materials selected")
         end
-    end)
+    end))
 
     return tab
 end

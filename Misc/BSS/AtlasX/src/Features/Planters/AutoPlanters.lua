@@ -20,6 +20,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Info = require("Configuration/Info")
+local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local FileSystem = require("Core/FileSystem")
@@ -40,7 +41,8 @@ local SLOT_OFFSETS = { { 0, 0 }, { 9, 0 }, { -9, 0 } }
 local RETRY_SECONDS = 120
 
 local state = {} -- slot index -> { planted, plantedAt, field, planter, x, y, z }
-local retryAt = {}
+local retryAt = {} -- slot index -> os.clock() until which it waits after a failed use of the planter
+local trips = Backoff.new(30, 900) -- slots whose spot could not be reached
 
 local function cachePath()
     return Info.Folder .. "/cache/planters-" .. Player.get().Name .. ".json"
@@ -76,7 +78,7 @@ local function slotAction(index)
     if not slot.enabled then
         return nil
     end
-    if retryAt[index] and os.clock() < retryAt[index] then
+    if trips:Waiting(index) or (retryAt[index] and os.clock() < retryAt[index]) then
         return nil
     end
     local entry = state[index]
@@ -227,6 +229,14 @@ function AutoPlanters.chooseField(index)
     return slotConfig(index).field, "slot setting"
 end
 
+-- The character did not get to slot `index`'s spot: the slot waits, longer each time.
+local function tripFailed(index, place, why)
+    if why ~= "cancelled" then
+        Logger.warn(("Planter %d: could not get to %s (%s); trying again in %d s"):format(
+            index, tostring(place), tostring(why), trips:Fail(index)))
+    end
+end
+
 local function plant(job, index)
     local slot = slotConfig(index)
     local offset = SLOT_OFFSETS[index]
@@ -238,15 +248,17 @@ local function plant(job, index)
         return
     end
     Runner.setStatus(("Planting %s in %s"):format(slot.planter, field))
-    local arrived = Movement.to(target, {
+    local arrived, reason = Movement.to(target, {
         tolerance = 4,
         shouldContinue = function()
             return Runner.shouldContinue(job)
         end,
     })
     if not arrived then
+        tripFailed(index, field, reason)
         return
     end
+    trips:Clear(index)
     task.wait(0.4)
     local ok, err = Remotes.useItem(slot.planter)
     if not ok then
@@ -278,15 +290,17 @@ local function harvest(job, index)
         return
     end
     Runner.setStatus("Harvesting " .. tostring(entry.planter))
-    local arrived = Movement.to(position, {
+    local arrived, reason = Movement.to(position, {
         tolerance = 4,
         shouldContinue = function()
             return Runner.shouldContinue(job)
         end,
     })
     if not arrived then
+        tripFailed(index, entry.field, reason)
         return
     end
+    trips:Clear(index)
     task.wait(0.4)
     local model = planterNear(position)
     local id = actorId(model)
@@ -324,7 +338,24 @@ end
 function AutoPlanters.resetTimers()
     state = {}
     table.clear(retryAt)
+    trips:Reset()
     saveState()
+end
+
+-- { { Name, Seconds (<= 0: ready) }, ... } of the planters that are growing.
+function AutoPlanters.timers()
+    local list = {}
+    if Config.get("planters.enabled") ~= true then
+        return list
+    end
+    for index = 1, SLOT_COUNT do
+        local slot, entry = slotConfig(index), state[index]
+        if slot.enabled and entry and entry.planted then
+            local left = math.max(tonumber(slot.hours) or 1, 0.1) * 3600 - (os.time() - (entry.plantedAt or 0))
+            table.insert(list, { Name = ("%s, %s"):format(tostring(entry.planter), tostring(entry.field)), Seconds = left })
+        end
+    end
+    return list
 end
 
 -- "Planter N: <state>" lines for the Planters tab.
@@ -353,10 +384,18 @@ end
 
 function AutoPlanters.init()
     loadState()
+    for index = 1, SLOT_COUNT do -- a changed slot is tried at once
+        for _, setting in ipairs({ "enabled", "planter", "field" }) do
+            Config.onChanged(("planters.slot%d.%s"):format(index, setting), function()
+                retryAt[index] = nil
+                trips:Clear(index)
+            end)
+        end
+    end
     Runner.register({
         Name = "Planters",
         Priority = 80,
-        Flag = "planters.enabled",
+        TripPauseMax = 0, -- each slot waits by itself (tripFailed)
         Ready = function()
             return Config.get("planters.enabled") == true and nextDueSlot() ~= nil
         end,

@@ -32,17 +32,13 @@ return function(window)
     -- Left column ------------------------------------------------------------
     -- [Atlas shot] Field, Autofarm, Auto Sprinkler, Auto Dig
     local farm = tab:AddSection("Farming")
+    farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddDropdown({ Text = "Field", Flag = "autofarm.field1", Options = Fields.names })
 
     local treeOk, treeError = pcall(function()
-        -- A tree under Field: options that only matter when a farm field is the Coconut
-        -- Field (the Coconut Crab spawns there). The branch is drawn while that field is
-        -- chosen; until then one grey line says it will appear.
+        -- A tree under Field: options that only matter while the farm field is the Coconut
+        -- Field (the Coconut Crab spawns there); it is only there while that field is chosen.
         local COCONUT = "Coconut Field"
-        local coconutHint = farm:AddLabel({
-            Text = "Coconut Field adds: Kill Coconut Crab, Kill Method, Fallback Field",
-            Sub = true,
-        })
         local coconut = Branch.group(farm)
         coconut:AddSwitch({
             Text = "Kill Coconut Crab",
@@ -71,9 +67,7 @@ return function(window)
         })
         coconut:Layout()
         local function refreshCoconut()
-            local chosen = Config.get("autofarm.field1") == COCONUT
-            coconut.Frame.Visible = chosen
-            coconutHint.Frame.Visible = not chosen
+            farm:SetShown(coconut.Frame, Config.get("autofarm.field1") == COCONUT)
         end
         refreshCoconut()
         window.Maid:Give(Config.onChanged("autofarm.field1", refreshCoconut))
@@ -81,7 +75,6 @@ return function(window)
     if not treeOk then
         Logger.warn("Coconut Field options could not be built: " .. tostring(treeError))
     end
-    farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
     farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing your collector (scythe, rake ...) the whole time this is on" })
     farm:AddSwitch({
@@ -133,6 +126,7 @@ return function(window)
 
     -- Atlas autofarm.* keys
     local farmSettings = tab:AddSection("Farm Settings", false, true)
+    farmSettings:AddHeading("Moving")
     farmSettings:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
     farmSettings:AddDropdown({
         Text = "Pattern Start",
@@ -140,27 +134,49 @@ return function(window)
         Options = { "Top Left", "Top Right", "Bottom Left", "Bottom Right", "Closest" },
         Tooltip = "Corner of the field where the pattern begins; Closest starts at the corner nearest to you",
     })
-    farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
+    farmSettings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
+    farmSettings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
+    farmSettings:AddHeading("Tokens")
+    farmSettings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
+    farmSettings:AddSwitch({
+        Text = "Ignore Honey Tokens",
+        Flag = "autofarm.ignorehoneytokens",
+        Tooltip = "Leaves the plain honey tokens alone so only the power tokens are picked up",
+    })
     farmSettings:AddModal({
         Text = "Priority Tokens",
         Flag = "autofarm.prioritytokens",
         Options = TokenKinds.options(),
         Tooltip = "Tokens picked up before all others (after falling coconuts and precise targets), nearest first. Choose abilities, fruit, treats or other items",
     })
+    farmSettings:AddSwitch({ Text = "Farm Duped Tokens", Flag = "autofarm.farmdupedtokens", Tooltip = "Stand on the tokens a Digital Bee duplicates until they are charged. Needs a Digital Bee" })
+    farmSettings:AddHeading("In the field")
     farmSettings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
     farmSettings:AddSwitch({ Text = "Farm Balloons", Flag = "autofarm.farmballoons2", Tooltip = "Stand under your field balloons" })
     farmSettings:AddSwitch({ Text = "Farm Fires", Flag = "autofarm.farmflames" })
     farmSettings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
     farmSettings:AddSwitch({ Text = "Farm Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walk to flowers with a leaf on them" })
     farmSettings:AddSwitch({ Text = "Farm Marks", Flag = "autofarm.farmmarks" })
+    farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
+    farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
+    farmSettings:AddSwitch({ Text = "Farm Blooms", Flag = "autofarm.farmblooms" })
+    farmSettings:AddSwitch({ Text = "Farm Petals", Flag = "autofarm.farmpetals" })
+    farmSettings:AddSwitch({ Text = "Farm Triangulate", Flag = "autofarm.farmtriangulate" })
+    farmSettings:AddHeading("Falling")
+    farmSettings:AddSwitch({ Text = "Farm Coconuts", Flag = "autofarm.farmcoconuts", Tooltip = "Stand where a coconut is about to land" })
+    farmSettings:AddSwitch({ Text = "Farm Combo Coconuts", Flag = "autofarm.farmcombococonuts" })
+    farmSettings:AddSlider({ Text = "Combo Amount", Flag = "autofarm.comboamount", Min = 0, Max = 50, Tooltip = "Only combo coconuts at this combo or higher (0 = any)" })
+    farmSettings:AddSwitch({ Text = "Farm Showers", Flag = "autofarm.farmshowers" })
+    farmSettings:AddSwitch({ Text = "Farm Meteor Showers", Flag = "autofarm.farmmeteorshowers" })
+    farmSettings:AddHeading("Precise")
     farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
+    farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
     farmSettings:AddSwitch({
         Text = "Finish Precise Groups",
         Flag = "autofarm.precisegroup",
         Tooltip = "A Precise token makes three targets. Once the farmer goes for one, it finishes the other two before it goes for a target of another token (it gives up on a group after 5 s). Off: always the nearest target",
     })
     farmSettings:AddSwitch({ Text = "Pace Precise Targets", Flag = "autofarm.precisepace", Tooltip = "Before running to a Precise target, wait so that distance divided by time stays within the game's own walk speed, however fast you run (the walk speed override can stay at 70; the Precise Speed Limit is a separate cap on the running speed). Reaching targets faster than the server expects is suspected of getting accounts kicked" })
-    farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
     farmSettings:AddSlider({
         Text = "Precise Refresh",
         Flag = "autofarm.preciserefresh",
@@ -170,26 +186,8 @@ return function(window)
         Suffix = "s",
         Tooltip = "Precise targets and marks are only touched when the Precision buff is missing, below x10, or has this many seconds left or fewer (it lasts 60). At 60 they are always touched; at 0 only when the buff has run out. While Precise Convert needs them (the bag at Precise At or fuller) they are touched whatever the buff says",
     })
-    farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
-    farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
-    farmSettings:AddSwitch({ Text = "Farm Duped Tokens", Flag = "autofarm.farmdupedtokens", Tooltip = "Stand on the tokens a Digital Bee duplicates until they are charged. Needs a Digital Bee" })
-    farmSettings:AddSwitch({ Text = "Farm Blooms", Flag = "autofarm.farmblooms" })
-    farmSettings:AddSwitch({ Text = "Farm Petals", Flag = "autofarm.farmpetals" })
-    farmSettings:AddSwitch({ Text = "Farm Triangulate", Flag = "autofarm.farmtriangulate" })
-    farmSettings:AddSwitch({ Text = "Farm Coconuts", Flag = "autofarm.farmcoconuts", Tooltip = "Stand where a coconut is about to land" })
-    farmSettings:AddSwitch({ Text = "Farm Combo Coconuts", Flag = "autofarm.farmcombococonuts" })
-    farmSettings:AddSlider({ Text = "Combo Amount", Flag = "autofarm.comboamount", Min = 0, Max = 50, Tooltip = "Only combo coconuts at this combo or higher (0 = any)" })
-    farmSettings:AddSwitch({ Text = "Farm Showers", Flag = "autofarm.farmshowers" })
-    farmSettings:AddSwitch({ Text = "Farm Meteor Showers", Flag = "autofarm.farmmeteorshowers" })
-    -- Atlas X
-    farmSettings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
-    farmSettings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
-    farmSettings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
-    farmSettings:AddSwitch({
-        Text = "Ignore Honey Tokens",
-        Flag = "autofarm.ignorehoneytokens",
-        Tooltip = "Leaves the plain honey tokens alone so only the power tokens are picked up",
-    })
+    farmSettings:AddHeading("Sprinklers")
+    farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
     local sprinklerLabel = farmSettings:AddLabel({ Text = "Sprinkler: ...", Sub = true })
     tab:Loop("farming.sprinkler", 2, function()
         sprinklerLabel:Set("Sprinkler: " .. (Sprinklers.equipped() or "none equipped") .. " (detected)")
@@ -209,24 +207,27 @@ return function(window)
     convert:AddSlider({ Text = "Convert At", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
     convert:AddSwitch({ Text = "Wait Before Converting", Flag = "convert.waitBeforeConverting", Tooltip = "When the bag is full, keep farming for Time To Wait seconds before going to convert" })
     convert:AddSlider({ Text = "Time To Wait", Flag = "convert.timeToWait", Min = 0, Max = 60, Suffix = "s" })
+    convert:AddSwitch({ Text = "Reset When Converting", Flag = "convert.resetWhenConverting", Tooltip = "When the bag is full and you are away from the hive, respawn to get there at once, then go back to the field" })
+    convert:AddHeading("Hive balloon")
     convert:AddSwitch({ Text = "Convert Hive Balloon", Flag = "convert.convertHiveBalloon" })
     convert:AddTextbox({ Text = "Convert Balloon At", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
     convert:AddSwitch({ Text = "Always Convert Balloon", Flag = "convert.alwaysConvertBalloon", Tooltip = "Empty the hive balloon on every trip to the hive, whatever it holds (needs Convert Hive Balloon)" })
     convert:AddSwitch({ Text = "Convert At 6x Bubble Bloat", Flag = "convert.convert6xBubbleBloat", Tooltip = "Empty the hive balloon while Bubble Bloat is at x6, when the hive converts six times faster (needs Convert Hive Balloon)" })
+    convert:AddHeading("Converting in the field")
+    convert:AddSwitch({ Text = "Instant Converter", Flag = "convert.instantToggle" })
+    convert:AddDropdown({ Text = "Converter", Flag = "convert.instantType", Options = Data.InstantConverters })
     convert:AddSwitch({ Text = "Convert In Field", Flag = "convert.convertField", Tooltip = "Use the instant converter from where you stand in the field. Off: walk to the converter first (needs Instant Converter)" })
     convert:AddSwitch({ Text = "Use Coconuts", Flag = "convert.coconut", Tooltip = "At Coconut At, use a Coconut item and catch the falling coconut: it turns pollen into honey tokens" })
     convert:AddSlider({ Text = "Coconut At", Flag = "convert.coconutAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
-    convert:AddSwitch({ Text = "Instant Converter", Flag = "convert.instantToggle" })
-    convert:AddDropdown({ Text = "Converter", Flag = "convert.instantType", Options = Data.InstantConverters })
-    convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
-    convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
-    convert:AddSwitch({ Text = "Reset When Converting", Flag = "convert.resetWhenConverting", Tooltip = "When the bag is full and you are away from the hive, respawn to get there at once, then go back to the field" })
     convert:AddSwitch({
         Text = "Stand In Precise",
         Flag = "convert.standInPrecise",
         Tooltip = "Once the bag reaches Precise At, stand on a purple Precise target until the bee shoots it, so the shot hits you",
     })
     convert:AddSlider({ Text = "Precise At", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
+    convert:AddHeading("Mask")
+    convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
+    convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
     convert:AddButton({
         Text = "Convert Now",
         Callback = function()
@@ -271,6 +272,7 @@ return function(window)
     })
     patternRow:AddButton({
         Text = "Delete",
+        Kind = "danger",
         Callback = function()
             local name = Config.get("autofarm.pattern")
             local ok, err = Patterns.deleteCustom(name)
@@ -322,8 +324,8 @@ return function(window)
     local function showLeft()
         leftLabel:Set(Sprouts.leftText())
     end
-    Config.onChanged("sprouts.left", showLeft)
-    Config.onChanged("sprouts.amount", showLeft)
+    window.Maid:Give(Config.onChanged("sprouts.left", showLeft))
+    window.Maid:Give(Config.onChanged("sprouts.amount", showLeft))
     local sproutStatus = sprouts:AddLabel({ Text = "Status: " .. Sprouts.status(), Sub = true })
     tab:Loop("farming.sprouts", 1, function()
         sproutStatus:Set("Status: " .. Sprouts.status())

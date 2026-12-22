@@ -17,13 +17,13 @@ local BASE = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Misc/B
 -- The bundle first; Main.lua (downloads the modules one by one) when it is unusable.
 local SOURCES = { "dist/AtlasX.lua", "Main.lua" }
 local DOWNLOAD_SECONDS = 60 -- how long the hub waits for each step
-local START_SECONDS = 6
+local START_SECONDS = 8
 
 local globals = (type(getgenv) == "function" and getgenv()) or _G
 
-local function report(text, seconds)
+local function report(text, seconds, share)
     if type(context) == "table" and type(context.status) == "function" then
-        context.status(text, seconds)
+        context.status(text, seconds, share)
     end
 end
 
@@ -59,7 +59,21 @@ if type(context) == "table" and context.cancelled and context.cancelled() then
 end
 
 report("Starting Atlas X", START_SECONDS)
-chunk()
+local starting, startedAt = true, os.clock()
+task.spawn(function() -- what Atlas X says it is doing (Loading/Bootstrap.lua)
+    while starting do
+        local handle = globals.AtlasX
+        if type(handle) == "table" and handle.Loading and handle.Stage then
+            report(handle.Stage, startedAt + START_SECONDS - os.clock(), handle.Progress)
+        end
+        task.wait(0.1)
+    end
+end)
+local ok, problem = pcall(chunk)
+starting = false
+if not ok then
+    error(problem, 0)
+end
 
 -- Atlas X catches its own start errors and clears its handle.
 if globals.AtlasX == nil then

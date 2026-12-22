@@ -4,10 +4,17 @@
     Atlas's UI.
 
     Change colours here, or add a theme to `Theme.Themes` (and `Theme.Order`)
-    and it appears in Config > Interface > Theme. Theme.apply(name) recolours
-    the whole window live: every colour that belongs to the old palette is
-    swapped for the matching colour of the new one.
+    and it appears in Special > Appearance > Theme. Theme.apply(name) changes
+    the whole window live: colours bound to a palette key (Theme.bind, or
+    "@Key" in Create), glass surfaces (Theme.glass), dressing functions
+    (Theme.style) and, between the Classic and the Modern style, sizes
+    (Theme.Sizes and Theme.layout) are applied again.
 ]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 
 local Theme = {}
 
@@ -42,6 +49,11 @@ Theme.Colors = {
     Tooltip = Color3.fromRGB(1, 1, 1), -- [Atlas] tooltip box ImageColor3 (0.0039, 0.0039, 0.0039)
     Accent = Color3.fromRGB(42, 74, 123), -- [Atlas shot] title bar and buttons; Atlas's _G.uicolor overrides it
     ToggleBox = Color3.fromRGB(36, 57, 86), -- [Atlas shot] check box (the accent 40% of the way to the folder colour)
+    -- [Atlas X]
+    Hint = Color3.fromRGB(207, 207, 209), -- notes and the names in "name: value" lines (Modern: dimmer)
+    Good = Color3.fromRGB(74, 222, 128), -- running, done, balanced
+    Caution = Color3.fromRGB(251, 191, 36), -- paused, attention
+    Bad = Color3.fromRGB(248, 113, 113), -- failed, full, delete buttons
 }
 
 -- Theme presets are defined further down (Theme.Themes).
@@ -54,7 +66,10 @@ Theme.Fonts = {
     Console = Enum.Font.Ubuntu, -- [Atlas] console lines, TextSize 14
 }
 
-Theme.Sizes = {
+-- Sizes in px, one table per style. Theme.Sizes is the LIVE one: its values are swapped when a
+-- theme of the other style is applied, so read it when you need it (never copy a value into a
+-- constant) and place things that depend on it with Theme.layout().
+local CLASSIC_SIZES = {
     Window = Vector2.new(790, 420), -- [Atlas shot] about 790 x 420
     MinWindow = Vector2.new(560, 300), -- [Atlas X] smallest size when resizing
     TitleBarHeight = 26, -- [Atlas shot] blue title bar
@@ -76,9 +91,8 @@ Theme.Sizes = {
     TitleTextSize = 15, -- [Atlas shot] "Atlas v1.0"
     SmallTextSize = 12,
     Corner = 7, -- controls and folders (Atlas used 4; rounder on the owner's request)
+    CardCorner = 7,
     WindowCorner = 12, -- the main window (Atlas used 6)
-    TabTextInset = 8, -- px before the tab name (Atlas put a letter icon there)
-    TextIndent = "   ", -- [Atlas] folder, slider and dropdown titles start with 3 spaces
     -- [Atlas shot] folder body: controls start 10 px from the left and top;
     -- text may run to 6 px from the right, sliders stop 16 px from it
     -- (SliderInset); 9 px below the last control.
@@ -86,15 +100,42 @@ Theme.Sizes = {
     SliderInset = 10,
 }
 
+-- The Modern style is roomier (easier to press on a phone) and lets every control run the full
+-- width of its card, so the right edges line up.
+local MODERN_SIZES = {
+    Window = CLASSIC_SIZES.Window,
+    MinWindow = CLASSIC_SIZES.MinWindow,
+    TitleBarHeight = 40,
+    TopBarHeight = 40,
+    SidebarWidth = 126, -- 8 margin + 110 card + 8 gap
+    SidebarButtonHeight = 25, -- all 12 tabs fit the default window
+    SidebarButtonGap = 2,
+    ControlHeight = 24,
+    ControlGap = 6,
+    LabelHeight = 16,
+    SectionHeaderHeight = 32,
+    SectionGap = 8,
+    ControlWidth = 211, -- not used: Modern controls fill the card
+    WideControlWidth = 263,
+    ButtonPadding = 10,
+    TextSize = 13,
+    LabelTextSize = 13,
+    TabTextSize = 13,
+    TitleTextSize = 15,
+    SmallTextSize = 12,
+    Corner = 7,
+    CardCorner = 10,
+    WindowCorner = 14,
+    SectionPadding = { Top = 9, Right = 11, Bottom = 11, Left = 11 },
+    SliderInset = 0,
+}
+
+Theme.Sizes = table.clone(CLASSIC_SIZES)
+Theme.TextIndent = "   " -- [Atlas] folder, slider and dropdown titles start with 3 spaces (Classic)
+
 Theme.TweenTime = 0.15 -- [Atlas] tab buttons: TweenInfo.new(0.15, Linear, In)
 Theme.SectionTweenTime = 0.1 -- [Atlas] folder collapse / arrow rotation
 Theme.SliderTweenTime = 0.08 -- [Atlas] slider indicator
-
--- [Atlas] tab button BackgroundTransparency (atlasCreateHoverFadeHandler,
--- atlasCreateHoverHighlightHandler, atlasSwitchSelectedTab); on the
--- (30, 30, 30) sidebar these give the (39, 39, 39) and (64, 64, 64) seen in
--- screenshots.
-Theme.TabTransparency = { Normal = 0.96, Hover = 0.93, Selected = 0.85 }
 
 Theme.CheckMark = utf8.char(10003) -- [Atlas] toggles and list items show a check mark
 
@@ -128,12 +169,10 @@ end
 -- A theme is:
 --   Colors    a full palette (every key of Theme.Colors, plus Accent2, the
 --             second colour of gradients);
---   Style     "Classic" (Atlas's flat look; Atlas Blue only) or "Modern"
---             (window shadow and border, tinted title bar with an accent
---             line, glass cards with fine edges, a pill on the selected tab,
---             gradient buttons and check boxes; see UI/Style.lua);
---   Glass     how see-through the title bar, sidebar and folder bodies are,
---             so the backdrop shows through;
+--   Style     "Classic" (Atlas's flat look; Classic Blue only) or "Modern"
+--             (roomier rows, floating cards on the scene, sliding toggles,
+--             quiet buttons with one accent; see UI/Style.lua);
+--   Glass     how see-through the sidebar and the cards are;
 --   Backdrop  what UI/Backdrop.lua draws behind the window.
 
 local function rgb(r, g, b)
@@ -162,6 +201,7 @@ local function derive(spec)
         Text = text,
         SubText = Theme.mix(text, spec.window, 0.08), -- toggle names, values: near full brightness so scenes behind never swallow them
         TabText = Theme.mix(text, spec.window, 0.03),
+        Hint = Theme.mix(text, spec.window, 0.27),
         Disabled = Theme.mix(text, spec.window, 0.42),
         TabSelected = Theme.mix(accent, WHITE, 0.25),
         Danger = Theme.Colors.Danger,
@@ -170,13 +210,17 @@ local function derive(spec)
         Accent = accent,
         Accent2 = spec.accent2 or accent,
         ToggleBox = Theme.mix(accent, spec.section, 0.4),
+        Good = Theme.Colors.Good,
+        Caution = Theme.Colors.Caution,
+        Bad = Theme.Colors.Bad,
     }
 end
 
-local MODERN_GLASS = { TopBar = 0.12, Sidebar = 0.34, Section = 0.26 }
--- bright scenes show less through, so text stays readable
-local BRIGHT_GLASS = { TopBar = 0.08, Sidebar = 0.18, Section = 0.14 }
-local NO_GLASS = { TopBar = 0, Sidebar = 0, Section = 0 }
+-- The scene is seen between the cards and behind the title bar; the cards themselves let only a
+-- hint of it through, so it never competes with the text on them.
+local MODERN_GLASS = { Sidebar = 0.2, Section = 0.12 }
+local BRIGHT_GLASS = { Sidebar = 0.12, Section = 0.07 } -- bright scenes
+local NO_GLASS = { Sidebar = 0, Section = 0 }
 
 local function modern(spec, backdrop, glass)
     return { Colors = derive(spec), Style = "Modern", Glass = glass or MODERN_GLASS, Backdrop = backdrop }
@@ -341,39 +385,24 @@ Theme.Glass = table.clone(NO_GLASS)
 Theme.Style = "Classic"
 Theme.Colors.Accent2 = ATLAS.Accent2
 
--- Tab button transparency per style. [Atlas] Classic: white at 0.96 / 0.93 /
--- 0.85. Modern: the button is an accent gradient, hidden until hovered.
-local TAB_TRANSPARENCY = {
-    Classic = { Normal = 0.96, Hover = 0.93, Selected = 0.85 },
-    Modern = { Normal = 1, Hover = 0.9, Selected = 0.62 },
-}
-
--- The registries hold their instances strongly: a weak key would let Lua
--- collect an instance's wrapper while the instance is still on screen, and
--- its entry would silently vanish. Entries of destroyed instances (no
--- parent) are dropped on the next theme change.
--- Instance properties that follow a theme colour.
-local bound = {}
--- Instances whose BackgroundTransparency follows Theme.Glass[key] (never
--- below `floor`).
-local glassed = {}
--- Instances restyled by a function on every theme change (UI/Style.lua).
-local styled = {}
--- Roots whose descendants are recoloured when the theme changes.
-local roots = {}
+-- Everything that follows the theme is registered here; Theme.apply walks these lists instead of
+-- the whole window. Util.instanceMap keeps entries while the instance is on screen and drops
+-- those of destroyed instances by itself (tooltips, list items, notifications come and go).
+local bound = Util.instanceMap() -- instance -> { property = colour key }
+local glassed = Util.instanceMap() -- instance -> { Key, Floor }
+local styled = Util.instanceMap() -- instance -> { fn, ... }
+local placed = Util.instanceMap() -- instance -> { fn, ... }
 local listeners = {}
 
-local function prune(registry)
-    for instance in pairs(registry) do
-        if instance.Parent == nil then
-            registry[instance] = nil
-        end
-    end
-end
-
+-- The colour property follows Theme.Colors[colorKey]. Create() does this for you: write
+-- BackgroundColor3 = "@Section".
 function Theme.bind(instance, property, colorKey)
-    bound[instance] = bound[instance] or {}
-    bound[instance][property] = colorKey
+    local properties = bound[instance]
+    if not properties then
+        properties = {}
+        bound[instance] = properties
+    end
+    properties[property] = colorKey
     instance[property] = Theme.Colors[colorKey]
     return instance
 end
@@ -385,27 +414,46 @@ function Theme.glass(instance, key, floor)
     return instance
 end
 
+local function add(registry, instance, fn)
+    local list = registry[instance]
+    if list then
+        table.insert(list, fn)
+    else
+        registry[instance] = { fn }
+    end
+end
+
+local function run(what, fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then
+        Logger.debug(("Theme %s failed: %s"):format(what, tostring(err)))
+    end
+end
+
 -- fn(instance, style, colors) dresses `instance` for the current theme; it
 -- runs now and after every theme change (and on Theme.restyle(instance)).
 function Theme.style(instance, fn)
-    styled[instance] = fn
-    pcall(fn, instance, Theme.Style, Theme.Colors)
+    add(styled, instance, fn)
+    run("style", fn, instance, Theme.Style, Theme.Colors)
     return instance
 end
 
 function Theme.restyle(instance)
-    local fn = styled[instance]
-    if fn then
-        pcall(fn, instance, Theme.Style, Theme.Colors)
+    for _, fn in ipairs(styled[instance] or {}) do
+        run("style", fn, instance, Theme.Style, Theme.Colors)
     end
+end
+
+-- fn(instance, sizes, modern) places `instance`; it runs now and when a theme of the other style
+-- (Classic / Modern) is applied: the two have different sizes.
+function Theme.layout(instance, fn)
+    add(placed, instance, fn)
+    run("layout", fn, instance, Theme.Sizes, Theme.Style == "Modern")
+    return instance
 end
 
 function Theme.isModern()
     return Theme.Style == "Modern"
-end
-
-function Theme.addRoot(instance)
-    roots[instance] = true
 end
 
 -- fn(name, theme) runs after every theme change; returns a function that
@@ -424,136 +472,75 @@ function Theme.current()
     return Theme.Themes[Theme.Current]
 end
 
--- Colours are compared by their 0-255 values (an instance stores floats).
-local function key(color)
-    return math.floor(color.R * 255 + 0.5) * 65536 + math.floor(color.G * 255 + 0.5) * 256 + math.floor(color.B * 255 + 0.5)
+-- Calls fn(instance, entry) for everything registered so far. A copy is walked: layout functions
+-- rebuild parts of the window, which registers new instances while this runs.
+local function each(registry, fn)
+    for instance, entry in pairs(table.clone(registry)) do
+        if instance.Parent then
+            fn(instance, entry)
+        end
+    end
 end
 
--- Which palette keys a property can hold, in priority order (when two keys
--- share a colour in the old palette, the first wins; anything ambiguous is
--- bound or styled explicitly, which runs after the sweep).
-local MAPS = {
-    Background = {
-        "Window", "Sidebar", "SidebarDivider", "Section", "SectionHeader", "Control", "ControlHover",
-        "SliderFill", "Stroke", "Text", "Tooltip", "Accent", "ToggleBox", "SubText", "TabText",
-    },
-    Text = { "Text", "SubText", "TabText", "Disabled", "Accent" },
-    Stroke = { "Stroke", "Text", "SubText", "TabText", "Disabled", "Control", "Accent" },
-}
-
-local SKIP = { Backdrop = true, AtlasXLogo = true, Shadow = true }
-
-local COLOR_PROPERTIES = {
-    { "GuiObject", "BackgroundColor3", "Background" },
-    { "TextLabel", "TextColor3", "Text" },
-    { "TextButton", "TextColor3", "Text" },
-    { "TextBox", "TextColor3", "Text" },
-    { "TextBox", "PlaceholderColor3", "Text" },
-    { "ImageLabel", "ImageColor3", "Text" },
-    { "ImageButton", "ImageColor3", "Text" },
-    { "ScrollingFrame", "ScrollBarImageColor3", "Stroke" },
-    { "UIStroke", "Color", "Stroke" },
-}
-
-local function recolor(instance, maps)
-    for _, entry in ipairs(COLOR_PROPERTIES) do
-        if instance:IsA(entry[1]) then
-            local replacement = maps[entry[3]][key(instance[entry[2]])]
-            if replacement then
-                instance[entry[2]] = replacement
+local function refresh(theme, styleChanged)
+    if styleChanged then
+        each(placed, function(instance, list)
+            for _, fn in ipairs(list) do
+                run("layout", fn, instance, Theme.Sizes, Theme.Style == "Modern")
             end
-        end
+        end)
     end
-    for _, child in ipairs(instance:GetChildren()) do
-        if not SKIP[child.Name] then
-            recolor(child, maps)
+    each(bound, function(instance, properties)
+        for property, colorKey in pairs(properties) do
+            instance[property] = Theme.Colors[colorKey]
         end
+    end)
+    each(glassed, function(instance, info)
+        instance.BackgroundTransparency = math.max(info.Floor, Theme.Glass[info.Key] or 0)
+    end)
+    each(styled, function(instance, list)
+        for _, fn in ipairs(list) do
+            run("style", fn, instance, Theme.Style, Theme.Colors)
+        end
+    end)
+    for _, listener in ipairs(table.clone(listeners)) do
+        run("listener", listener, Theme.Current, theme)
     end
 end
 
-local function refreshAll(new)
-    prune(bound)
-    prune(glassed)
-    prune(styled)
-    prune(roots)
-    for instance, properties in pairs(bound) do
-        if instance.Parent then
-            for property, colorKey in pairs(properties) do
-                pcall(function()
-                    instance[property] = Theme.Colors[colorKey]
-                end)
-            end
-        end
-    end
-    for instance, info in pairs(glassed) do
-        if instance.Parent then
-            pcall(function()
-                instance.BackgroundTransparency = math.max(info.Floor, Theme.Glass[info.Key] or 0)
-            end)
-        end
-    end
-    for instance, fn in pairs(styled) do
-        if instance.Parent then
-            pcall(fn, instance, Theme.Style, Theme.Colors)
-        end
-    end
-    for _, listener in ipairs(listeners) do
-        pcall(listener, Theme.Current, new)
-    end
-end
-
--- Switches to the theme called `name`: every colour in the interface changes
--- to the matching colour of the new palette, then bound, glass and styled
--- instances are refreshed.
 -- Saved configs from before the rename.
 Theme.Aliases = { ["Atlas Blue"] = "Classic Blue" }
 
+-- Switches to the theme called `name`. Returns false for an unknown one.
 function Theme.apply(name)
     name = Theme.Aliases[name] or name
-    local new = Theme.Themes[name]
-    if not new then
+    local theme = Theme.Themes[name]
+    if not theme then
         return false
     end
-    if name ~= Theme.Current then
-        local maps = {}
-        for property, keys in pairs(MAPS) do
-            local map = {}
-            for _, colorKey in ipairs(keys) do
-                local oldKey = key(Theme.Colors[colorKey])
-                if map[oldKey] == nil then
-                    map[oldKey] = new.Colors[colorKey]
-                end
-            end
-            maps[property] = map
-        end
-        Theme.Current = name
-        for colorKey, color in pairs(new.Colors) do
-            Theme.Colors[colorKey] = color
-        end
-        for glassKey, value in pairs(new.Glass) do
-            Theme.Glass[glassKey] = value
-        end
-        Theme.Style = new.Style
-        local tabs = TAB_TRANSPARENCY[new.Style]
-        Theme.TabTransparency.Normal = tabs.Normal
-        Theme.TabTransparency.Hover = tabs.Hover
-        Theme.TabTransparency.Selected = tabs.Selected
-        for root in pairs(roots) do
-            if root.Parent then
-                pcall(recolor, root, maps)
-            end
+    if name == Theme.Current then
+        return true
+    end
+    local styleChanged = theme.Style ~= Theme.Style
+    Theme.Current = name
+    Theme.Style = theme.Style
+    for key, color in pairs(theme.Colors) do
+        Theme.Colors[key] = color
+    end
+    for key, value in pairs(theme.Glass) do
+        Theme.Glass[key] = value
+    end
+    if styleChanged then
+        for key, value in pairs(theme.Style == "Modern" and MODERN_SIZES or CLASSIC_SIZES) do
+            Theme.Sizes[key] = value
         end
     end
-    refreshAll(new)
+    refresh(theme, styleChanged)
     return true
 end
-
-Theme.setAccent = Theme.apply -- old name
 
 function Theme.names()
     return table.clone(Theme.Order)
 end
-
-Theme.accentNames = Theme.names -- old name
 
 return Theme

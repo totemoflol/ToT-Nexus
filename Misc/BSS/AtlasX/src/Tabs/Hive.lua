@@ -21,12 +21,11 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Util = require("Core/Util")
-local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local HivePlan = require("Game/HivePlan")
 local HiveComps = require("Game/HiveComps")
-local Theme = require("UI/Theme")
+local BeePicker = require("UI/BeePicker")
 local HiveGrid = require("UI/HiveGrid")
 local CompList = require("UI/CompList")
 local HiveBuilder = require("Features/Hive/HiveBuilder")
@@ -43,8 +42,8 @@ end
 
 return function(window)
     local tab = window:AddTab({ Name = "Hive", Split = true })
-    local wide = Theme.Sizes.WideControlWidth
     local refresh -- defined below
+    local quiet = false -- several settings are being written: refresh once, after the last
 
     local function planned()
         return copy(Config.get("hive.plancells")), copy(Config.get("hive.planedits"))
@@ -52,10 +51,13 @@ return function(window)
 
     -- The tab plans cell by cell; the counts are kept in step (export, progress list).
     local function savePlan(cells, edits)
+        quiet = true
         Config.set("hive.planmode", HivePlan.MODE_PATTERN)
         Config.set("hive.plancells", cells)
         Config.set("hive.planedits", edits or {})
         Config.set("hive.plancounts", HivePlan.counts(cells))
+        quiet = false
+        refresh()
     end
 
     local function hiveCells()
@@ -66,34 +68,33 @@ return function(window)
     local hive = tab:AddSection("Hive")
     local statusLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
 
-    local choices = { { text = "No change", value = false } }
-    for _, beeType in ipairs(Data.allBeeTypes()) do
-        table.insert(choices, { text = (string.gsub(CompList.displayName(beeType), " Bee$", "")), value = beeType })
-    end
-    local grid
-    grid = HiveGrid.new(hive, {
+    local grid = HiveGrid.new(hive, {
         OnSelect = function(x, y)
             local key = HivePlan.key(x, y)
             local current = "locked"
             for _, cell in ipairs(hiveCells()) do
                 if cell.x == x and cell.y == y and not cell.locked then
-                    current = HivePlan.isEmptyType(cell.type) and "empty" or CompList.displayName(cell.type)
+                    current = HivePlan.isEmptyType(cell.type) and "empty" or BeePicker.displayName(cell.type)
                 end
             end
-            grid:Pick(("Cell %s: %s"):format(key, current), choices, function(value)
-                local cells, edits = planned()
-                cells[key] = value or nil
-                edits[key] = value and true or nil
-                savePlan(cells, edits)
-                refresh()
-            end)
+            BeePicker.open(window, {
+                Title = "Cell " .. key,
+                Note = "Now: " .. current,
+                Selected = planned()[key],
+                Pick = function(beeType)
+                    local cells, edits = planned()
+                    cells[key] = beeType
+                    edits[key] = beeType and true or nil
+                    savePlan(cells, edits)
+                end,
+            })
         end,
     })
     hive:AddLabel({ Text = "Tap a cell to change it. Yellow: your change. Red: missing. Green: done", Sub = true })
 
-    local actions = hive:AddRow()
-    local startButton = actions:AddButton({
+    local startButton = hive:AddButton({
         Text = "Start Building",
+        Kind = "primary",
         Tooltip = "Builds the grid with Auto Build (press again to stop): it hatches Basic eggs into empty cells and uses Royal Jelly within your budget. Set a Royal Jelly Budget under Auto Build, or it only hatches eggs. Event bees cannot be rolled. Bees of the rarity chosen in Protect Bees From and above are never replaced",
         Callback = function()
             if Config.get("hive.autobuild") == true then
@@ -106,23 +107,23 @@ return function(window)
                 local budget = tonumber(Config.get("hive.rjbudget")) or 0
                 window:Notify("Hive", budget > 0 and "Auto Build started" or "Auto Build started. Set a Royal Jelly Budget to let it roll", 5)
             end
-            refresh()
         end,
     })
+    local actions = hive:AddRow()
     actions:AddButton({
         Text = "Copy My Hive",
         Tooltip = "Makes the bees you have now the plan, each in its cell",
         Callback = function()
             savePlan((HivePlan.snapshot(Hive.cells())), {})
-            refresh()
         end,
     })
     actions:AddButton({
-        Text = "Clear",
+        Text = "Clear Plan",
+        Kind = "danger",
+        Confirm = "Press again",
         Tooltip = "Removes the whole plan",
         Callback = function()
             savePlan({}, {})
-            refresh()
         end,
     })
 
@@ -148,13 +149,12 @@ return function(window)
             ("Loaded: %s. Change any cell, or press Start Building.%s"):format(comp.name, paused and " Auto Build was paused." or ""),
             5
         )
-        refresh()
     end
     comps:AddDropdown({
         Text = "Comp",
         Flag = "hive.comp",
         Options = HiveComps.names(),
-        Width = wide,
+        Wide = true,
         Callback = loadComp,
         Tooltip = "Ready-made hive compositions from community guides, by colour and stage. Choosing one loads it into the grid and starts nothing. Counts marked sourced are the guide's; own mix means the guides name the bees but give no counts",
     })
@@ -212,7 +212,7 @@ return function(window)
         Text = "Protect Bees From",
         Flag = "hive.protect",
         Options = HivePlan.PROTECT_OPTIONS,
-        Width = wide,
+        Wide = true,
         Tooltip = "Bees of this rarity or higher are never replaced by Royal Jelly (default Epic: Epic, Legendary and Mythic bees stay). Gifted bees and bees this version does not know (event bees) are never replaced either. Nothing = any non-gifted bee may be replaced. Lower it when a planned cell holds a bee you are happy to lose",
     })
     build:AddButton({
@@ -220,7 +220,6 @@ return function(window)
         Tooltip = "Sets the used count back to 0, so the budget starts again",
         Callback = function()
             HiveBuilder.resetUsed()
-            refresh()
         end,
     })
 
@@ -263,7 +262,6 @@ return function(window)
             savePlan(mode == HivePlan.MODE_COUNTS and HivePlan.layout(counts, hiveCells()) or cells, {})
             importBox:Set("")
             window:Notify("Hive", "Plan imported" .. (notes and (" (" .. notes .. ")") or ""), 4)
-            refresh()
         end,
     })
 
@@ -319,8 +317,7 @@ return function(window)
             compNote:Set("Choosing a comp fills the grid. Nothing is built yet")
         end
 
-        local stats = GameModules.stats()
-        local jelly = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.RoyalJelly) or 0
+        local jelly = GameModules.itemCount("RoyalJelly")
         budgetLabel:Set(
             ("Royal Jelly: %d owned | used %d of %d"):format(
                 jelly,
@@ -332,7 +329,9 @@ return function(window)
 
     for _, flag in ipairs({ "hive.plancells", "hive.planedits", "hive.strict", "hive.rjused", "hive.comp", "hive.autobuild" }) do
         window.Maid:Give(Config.onChanged(flag, function()
-            refresh()
+            if not quiet then
+                refresh()
+            end
         end))
     end
     tab:Loop("ui.hive", 1.5, refresh)

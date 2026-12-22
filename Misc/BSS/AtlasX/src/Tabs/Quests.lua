@@ -8,7 +8,6 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Theme = require("UI/Theme")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local QuestFarming = require("Features/Quests/QuestFarming")
@@ -62,17 +61,24 @@ return function(window)
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] in this order
     local farming = tab:AddSection("Quest Settings", true)
-    local wide = Theme.Sizes.WideControlWidth
-    farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Width = wide })
-    farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Width = wide })
-    farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Width = wide })
+    farming:AddSwitch({
+        Text = "Farm Quests",
+        Flag = "autoquest.farm",
+        Tooltip = "Farm the field, mobs or minigame the active quests from the selected quest givers ask for",
+    })
+    local questStatus = farming:AddLabel({ Text = QuestFarming.status(), Sub = true })
+    farming:AddHeading("Fields")
+    farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Wide = true })
+    farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Wide = true })
+    farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Wide = true })
     farming:AddDropdown({
         Text = "Goo Method",
         Flag = "autoquest.goomethod",
         Options = { "Passive", "Gumdrops" },
-        Width = wide,
+        Wide = true,
         Tooltip = "How a Collect Goo quest task is finished. Passive: farm the field as usual and rely on gummy gear and bees (Gummy Boots, Gummy Bee ...), nothing is used up. Gumdrops: while the task needs goo and you stand in its field, a Gumdrops is dropped about every 2.5 s (needs Gumdrops in your inventory; Passive is used when you have none). Needs Farm Quests and Farm Goo",
     })
+    farming:AddHeading("Tasks to do")
     farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
     farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
     farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })
@@ -105,13 +111,7 @@ return function(window)
     farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
     farming:AddMissing("Switch", "Use Old Tool")
     -- Atlas X
-    farming:AddSwitch({
-        Text = "Farm Quests",
-        Flag = "autoquest.farm",
-        Tooltip = "Farm the field, mobs or minigame the active quests from the selected quest givers ask for",
-    })
     farming:AddSwitch({ Text = "Farm Tokens", Flag = "autoquest.tokens" })
-    local questStatus = farming:AddLabel({ Text = QuestFarming.status(), Sub = true })
 
     tab:Loop("ui.quests", 2, function()
         questStatus:Set(QuestFarming.status())

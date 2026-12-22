@@ -51,7 +51,14 @@ Config.DEFAULT_NAME = "Atlas X" -- used when the player has no autoload
 local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one write
 local SYNC_EVERY = 15 -- seconds between looks at the config file for another tab's changes
 -- each tab's own, never taken over from another tab: what it is looking at, and what it has used up
-local PER_TAB = { ["ui.lasttab"] = true, ["ui.folders"] = true, ["hive.rjused"] = true, ["sprouts.left"] = true }
+local PER_TAB = {
+    ["ui.lasttab"] = true,
+    ["ui.folders"] = true,
+    ["ui.windowplace"] = true,
+    ["ui.buttonplace"] = true,
+    ["hive.rjused"] = true,
+    ["sprouts.left"] = true,
+}
 
 local data = Util.deepCopy(Defaults)
 local base = {} -- the Atlas file the settings came from (Atlas-only keys are written back)

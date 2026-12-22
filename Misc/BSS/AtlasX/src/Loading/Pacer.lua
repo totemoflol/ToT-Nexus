@@ -2,62 +2,54 @@
     Loading/Pacer.lua
     Startup frame pacer and "loading finished" latch.
 
-    Ported from the Pass 5 load-spread edition (atlasPaceUiBuild and the
-    atlasStartupComplete watcher):
-
-      * Every UI creation calls Pacer.step(). While Atlas X is still
-        loading, a call yields one frame once the current frame has used
-        FRAME_BUDGET seconds of CPU time or built MAX_OPS_PER_FRAME
-        controls, whichever comes first. At least OPS_PER_FRAME controls
-        are built per frame. Fast devices therefore build several times
-        more per frame than the old fixed count, while slow devices still
-        never spend long in one frame (no freeze on execute, no CPU spike
-        that makes the executor kill the script).
-      * Pacer.complete() flips the latch: pacing stops (runtime UI building
-        is instant) and config saving is unblocked.
-      * A watchdog flips the latch after MAX_STARTUP_SECONDS no matter what,
-        so saving can never stay blocked forever.
+      * Every UI creation calls Pacer.step(), every feature start Pacer.breathe(). While Atlas X is
+        still loading, a call waits for the next frame once this frame has used its share of CPU
+        time: a fifth of what a frame takes on this device, 4 to 16 ms. A fast device keeps its
+        frame rate, a slow one (13 FPS: 77 ms a frame) does not wait dozens of frames for work of
+        a few milliseconds, and neither freezes or makes the executor kill the script.
+      * Pacer.complete() flips the latch: pacing stops (runtime UI building is instant) and config
+        saving is unblocked.
+      * A watchdog flips the latch after MAX_STARTUP_SECONDS no matter what, so saving can never
+        stay blocked forever.
 ]]
 
 local Pacer = {}
 
 -- Knobs.
-Pacer.OPS_PER_FRAME = 6 -- minimum controls per frame (the old fixed count)
-Pacer.MAX_OPS_PER_FRAME = 24 -- hard cap per frame, whatever the time budget says
-Pacer.FRAME_BUDGET = 0.004 -- seconds of CPU time one frame may spend building UI
-Pacer.TAB_STAGGER = 0.05 -- seconds between background tabs (Pass 5 used 0.25; the open tab and features come first)
+Pacer.FRAME_SHARE = 0.2 -- of a frame's time that may go into loading
+Pacer.MIN_BUDGET, Pacer.MAX_BUDGET = 0.004, 0.016 -- seconds
+Pacer.MAX_OPS_PER_FRAME = 60 -- hard cap, for devices whose clock is too coarse to measure with
+Pacer.TAB_STAGGER = 0.03 -- seconds between background tabs (the open tab and the features come first)
 Pacer.MAX_STARTUP_SECONDS = 60
 
 local opsBuilt = 0
 local opsThisFrame = 0
+local budget = Pacer.MIN_BUDGET
 local frameStartedAt = nil
 local startupComplete = false
 local completeCallbacks = {}
 
-local function frameIsFull()
-    if opsThisFrame >= Pacer.MAX_OPS_PER_FRAME then
-        return true
+-- Waits for the next frame when this one has done its share.
+function Pacer.breathe()
+    if startupComplete then
+        return
     end
-    if opsThisFrame < Pacer.OPS_PER_FRAME then
-        return false
+    local now = os.clock()
+    if frameStartedAt == nil then
+        frameStartedAt = now
     end
-    return os.clock() - frameStartedAt >= Pacer.FRAME_BUDGET
+    opsThisFrame += 1
+    if now - frameStartedAt >= budget or opsThisFrame >= Pacer.MAX_OPS_PER_FRAME then
+        local frame = task.wait()
+        budget = math.clamp((tonumber(frame) or 0) * Pacer.FRAME_SHARE, Pacer.MIN_BUDGET, Pacer.MAX_BUDGET)
+        opsThisFrame = 0
+        frameStartedAt = os.clock()
+    end
 end
 
 function Pacer.step()
     opsBuilt += 1
-    if startupComplete then
-        return
-    end
-    if frameStartedAt == nil then
-        frameStartedAt = os.clock()
-    end
-    opsThisFrame += 1
-    if frameIsFull() then
-        task.wait()
-        opsThisFrame = 0
-        frameStartedAt = os.clock()
-    end
+    Pacer.breathe()
 end
 
 function Pacer.isComplete()

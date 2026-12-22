@@ -1,6 +1,7 @@
 --[[
     Features/Hive/HiveSlots.lua
-    Buys hive slots until the hive is full (50 cells).
+    Buys hive slots until the hive is full (50 cells), waiting for the honey
+    when the next one costs more than there is.
 
     Purchase call from the Atlas Hive Monitor in this repository:
       ItemPackageEvent:InvokeServer("Purchase", { Type = "Hive Slot", Category = "HiveSlot", Amount = 1 })
@@ -12,42 +13,68 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
 local Config = require("Configuration/ConfigManager")
 local Binder = require("Features/Binder")
+local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
+local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
 
 local HiveSlots = {}
 
 local MAX_CELLS = 50
+local SAVING_WAIT = 20 -- seconds between looks while the honey is not enough
+local MAX_FAILS = 3 -- purchases that failed in a row before it gives up
+
+local fails = 0
+local waiting = false
+
+local function stopBuying(message)
+    Logger.warn(message)
+    Config.set("hive.buyslots", false)
+    return false
+end
 
 local function step()
+    waiting = false
     local before = Hive.unlockedCount()
     if before >= MAX_CELLS then
         Logger.info("Maximum hive slots reached")
         Config.set("hive.buyslots", false)
         return false
     end
+    local cost = GameModules.cost("Hive Slot", "HiveSlot")
+    if cost and Player.honey() < cost then
+        waiting = true
+        Logger.warnEvery(1800, ("Hive slot %d costs %s honey: buying it once you have that"):format(before + 1, Util.formatNumber(cost)))
+        return true
+    end
     Logger.info("Purchasing hive slot (" .. before .. " owned)")
     local ok, err = Remotes.purchase("Hive Slot", "HiveSlot", 1)
-    if not ok then
-        Logger.warn("Hive slot purchase failed: " .. tostring(err))
-        return
-    end
     task.wait(1.5)
     local after = Hive.unlockedCount()
     if after > before then
+        fails = 0
         Logger.success("Purchased hive slot (" .. after .. " total)")
-    else
-        Logger.warn("Not enough honey for the next hive slot; stopping")
-        Config.set("hive.buyslots", false)
-        return false
+        return true
     end
+    if ok and not cost then
+        return stopBuying("Not enough honey for the next hive slot; stopping")
+    end
+    fails += 1
+    if fails >= MAX_FAILS then
+        return stopBuying(("The hive slot was not bought %d times in a row (%s); stopping"):format(fails, tostring(err or "no reply")))
+    end
+    return true
 end
 
 function HiveSlots.init()
     Binder.toggle("hive.buyslots", function()
-        TaskManager:Loop("hive.buyslots", 2, step)
+        fails = 0
+        TaskManager:Loop("hive.buyslots", function()
+            return waiting and SAVING_WAIT or 2
+        end, step)
     end, function()
         TaskManager:Cancel("hive.buyslots")
     end)

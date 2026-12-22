@@ -60,10 +60,13 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Remotes = require("Game/Remotes")
 local Services = require("Core/Services")
+local Overrides = require("Core/Overrides")
+local Util = require("Core/Util")
 local Player = require("Game/Player")
 local Config = require("Configuration/ConfigManager")
 local Effects = require("Game/Effects")
@@ -77,7 +80,7 @@ local function isEmitter(instance)
     return instance:IsA("ParticleEmitter") and instance.Name ~= "PuffshroomSpores"
 end
 
-local disabledGuis = setmetatable({}, { __mode = "k" })
+local disabledGuis = Util.instanceMap()
 
 local function playerGui()
     local ok, gui = pcall(function()
@@ -87,19 +90,7 @@ local function playerGui()
 end
 
 local LIGHTING = { GlobalShadows = false, FogEnd = math.huge, FogStart = math.huge, Brightness = 0 }
-local savedLighting = nil
-local savedQuality = nil
-local savedWater = nil
-
-local function applyLighting(lighting)
-    for property, value in pairs(LIGHTING) do
-        pcall(function()
-            if lighting[property] ~= value then
-                lighting[property] = value
-            end
-        end)
-    end
-end
+local WATER = { "WaterWaveSize", "WaterWaveSpeed", "WaterReflectance", "WaterTransparency" }
 
 -- Permanent removal ------------------------------------------------------------
 
@@ -151,7 +142,9 @@ local function wipeDescendants(key, root, wanted)
         end
     end)
     TaskManager:Add(key, root.DescendantAdded:Connect(function(instance)
-        task.defer(consider, instance)
+        if wanted(instance) then -- most new objects are something else: no thread for those
+            task.defer(consider, instance)
+        end
     end))
 end
 
@@ -488,7 +481,7 @@ function Performance.init()
     Binder.toggle("misc.disablepopups", function()
         Remotes.setPlayerSetting("PollenPopUps", false)
     end, function()
-        Remotes.setPlayerSetting("PollenPopUps", true)
+        Remotes.setPlayerSetting("PollenPopUps", Config.get("special.lite") ~= true)
     end, { automation = false })
 
     -- Hide Particles: the effects are filtered above; emitters are destroyed.
@@ -531,52 +524,18 @@ function Performance.init()
     end)
 
     Binder.toggle("antilag.enabled", function()
-        local lighting = Services.Lighting
-        savedLighting = {}
-        for property in pairs(LIGHTING) do
-            pcall(function()
-                savedLighting[property] = lighting[property]
-            end)
+        for property, value in pairs(LIGHTING) do
+            Overrides.set("antilag", Services.Lighting, property, value)
         end
         pcall(function()
-            local rendering = settings().Rendering
-            savedQuality = rendering.QualityLevel
-            rendering.QualityLevel = Enum.QualityLevel.Level01
+            Overrides.set("antilag", settings().Rendering, "QualityLevel", Enum.QualityLevel.Level01)
         end)
-        pcall(function()
-            local terrain = workspace.Terrain
-            savedWater = {
-                WaterWaveSize = terrain.WaterWaveSize,
-                WaterWaveSpeed = terrain.WaterWaveSpeed,
-                WaterReflectance = terrain.WaterReflectance,
-                WaterTransparency = terrain.WaterTransparency,
-            }
-            for property in pairs(savedWater) do
-                terrain[property] = 0
-            end
-        end)
-        applyLighting(lighting)
-        TaskManager:Add("antilag.lighting", lighting.Changed:Connect(function()
-            applyLighting(lighting)
-        end))
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        for _, property in ipairs(terrain and WATER or {}) do
+            Overrides.set("antilag", terrain, property, 0)
+        end
     end, function()
-        TaskManager:Cancel("antilag.lighting")
-        local lighting = Services.Lighting
-        for property, value in pairs(savedLighting or {}) do
-            pcall(function()
-                lighting[property] = value
-            end)
-        end
-        pcall(function()
-            if savedQuality then
-                settings().Rendering.QualityLevel = savedQuality
-            end
-        end)
-        pcall(function()
-            for property, value in pairs(savedWater or {}) do
-                workspace.Terrain[property] = value
-            end
-        end)
+        Overrides.release("antilag")
     end, { automation = false })
 
     Binder.toggle("antilag.disable3d", function()
@@ -595,7 +554,7 @@ function Performance.init()
             return
         end
         for _, child in ipairs(gui:GetChildren()) do
-            if child:IsA("ScreenGui") and child.Enabled then
+            if child:IsA("ScreenGui") and child.Enabled and not Env.isOwnGui(child) then
                 child.Enabled = false
                 disabledGuis[child] = true
             end

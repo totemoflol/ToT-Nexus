@@ -6,16 +6,15 @@
     and skipped instead of stopping the whole load):
       1. Wait for the game and the local player.
       2. Configuration: read the autoload profile for this player.
-      3. Window: the window and every sidebar button appear immediately
-         (Window:ReserveTab), so the whole sidebar is there from the start.
+      3. Window: in its saved theme, size and place, with every sidebar
+         button (Window:ReserveTab).
       4. The open tab (the one you had open last time, or Home) is built.
-      5. Features: each module's init() (Features/Registry.lua), yielding a
-         frame between modules, then the Runner starts: farming begins
-         before the rest of the UI is built.
+      5. Features: each module's init() (Features/Registry.lua), then the
+         Runner starts: farming begins before the rest of the UI is built.
       6. The other tabs are built in the background, one at a time, in
          sidebar order; a tab you click that is not built yet is built
-         next. Every UI creation is paced by Loading/Pacer.lua so no single
-         frame builds more than a handful of controls.
+         next. Stages 4 to 6 are paced by Loading/Pacer.lua: a little work
+         per frame, so the game never freezes.
       7. The load latch flips (config saving is unblocked).
 
     The public handle getgenv().AtlasX exposes Unload(), Reload(), Version,
@@ -33,6 +32,7 @@ local TaskManager = require("Core/TaskManager")
 local Services = require("Core/Services")
 local Pacer = require("Loading/Pacer")
 local Library = require("UI/Library")
+local Preferences = require("UI/Preferences")
 local TabOrder = require("Tabs/Order")
 local FeatureRegistry = require("Features/Registry")
 local Runner = require("Features/Runner")
@@ -54,37 +54,6 @@ end
 local function shortName(path)
     return string.match(path, "([^/]+)$") or path
 end
-
--- [QoL] remembers the open tab and which folders are open (ui.lasttab,
--- ui.folders = { ["Tab/Folder"] = "open" | "closed" }); Library.new reads
--- and writes through this.
-local windowState = {
-    get = function(kind, key)
-        if kind == "tab" then
-            return Config.get("ui.lasttab")
-        end
-        local folders = Config.get("ui.folders")
-        local stored = type(folders) == "table" and folders[key] or nil
-        if stored == "closed" then
-            return true
-        elseif stored == "open" then
-            return false
-        end
-        return nil
-    end,
-    set = function(kind, key, value)
-        if kind == "tab" then
-            Config.set("ui.lasttab", value)
-            return
-        end
-        local folders = {}
-        for name, collapsed in pairs(Config.get("ui.folders") or {}) do
-            folders[name] = collapsed
-        end
-        folders[key] = value and "closed" or "open"
-        Config.set("ui.folders", folders)
-    end,
-}
 
 --[[
     launcher = {
@@ -127,6 +96,7 @@ function Bootstrap.start(launcher)
         protect("Stop movement", Movement.stop)
         protect("Save config", Config.shutdown)
         maid:Clean()
+        Env.removeGuis()
         if globals.AtlasX == handle then
             globals.AtlasX = nil
         end
@@ -168,13 +138,13 @@ function Bootstrap.start(launcher)
 
     -- 2. Configuration ---------------------------------------------------------
     protect("Configuration", Config.initialize, player.Name)
-    Logger.debugEnabled = Config.get("ui.debuglog") == true
 
     -- 3. Window and sidebar ------------------------------------------------------
-    local window = Library.new({ Title = Info.Name, Version = Info.Version, State = windowState })
+    local window = Library.new(Preferences.windowOptions())
     maid:Give(window)
     app.window = window
     handle.Window = window
+    protect("Window settings", Preferences.attach, window)
 
     local entries = {}
     for _, entry in ipairs(TabOrder) do
@@ -182,14 +152,20 @@ function Bootstrap.start(launcher)
         table.insert(entries, { Module = entry.Module, Name = entry.Name, Tab = tab })
     end
 
-    local built = 0
+    local stages, done = #entries + #FeatureRegistry, 0
+    local function progress(text)
+        handle.Stage, handle.Progress = text, done / stages -- read by Games/BSS/Atlas X Loader.lua
+        window:SetProgress(handle.Progress)
+        window:SetStatus(text, "load")
+        done += 1
+    end
+
     local function buildTab(entry)
         if entry.Done or unloaded then
             return
         end
         entry.Done = true
-        built += 1
-        window:SetStatus(("Loading %s (%d/%d)"):format(entry.Name, built, #entries))
+        progress("Loading " .. entry.Name)
         protect("Tab " .. entry.Name, function()
             local build = require(entry.Module)
             build(window, app)
@@ -226,14 +202,14 @@ function Bootstrap.start(launcher)
         if unloaded then
             return
         end
-        window:SetStatus("Starting " .. shortName(path))
+        progress("Starting " .. shortName(path))
         protect("Feature " .. shortName(path), function()
             local feature = require(path)
             if type(feature.init) == "function" then
                 feature.init()
             end
         end)
-        task.wait()
+        Pacer.breathe()
     end
     Stats.reset()
     Runner.start()
@@ -267,16 +243,19 @@ function Bootstrap.start(launcher)
     end
 
     -- 7. Run ----------------------------------------------------------------------
-    maid:Give(Runner.onStatus(function(text)
-        window:SetStatus(text)
-    end))
+    local function showStatus(text)
+        window:SetStatus(text ~= "" and text or "Ready", Runner.isPaused() and "pause" or Runner.current() and "run" or "idle")
+    end
+    maid:Give(Runner.onStatus(showStatus))
     Pacer.complete()
     handle.Loading = false
+    window:SetProgress(nil)
+    showStatus(Runner.status())
 
     local seconds = os.clock() - startedAt
-    window:SetStatus("Ready")
     Logger.success(("Loaded in %.1f s (%d UI ops)"):format(seconds, Pacer.opsBuilt()))
-    window:Notify(Info.Name, ("Loaded v%s. Press %s or the AX button to hide."):format(Info.Version, tostring(Config.get("ui.togglekey"))), 5)
+    local way = Services.UserInputService.KeyboardEnabled and window.ToggleKey.Name or "The cross at the top"
+    window:Notify(Info.Name, ("Loaded in %.1f s. %s hides this window."):format(seconds, way), 5)
     return app
 end
 

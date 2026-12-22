@@ -56,6 +56,15 @@ function Autofarm.chosenField(exceptSource)
     if Safety.avoided(field) then
         return Safety.substitute(field) -- the player keeps dying there
     end
+    local centre = Fields.center(field)
+    if centre and Movement.isBlocked(centre + Vector3.new(0, 3, 0)) then
+        -- the game keeps sending the character back from there: farm the best open field meanwhile
+        local other = Safety.substitute(field)
+        if other ~= field then
+            Logger.warnEvery(600, ("Autofarm: the game does not let you into %s yet; farming %s and trying again later"):format(field, other))
+        end
+        return other
+    end
     return field
 end
 
@@ -182,6 +191,7 @@ local function standInPurple(job)
                     return Runner.shouldContinue(job) and Tokens.preciseTurnedPurple(best)
                 end,
             })
+            task.wait() -- never loop without yielding
         else
             task.wait(0.05)
         end
@@ -517,7 +527,7 @@ end
 function Autofarm.run(job)
     local field = Autofarm.currentField()
     if not field then
-        Logger.warn("Autofarm: no valid field selected")
+        Logger.warnEvery(120, "Autofarm: no field is selected (Farming > Field)")
         Runner.setStatus("Autofarm: select a field")
         task.wait(3)
         return
@@ -644,7 +654,7 @@ function Autofarm.init()
     Runner.register({
         Name = "Autofarm",
         Priority = 10,
-        Flag = "autofarm.enabled",
+        TripPauseMax = 0, -- waits by itself (see Autofarm.run)
         Ready = function()
             return FarmState.farming()
         end,

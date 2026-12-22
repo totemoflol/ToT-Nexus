@@ -27,6 +27,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local TaskManager = require("Core/TaskManager")
 local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local Runner = require("Features/Runner")
 local Fields = require("Game/Fields")
@@ -60,8 +61,8 @@ local LABELS = {
     coconuts = "a coconut",
 }
 
-local born = setmetatable({}, { __mode = "k" }) -- disk -> { at = os.clock(), size = studs }
-local skipUntil = setmetatable({}, { __mode = "k" }) -- disk / token -> os.clock()
+local born = Util.instanceMap() -- disk -> { at = os.clock(), size = studs }
+local skipUntil = Util.instanceMap() -- disk / token -> os.clock()
 local lifetimes = {} -- group -> seconds, newest last
 local pausedUntil = 0
 

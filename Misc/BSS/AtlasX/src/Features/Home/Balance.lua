@@ -26,7 +26,6 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Player = require("Game/Player")
-local Util = require("Core/Util")
 local TaskManager = require("Core/TaskManager")
 local Convert = require("Features/Farming/Convert")
 local Runner = require("Features/Runner")
@@ -170,9 +169,13 @@ local function fresh(rate)
     return nil
 end
 
--- { verdict = "Balanced" | "Low conversion rate" | "Bag full" | "Measuring ...", detail = {lines} }
+--[[
+    { verdict = "Balanced" | "Low conversion rate" | "Bag full" | "Measuring ...",
+      reason  = why, or nil,
+      collect, convert, honey = the rates per second, nil while not measured,
+      share   = part of the last 5 minutes spent at the hive, 0 to 1 }
+]]
 function Balance.status()
-    -- the share of the whole window spent converting
     local convertSeconds = 0
     for _, entry in ipairs(samples) do
         if entry.converting then
@@ -180,42 +183,27 @@ function Balance.status()
         end
     end
     local total = #samples
-    local share = total > 0 and convertSeconds / total or 0
     local collect, convert = fresh(collectRate), fresh(convertRate)
-    local detail = {
-        collect and ("Collecting: %s pollen / s (last %d s in the field)"):format(Util.formatNumber(collect.rate), RATE_WINDOW)
-            or "Collecting: measuring ... (needs a few seconds in the field)",
-        convert and ("Converting: %s pollen / s (last %d s at the hive)"):format(Util.formatNumber(convert.rate), RATE_WINDOW)
-            or "Converting: measuring ... (needs one conversion)",
-        convert and ("Honey: %s / s while converting"):format(Util.formatNumber(convert.honey))
-            or "Honey: measuring ...",
-        ("At the hive: %d%% of the last 5 min"):format(math.floor(share * 100 + 0.5)),
+    local result = {
+        verdict = "Measuring ...",
+        collect = collect and collect.rate,
+        convert = convert and convert.rate,
+        honey = convert and convert.honey,
+        share = total > 0 and convertSeconds / total or 0,
     }
     if total < MIN_SECONDS then
-        return { verdict = "Measuring ...", detail = detail }
+        return result
     end
     if fullSince and os.clock() - fullSince >= FULL_WAIT then
-        return { verdict = "Bag full", detail = detail }
+        result.verdict, result.reason = "Bag full", "The bag is full and nothing is converting"
+    elseif fillingWhileConverting() then
+        result.verdict, result.reason = "Low conversion rate", "The bag gained pollen while converting"
+    elseif collect and convert then
+        local low = collect.rate > convert.rate
+        result.verdict = low and "Low conversion rate" or "Balanced"
+        result.reason = low and "Pollen comes in faster than the hive converts it" or "The hive converts at least as fast as you collect"
     end
-    if fillingWhileConverting() then
-        table.insert(detail, 1, "The bag gained pollen over the last 3 s while converting")
-        return { verdict = "Low conversion rate", detail = detail }
-    end
-    if collect and convert then
-        if collect.rate > convert.rate then
-            table.insert(
-                detail,
-                1,
-                ("Pollen comes in faster than the hive converts it (%s vs %s per second)"):format(
-                    Util.formatNumber(collect.rate),
-                    Util.formatNumber(convert.rate)
-                )
-            )
-            return { verdict = "Low conversion rate", detail = detail }
-        end
-        return { verdict = "Balanced", detail = detail }
-    end
-    return { verdict = "Measuring ...", detail = detail }
+    return result
 end
 
 TaskManager:Loop("home.balance", SAMPLE_INTERVAL, sample)

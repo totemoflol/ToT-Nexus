@@ -26,14 +26,16 @@
       * the result is simplified: nodes in a line merge, and farther
         look-ahead legs replace a run of nodes when a swept box and floor
         samples show the straight leg is walkable.
-    Work is time-sliced (SLICE_SECONDS per frame) through options.yield, and
+    Work is spread over frames (Core/Slice.lua) through options.yield, and
     results are cached by rounded start and goal.
 
     Only parts that are collidable count; the character, other players' ghost
     parts and the game's effect folders are ignored.
 ]]
 
-local require = ... -- module loader passed in by Main.lua (see Main.lua); this module needs none
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Slice = require("Core/Slice")
 
 local WalkPath = {}
 
@@ -50,13 +52,12 @@ local SUPPORT_TOLERANCE = 2.4 -- how far a side floor may differ from the centre
 local MIN_NORMAL_Y = 0.6 -- flattest-to-steepest floor that is walkable (cos 53 deg)
 local BODY = Vector3.new(3.4, 4.2, 3.4) -- clearance box
 local BODY_LIFT = 4.7 -- box centre above the floor (bottom 2.6: steps, kerbs and ramps behind are ignored)
-local JUMP_CLEARANCE = 5 -- studs above the jump-over obstacle the body box must clear
 local MAX_JUMP_HEIGHT = 22 -- never plan a jump higher than this, whatever the jump power says
 local MAX_NODES = 40000 -- cells evaluated per plan (all corridor sizes together)
 local PADDING = { 90, 300 } -- corridor padding around the straight line, tried in turn
 local FAIL_CACHE_SECONDS = 240 -- a trip with no path is not searched again for this long
 local HEURISTIC_WEIGHT = 1.35 -- slightly greedy: faster, a little longer paths
-local SLICE_SECONDS = 0.008 -- planning work per frame before it yields
+local SLICE_SECONDS = 0.008 -- least planning work per frame before it yields
 local CACHE_SECONDS = 600
 local CACHE_LIMIT = 48
 local LOOKAHEAD = 10 -- nodes the simplifier tries to skip at once
@@ -216,8 +217,8 @@ local function makeSearch(from, to, pad, jumpMax, budget, blocked, transports)
     -- Floor below (x, z) reachable from height y, or nil.
     function search.floor(x, z, y, exact)
         -- remembered per cell and 3-stud band of the starting height (the map is static)
-        local fk = ((math.floor(x / CELL + 0.5) + 16384) * 32768 + (math.floor(z / CELL + 0.5) + 16384)) * 64
-            + math.clamp(math.floor(y / 3) + 16, 0, 63)
+        local fk = ((math.floor(x / CELL + 0.5) + 16384) * 32768 + (math.floor(z / CELL + 0.5) + 16384)) * 256
+            + math.clamp(math.floor(y / 3) + 32, 0, 255) -- Mountain Top is at 175: every height needs its own band
         local known = not exact and memoFloors[fk] or nil
         if known ~= nil then
             return known or nil
@@ -387,17 +388,11 @@ end
 
 -- Work budget: yields now and then so planning never holds a frame.
 local function makeBudget(yieldFn)
-    local budget = { cancelled = false, sliceStart = os.clock() }
+    local budget = { cancelled = false }
+    local slice = Slice.new(yieldFn, SLICE_SECONDS)
     function budget.tick()
-        if os.clock() - budget.sliceStart >= SLICE_SECONDS then
-            if yieldFn then
-                if yieldFn() == false then
-                    budget.cancelled = true
-                end
-            else
-                task.wait()
-            end
-            budget.sliceStart = os.clock()
+        if not slice() then
+            budget.cancelled = true
         end
     end
     return budget
@@ -550,7 +545,7 @@ end
 
 -- Straight leg a -> b is walkable: a swept body box is clear and the floor
 -- under samples every 3 studs stays within STEP_UP of the straight line.
-local function legWalkable(a, b)
+local function legWalkable(a, b, budget)
     params()
     local d = b - a
     local length = d.Magnitude
@@ -562,6 +557,7 @@ local function legWalkable(a, b)
     local steps = math.max(1, math.ceil(length / 3))
     local lastY = a.Y
     for i = 1, steps do
+        budget.tick()
         local t = i / steps
         local x, z = a.X + sweep.X * t, a.Z + sweep.Z * t
         local ray = workspace:Raycast(Vector3.new(x, lastY + STEP_UP + 0.4, z), Vector3.new(0, -(STEP_UP + 0.4 + 6), 0), rayParams)
@@ -586,7 +582,7 @@ end
 
 -- Chain of nodes -> steps (positions at standing height, jump flags), merged
 -- and shortcut where a longer straight leg is walkable.
-local function toSteps(chain, from, to)
+local function toSteps(chain, from, to, budget)
     local points = {}
     for index, node in ipairs(chain) do
         points[#points + 1] = { pos = Vector3.new(node.cx * CELL, node.y, node.cz * CELL), jump = node.jump == true, transport = node.transport }
@@ -598,6 +594,7 @@ local function toSteps(chain, from, to)
     -- Nodes on the edge of a ramp or platform move toward the middle.
     params()
     for index = 2, #points - 1 do
+        budget.tick()
         local point = points[index]
         local pos = point.pos
         if not supported(pos.X, pos.Z, pos.Y) then
@@ -632,7 +629,7 @@ local function toSteps(chain, from, to)
         local lo, hi = i + 1, limit
         while lo < hi do
             local mid = (lo + hi + 1) // 2
-            if legWalkable(points[i].pos, points[mid].pos) then
+            if legWalkable(points[i].pos, points[mid].pos, budget) then
                 lo = mid
             else
                 hi = mid - 1
@@ -748,7 +745,10 @@ function WalkPath.plan(from, to, options)
         end
         return nil, "no path"
     end
-    local steps = toSteps(chain, from, to)
+    local steps = toSteps(chain, from, to, budget)
+    if budget.cancelled then
+        return nil, "cancelled"
+    end
     local length, previous = 0, from
     for _, step in ipairs(steps) do
         length += (step.position - previous).Magnitude
@@ -767,10 +767,9 @@ function WalkPath.plan(from, to, options)
     return steps, info
 end
 
--- True when the straight walk from a to b has nothing in the way.
-function WalkPath.straightOk(a, b)
-    params()
-    return legWalkable(Vector3.new(a.X, a.Y - 3, a.Z), Vector3.new(b.X, b.Y - 3, b.Z))
+-- True when the straight walk from a to b has nothing in the way. `yieldFn` as options.yield above.
+function WalkPath.straightOk(a, b, yieldFn)
+    return legWalkable(Vector3.new(a.X, a.Y - 3, a.Z), Vector3.new(b.X, b.Y - 3, b.Z), makeBudget(yieldFn))
 end
 
 function WalkPath.clearCache()

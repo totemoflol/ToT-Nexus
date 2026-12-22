@@ -170,6 +170,9 @@ function AutoQuest.perform(action, job)
             return Runner.shouldContinue(job)
         end,
     })
+    if not okMove and reason == "cancelled" then
+        return false -- a job that comes first took the character (a full bag): the giver is next again
+    end
     if not okMove then
         local seconds = restGiver(npcName)
         Logger.warn(("[Quest FAIL] %s: could not get there (%s); resting %d s"):format(npcName, tostring(reason), seconds))
@@ -252,6 +255,7 @@ function AutoQuest.init()
     Runner.register({
         Name = "Quests",
         Priority = PRIORITY,
+        TripPauseMax = 0, -- each giver rests by itself (restGiver)
         Ready = AutoQuest.ready,
         Run = AutoQuest.run,
     })

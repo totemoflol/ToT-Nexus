@@ -11,83 +11,66 @@
 
     Copy puts the open view's text on the clipboard; Clear empties it (Actions also empties
     the log that the Debug > Show Console window shows; Output only hides what was there).
-    This tab is separate from the floating console (Debug > Show Console).
+    Lines are only drawn while their view is open.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Env = require("Core/Env")
-local Logger = require("Core/Logger")
-local Services = require("Core/Services")
-local Runner = require("Features/Runner")
-local Theme = require("UI/Theme")
+local Console = require("UI/Console")
 local Create = require("UI/Create")
+local Logger = require("Core/Logger")
 local LogView = require("UI/LogView")
+local Runner = require("Features/Runner")
+local Services = require("Core/Services")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
 
-local ACTION_COLOR = Color3.fromRGB(120, 200, 255) -- a change of Atlas X's status
-local OUTPUT_INFO_COLOR = Color3.fromRGB(130, 190, 255)
 local OUTPUT_HISTORY = 150 -- lines of the game's log read when the Output view opens
+local BAR = 34 -- px above the lines
 
 local function timeText(unix)
     local ok, text = pcall(os.date, "%H:%M:%S", unix)
     return ok and text or "--:--:--"
 end
 
-local function outputLevel(messageType)
-    if messageType == Enum.MessageType.MessageError then
-        return "Error"
-    elseif messageType == Enum.MessageType.MessageWarning then
-        return "Warn"
-    elseif messageType == Enum.MessageType.MessageInfo then
-        return "Info"
-    end
-    return "Output"
-end
+local LEVELS = {
+    [Enum.MessageType.MessageError] = "Error",
+    [Enum.MessageType.MessageWarning] = "Warn",
+    [Enum.MessageType.MessageInfo] = "Info",
+}
 
 return function(window)
     local tab = window:AddTab({ Name = "Console", Custom = true })
     local maid = window.Maid
 
-    local colors = {}
-    for level, color in pairs(Logger.Colors) do
-        colors[level] = color
+    local function newView(name)
+        local view = LogView.new(tab.Frame, { Name = name, Colors = Console.colors() })
+        view.Frame.Visible = false
+        Theme.layout(view.Frame, function(frame, _, modern)
+            frame.Position = UDim2.fromOffset(modern and 1 or 6, BAR)
+            frame.Size = UDim2.new(1, modern and -10 or -12, 1, -BAR - (modern and 8 or 6))
+        end)
+        return view
     end
-    colors.Action = ACTION_COLOR
-    colors.Output = Logger.Colors.Info
+    local views = { Actions = newView("ActionLog"), Output = newView("OutputLog") }
+    local actions, output = views.Actions, views.Output
 
-    -- the two views --------------------------------------------------------------------
-    local viewPosition = UDim2.fromOffset(6, 34)
-    local viewSize = UDim2.new(1, -12, 1, -40)
-    local actions = LogView.new(tab.Frame, { Name = "ActionLog", Position = viewPosition, Size = viewSize, Colors = colors })
-    local output = LogView.new(tab.Frame, {
-        Name = "OutputLog",
-        Position = viewPosition,
-        Size = viewSize,
-        Colors = {
-            Output = Logger.Colors.Info,
-            Info = OUTPUT_INFO_COLOR,
-            Warn = Logger.Colors.Warn,
-            Error = Logger.Colors.Error,
-        },
-    })
-    output.Frame.Visible = false
-
-    -- Actions: Atlas X's log, then every status change after it
-    for _, entry in ipairs(Logger.history()) do
-        actions:Add(entry)
-    end
+    -- Actions: Atlas X's log, and every change of its status
+    actions:SetEntries(Logger.history())
     maid:Give(Logger.subscribe(function(entry)
         actions:Add(entry)
+    end))
+    maid:Give(Logger.onClear(function()
+        actions:Clear()
     end))
     -- a status that only changes in its numbers (a countdown) or repeats is one line
     local lastShape = nil
     maid:Give(Runner.onStatus(function(text)
         local shape = string.gsub(tostring(text), "%d+", "#")
-        if text == "" or shape == lastShape then
-            return
+        if text ~= "" and shape ~= lastShape then
+            lastShape = shape
+            actions:Add({ time = timeText(os.time()), level = "Action", message = tostring(text) })
         end
-        lastShape = shape
-        actions:Add({ time = timeText(os.time()), level = "Action", message = tostring(text) })
     end))
 
     -- Output: the game's console, read only while this view is open
@@ -95,23 +78,17 @@ return function(window)
     local outputClearedAt = 0
     local outputConnection = nil
 
-    local function outputEntry(item)
-        return {
-            time = timeText(item.timestamp),
-            level = outputLevel(item.messageType),
-            message = tostring(item.message),
-        }
+    local function outputEntry(message, messageType, timestamp)
+        return { time = timeText(timestamp), level = LEVELS[messageType] or "Output", message = tostring(message) }
     end
 
-    local function stopOutput()
-        if outputConnection then
+    local function listen(on)
+        if on == (outputConnection ~= nil) then
+            return
+        end
+        if not on then
             outputConnection:Disconnect()
             outputConnection = nil
-        end
-    end
-
-    local function startOutput()
-        if outputConnection then
             return
         end
         local entries = {}
@@ -120,97 +97,75 @@ return function(window)
         end)
         if ok and type(history) == "table" then
             for index = math.max(1, #history - OUTPUT_HISTORY + 1), #history do
-                if history[index].timestamp >= outputClearedAt then
-                    table.insert(entries, outputEntry(history[index]))
+                local item = history[index]
+                if item.timestamp >= outputClearedAt then
+                    table.insert(entries, outputEntry(item.message, item.messageType, item.timestamp))
                 end
             end
         end
         output:SetEntries(entries)
         outputConnection = Services.LogService.MessageOut:Connect(function(message, messageType)
-            output:Add(outputEntry({ message = message, messageType = messageType, timestamp = os.time() }))
+            output:Add(outputEntry(message, messageType, os.time()))
         end)
     end
 
-    local function refreshOutput()
-        if current == "Output" and tab.Frame.Visible then
-            startOutput()
-        else
-            stopOutput()
+    local function refresh()
+        local open = tab.Frame.Visible and window.Visible
+        listen(open and current == "Output")
+        for name, view in pairs(views) do
+            view.Frame.Visible = name == current
+            view:SetLive(open and name == current)
         end
     end
-    maid:Give(tab.Frame:GetPropertyChangedSignal("Visible"):Connect(refreshOutput))
+    maid:Give(tab.Frame:GetPropertyChangedSignal("Visible"):Connect(refresh))
+    maid:Give(window.Main:GetPropertyChangedSignal("Visible"):Connect(refresh))
     maid:Give(function()
-        stopOutput()
+        listen(false)
     end)
 
-    -- the bar -------------------------------------------------------------------------------
-    local bar = Create("Frame", {
-        Name = "Bar",
-        BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(6, 6),
-        Size = UDim2.new(1, -12, 0, 22),
-        Parent = tab.Frame,
-    })
+    -- the bar --------------------------------------------------------------------------------
+    local bar = Create("Frame", { Name = "Bar", BackgroundTransparency = 1, Parent = tab.Frame })
+    Theme.layout(bar, function(_, _, modern)
+        bar.Position = UDim2.fromOffset(modern and 1 or 6, modern and 0 or 4)
+        bar.Size = UDim2.new(1, modern and -10 or -12, 0, 28)
+    end)
 
-    local function barButton(text, anchorRight, offset, width)
-        local button = Create("TextButton", {
-            Name = text,
-            AnchorPoint = Vector2.new(anchorRight and 1 or 0, 0),
-            Position = UDim2.new(anchorRight and 1 or 0, offset, 0, 0),
-            Size = UDim2.fromOffset(width or 62, 22),
-            BackgroundColor3 = Theme.Colors.Control,
-            Font = Theme.Fonts.Bold,
-            Text = text,
-            TextColor3 = Theme.Colors.SubText,
-            TextSize = Theme.Sizes.SmallTextSize + 1,
-            AutoButtonColor = false,
-            Parent = bar,
-        }, { Create.corner(Theme.Sizes.Corner) })
-        return button
-    end
-
-    local viewButtons = {
-        Actions = barButton("Actions", false, 0),
-        Output = barButton("Output", false, 68),
-    }
-    local function select(name)
-        current = name
-        actions.Frame.Visible = name == "Actions"
-        output.Frame.Visible = name == "Output"
-        for key, button in pairs(viewButtons) do
-            local on = key == name
+    local chips = {}
+    for index, name in ipairs({ "Actions", "Output" }) do
+        local button, label = Console.button(bar, name, { Left = (index - 1) * 72, Width = 66, Plain = true })
+        chips[name] = button
+        Theme.style(button, function(_, style, colors)
+            local on = current == name
+            if style == "Modern" and on then
+                Style.paintAccent(button, style, colors)
+                label.TextColor3 = Style.onAccent(colors)
+            else
+                Style.plain(button)
+                button.BackgroundColor3 = colors.Control
+                label.TextColor3 = on and colors.Text or colors.SubText
+            end
             button.BackgroundTransparency = on and 0 or 0.55
-            button.TextColor3 = on and Theme.Colors.Text or Theme.Colors.SubText
-        end
-        refreshOutput()
+        end)
+        button.MouseButton1Click:Connect(function()
+            current = name
+            for _, chip in pairs(chips) do
+                Theme.restyle(chip)
+            end
+            refresh()
+        end)
     end
-    for key, button in pairs(viewButtons) do
-        maid:Give(button.MouseButton1Click:Connect(function()
-            select(key)
-        end))
-    end
-
-    local clearButton = barButton("Clear", true, 0)
-    local copyButton = barButton("Copy", true, -68)
-    maid:Give(clearButton.MouseButton1Click:Connect(function()
+    Console.button(bar, "Clear", { Right = 0 }, function()
         if current == "Actions" then
-            actions:Clear()
             Logger.clear()
         else
             outputClearedAt = os.time()
             output:Clear()
         end
-    end))
-    maid:Give(copyButton.MouseButton1Click:Connect(function()
-        local view = current == "Actions" and actions or output
-        if Env.setclipboard then
-            Env.setclipboard(view:Text())
-            window:Notify("Console", "Copied to the clipboard")
-        else
-            window:Notify("Console", "Clipboard is not available in this executor")
-        end
-    end))
+    end)
+    Console.button(bar, "Copy", { Right = 62 }, function()
+        Console.copy(window, views[current]:Text())
+    end)
 
-    select("Actions")
+    refresh()
     return tab
 end

@@ -156,8 +156,8 @@ end
 -- (far away) keeps counting down instead of showing "?".
 local lastSeen = {} -- name -> { seconds, clock }
 
--- { { name, status }, ... } in Atlas's order. An estimate from an earlier
--- reading ends in "~"; "?" means the timer has never been seen.
+-- { { name, status, seconds }, ... } in Atlas's order. An estimate from an earlier
+-- reading ends in "~"; "?" (seconds nil) means the timer has never been seen.
 function Bosses.timers()
     local lines = {}
     for _, boss in ipairs(Bosses.List) do
@@ -169,9 +169,10 @@ function Bosses.timers()
             if seen then
                 local left = math.floor(seen.seconds - (os.clock() - seen.clock))
                 status = left > 0 and (Bosses.formatSeconds(left) .. " ~") or (Bosses.READY .. " ~")
+                seconds = math.max(left, 0)
             end
         end
-        table.insert(lines, { boss.Name, status })
+        table.insert(lines, { boss.Name, status, seconds })
     end
     return lines
 end
