@@ -1594,7 +1594,8 @@ return {
         planmode = "Cell Pattern", -- "Cell Pattern" or "Bee Counts"
         plancells = {}, -- { ["x,y"] = "PreciseBee" }: the bee wanted in a cell
         strict = false, -- Follow Exact Positions: a cell pattern is followed cell by cell (off: only in numbers, within the pattern's cells)
-        plancounts = {}, -- { PreciseBee = 13 }: how many of a bee are wanted
+        planedits = {}, -- { ["x,y"] = true }: cells the player changed on the grid (shown yellow until built)
+        plancounts = {}, -- { PreciseBee = 13 }: how many of a bee are wanted (kept in step with plancells)
         comp = "Choose a comp", -- the comp last loaded in the Hive tab's Comps section (Game/HiveComps); loading never starts building
         autobuild = false, -- Auto Build Hive
         rjbudget = 0, -- the most Royal Jelly Auto Build may use in total
@@ -15885,6 +15886,89 @@ function HivePlan.fromData(data)
     return mode, cells, counts, notes, data.strict == true
 end
 
+-- How many of each bee a cell plan asks for.
+function HivePlan.counts(planCells)
+    local counts = {}
+    for _, beeType in pairs(planCells or {}) do
+        counts[beeType] = (counts[beeType] or 0) + 1
+    end
+    return counts
+end
+
+-- A "how many of each" plan (a comp) laid out into cells: bees you already have stay where they are,
+-- the others fill the hive from the bottom row up: empty slots first, then slots of bees the plan does
+-- not ask for, then slots that are still locked.
+function HivePlan.layout(counts, cells)
+    local byKey = copyCells(cells or {})
+    local positions = sortedPositions() -- y 1 (the bottom row) first
+    local remaining, plan = {}, {}
+    for beeType, amount in pairs(counts or {}) do
+        remaining[beeType] = amount
+    end
+    for _, position in ipairs(positions) do
+        local cell = byKey[position.key]
+        if cell and not cell.locked and (remaining[cell.type] or 0) > 0 then
+            plan[position.key] = cell.type
+            remaining[cell.type] -= 1
+        end
+    end
+    local types, queue = {}, {}
+    for beeType in pairs(remaining) do
+        table.insert(types, beeType)
+    end
+    table.sort(types)
+    for _, beeType in ipairs(types) do
+        for _ = 1, remaining[beeType] do
+            table.insert(queue, beeType)
+        end
+    end
+    local function group(cell)
+        if not cell or cell.locked then
+            return 3
+        end
+        return HivePlan.isEmptyType(cell.type) and 1 or 2
+    end
+    local index = 1
+    for wanted = 1, 3 do
+        for _, position in ipairs(positions) do
+            if queue[index] and not plan[position.key] and group(byKey[position.key]) == wanted then
+                plan[position.key] = queue[index]
+                index += 1
+            end
+        end
+    end
+    return plan
+end
+
+--[[
+    How the grid shows one cell. Returns state, beeType (the bee to name, nil for none):
+        "done"      as planned
+        "changed"   the player's own change (`edited`), not in the hive yet: names the planned bee
+        "missing"   an empty cell, or a planned bee (loaded plan) that is not there yet
+        "locked"    the slot is not unlocked (a planned bee is still named)
+        "bee"       a bee the plan does not mention
+]]
+function HivePlan.cellView(cell, status, planned, edited)
+    local locked = not cell or cell.locked == true
+    local current = (not locked and not HivePlan.isEmptyType(cell.type)) and cell.type or nil
+    if planned then
+        if not locked and status == "match" then
+            return "done", current
+        end
+        if edited then
+            return "changed", planned
+        end
+        return locked and "locked" or "missing", planned
+    end
+    if locked then
+        return "locked", nil
+    end
+    if current then
+        return "bee", current
+    end
+    return "missing", nil
+end
+
 -- Short label for a cell: "PreciseBee" -> "Precis".
 function HivePlan.shortName(beeType, length)
     if HivePlan.isEmptyType(beeType) then
@@ -21756,21 +21840,19 @@ end
 BUNDLED_MODULES["Tabs/Hive"] = function(...)
 --[[
     Tabs/Hive.lua
-    The Hive tab (Atlas X only): look at the hive, plan it, share the plan and let Atlas X build it.
+    The Hive tab (Atlas X only): look at the hive, change it on the grid, load a comp, share the plan
+    and let Atlas X build it.
 
-    Hive      every slot of the hive as a grid: green = as planned, red = missing (no bee, or not the
-              planned bee), grey = slot not unlocked yet. Press a cell to select it.
+    Hive      the hive as it stands in the game (row 1 at the bottom). Press a cell to choose its bee:
+              a change shows in yellow until the hive has it. Red = missing, green = as planned.
+              "Start Building" switches Auto Build on (the same button stops it).
     Comps     ready-made hive compositions (Blue, Red, White, Mixed; Game/HiveComps). Choosing one only
-              LOADS it as the Bee Counts plan: nothing is built. The list shows the plan's bees as
-              have/need bars (a finished bee type turns green); press a bar to change that bee's count.
-              "Start Building" switches Auto Build on, "Stop Building" off.
-    Plan      "Cell Pattern": pick the bee for the selected cell. It is followed cell by cell only with
-              Follow Exact Positions on; otherwise it only has to come out right in numbers, in the
-              pattern's own cells (Tadpole, Precise, Precise, Precise: the Tadpole may sit in any of
-              the four). "Bee Counts": say how many of each bee you want, wherever they sit. Both
-              are kept, the mode chooses which one counts.
+              LOADS it into the grid: bees you already have keep their cells, the rest fill from the
+              bottom up. Nothing is built. The list shows the plan's bees as have/need bars.
     Auto Build  Features/Hive/HiveBuilder: hatches Basic eggs into empty cells and uses Royal Jelly
-              on cells until they hold what the plan wants, within a Royal Jelly budget.
+              on cells until they hold what the plan wants, within a Royal Jelly budget. With Follow
+              Exact Positions off (default) the plan only has to come out right in numbers inside its
+              own cells (Tadpole, Precise, Precise, Precise: the Tadpole may sit in any of the four).
     Share     Export copies the plan as text, Import reads such text back.
 ]]
 
@@ -21789,8 +21871,6 @@ local HiveGrid = require("UI/HiveGrid")
 local CompList = require("UI/CompList")
 local HiveBuilder = require("Features/Hive/HiveBuilder")
 
-local NONE = "None"
-
 local function copy(map)
     local result = {}
     if type(map) == "table" then
@@ -21801,73 +21881,111 @@ local function copy(map)
     return result
 end
 
-local function sortedCounts(counts)
-    local list = {}
-    for beeType, amount in pairs(counts) do
-        if amount > 0 then
-            table.insert(list, ("%s %d"):format(beeType, amount))
-        end
-    end
-    table.sort(list)
-    return list
-end
-
 return function(window)
     local tab = window:AddTab({ Name = "Hive", Split = true })
     local wide = Theme.Sizes.WideControlWidth
-    local selectedKey = nil
-    local syncing = false -- true while the Cell Bee dropdown is set from code
+    local refresh -- defined below
 
-    local function planParts()
-        return Config.get("hive.planmode"), copy(Config.get("hive.plancells")), copy(Config.get("hive.plancounts"))
+    local function planned()
+        return copy(Config.get("hive.plancells")), copy(Config.get("hive.planedits"))
     end
 
-    local function strict()
-        return Config.get("hive.strict") == true
-    end
-
-    local function savePlan(cells, counts)
+    -- The tab plans cell by cell; the counts are kept in step (export, progress list).
+    local function savePlan(cells, edits)
+        Config.set("hive.planmode", HivePlan.MODE_PATTERN)
         Config.set("hive.plancells", cells)
-        Config.set("hive.plancounts", counts)
+        Config.set("hive.planedits", edits or {})
+        Config.set("hive.plancounts", HivePlan.counts(cells))
+    end
+
+    local function hiveCells()
+        return Hive.owned() and Hive.cells() or {}
     end
 
     -- Hive ----------------------------------------------------------------------------------
     local hive = tab:AddSection("Hive")
     local statusLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
+
+    local choices = { { text = "No change", value = false } }
+    for _, beeType in ipairs(Data.allBeeTypes()) do
+        table.insert(choices, { text = (string.gsub(CompList.displayName(beeType), " Bee$", "")), value = beeType })
+    end
     local grid
-    local refresh -- defined below
     grid = HiveGrid.new(hive, {
         OnSelect = function(x, y)
-            selectedKey = HivePlan.key(x, y)
-            refresh(true)
+            local key = HivePlan.key(x, y)
+            local current = "locked"
+            for _, cell in ipairs(hiveCells()) do
+                if cell.x == x and cell.y == y and not cell.locked then
+                    current = HivePlan.isEmptyType(cell.type) and "empty" or CompList.displayName(cell.type)
+                end
+            end
+            grid:Pick(("Cell %s: %s"):format(key, current), choices, function(value)
+                local cells, edits = planned()
+                cells[key] = value or nil
+                edits[key] = value and true or nil
+                savePlan(cells, edits)
+                refresh()
+            end)
         end,
     })
-    hive:AddLabel({ Text = "Green: as planned. Red: missing. Grey: slot not unlocked. * = gifted", Sub = true })
-    local selectedLabel = hive:AddLabel({ Text = "Press a cell to select it", Sub = true })
-    local planLabel = hive:AddLabel({ Text = "Plan: -", Sub = true })
-    local missingLabel = hive:AddLabel({ Text = " ", Sub = true })
+    hive:AddLabel({ Text = "Tap a cell to change it. Yellow: your change. Red: missing. Green: done", Sub = true })
 
-    -- Comps ----------------------------------------------------------------------------------
-    local comps = tab:AddSection("Comps")
+    local actions = hive:AddRow()
+    local startButton = actions:AddButton({
+        Text = "Start Building",
+        Tooltip = "Builds the grid with Auto Build (press again to stop): it hatches Basic eggs into empty cells and uses Royal Jelly within your budget. Set a Royal Jelly Budget under Auto Build, or it only hatches eggs. Event bees cannot be rolled. Bees of the rarity chosen in Protect Bees From and above are never replaced",
+        Callback = function()
+            if Config.get("hive.autobuild") == true then
+                Config.set("hive.autobuild", false)
+                window:Notify("Hive", "Auto Build is off", 3)
+            elseif next(Config.get("hive.plancells") or {}) == nil then
+                window:Notify("Hive", "Tap a cell and pick a bee, or choose a comp first", 4)
+            else
+                Config.set("hive.autobuild", true)
+                local budget = tonumber(Config.get("hive.rjbudget")) or 0
+                window:Notify("Hive", budget > 0 and "Auto Build started" or "Auto Build started. Set a Royal Jelly Budget to let it roll", 5)
+            end
+            refresh()
+        end,
+    })
+    actions:AddButton({
+        Text = "Copy My Hive",
+        Tooltip = "Makes the bees you have now the plan, each in its cell",
+        Callback = function()
+            savePlan((HivePlan.snapshot(Hive.cells())), {})
+            refresh()
+        end,
+    })
+    actions:AddButton({
+        Text = "Clear",
+        Tooltip = "Removes the whole plan",
+        Callback = function()
+            savePlan({}, {})
+            refresh()
+        end,
+    })
+
+    -- Comps (right) --------------------------------------------------------------------------
+    local comps = tab:AddSection("Comps", true)
     local function selectedComp()
         return HiveComps.get(Config.get("hive.comp")) -- nil until a comp was chosen
     end
-    -- Loads a comp as the Bee Counts plan. It never starts building; a running Auto Build is paused,
-    -- so that nothing is rolled for a plan the player has not looked at yet.
+    -- Loads a comp into the grid. It never starts building; a running Auto Build is paused, so that
+    -- nothing is rolled for a plan the player has not looked at yet.
     local function loadComp(name)
         local comp = HiveComps.get(name)
         if not comp then
             return
         end
-        Config.set("hive.planmode", HivePlan.MODE_COUNTS)
-        Config.set("hive.plancounts", copy(comp.bees))
         local paused = Config.get("hive.autobuild") == true
         if paused then
             Config.set("hive.autobuild", false)
         end
+        savePlan(HivePlan.layout(comp.bees, hiveCells()), {})
         window:Notify(
             "Hive",
-            ("Loaded: %s. Change any count, or press Start Building.%s"):format(comp.name, paused and " Auto Build was paused." or ""),
+            ("Loaded: %s. Change any cell, or press Start Building.%s"):format(comp.name, paused and " Auto Build was paused." or ""),
             5
         )
         refresh()
@@ -21878,31 +21996,14 @@ return function(window)
         Options = HiveComps.names(),
         Width = wide,
         Callback = loadComp,
-        Tooltip = "Ready-made hive compositions from community guides, by colour and stage. Choosing one loads it as your plan (Bee Counts) and starts nothing: edit the counts, then press Start Building. Counts marked sourced are the guide's; own mix means the guides name the bees but give no counts",
+        Tooltip = "Ready-made hive compositions from community guides, by colour and stage. Choosing one loads it into the grid and starts nothing. Counts marked sourced are the guide's; own mix means the guides name the bees but give no counts",
     })
     local compNote = comps:AddLabel({ Text = " ", Sub = true })
-    local compSource = comps:AddLabel({ Text = " ", Sub = true })
     local compList = CompList.new(comps)
-    local compStatus = comps:AddLabel({ Text = " ", Sub = true })
-    comps:AddButton({
-        Text = "Start Building",
-        Tooltip = "Builds the list above (Bee Counts mode) with Auto Build: it hatches Basic eggs into empty cells and uses Royal Jelly within your budget. Event bees in the list cannot be rolled and are left to you. Set a Royal Jelly Budget under Auto Build, or it only hatches eggs. Bees of the rarity chosen in Protect Bees From and above are never replaced",
-        Callback = function()
-            local _, _, counts = planParts()
-            if next(counts) == nil then
-                window:Notify("Hive", "Choose a comp or set counts first", 3)
-                return
-            end
-            Config.set("hive.planmode", HivePlan.MODE_COUNTS)
-            Config.set("hive.autobuild", true)
-            local budget = tonumber(Config.get("hive.rjbudget")) or 0
-            window:Notify("Hive", budget > 0 and "Auto Build started" or "Auto Build started. Set a Royal Jelly Budget to let it roll", 5)
-            refresh()
-        end,
-    })
-    comps:AddButton({
-        Text = "Reset To Preset",
-        Tooltip = "Loads the chosen comp again, replacing your changes to its counts. Auto Build is paused",
+    local compButtons = comps:AddRow()
+    compButtons:AddButton({
+        Text = "Reload Comp",
+        Tooltip = "Loads the chosen comp again, replacing your changes",
         Callback = function()
             local comp = selectedComp()
             if comp then
@@ -21912,122 +22013,17 @@ return function(window)
             end
         end,
     })
-    comps:AddButton({
-        Text = "Stop Building",
-        Tooltip = "Turns Auto Build off. The plan stays as it is",
+    compButtons:AddButton({
+        Text = "About",
+        Tooltip = "What the chosen comp is for and where its numbers come from",
         Callback = function()
-            Config.set("hive.autobuild", false)
-            window:Notify("Hive", "Auto Build is off", 3)
-            refresh()
+            local comp = selectedComp()
+            window:Notify("Hive", comp and (comp.note .. " Source: " .. comp.source) or "Choose a comp first", comp and 15 or 3)
         end,
     })
 
-    -- Plan -----------------------------------------------------------------------------------
-    local plan = tab:AddSection("Plan")
-    plan:AddDropdown({
-        Text = "Plan Mode",
-        Flag = "hive.planmode",
-        Options = { HivePlan.MODE_PATTERN, HivePlan.MODE_COUNTS },
-        Width = wide,
-        Tooltip = "Cell Pattern: the bees you chose for cells. Bee Counts: you only say how many of each bee you want, in any cell. Both plans are kept; this picks which one is checked and built",
-    })
-    plan:AddSwitch({
-        Text = "Follow Exact Positions",
-        Flag = "hive.strict",
-        Tooltip = "On: every cell of the pattern must hold exactly its own bee. Off (default): the pattern only has to come out right in numbers inside its own cells, so Precise, Precise, Precise, Tadpole is met by a Tadpole in any one of those four cells and Precise in the rest; Auto Build then rolls whichever cell is weakest. Cells the pattern does not mention are never touched",
-    })
-    local beeOptions = { NONE }
-    for _, beeType in ipairs(Data.allBeeTypes()) do
-        table.insert(beeOptions, beeType)
-    end
-    local cellBee
-    cellBee = plan:AddDropdown({
-        Text = "Cell Bee",
-        Options = beeOptions,
-        Default = NONE,
-        Width = wide,
-        Tooltip = "The bee wanted in the selected cell (Cell Pattern). None clears the cell from the plan. Select a cell on the grid first",
-        Callback = function(value)
-            if syncing then
-                return
-            end
-            if not selectedKey then
-                window:Notify("Hive", "Press a cell on the grid first", 3)
-                return
-            end
-            local _, cells, counts = planParts()
-            cells[selectedKey] = value ~= NONE and value or nil
-            savePlan(cells, counts)
-            refresh()
-        end,
-    })
-    plan:AddButton({
-        Text = "Use Current Hive As Plan",
-        Tooltip = "Makes the bees you have now the plan: every bee in its cell (Exact Positions) and how many of each (Bee Counts)",
-        Callback = function()
-            local cells, counts = HivePlan.snapshot(Hive.cells())
-            savePlan(cells, counts)
-            window:Notify("Hive", "The current hive is now the plan", 3)
-            refresh(true)
-        end,
-    })
-    plan:AddButton({
-        Text = "Clear Plan",
-        Tooltip = "Removes every planned cell and count",
-        Callback = function()
-            savePlan({}, {})
-            window:Notify("Hive", "The plan is empty", 3)
-            refresh(true)
-        end,
-    })
-    local countBee = plan:AddDropdown({
-        Text = "Count For",
-        Options = Data.allBeeTypes(),
-        Default = "PreciseBee",
-        Width = wide,
-        Tooltip = "The bee whose wanted count you set below (Bee Counts)",
-    })
-    local countAmount = plan:AddSlider({
-        Text = "Count",
-        Min = 0,
-        Max = HivePlan.MAX_COUNT,
-        Default = 1,
-        Tooltip = "How many of that bee you want. 0 removes it from the counts",
-    })
-    local countsLabel = plan:AddLabel({ Text = "Counts: none", Sub = true })
-    plan:AddButton({
-        Text = "Set Count",
-        Tooltip = "Saves the count for the chosen bee",
-        Callback = function()
-            local beeType, amount = countBee:Get(), math.floor(tonumber(countAmount:Get()) or 0)
-            if not HivePlan.validBeeName(beeType) then
-                return
-            end
-            local _, cells, counts = planParts()
-            counts[beeType] = amount > 0 and amount or nil
-            savePlan(cells, counts)
-            refresh()
-        end,
-    })
-
-    -- pressing a bar of the list picks that bee in the editor above: change the Count, press Set Count
-    compList.OnSelect = function(row)
-        if row.manual then
-            window:Notify("Hive", "Event bees cannot be rolled, so their count is not edited here", 3)
-            return
-        end
-        countBee:Set(row.type)
-        countAmount:Set(row.need)
-        window:Notify("Hive", ("%s: change Count, then press Set Count"):format(CompList.displayName(row.type)), 3)
-    end
-
-    -- Auto Build (right) ---------------------------------------------------------------------
-    local build = tab:AddSection("Auto Build", true)
-    build:AddSwitch({
-        Text = "Auto Build Hive",
-        Flag = "hive.autobuild",
-        Tooltip = "Over time, hatches Basic eggs into empty cells that the plan needs and uses Royal Jelly on cells until they hold the planned bee. It works in short batches and goes back to farming in between. Needs a plan and a Royal Jelly budget",
-    })
+    -- Auto Build (right, closed) ---------------------------------------------------------------
+    local build = tab:AddSection("Auto Build", true, true)
     build:AddTextbox({
         Text = "Royal Jelly Budget",
         Flag = "hive.rjbudget",
@@ -22037,6 +22033,11 @@ return function(window)
         Tooltip = "The most Royal Jelly Auto Build may use in total. 0 = none, it only hatches eggs. It uses the Royal Jelly you have and, with Buy Royal Jelly on, buys more",
     })
     local budgetLabel = build:AddLabel({ Text = "Royal Jelly: -", Sub = true })
+    build:AddSwitch({
+        Text = "Follow Exact Positions",
+        Flag = "hive.strict",
+        Tooltip = "On: every planned cell must hold exactly its own bee. Off (default): the plan only has to come out right in numbers inside its own cells, so Precise, Precise, Precise, Tadpole is met by a Tadpole in any one of those four cells and Precise in the rest. Cells the plan does not mention are never touched",
+    })
     build:AddSwitch({
         Text = "Buy Royal Jelly",
         Flag = "hive.buyrj",
@@ -22062,17 +22063,16 @@ return function(window)
             refresh()
         end,
     })
-    local buildStatus = build:AddLabel({ Text = "Auto Build: off", Sub = true })
 
-    -- Share (right) ----------------------------------------------------------------------------
-    local share = tab:AddSection("Share", true)
+    -- Share (right, closed) ----------------------------------------------------------------------
+    local share = tab:AddSection("Share", true, true)
     local importBox
     share:AddButton({
         Text = "Export Plan",
-        Tooltip = "Copies the plan (both modes) as text. Without clipboard access in your executor the text is put in the box below",
+        Tooltip = "Copies the plan as text. Without clipboard access in your executor the text is put in the box below",
         Callback = function()
-            local mode, cells, counts = planParts()
-            local text = Util.jsonEncode(HivePlan.toData(mode, cells, counts, strict()))
+            local cells = planned()
+            local text = Util.jsonEncode(HivePlan.toData(HivePlan.MODE_PATTERN, cells, HivePlan.counts(cells), Config.get("hive.strict") == true))
             if not text then
                 window:Notify("Hive", "Could not write the plan", 3)
             elseif Env.setclipboard then
@@ -22099,102 +22099,65 @@ return function(window)
                 window:Notify("Hive", "Import failed: " .. tostring(cells or "nothing was pasted"), 4)
                 return
             end
-            Config.set("hive.planmode", mode)
             Config.set("hive.strict", strictPlan == true)
-            savePlan(cells, counts)
+            savePlan(mode == HivePlan.MODE_COUNTS and HivePlan.layout(counts, hiveCells()) or cells, {})
             importBox:Set("")
             window:Notify("Hive", "Plan imported" .. (notes and (" (" .. notes .. ")") or ""), 4)
-            refresh(true)
+            refresh()
         end,
     })
 
     -- refresh --------------------------------------------------------------------------------------
-    refresh = function(syncDropdown)
+    local converting = false
+    refresh = function()
         local owned = Hive.owned()
-        local cells = owned and Hive.cells() or {}
-        local mode, planCells, planCounts = planParts()
-        local evaluation = HivePlan.evaluate(cells, mode, planCells, planCounts, strict())
-        grid:Update(cells, evaluation.status, selectedKey)
+        local cells = hiveCells()
 
-        if owned then
-            statusLabel:Set(
-                ("Slots unlocked: %d of %d | Bees: %d | Empty: %d"):format(
-                    evaluation.unlocked,
-                    HivePlan.COLUMNS * HivePlan.ROWS,
-                    evaluation.bees,
-                    evaluation.empty
-                )
-            )
-        else
-            statusLabel:Set("No hive claimed")
-        end
-
-        if evaluation.wantedTotal == 0 then
-            planLabel:Set("Plan (" .. mode .. "): empty")
-            missingLabel:Set("Pick a bee for a cell, set counts, or use the current hive as the plan")
-        else
-            planLabel:Set(("Plan (%s): %d of %d in place"):format(mode, evaluation.matchedTotal, evaluation.wantedTotal))
-            local missing = HivePlan.describeMissing(evaluation.missing, 6)
-            missingLabel:Set(missing ~= "" and ("Missing: " .. missing) or "Nothing is missing")
-        end
-
-        if selectedKey then
-            local cell
-            for _, entry in ipairs(cells) do
-                if HivePlan.key(entry.x, entry.y) == selectedKey then
-                    cell = entry
-                    break
-                end
-            end
-            local current = (not cell or cell.locked) and "locked" or (HivePlan.isEmptyType(cell.type) and "empty" or cell.type)
-            selectedLabel:Set(("Cell %s: %s | planned: %s"):format(selectedKey, current, planCells[selectedKey] or "nothing"))
-            if syncDropdown then
-                syncing = true
-                cellBee:Set(planCells[selectedKey] or NONE)
-                syncing = false
-            end
-        else
-            selectedLabel:Set("Press a cell to select it")
-        end
-
-        -- the loaded plan (Bee Counts) against the bees in the hive; the chosen comp's event bees are listed too
-        local comp = selectedComp()
-        local working = { bees = planCounts, manual = comp and comp.manual or nil }
-        compList:Set(HiveComps.rows(working, evaluation.owned))
-        local have, need = HiveComps.progress(working, evaluation.owned)
-        compList:SetSummary(have, need)
-        if comp then
-            compNote:Set(comp.note)
-            compSource:Set(("%s - %s, %s counts. Source: %s"):format(comp.color, comp.stage, comp.basis, comp.source))
-        else
-            compNote:Set("Choose a comp to load it as your plan. Nothing is built until you press Start Building.")
-            compSource:Set(" ")
-        end
-        if next(planCounts) == nil then
-            compStatus:Set("Nothing loaded yet")
-        else
-            local origin
-            if comp and HiveComps.matches(comp, planCounts) then
-                origin = "Loaded: " .. comp.name
-            elseif comp then
-                origin = "Loaded from " .. comp.name .. ", edited"
+        -- a plan of plain counts (saved by an earlier version) is laid out into cells once
+        if owned and not converting and Config.get("hive.planmode") == HivePlan.MODE_COUNTS then
+            converting = true
+            local counts = Config.get("hive.plancounts") or {}
+            if next(counts) ~= nil then
+                savePlan(HivePlan.layout(counts, cells), {})
             else
-                origin = "Your own counts"
+                Config.set("hive.planmode", HivePlan.MODE_PATTERN)
             end
-            local running = Config.get("hive.autobuild") == true and mode == HivePlan.MODE_COUNTS
-            compStatus:Set(
-                ("%s | %d of %d bees in place | %s%s"):format(
-                    origin,
-                    have,
-                    need,
-                    running and ("Auto Build: " .. HiveBuilder.status()) or "Auto Build is not building this",
-                    mode ~= HivePlan.MODE_COUNTS and " (Plan Mode is Cell Pattern: Start Building switches it to Bee Counts)" or ""
+            converting = false
+        end
+
+        local planCells, edits = planned()
+        local counts = HivePlan.counts(planCells)
+        local evaluation = HivePlan.evaluate(cells, HivePlan.MODE_PATTERN, planCells, counts, Config.get("hive.strict") == true)
+        grid:Update(cells, evaluation.status, planCells, edits)
+
+        local building = Config.get("hive.autobuild") == true
+        startButton:SetText(building and "Stop Building" or "Start Building")
+        if not owned then
+            statusLabel:Set("No hive claimed")
+        elseif building then
+            statusLabel:Set("Building: " .. HiveBuilder.status())
+        else
+            local todo = evaluation.wantedTotal - evaluation.matchedTotal
+            statusLabel:Set(
+                ("Bees %d | Empty %d | Locked %d%s"):format(
+                    evaluation.bees,
+                    evaluation.empty,
+                    HivePlan.COLUMNS * HivePlan.ROWS - evaluation.unlocked,
+                    evaluation.wantedTotal > 0 and (" | To build %d"):format(todo) or ""
                 )
             )
         end
 
-        local list = sortedCounts(planCounts)
-        countsLabel:Set(#list > 0 and ("Counts: " .. table.concat(list, ", ")) or "Counts: none")
+        -- the plan's bees against the bees in the hive; the chosen comp's event bees are listed too
+        local comp = selectedComp()
+        local working = { bees = counts, manual = comp and comp.manual or nil }
+        compList:Set(HiveComps.rows(working, evaluation.owned))
+        compList:SetSummary(HiveComps.progress(working, evaluation.owned))
+        if comp then
+            compNote:Set(("%s %s, %s counts%s"):format(comp.stage, comp.color, comp.basis, HiveComps.matches(comp, counts) and "" or " (changed)"))
+        else
+            compNote:Set("Choosing a comp fills the grid. Nothing is built yet")
+        end
 
         local stats = GameModules.stats()
         local jelly = stats and type(stats.Eggs) == "table" and tonumber(stats.Eggs.RoyalJelly) or 0
@@ -22205,10 +22168,9 @@ return function(window)
                 tonumber(Config.get("hive.rjbudget")) or 0
             )
         )
-        buildStatus:Set("Auto Build: " .. HiveBuilder.status())
     end
 
-    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.strict", "hive.rjused", "hive.comp", "hive.autobuild" }) do
+    for _, flag in ipairs({ "hive.plancells", "hive.planedits", "hive.strict", "hive.rjused", "hive.comp", "hive.autobuild" }) do
         window.Maid:Give(Config.onChanged(flag, function()
             refresh()
         end))
@@ -26391,18 +26353,21 @@ end
 BUNDLED_MODULES["UI/HiveGrid"] = function(...)
 --[[
     UI/HiveGrid.lua
-    The hive as a grid for the Hive tab: 5 columns by 10 rows of cells (x 1-5, y 1-10), one button
-    each, showing the bee in it.
+    The hive as a grid for the Hive tab, laid out like the real hive: row 1 at the BOTTOM, columns 2
+    and 4 half a cell higher. One button per cell, showing the bee in it (or the bee planned for it).
 
         local grid = HiveGrid.new(section, { OnSelect = function(x, y) end })
-        grid:Update(cells, status, selectedKey)
+        grid:Update(cells, status, planCells, edits)
+        grid:Pick("Cell 3,4", choices, function(value) end)   -- choices: { { text, value }, ... }
 
-    Colours (status from HivePlan.evaluate):
-        green    the cell is as planned
-        red      missing: no bee, or (Exact Positions) not the planned bee
-        grey     the slot is not unlocked yet
-        plain    a bee that the plan does not mention
-    The selected cell has a white edge. Pressing a cell calls OnSelect(x, y).
+    Colours (HivePlan.cellView):
+        yellow   the player's change, not in the hive yet (the planned bee is named)
+        red      missing: an empty cell, or a bee of the loaded plan that is not there yet
+        green    as planned
+        grey     the slot is not unlocked yet (a planned bee is named, dimmed)
+        plain    a bee the plan does not mention
+    Pressing a cell calls OnSelect(x, y). Pick lays a list of choices over the grid and calls back
+    with the value of the one pressed; the X closes it.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -26413,90 +26378,174 @@ local HivePlan = require("Game/HivePlan")
 
 local HiveGrid = {}
 
-local CELL_HEIGHT = 26
-local GAP = 3
+local CELL_HEIGHT = 22
+local GAP = 2
 local TEXT_SIZE = 11
+local PICKER_COLUMNS = 3
 
 local COLORS = {
-    match = Color3.fromRGB(46, 125, 50),
+    done = Color3.fromRGB(46, 125, 50),
+    changed = Color3.fromRGB(235, 196, 46),
     missing = Color3.fromRGB(170, 45, 45),
     locked = Color3.fromRGB(54, 54, 58),
-    surplus = Color3.fromRGB(150, 110, 40),
 }
-local SELECT_COLOR = Color3.fromRGB(255, 255, 255)
+local CHANGED_TEXT = Color3.fromRGB(35, 28, 0) -- dark on yellow
 
 function HiveGrid.new(section, options)
     options = options or {}
-    local grid = { Buttons = {}, Selected = nil }
+    local grid = { Buttons = {} }
     local rows, columns = HivePlan.ROWS, HivePlan.COLUMNS
+    local step = CELL_HEIGHT + GAP
+    local half = math.floor(step / 2)
+    local maid = section.Window.Maid
 
     local frame = Create("Frame", {
         Name = "HiveGrid",
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, rows * (CELL_HEIGHT + GAP)),
+        Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, rows * step + half),
         LayoutOrder = Create.nextOrder(),
         Parent = section.Box,
-    }, {
-        Create("UIGridLayout", {
-            CellSize = UDim2.new(1 / columns, -GAP, 0, CELL_HEIGHT),
-            CellPadding = UDim2.fromOffset(GAP, GAP),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            FillDirection = Enum.FillDirection.Horizontal,
-        }),
     })
     grid.Frame = frame
 
-    local maid = section.Window.Maid
     for y = 1, rows do
         for x = 1, columns do
             local key = HivePlan.key(x, y)
             local button = Create("TextButton", {
                 Name = "Cell_" .. key,
                 BackgroundColor3 = COLORS.locked,
+                Position = UDim2.new((x - 1) / columns, 0, 0, (rows - y) * step + (x % 2 == 1 and half or 0)),
+                Size = UDim2.new(1 / columns, -GAP, 0, CELL_HEIGHT),
                 Font = Theme.Fonts.Bold,
                 Text = "",
                 TextColor3 = Theme.Colors.Text,
                 TextSize = TEXT_SIZE,
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 AutoButtonColor = false,
-                LayoutOrder = (y - 1) * columns + x,
                 Parent = frame,
             }, { Create.corner(Theme.Sizes.Corner) })
-            local stroke = Create.stroke(SELECT_COLOR, 2)
-            stroke.Enabled = false
-            stroke.Parent = button
             maid:Give(button.MouseButton1Click:Connect(function()
                 if options.OnSelect then
                     options.OnSelect(x, y)
                 end
             end))
-            grid.Buttons[key] = { Button = button, Stroke = stroke }
+            grid.Buttons[key] = button
         end
     end
 
-    -- cells: Game/Hive.cells(); status: HivePlan.evaluate(...).status; selectedKey: "x,y" or nil
-    function grid:Update(cells, status, selectedKey)
+    -- cells: Game/Hive.cells(); status: HivePlan.evaluate(...).status; planCells and edits by "x,y"
+    function grid:Update(cells, status, planCells, edits)
         local byKey = {}
         for _, cell in ipairs(cells) do
             if cell.x and cell.y then
                 byKey[HivePlan.key(cell.x, cell.y)] = cell
             end
         end
-        for key, entry in pairs(grid.Buttons) do
+        for key, button in pairs(grid.Buttons) do
             local cell = byKey[key]
-            local state = status[key] or "locked"
+            local state, beeType = HivePlan.cellView(cell, status[key], planCells[key], edits[key])
             local text
-            if not cell or cell.locked then
-                text = "-"
-            elseif HivePlan.isEmptyType(cell.type) then
-                text = "empty"
+            if beeType then
+                local gifted = cell and cell.gifted and cell.type == beeType
+                text = HivePlan.shortName(beeType, 6) .. (gifted and "*" or "")
             else
-                text = HivePlan.shortName(cell.type, 6) .. (cell.gifted and "*" or "")
+                text = state == "locked" and "-" or "empty"
             end
-            entry.Button.Text = text
-            entry.Button.BackgroundColor3 = COLORS[state] or Theme.Colors.Control
-            entry.Stroke.Enabled = key == selectedKey
+            button.Text = text
+            button.BackgroundColor3 = COLORS[state] or Theme.Colors.Control
+            button.TextColor3 = state == "changed" and CHANGED_TEXT or Theme.Colors.Text
+            button.TextTransparency = (state == "locked" and beeType) and 0.45 or 0
         end
+    end
+
+    -- the picker lies over the grid (built on first use)
+    local picker, pickerTitle, pickerList, onPick
+    local function buildPicker(choices)
+        picker = Create("TextButton", { -- a button, so that presses do not reach the cells under it
+            Name = "Picker",
+            Text = "",
+            AutoButtonColor = false,
+            BackgroundColor3 = Theme.Colors.Section,
+            Size = UDim2.fromScale(1, 1),
+            ZIndex = 5,
+            Visible = false,
+            Parent = frame,
+        }, { Create.corner(Theme.Sizes.Corner) })
+        pickerTitle = Create.text({
+            Name = "Title",
+            Font = Theme.Fonts.Bold,
+            TextSize = Theme.Sizes.TextSize,
+            TextColor3 = Theme.Colors.SubText,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Position = UDim2.fromOffset(6, 0),
+            Size = UDim2.new(1, -30, 0, 22),
+            ZIndex = 6,
+            Parent = picker,
+        })
+        local close = Create("TextButton", {
+            Name = "Close",
+            Text = "X",
+            Font = Theme.Fonts.Bold,
+            TextSize = Theme.Sizes.TextSize,
+            TextColor3 = Theme.Colors.SubText,
+            BackgroundColor3 = Theme.Colors.Control,
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -3, 0, 2),
+            Size = UDim2.fromOffset(20, 18),
+            ZIndex = 6,
+            Parent = picker,
+        }, { Create.corner(Theme.Sizes.Corner) })
+        maid:Give(close.MouseButton1Click:Connect(function()
+            picker.Visible = false
+        end))
+        pickerList = Create("ScrollingFrame", {
+            Name = "List",
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Position = UDim2.fromOffset(3, 24),
+            Size = UDim2.new(1, -6, 1, -27),
+            CanvasSize = UDim2.new(),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollBarThickness = 3,
+            ZIndex = 6,
+            Parent = picker,
+        }, {
+            Create("UIGridLayout", {
+                CellSize = UDim2.new(1 / PICKER_COLUMNS, -3, 0, 20),
+                CellPadding = UDim2.fromOffset(2, 2),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+            }),
+        })
+        for index, choice in ipairs(choices) do
+            local button = Create("TextButton", {
+                Name = "Choice",
+                Text = choice.text,
+                Font = Theme.Fonts.Bold,
+                TextSize = TEXT_SIZE,
+                TextColor3 = Theme.Colors.SubText,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                BackgroundColor3 = Theme.Colors.Control,
+                LayoutOrder = index,
+                ZIndex = 7,
+                Parent = pickerList,
+            }, { Create.corner(Theme.Sizes.Corner) })
+            maid:Give(button.MouseButton1Click:Connect(function()
+                picker.Visible = false
+                if onPick then
+                    onPick(choice.value)
+                end
+            end))
+        end
+    end
+
+    -- choices are the same on every call: the list is made once
+    function grid:Pick(title, choices, callback)
+        if not picker then
+            buildPicker(choices)
+        end
+        pickerTitle.Text = title
+        onPick = callback
+        picker.Visible = true
     end
 
     return grid

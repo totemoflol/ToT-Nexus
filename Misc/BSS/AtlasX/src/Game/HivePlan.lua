@@ -547,6 +547,89 @@ function HivePlan.fromData(data)
     return mode, cells, counts, notes, data.strict == true
 end
 
+-- How many of each bee a cell plan asks for.
+function HivePlan.counts(planCells)
+    local counts = {}
+    for _, beeType in pairs(planCells or {}) do
+        counts[beeType] = (counts[beeType] or 0) + 1
+    end
+    return counts
+end
+
+-- A "how many of each" plan (a comp) laid out into cells: bees you already have stay where they are,
+-- the others fill the hive from the bottom row up: empty slots first, then slots of bees the plan does
+-- not ask for, then slots that are still locked.
+function HivePlan.layout(counts, cells)
+    local byKey = copyCells(cells or {})
+    local positions = sortedPositions() -- y 1 (the bottom row) first
+    local remaining, plan = {}, {}
+    for beeType, amount in pairs(counts or {}) do
+        remaining[beeType] = amount
+    end
+    for _, position in ipairs(positions) do
+        local cell = byKey[position.key]
+        if cell and not cell.locked and (remaining[cell.type] or 0) > 0 then
+            plan[position.key] = cell.type
+            remaining[cell.type] -= 1
+        end
+    end
+    local types, queue = {}, {}
+    for beeType in pairs(remaining) do
+        table.insert(types, beeType)
+    end
+    table.sort(types)
+    for _, beeType in ipairs(types) do
+        for _ = 1, remaining[beeType] do
+            table.insert(queue, beeType)
+        end
+    end
+    local function group(cell)
+        if not cell or cell.locked then
+            return 3
+        end
+        return HivePlan.isEmptyType(cell.type) and 1 or 2
+    end
+    local index = 1
+    for wanted = 1, 3 do
+        for _, position in ipairs(positions) do
+            if queue[index] and not plan[position.key] and group(byKey[position.key]) == wanted then
+                plan[position.key] = queue[index]
+                index += 1
+            end
+        end
+    end
+    return plan
+end
+
+--[[
+    How the grid shows one cell. Returns state, beeType (the bee to name, nil for none):
+        "done"      as planned
+        "changed"   the player's own change (`edited`), not in the hive yet: names the planned bee
+        "missing"   an empty cell, or a planned bee (loaded plan) that is not there yet
+        "locked"    the slot is not unlocked (a planned bee is still named)
+        "bee"       a bee the plan does not mention
+]]
+function HivePlan.cellView(cell, status, planned, edited)
+    local locked = not cell or cell.locked == true
+    local current = (not locked and not HivePlan.isEmptyType(cell.type)) and cell.type or nil
+    if planned then
+        if not locked and status == "match" then
+            return "done", current
+        end
+        if edited then
+            return "changed", planned
+        end
+        return locked and "locked" or "missing", planned
+    end
+    if locked then
+        return "locked", nil
+    end
+    if current then
+        return "bee", current
+    end
+    return "missing", nil
+end
+
 -- Short label for a cell: "PreciseBee" -> "Precis".
 function HivePlan.shortName(beeType, length)
     if HivePlan.isEmptyType(beeType) then
