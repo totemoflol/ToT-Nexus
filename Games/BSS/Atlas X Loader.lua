@@ -1,0 +1,67 @@
+--[[
+    Games/BSS/Atlas X Loader.lua
+    Starts Atlas X. Atlas X itself stays in Misc/BSS/AtlasX: this file only
+    downloads and runs its bundle, so both ways of starting it always give the
+    same version.
+
+    Run by the hub (Loader.lua), or on its own:
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/Atlas%20X%20Loader.lua"))()
+
+    Running it while Atlas X is loaded reloads Atlas X (its own rule, see
+    Misc/BSS/AtlasX/Main.lua).
+]]
+
+local context = ... -- from the hub; nil when run on its own
+
+local BASE = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Misc/BSS/AtlasX/"
+-- The bundle first; Main.lua (downloads the modules one by one) when it is unusable.
+local SOURCES = { "dist/AtlasX.lua", "Main.lua" }
+local DOWNLOAD_SECONDS = 60 -- how long the hub waits for each step
+local START_SECONDS = 6
+
+local globals = (type(getgenv) == "function" and getgenv()) or _G
+
+local function report(text, seconds)
+    if type(context) == "table" and type(context.status) == "function" then
+        context.status(text, seconds)
+    end
+end
+
+local function download(path)
+    local ok, source = pcall(function()
+        return game:HttpGet(BASE .. path)
+    end)
+    if not ok or type(source) ~= "string" then
+        return nil, "download failed: " .. tostring(source)
+    end
+    local chunk, problem = loadstring(source, "=AtlasX")
+    if not chunk then
+        return nil, "bad file: " .. tostring(problem)
+    end
+    return chunk
+end
+
+report("Downloading Atlas X", DOWNLOAD_SECONDS)
+local chunk, problems = nil, {}
+for _, path in ipairs(SOURCES) do
+    local problem
+    chunk, problem = download(path)
+    if chunk then
+        break
+    end
+    table.insert(problems, path .. ": " .. problem)
+end
+if not chunk then
+    error("Atlas X could not be downloaded.\n" .. table.concat(problems, "\n"), 0)
+end
+if type(context) == "table" and context.cancelled and context.cancelled() then
+    return
+end
+
+report("Starting Atlas X", START_SECONDS)
+chunk()
+
+-- Atlas X catches its own start errors and clears its handle.
+if globals.AtlasX == nil then
+    error("Atlas X stopped while starting. The console has the reason.", 0)
+end

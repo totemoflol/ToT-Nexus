@@ -30,7 +30,7 @@ local Configs = {
     [4993924900] = "urmotherlah6Config",
 }
 
-local BASE = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/idle%20potato%20game"
+local BASE = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/Idle%20Potato%20Game"
 
 -- Rayfield interface: reuse the source the loader already fetched when
 -- available (saves a full re-download of the library)

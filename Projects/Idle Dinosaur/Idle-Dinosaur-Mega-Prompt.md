@@ -7,7 +7,7 @@
 
 ## Start here
 
-Everything you need is in the root of https://github.com/totemoflol/ToT-Nexus:
+Everything you need is in `Projects/Idle Dinosaur` of https://github.com/totemoflol/ToT-Nexus:
 
 | File | What it is |
 |---|---|

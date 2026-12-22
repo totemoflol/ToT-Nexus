@@ -4,14 +4,14 @@ IDLE DINOSAUR UI - GUIDE FOR CHATGPT
 Read this before you touch the interface. The UI is finished. Your job is to
 install it and connect it to the server, not to design another one.
 
-Files in the repository root (https://github.com/totemoflol/ToT-Nexus):
+Files in Projects/Idle Dinosaur (https://github.com/totemoflol/ToT-Nexus):
   Idle-Dinosaur-UI.lua            the whole UI, one ModuleScript
   Idle-Dinosaur-UI-Guide.txt      this guide
   Idle-Dinosaur-UI-Preview.png    what it must look like
   Idle-Dinosaur-Mega-Prompt.md    the full game specification
 
 Raw link to the code:
-  https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Idle-Dinosaur-UI.lua
+  https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Projects/Idle%20Dinosaur/Idle-Dinosaur-UI.lua
 
 
 1. RULES

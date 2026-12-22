@@ -27,6 +27,19 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
   and `src/`. Put no notes, docs or research files in it.
 - Do not put model names or identifiers in repo files or commits.
 
+## Repository layout and the loader
+
+See `README.md`. `Loader.lua` (root), `Whitelist.lua` (the admin panel commits to it) and `Misc/BSS/AtlasX/`
+(the owner's autoexec and Auto Rejoin load it) must keep their paths. `Loader/Catalog.lua` lists the games,
+`Loader/Interface.lua` is the window. `Games/BSS/Atlas X Loader.lua` only downloads and runs
+`Misc/BSS/AtlasX/dist/AtlasX.lua` (Main.lua as fallback), so there is one copy of Atlas X.
+
+Changed 2026-12-22: repository organised (Games/, Projects/, Archive/) and loader 2.0 written. A game script
+gets `context` (`status(text, seconds)`, `cancelled()`). The old library window (`tools/GeneralScripts.lua`) is
+only opened by the archived loader now. Checked offline: 14 scenarios on mocked Roblox objects (both games,
+other game, joining, errors, retry, slow start, closing, running twice, no window) and a drawn preview of the
+window with a stand-in font and picture. NOT run in Roblox.
+
 ## Atlas X layout (`Misc/BSS/AtlasX/`)
 
 - `Main.lua` is the loader: `Source = "remote"` fetches `src/` files.

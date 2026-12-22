@@ -111,7 +111,7 @@ function Tato.loop(fn)
     end
 end
 
-local WHITELIST_URL = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/idle%20potato%20game/WhitelistedTaters.lua"
+local WHITELIST_URL = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/Idle%20Potato%20Game/WhitelistedTaters.lua"
 
 -- Premium check. SECURITY: uses the whitelist table cached by MainScript at
 -- load (already fetched in parallel); falls back to a direct fetch only if
