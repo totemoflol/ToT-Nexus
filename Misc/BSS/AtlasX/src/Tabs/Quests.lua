@@ -92,7 +92,11 @@ return function(window)
         Flag = "autoquest.blooms",
         Tooltip = "For a petal task: farm the field with the most Bloom plants of that colour and go for blooms and petals",
     })
-    farming:AddMissing("Switch", "Do Duped Tokens")
+    farming:AddSwitch({
+        Text = "Do Duped Tokens",
+        Flag = "autoquest.dupedtokens",
+        Tooltip = "For a Duped Ability token task: stand on duped tokens while farming. Needs a Digital Bee",
+    })
     farming:AddSwitch({
         Text = "Do Wind Shrine",
         Flag = "autoquest.windshrine",

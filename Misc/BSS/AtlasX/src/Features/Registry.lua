@@ -12,6 +12,7 @@ return {
     "Features/Hive/ClaimHive",
     "Features/Farming/Convert",
     "Features/Farming/Autofarm",
+    "Features/Farming/FastTween",
     "Features/Farming/Face",
     "Features/Farming/Stand",
     "Features/Farming/AutoDig",
@@ -52,5 +53,5 @@ return {
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",
     "Features/Misc/SessionLog",
-    "Features/Webhook/Webhook",
+    -- "Features/Webhook/Webhook", -- hidden for now (owner): the tab is off in Tabs/Order.lua too
 }

@@ -341,6 +341,34 @@ local function hideFuzzBombs()
     end))
 end
 
+-- Duped tokens (Digital Bee): drawn under the camera. Hidden for good, not deleted: the
+-- game's animator keeps them and Farm Duped Tokens still reads their positions and rings.
+local function hideDupedTokens()
+    local camera = workspace.CurrentCamera
+    if not camera then
+        return
+    end
+    local function wanted(instance)
+        if instance:IsA("BillboardGui") then
+            pcall(function()
+                instance.Enabled = false
+            end)
+        end
+        return true
+    end
+    local folder = camera:FindFirstChild("DupedTokens")
+    if folder then
+        hideDescendants("antilag.hideduped", folder, wanted)
+        return
+    end
+    -- the folder appears with the first duped token
+    TaskManager:Add("antilag.hideduped.folder", camera.ChildAdded:Connect(function(child)
+        if child.Name == "DupedTokens" then
+            hideDescendants("antilag.hideduped", child, wanted)
+        end
+    end))
+end
+
 -- Precise targets: the "Crosshair" parts the Precise bee's token makes in
 -- workspace.Particles. They are only drawn invisible (LocalTransparencyModifier);
 -- Atlas X's own Precise tracking reads the game's effect events, not these
@@ -405,6 +433,20 @@ local PRECISE_EFFECTS = {
 }
 local ALWAYS_SHOWN = { CogSawProjectile = true } -- [Atlas] RBC cog saws stay
 
+-- Falling coconuts, stars and meteors (FallingCoconut, FallingStar, MythicMeteor ...) make the
+-- warning disks Atlas X farms them by.
+local function fallingWanted()
+    for _, flag in ipairs({
+        "autofarm.farmshowers", "autofarm.farmmeteorshowers", "autofarm.farmcoconuts", "autofarm.farmcombococonuts",
+        "convert.coconut", "detected.fastshowertween", "detected.fastcoconuttween",
+    }) do
+        if Config.get(flag) == true then
+            return true
+        end
+    end
+    return false
+end
+
 local function effectAllowed(name)
     local lite = Config.get("special.lite")
     if PRECISE_EFFECTS[name] then
@@ -419,6 +461,8 @@ local function effectAllowed(name)
         return Config.get("autofarm.farmbubbles") or Config.get("face.bubbles") or Config.get("face.gbubbles")
     elseif name == "LocalFlames" then
         return Config.get("autofarm.farmflames") or Config.get("face.fires")
+    elseif type(name) == "string" and (string.find(name, "Falling", 1, true) or string.find(name, "Meteor", 1, true)) then
+        return fallingWanted()
     end
     return false
 end
@@ -474,6 +518,7 @@ function Performance.init()
     permanent("antilag.hidemarks", "Hide Marks", hideMarks)
     permanent("antilag.hidefuzz", "Hide Fuzz Bombs", hideFuzzBombs)
     permanent("antilag.hideprecisetargets", "Hide Precise Targets", hidePreciseTargets)
+    permanent("antilag.hideduped", "Hide Duped Tokens", hideDupedTokens)
     permanent("antilag.hideplayers", "Hide Other Players", function()
         local me = Player.get()
         TaskManager:Loop("antilag.hideplayers", 2, function()

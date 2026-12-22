@@ -30,6 +30,7 @@ local Safety = require("Features/Farming/Safety")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
 local Stand = require("Features/Farming/Stand")
+local FastTween = require("Features/Farming/FastTween")
 local Stats = require("Features/Home/Stats")
 local PreciseLog = require("Game/PreciseLog")
 local Speed = require("Game/Speed")
@@ -116,6 +117,13 @@ local function targetKinds()
             table.insert(kinds, kind)
         end
     end
+    -- what Fast Tween covers is left out of the walking targets
+    local fast = FastTween.kinds()
+    for index = #kinds, 1, -1 do
+        if fast[kinds[index]] then
+            table.remove(kinds, index)
+        end
+    end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true
     updatePriority()
@@ -181,11 +189,14 @@ local function standInPurple(job)
     return acted
 end
 
--- Stands on a HOLD target (a falling coconut, a shower, a crosshair) until
--- it is gone or its time is up.
+-- Stands on a HOLD target (a falling coconut, a shower, a duped token) until
+-- it is gone (a duped token: charged) or its time is up.
 local function holdOn(part, seconds, shouldContinue, kind)
     local deadline = os.clock() + seconds
     while part.Parent and os.clock() < deadline and shouldContinue() do
+        if kind == "duped" and Tokens.charged(part) then
+            break
+        end
         task.wait(0.1)
     end
 end
@@ -206,11 +217,14 @@ end
 
 local function collectTargets(job, field, radiusOverride, origin)
     local kinds = targetKinds()
-    if #kinds == 0 then
-        return true
-    end
     local radius = radiusOverride or math.huge
     local own = radiusOverride == nil or origin ~= nil -- Autofarm's own farming
+    if #kinds == 0 and not (own and FastTween.active()) then
+        return true
+    end
+    local function jobRuns()
+        return Runner.shouldContinue(job)
+    end
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
@@ -225,6 +239,11 @@ local function collectTargets(job, field, radiusOverride, origin)
             continue
         end
         if own and preciseConvertActive() and standInPurple(job) then
+            continue
+        end
+        -- Fast Tween: falling disks and rare tokens it covers come before walking
+        if own and FastTween.step(field, jobRuns) then
+            Runner.setStatus("Farming " .. field)
             continue
         end
         local position = Player.position()
@@ -256,6 +275,10 @@ local function collectTargets(job, field, radiusOverride, origin)
             end
             if os.clock() >= nextCheck then
                 nextCheck = os.clock() + RECHECK_INTERVAL
+                if own and FastTween.find(field) then
+                    switched = true -- something to fly to: come back for this one later
+                    return false
+                end
                 local here = Player.position()
                 local other, otherDistance, otherKind = Tokens.nearest(kinds, field, origin or here or position, radius)
                 if here and other and other ~= target then
@@ -326,8 +349,11 @@ local function collectTargets(job, field, radiusOverride, origin)
         local hold = Tokens.HOLD[kind]
         if arrived and hold then
             holdOn(target, hold, function()
-                return Runner.shouldContinue(job)
+                return Runner.shouldContinue(job) and not (own and FastTween.find(field))
             end, kind)
+            if kind == "duped" then
+                Tokens.markVisited(target, 20) -- charged, or it will not charge: leave it
+            end
         end
     end
     return true
@@ -431,6 +457,13 @@ local function standFarm(job, field)
                 continue
             end
         end
+        local fastTarget = FastTween.find(field)
+        if fastTarget then
+            Stand.release()
+            FastTween.fly(fastTarget, go)
+            task.wait()
+            continue -- back to the spot
+        end
         local mode = Config.get("autofarm.standtokens")
         if mode ~= "Ignore" then
             local radius = mode == "Get All" and math.huge or tonumber(Config.get("autofarm.standradius")) or 16
@@ -448,6 +481,7 @@ local function standFarm(job, field)
         if Movement.distanceTo(plan.position) > STAND_SLACK and os.clock() >= retryAt then
             Stand.release()
             Runner.setStatus("Standing: going back to the spot in " .. field)
+            local nextLook = 0
             local reached, why = Movement.to(plan.position, {
                 mode = "Walk",
                 avoid = false, -- inside the field: open ground
@@ -455,6 +489,12 @@ local function standFarm(job, field)
                 tolerance = 1.2,
                 timeout = 5,
                 shouldContinue = function()
+                    if os.clock() >= nextLook then
+                        nextLook = os.clock() + RECHECK_INTERVAL
+                        if FastTween.find(field) then
+                            return false -- fly there first, then come back
+                        end
+                    end
                     return go() and not MobAvoidance.threat(field)
                 end,
             })
@@ -554,10 +594,13 @@ function Autofarm.run(job)
                         if not continue() or MobAvoidance.threat(field) then
                             return false
                         end
-                        if #kinds > 0 and os.clock() >= nextLook then
+                        if os.clock() >= nextLook then
                             nextLook = os.clock() + RECHECK_INTERVAL
+                            if FastTween.find(field) then
+                                return false
+                            end
                             local here = Player.position()
-                            if here and Tokens.nearest(kinds, field, here) then
+                            if #kinds > 0 and here and Tokens.nearest(kinds, field, here) then
                                 return false
                             end
                         end

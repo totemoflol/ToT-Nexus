@@ -15,7 +15,7 @@ return {
     { Module = "Tabs/Hive", Name = "Hive" },
     { Module = "Tabs/Toys", Name = "Toys" },
     { Module = "Tabs/RBC", Name = "RBC" },
-    { Module = "Tabs/Webhook", Name = "Webhook" },
+    -- { Module = "Tabs/Webhook", Name = "Webhook" }, -- hidden for now (owner); the code is kept
     { Module = "Tabs/Config", Name = "Config" },
     { Module = "Tabs/Debug", Name = "Debug" },
     { Module = "Tabs/Console", Name = "Console", Custom = true }, -- no columns: the tab builds its own views

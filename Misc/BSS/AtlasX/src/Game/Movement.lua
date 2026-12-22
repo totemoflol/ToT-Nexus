@@ -1047,6 +1047,9 @@ local function report(result, options)
     if not options.label and result.distance < REPORT_DISTANCE then
         return
     end
+    if options.quiet and result.ok then
+        return -- many short flights (Fast Tween): only failures are worth a line
+    end
     local name = options.label or formatPosition(result.target)
     if result.ok then
         Logger.success(("[%s OK] reached %s (%d studs, %.1f s)"):format(result.mode == "Walk" and "Walk" or "Tween", name, result.distance, result.seconds))
@@ -1073,6 +1076,7 @@ end
         direct          true: skip Atlas's cave waypoint
         shouldContinue  function; returning false aborts the move
         label           name used in the [Tween OK] / [Tween FAIL] log line
+        quiet           true: no [Tween OK] line
 ]]
 function Movement.to(target, options)
     options = options or {}

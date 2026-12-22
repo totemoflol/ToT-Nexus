@@ -1384,6 +1384,23 @@ switches on the Quests / Webhook / Planters tabs; planter field choice as a dry 
 NOT seen live: the quest overrides steering Autofarm, a wind shrine donation for a quest, the new Avoid Mobs
 rule, a planter actually planted by the new choice, a webhook really sent, the longer AutoQuest wait.
 
+Changed 2026-12-22 (owner: "when meteor showers happen, the player tweens to the meteor very fast, then when the meteor
+falls on the user, it tweens to the other, it prioritises smaller ones ... make sure the user can reach it before it falls";
+duped tokens need Digital Bee; hide the webhook, do not delete it). NOTHING here was run in the game (owner: no test, risky).
+(1) `Features/Farming/FastTween.lua`: Debug > Detected Features > Fast Shower Tween / Fast Coconut Tween / Fast Tween To
+Rares + Rares List (`detected.*`, off by default; Atlas's `detected` keys, dropped on import like Atlas; the list is in
+`atlasx`). Autofarm (and stand mode) flies at 300 studs/s (Atlas handler 17) with no route planning, stays until the disk is
+gone (4 s max), leaves those kinds out of walking and breaks off walks when one appears. Order: rare token, combo coconut,
+shower / meteor, coconut; then the smallest disk, then soonest to land, then nearest. "Can be reached": fall time = median
+lifetime of disks seen leave (two needed; until then everything counts). A "sent back by the game" flight pauses fast flights
+for 2 min. The order, the fall-time learning and the pause were checked offline with stubbed objects; the Autofarm hookup
+only compiles. (2) Anti Lag bug found by reading: Hide Particles / Lite blocked the FallingStar / FallingCoconut / meteor
+effects, so no warning disks appeared; now let through while something farms them. (3) Duped tokens are NOT hidden in Atlas
+(wrong before): parts in `workspace.CurrentCamera.DupedTokens`, charged when `FrontCircle1.Rotation < 90`. Farm Duped Tokens
+(`Game/Tokens.lua` kind "duped", stands up to 6 s), Do Duped Tokens (quest tag "Duped Ability", farmed alongside the other
+quest task) and Hide Duped Tokens (invisible only) are real now. Needs a Digital Bee. (4) Webhook: the tab (`Tabs/Order.lua`)
+and the feature (`Features/Registry.lua`) are commented out; code and config keys are kept.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
@@ -1406,14 +1423,15 @@ Details of the f9b166d features:
   (`UI/Logo.lua`, honeycomb hexagon from three rotated frames) on the
   toggle button and title bar.
 
-Still " !" (42 on 2026-12-22, `grep -rn AddMissing src/Tabs`): Farm / Do Duped Tokens
-(Atlas finds them in its protected part), Dashboard and Show Blender Messages (Atlas's
-own services), Auto Delete Stickers / BQ and Mutations (destroy things), Nectar
-Condenser, Moon / Star Amulets, RBC options, Guiding / Gummy / Pop / Scorching Star
-(need endgame items; cannot be tested on the owner's accounts), Commando options,
-Stick Bug, Booster Field Blacklist (needs "farm the boosted field", which Atlas X does
-not have), Planter Cycles, the Fast Tween switches (kick risk). Bigger items offered:
-Ant Challenge, Nectar Condenser, Moon / Star Amulets, Stick Bug, Auto Mutations.
+Still " !" (33 on 2026-12-22, `grep -rn AddMissing src/Tabs`, not counting the hidden
+Webhook tab): Show Blender Messages, Copy Discord and Load Natro Patterns (other
+services); Auto Delete Stickers / Stickers To Delete, Auto BQ Delete / Buy, Auto
+Mutations and Roll Double (destroy or spend); Auto Nectar Condenser, Moon / Star
+Amulets; RBC Preset / Red Mask; Guiding / Gummy / Pop / Scorching Star (endgame items,
+cannot be tested on the owner's accounts); Commando Method, Help Others, Use Shell,
+Collect Loot, Track Mobs, Use Old Tool, Auto Stick Bug, Stickers To Stack, Auto Dapper
+Bear Shop, Booster Field Blacklist (needs "farm the boosted field", which Atlas X does
+not have), Planter Cycles, Run without autofarm.
 Possible tween extras: fly high over mob areas; labels for hive, toy and
 planter trips.
 

@@ -58,6 +58,7 @@ return {
         comboamount = 0, -- combo coconuts: only this combo or higher (0 = any)
         farmshowers = true,
         farmmeteorshowers = false,
+        farmdupedtokens = false, -- tokens a Digital Bee duplicates: stand on each until it is charged
         -- Stand and Face (Features/Farming/Stand.lua), Atlas X only
         stand = false, -- hold one spot and facing instead of walking the pattern
         standfacing = "Auto", -- "Auto" (the saved way, else along the field) or a compass direction
@@ -165,6 +166,7 @@ return {
         ragetokens = false,
         blooms = false,
         windshrine = false,
+        dupedtokens = false, -- "Duped Ability" tasks: farm duped tokens (needs a Digital Bee)
     },
 
     progression = {
@@ -363,6 +365,15 @@ return {
         distance = 8, -- studs to keep from the player
     },
 
+    -- Debug > Detected Features (Features/Farming/FastTween.lua): flights at 300 studs/s.
+    -- Atlas calls these detected: they can get the player kicked.
+    detected = {
+        fastshowertween = false,
+        fastcoconuttween = false,
+        fastraretween = false,
+        rares = {}, -- Rares List: { [item name or "Sticker"] = true }
+    },
+
     antilag = {
         enabled = false, -- Atlas "Anti Lag": low graphics, no shadows / fog
         hidetokens = false, -- Atlas "Hide Tokens"
@@ -374,6 +385,7 @@ return {
         hidemarks = false, -- Atlas "stations": destroy mark towers and rings (permanent until rejoin)
         hideprecisetargets = false, -- Atlas X: draw the Precise bee's crosshair targets invisible (until rejoin)
         hidefuzz = false, -- Atlas X: destroy fuzz bombs (permanent until rejoin)
+        hideduped = false, -- Atlas "Hide Duped Tokens": duped tokens drawn invisible (until rejoin)
         hideprecise = false, -- Atlas "precise": Precise marks are not drawn
         disable3d = false, -- Atlas "Disable 3D Rendering"
         hideplayers = false, -- Atlas "Hide Other Players"

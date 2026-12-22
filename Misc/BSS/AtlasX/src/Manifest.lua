@@ -30,6 +30,7 @@ return {
     "Features/Farming/Convert",
     "Features/Farming/Face",
     "Features/Farming/FarmState",
+    "Features/Farming/FastTween",
     "Features/Farming/Patterns",
     "Features/Farming/Safety",
     "Features/Farming/Sprinklers",

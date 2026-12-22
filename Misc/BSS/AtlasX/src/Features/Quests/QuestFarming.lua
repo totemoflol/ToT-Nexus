@@ -173,6 +173,8 @@ function QuestFarming.actionFor(questTask, bees)
         if field then
             return { action = "field", field = field, blooms = true }
         end
+    elseif taskType == "Collect Tokens" and questTask.Tag == "Duped Ability" and Config.get("autoquest.dupedtokens") then
+        return { action = "duped" } -- duped tokens turn up in whatever field is farmed
     elseif taskType == "Donate To Wind Shrine" and Config.get("autoquest.windshrine") then
         return { action = "windshrine" }
     elseif taskType == "Collect Tokens" and Config.get("autoquest.tokens") then
@@ -198,7 +200,8 @@ local function describe(quest, questTask)
     return ("%s: %s %s (%d%%)"):format(quest.Name, tostring(questTask.Type), tostring(detail), percent)
 end
 
--- Picks the first unfinished task we can work on.
+-- Picks the first unfinished task we can work on. A Duped Ability task is worked on
+-- alongside it (plan.duped), since it needs no field of its own.
 function QuestFarming.pick()
     local quests, problem = QuestData.active()
     if not quests then
@@ -206,6 +209,7 @@ function QuestFarming.pick()
     end
     local givers = Config.get("autoquest.npcs")
     local bees = Hive.beeCount()
+    local chosen, duped = nil, nil
     for _, quest in ipairs(quests) do
         if quest.NPC == nil or givers[quest.NPC] then
             for _, questTask in ipairs(quest.Tasks) do
@@ -214,13 +218,22 @@ function QuestFarming.pick()
                     if plan then
                         plan.label = describe(quest, questTask)
                         plan.quest = quest.Name
-                        return plan
+                        if plan.action == "duped" then
+                            duped = duped or plan
+                        else
+                            chosen = chosen or plan
+                        end
                     end
                 end
             end
         end
     end
-    return nil, "no quest task to farm"
+    local plan = chosen or duped
+    if not plan then
+        return nil, "no quest task to farm"
+    end
+    plan.duped = duped ~= nil
+    return plan
 end
 
 local function apply(plan)
@@ -237,6 +250,9 @@ local function apply(plan)
     if plan and plan.rage then
         FarmState.questKinds.tokens = true
         FarmState.questTokens.Rage = true
+    end
+    if plan and plan.duped then
+        FarmState.questKinds.duped = true
     end
     if plan and plan.action == "field" then
         FarmState.setOverride("quest", plan.field, OVERRIDE_PRIORITY, plan.label)

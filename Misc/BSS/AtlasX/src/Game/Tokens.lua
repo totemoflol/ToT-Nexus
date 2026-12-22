@@ -32,6 +32,8 @@
                                                  10 wide (not purple)
       meteorshowers   autofarm.farmmeteorshowers Particles "WarningDisk",
                                                  BrickColor Royal purple
+      duped           autofarm.farmdupedtokens   Camera.DupedTokens (Digital Bee),
+                                                 stood on until charged
 
     Kinds in URGENT are picked before anything else (something is about to
     land there); HOLD kinds are stood on until they are gone. Both are Atlas
@@ -57,7 +59,8 @@ local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atla
 -- each when touched, so they come before tokens; the farmer touches each and
 -- moves on (no hold; Precise Convert holds the last one, Autofarm.lua).
 Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true, precise = true }
-Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4 } -- max seconds
+Tokens.TIER = { duped = 1 } -- taken before ordinary tokens, like a priority token
+Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, duped = 6 } -- max seconds
 
 -- Settings key (autofarm.<key>) for each kind, in Farm Settings order.
 Tokens.SettingKeys = {
@@ -79,6 +82,7 @@ Tokens.SettingKeys = {
     { kind = "combococonuts", key = "farmcombococonuts" },
     { kind = "showers", key = "farmshowers" },
     { kind = "meteorshowers", key = "farmmeteorshowers" },
+    { kind = "duped", key = "farmdupedtokens" },
 }
 
 local function visible(part)
@@ -494,7 +498,23 @@ Tokens.Providers = {
             return isDisk(child) and isPurple(child)
         end)
     end,
+    -- Duped tokens (Digital Bee): the game draws them under the camera [Atlas handlers 82, 83].
+    duped = function()
+        local camera = workspace.CurrentCamera
+        return partsIn(camera and camera:FindFirstChild("DupedTokens"), function(child)
+            return child:FindFirstChild("FrontDecal") ~= nil
+        end)
+    end,
 }
+
+-- A duped token is charged by standing on it: its ring (Attachment.BillboardGuiBack.FrontCircle1)
+-- reads under 90 degrees when it is done [Atlas handler 279].
+function Tokens.charged(part)
+    local attachment = part:FindFirstChild("Attachment")
+    local gui = attachment and attachment:FindFirstChild("BillboardGuiBack")
+    local ring = gui and gui:FindFirstChild("FrontCircle1")
+    return ring ~= nil and ring.Rotation < 90
+end
 
 -- Priority Tokens (Farming > Farm Settings): token pictures (asset ids, see
 -- Game/TokenKinds) the farmer takes before other tokens. Set by Autofarm from
@@ -533,16 +553,16 @@ function Tokens.tier(part, kind)
     if kind == "tokens" and part and isPriority(part) then
         return 1
     end
-    return 0
+    return Tokens.TIER[kind] or 0
 end
 
 -- Recently visited targets are skipped for a few seconds so the farmer does
 -- not walk to the same token repeatedly while it fades.
-local visited = setmetatable({}, { __mode = "k" })
+local visited = setmetatable({}, { __mode = "k" }) -- part -> os.clock() until which it is skipped
 local SKIP_SECONDS = 3
 
-function Tokens.markVisited(part)
-    visited[part] = os.clock()
+function Tokens.markVisited(part, seconds)
+    visited[part] = os.clock() + (seconds or SKIP_SECONDS)
 end
 
 -- Clears the mark when the farmer turned away before reaching `part`.
@@ -551,8 +571,8 @@ function Tokens.unmarkVisited(part)
 end
 
 local function recentlyVisited(part)
-    local time = visited[part]
-    return time ~= nil and os.clock() - time < SKIP_SECONDS
+    local untilTime = visited[part]
+    return untilTime ~= nil and os.clock() < untilTime
 end
 
 --[[
@@ -580,6 +600,7 @@ local function partsOfKind(kind)
     providerAt[kind], providerParts[kind] = now, parts
     return parts
 end
+Tokens.partsOfKind = partsOfKind
 
 function Tokens.nearest(kinds, fieldName, origin, radius)
     local best, bestDistance, bestKind = nil, radius or math.huge, nil
@@ -595,7 +616,7 @@ function Tokens.nearest(kinds, fieldName, origin, radius)
     local maxRadius = radius or math.huge
     for _, kind in ipairs(kinds) do
         if Tokens.Providers[kind] then
-            local kindTier = Tokens.URGENT[kind] == true and 2 or 0
+            local kindTier = Tokens.URGENT[kind] == true and 2 or Tokens.TIER[kind] or 0
             for _, part in ipairs(partsOfKind(kind)) do
                 if not recentlyVisited(part) then
                     local position = part.Position

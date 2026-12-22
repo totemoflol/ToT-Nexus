@@ -160,6 +160,10 @@ AtlasFormat.SAME = {
     "autofarm.comboamount",
     "autofarm.farmshowers",
     "autofarm.farmmeteorshowers",
+    "autofarm.farmdupedtokens",
+    "detected.fastshowertween", -- Atlas drops "detected" on import (stripImported)
+    "detected.fastcoconuttween",
+    "detected.fastraretween",
     "face.method",
     "face.shiftlock",
     "face.sldirection",
@@ -260,6 +264,7 @@ AtlasFormat.SAME = {
     "autoquest.ragetokens",
     "autoquest.blooms",
     "autoquest.windshrine",
+    "autoquest.dupedtokens",
     "toys.enabled",
     "vars.walkspeedenabled",
     "sprouts.collect",

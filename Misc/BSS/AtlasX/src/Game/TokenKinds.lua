@@ -88,6 +88,17 @@ function TokenKinds.options()
     return list
 end
 
+-- Rares List (Debug > Detected Features): stickers and every item but honey.
+function TokenKinds.rareOptions()
+    local list = { "Sticker" }
+    for _, entry in ipairs(ITEMS) do
+        if entry[1] ~= "Honey" then
+            table.insert(list, entry[1])
+        end
+    end
+    return list
+end
+
 local abilityIds = nil -- ability def name -> picture id, read from the game once
 
 local function loadAbilityIds()

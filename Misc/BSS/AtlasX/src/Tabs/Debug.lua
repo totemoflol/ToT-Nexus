@@ -16,6 +16,7 @@ local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Binder = require("Features/Binder")
 local Codes = require("Features/Misc/Codes")
+local TokenKinds = require("Game/TokenKinds")
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Console = require("UI/Console")
@@ -117,10 +118,29 @@ return function(window)
     local detected = tab:AddSection("Detected Features")
     detected:AddLabel("Use this at your own risk")
     detected:AddMissing("Switch", "Run without autofarm")
-    detected:AddMissing("Switch", "Fast Shower Tween")
-    detected:AddMissing("Switch", "Fast Coconut Tween")
-    detected:AddMissing("Switch", "Fast Tween To Rares")
-    detected:AddMissing("Dropdown", "Rares List")
+    local FAST = "While Autofarm farms, flies at 300 studs/s "
+    local RISK = ". Detected: moving this fast can get you kicked"
+    detected:AddSwitch({
+        Text = "Fast Shower Tween",
+        Flag = "detected.fastshowertween",
+        Tooltip = FAST .. "to falling stars and meteors, smallest first, and waits on each until it lands" .. RISK,
+    })
+    detected:AddSwitch({
+        Text = "Fast Coconut Tween",
+        Flag = "detected.fastcoconuttween",
+        Tooltip = FAST .. "to coconuts and combo coconuts (Combo Amount applies) and waits until they land" .. RISK,
+    })
+    detected:AddSwitch({
+        Text = "Fast Tween To Rares",
+        Flag = "detected.fastraretween",
+        Tooltip = FAST .. "to tokens from the Rares List in your field" .. RISK,
+    })
+    detected:AddModal({
+        Text = "Rares List",
+        Flag = "detected.rares",
+        Options = TokenKinds.rareOptions(),
+        Tooltip = "Tokens for Fast Tween To Rares. Sticker: sticker tokens",
+    })
 
     -- Atlas X
     local codes = tab:AddSection("Codes", false, true)
@@ -141,7 +161,7 @@ return function(window)
     antiLag:AddSwitch({ Text = "Hide Particles", Flag = "misc.hideparticles", Tooltip = FOREVER .. "Particle emitters are deleted and the game's effects (fires, ripples, ability effects) are not played." })
     antiLag:AddSwitch({ Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" })
     antiLag:AddSwitch({ Text = "Hide Precise Targets", Flag = "antilag.hideprecisetargets", Tooltip = HIDDEN .. "the Precise bee's crosshair targets are drawn invisible; Farm Precise still touches them." })
-    antiLag:AddMissing("Switch", "Hide Duped Tokens")
+    antiLag:AddSwitch({ Text = "Hide Duped Tokens", Flag = "antilag.hideduped", Tooltip = HIDDEN .. "duped tokens (Digital Bee) are drawn invisible; Farm Duped Tokens still collects them." })
     antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Farm Precise Mark is on." })
     antiLag:AddSwitch({ Text = "Hide Fuzz Bombs", Flag = "antilag.hidefuzz", Tooltip = HIDDEN .. "fuzz bombs, except while Farm Fuzz Bombs is on." })
     antiLag:AddSwitch({ Text = "Hide Bees", Flag = "antilag.hidebees", Tooltip = HIDDEN .. "every bee model." })

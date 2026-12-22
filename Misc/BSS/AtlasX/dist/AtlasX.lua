@@ -200,6 +200,10 @@ AtlasFormat.SAME = {
     "autofarm.comboamount",
     "autofarm.farmshowers",
     "autofarm.farmmeteorshowers",
+    "autofarm.farmdupedtokens",
+    "detected.fastshowertween", -- Atlas drops "detected" on import (stripImported)
+    "detected.fastcoconuttween",
+    "detected.fastraretween",
     "face.method",
     "face.shiftlock",
     "face.sldirection",
@@ -300,6 +304,7 @@ AtlasFormat.SAME = {
     "autoquest.ragetokens",
     "autoquest.blooms",
     "autoquest.windshrine",
+    "autoquest.dupedtokens",
     "toys.enabled",
     "vars.walkspeedenabled",
     "sprouts.collect",
@@ -1409,6 +1414,7 @@ return {
         comboamount = 0, -- combo coconuts: only this combo or higher (0 = any)
         farmshowers = true,
         farmmeteorshowers = false,
+        farmdupedtokens = false, -- tokens a Digital Bee duplicates: stand on each until it is charged
         -- Stand and Face (Features/Farming/Stand.lua), Atlas X only
         stand = false, -- hold one spot and facing instead of walking the pattern
         standfacing = "Auto", -- "Auto" (the saved way, else along the field) or a compass direction
@@ -1516,6 +1522,7 @@ return {
         ragetokens = false,
         blooms = false,
         windshrine = false,
+        dupedtokens = false, -- "Duped Ability" tasks: farm duped tokens (needs a Digital Bee)
     },
 
     progression = {
@@ -1714,6 +1721,15 @@ return {
         distance = 8, -- studs to keep from the player
     },
 
+    -- Debug > Detected Features (Features/Farming/FastTween.lua): flights at 300 studs/s.
+    -- Atlas calls these detected: they can get the player kicked.
+    detected = {
+        fastshowertween = false,
+        fastcoconuttween = false,
+        fastraretween = false,
+        rares = {}, -- Rares List: { [item name or "Sticker"] = true }
+    },
+
     antilag = {
         enabled = false, -- Atlas "Anti Lag": low graphics, no shadows / fog
         hidetokens = false, -- Atlas "Hide Tokens"
@@ -1725,6 +1741,7 @@ return {
         hidemarks = false, -- Atlas "stations": destroy mark towers and rings (permanent until rejoin)
         hideprecisetargets = false, -- Atlas X: draw the Precise bee's crosshair targets invisible (until rejoin)
         hidefuzz = false, -- Atlas X: destroy fuzz bombs (permanent until rejoin)
+        hideduped = false, -- Atlas "Hide Duped Tokens": duped tokens drawn invisible (until rejoin)
         hideprecise = false, -- Atlas "precise": Precise marks are not drawn
         disable3d = false, -- Atlas "Disable 3D Rendering"
         hideplayers = false, -- Atlas "Hide Other Players"
@@ -4403,6 +4420,7 @@ local Safety = require("Features/Farming/Safety")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
 local Stand = require("Features/Farming/Stand")
+local FastTween = require("Features/Farming/FastTween")
 local Stats = require("Features/Home/Stats")
 local PreciseLog = require("Game/PreciseLog")
 local Speed = require("Game/Speed")
@@ -4489,6 +4507,13 @@ local function targetKinds()
             table.insert(kinds, kind)
         end
     end
+    -- what Fast Tween covers is left out of the walking targets
+    local fast = FastTween.kinds()
+    for index = #kinds, 1, -1 do
+        if fast[kinds[index]] then
+            table.remove(kinds, index)
+        end
+    end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
     Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true
     updatePriority()
@@ -4554,11 +4579,14 @@ local function standInPurple(job)
     return acted
 end
 
--- Stands on a HOLD target (a falling coconut, a shower, a crosshair) until
--- it is gone or its time is up.
+-- Stands on a HOLD target (a falling coconut, a shower, a duped token) until
+-- it is gone (a duped token: charged) or its time is up.
 local function holdOn(part, seconds, shouldContinue, kind)
     local deadline = os.clock() + seconds
     while part.Parent and os.clock() < deadline and shouldContinue() do
+        if kind == "duped" and Tokens.charged(part) then
+            break
+        end
         task.wait(0.1)
     end
 end
@@ -4579,11 +4607,14 @@ end
 
 local function collectTargets(job, field, radiusOverride, origin)
     local kinds = targetKinds()
-    if #kinds == 0 then
-        return true
-    end
     local radius = radiusOverride or math.huge
     local own = radiusOverride == nil or origin ~= nil -- Autofarm's own farming
+    if #kinds == 0 and not (own and FastTween.active()) then
+        return true
+    end
+    local function jobRuns()
+        return Runner.shouldContinue(job)
+    end
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
@@ -4598,6 +4629,11 @@ local function collectTargets(job, field, radiusOverride, origin)
             continue
         end
         if own and preciseConvertActive() and standInPurple(job) then
+            continue
+        end
+        -- Fast Tween: falling disks and rare tokens it covers come before walking
+        if own and FastTween.step(field, jobRuns) then
+            Runner.setStatus("Farming " .. field)
             continue
         end
         local position = Player.position()
@@ -4629,6 +4665,10 @@ local function collectTargets(job, field, radiusOverride, origin)
             end
             if os.clock() >= nextCheck then
                 nextCheck = os.clock() + RECHECK_INTERVAL
+                if own and FastTween.find(field) then
+                    switched = true -- something to fly to: come back for this one later
+                    return false
+                end
                 local here = Player.position()
                 local other, otherDistance, otherKind = Tokens.nearest(kinds, field, origin or here or position, radius)
                 if here and other and other ~= target then
@@ -4699,8 +4739,11 @@ local function collectTargets(job, field, radiusOverride, origin)
         local hold = Tokens.HOLD[kind]
         if arrived and hold then
             holdOn(target, hold, function()
-                return Runner.shouldContinue(job)
+                return Runner.shouldContinue(job) and not (own and FastTween.find(field))
             end, kind)
+            if kind == "duped" then
+                Tokens.markVisited(target, 20) -- charged, or it will not charge: leave it
+            end
         end
     end
     return true
@@ -4804,6 +4847,13 @@ local function standFarm(job, field)
                 continue
             end
         end
+        local fastTarget = FastTween.find(field)
+        if fastTarget then
+            Stand.release()
+            FastTween.fly(fastTarget, go)
+            task.wait()
+            continue -- back to the spot
+        end
         local mode = Config.get("autofarm.standtokens")
         if mode ~= "Ignore" then
             local radius = mode == "Get All" and math.huge or tonumber(Config.get("autofarm.standradius")) or 16
@@ -4821,6 +4871,7 @@ local function standFarm(job, field)
         if Movement.distanceTo(plan.position) > STAND_SLACK and os.clock() >= retryAt then
             Stand.release()
             Runner.setStatus("Standing: going back to the spot in " .. field)
+            local nextLook = 0
             local reached, why = Movement.to(plan.position, {
                 mode = "Walk",
                 avoid = false, -- inside the field: open ground
@@ -4828,6 +4879,12 @@ local function standFarm(job, field)
                 tolerance = 1.2,
                 timeout = 5,
                 shouldContinue = function()
+                    if os.clock() >= nextLook then
+                        nextLook = os.clock() + RECHECK_INTERVAL
+                        if FastTween.find(field) then
+                            return false -- fly there first, then come back
+                        end
+                    end
                     return go() and not MobAvoidance.threat(field)
                 end,
             })
@@ -4927,10 +4984,13 @@ function Autofarm.run(job)
                         if not continue() or MobAvoidance.threat(field) then
                             return false
                         end
-                        if #kinds > 0 and os.clock() >= nextLook then
+                        if os.clock() >= nextLook then
                             nextLook = os.clock() + RECHECK_INTERVAL
+                            if FastTween.find(field) then
+                                return false
+                            end
                             local here = Player.position()
-                            if here and Tokens.nearest(kinds, field, here) then
+                            if #kinds > 0 and here and Tokens.nearest(kinds, field, here) then
                                 return false
                             end
                         end
@@ -6029,6 +6089,361 @@ function FarmState.wantsConvert()
 end
 
 return FarmState
+end
+BUNDLED_MODULES["Features/Farming/FastTween"] = function(...)
+--[[
+    Features/Farming/FastTween.lua
+    Debug > Detected Features: Fast Shower Tween, Fast Coconut Tween, Fast
+    Tween To Rares.
+
+    While one is on, Autofarm flies (Atlas's fast tween: the same AlignPosition
+    at 300 studs/s, Atlas handler 17) to what it covers instead of walking,
+    stays until it has landed, then flies to the next. The things are found in
+    the world, like the walking targets (Game/Tokens):
+        showers, meteor showers   Particles "WarningDisk" under 10 wide, or purple
+        coconuts, combo coconuts  Particles "WarningDisk" 20-40 wide
+        rare tokens               Collectibles showing a picture from the Rares List
+
+    Which next: a rare token first, then combo coconuts, then showers and
+    meteors, then coconuts; among the same kind the smallest disk first, then
+    the one landing soonest. A disk that would land before the flight ends is
+    left out. When disks land is learned from how long they last (until two of
+    a kind have been seen, every one counts as reachable).
+
+    These are "detected" features: moving this fast can get the player kicked.
+    All are off by default. If the game sends the character back from a flight,
+    fast tweening pauses for two minutes (the targets are walked to meanwhile).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local TaskManager = require("Core/TaskManager")
+local Logger = require("Core/Logger")
+local Binder = require("Features/Binder")
+local Runner = require("Features/Runner")
+local Fields = require("Game/Fields")
+local Movement = require("Game/Movement")
+local Player = require("Game/Player")
+local Tokens = require("Game/Tokens")
+local TokenKinds = require("Game/TokenKinds")
+
+local FastTween = {}
+
+local SPEED = 300 -- studs/s
+local ARRIVE_SECONDS = 0.25 -- margin on top of the flight time (slow frames)
+local HOLD_SECONDS = 4 -- longest wait for a disk to land on the player
+local TOKEN_SECONDS = 0.5 -- a token is taken on touch
+local DEFAULT_FALL = 3 -- seconds; only orders disks before their real fall time is known
+local SAMPLES = 12 -- disk lifetimes kept per group
+local STICKER = "Sticker" -- Rares List entry: tokens with a "Spots" part [Atlas]
+local SENT_BACK_PAUSE = 120 -- seconds without fast flights after the game sent one back
+
+local SWITCHES = {
+    ["detected.fastshowertween"] = { "showers", "meteorshowers" },
+    ["detected.fastcoconuttween"] = { "coconuts", "combococonuts" },
+    ["detected.fastraretween"] = { "rares" },
+}
+local RANK = { rares = 1, combococonuts = 2, showers = 3, meteorshowers = 3, coconuts = 4 }
+local LABELS = {
+    rares = "a rare token",
+    combococonuts = "a combo coconut",
+    showers = "a falling star",
+    meteorshowers = "a meteor",
+    coconuts = "a coconut",
+}
+
+local born = setmetatable({}, { __mode = "k" }) -- disk -> { at = os.clock(), size = studs }
+local skipUntil = setmetatable({}, { __mode = "k" }) -- disk / token -> os.clock()
+local lifetimes = {} -- group -> seconds, newest last
+local pausedUntil = 0
+
+-- A disk that grows in or shrinks away is measured at its widest of the two sights of it.
+local function widest(info, disk)
+    return math.max(info.size, disk.Size.X)
+end
+
+-- Disks of one group fall for the same time.
+local function groupOf(disk, size)
+    if disk.BrickColor.Name == "Royal purple" then
+        return "meteorshowers"
+    elseif size < 10 then
+        return "showers"
+    elseif size > 20 and size < 40 then
+        return "coconuts"
+    end
+    return nil
+end
+
+local function record(disk)
+    if not born[disk] and disk.Name == "WarningDisk" and disk:IsA("BasePart") then
+        born[disk] = { at = os.clock(), size = disk.Size.X }
+    end
+end
+
+local function forget(disk)
+    local info = born[disk]
+    if not info then
+        return
+    end
+    born[disk] = nil
+    local group = groupOf(disk, widest(info, disk))
+    local seconds = os.clock() - info.at
+    if group and seconds > 0.3 and seconds < 15 then
+        local list = lifetimes[group] or {}
+        table.insert(list, seconds)
+        if #list > SAMPLES then
+            table.remove(list, 1)
+        end
+        lifetimes[group] = list
+    end
+end
+
+-- Seconds a disk of `group` lasts (median of those seen), or nil before two were seen.
+function FastTween.fallTime(group)
+    local list = lifetimes[group]
+    if not list or #list < 2 then
+        return nil
+    end
+    local sorted = table.clone(list)
+    table.sort(sorted)
+    return sorted[math.ceil(#sorted / 2)]
+end
+
+local function switchedOn()
+    for flag in pairs(SWITCHES) do
+        if Config.get(flag) == true then
+            return true
+        end
+    end
+    return false
+end
+
+function FastTween.active()
+    return os.clock() >= pausedUntil and switchedOn()
+end
+
+-- Target kinds (Game/Tokens names, plus "rares") flown to now.
+function FastTween.kinds()
+    local kinds = {}
+    if os.clock() < pausedUntil then
+        return kinds
+    end
+    for flag, list in pairs(SWITCHES) do
+        if Config.get(flag) == true then
+            for _, kind in ipairs(list) do
+                kinds[kind] = true
+            end
+        end
+    end
+    return kinds
+end
+
+local rareSignature, rareIds, rareStickers = nil, nil, false
+
+-- The Rares List as picture ids (and whether "Sticker" is chosen).
+local function rares()
+    local selected = Config.get("detected.rares")
+    selected = type(selected) == "table" and selected or {}
+    local chosen, names = {}, {}
+    for name, on in pairs(selected) do
+        if on == true then
+            table.insert(names, name)
+            if name ~= STICKER then
+                chosen[name] = true
+            end
+        end
+    end
+    table.sort(names)
+    local signature = table.concat(names, "|")
+    if signature ~= rareSignature then
+        rareSignature = signature
+        rareIds = TokenKinds.resolve(chosen)
+        rareStickers = selected[STICKER] == true
+    end
+    return rareIds, rareStickers
+end
+
+local function isRare(token, ids, stickers)
+    if stickers and token:FindFirstChild("Spots") then
+        return true
+    end
+    local decal = ids and token:FindFirstChild("FrontDecal")
+    local id = decal and string.match(decal.Texture, "%d+")
+    return id ~= nil and ids[id] == true
+end
+
+local function better(a, b)
+    if a.rank ~= b.rank then
+        return a.rank < b.rank
+    end
+    if math.abs(a.size - b.size) > 0.5 then
+        return a.size < b.size
+    end
+    if math.abs(a.left - b.left) > 0.25 then
+        return a.left < b.left
+    end
+    return a.distance < b.distance
+end
+
+-- The candidate to fly to, or nil. Each: { rank, size, left (seconds until it lands),
+-- known (left comes from disks seen before), distance }.
+function FastTween.choose(list, speed)
+    local best = nil
+    for _, candidate in ipairs(list) do
+        local flight = candidate.distance / speed + ARRIVE_SECONDS
+        -- a disk well past its time means the estimate is wrong: try it
+        local reachable = not candidate.known or candidate.left < -0.5 or flight <= candidate.left
+        if reachable and (not best or better(candidate, best)) then
+            best = candidate
+        end
+    end
+    return best
+end
+
+local function candidates(field, from)
+    local now = os.clock()
+    local list = {}
+    local function add(part, kind, size, left, known)
+        if (skipUntil[part] or 0) > now or not Fields.contains(field, part.Position, 2) then
+            return
+        end
+        local dx, dz = part.Position.X - from.X, part.Position.Z - from.Z
+        table.insert(list, {
+            part = part,
+            kind = kind,
+            rank = RANK[kind],
+            size = size,
+            left = left,
+            known = known,
+            distance = math.sqrt(dx * dx + dz * dz),
+        })
+    end
+    for kind in pairs(FastTween.kinds()) do
+        if kind == "rares" then
+            local ids, stickers = rares()
+            if ids or stickers then
+                for _, token in ipairs(Tokens.partsOfKind("tokens")) do
+                    if isRare(token, ids, stickers) then
+                        add(token, kind, 0, 0, false)
+                    end
+                end
+            end
+        else
+            local group = kind == "combococonuts" and "coconuts" or kind
+            local fall = FastTween.fallTime(group)
+            for _, disk in ipairs(Tokens.partsOfKind(kind)) do
+                record(disk) -- one already there when the switch went on
+                local info = born[disk]
+                if info then
+                    add(disk, kind, widest(info, disk), (fall or DEFAULT_FALL) - (now - info.at), fall ~= nil)
+                end
+            end
+        end
+    end
+    return list
+end
+
+-- What to fly to now in `field`, or nil.
+function FastTween.find(field)
+    if not FastTween.active() then
+        return nil
+    end
+    local from = Player.position()
+    if not from then
+        return nil
+    end
+    return FastTween.choose(candidates(field, from), SPEED)
+end
+
+-- Flies to `candidate` and waits there until it has landed (a disk) or been taken (a token).
+function FastTween.fly(candidate, shouldContinue)
+    local part = candidate.part
+    local token = candidate.kind == "rares"
+    local function wanted()
+        if not shouldContinue() then
+            return false
+        end
+        if token then
+            return Tokens.available(part, "tokens")
+        end
+        return part.Parent ~= nil
+    end
+    Runner.setStatus("Fast tween to " .. LABELS[candidate.kind])
+    local goal = token and part.Position or part.Position + Vector3.new(0, 3, 0)
+    local arrived, why = Movement.to(goal, {
+        mode = "Tween",
+        speed = SPEED,
+        avoid = false, -- a short flight over the field
+        direct = true,
+        tolerance = 3,
+        quiet = true,
+        shouldContinue = wanted,
+    })
+    if arrived then
+        local deadline = os.clock() + (token and TOKEN_SECONDS or HOLD_SECONDS)
+        while wanted() and os.clock() < deadline do
+            task.wait(0.05)
+        end
+    end
+    if why == "sent back by the game" then
+        pausedUntil = os.clock() + SENT_BACK_PAUSE
+        Logger.warn("Fast Tween: the game sent the character back; walking for 2 minutes")
+    end
+    if shouldContinue() then
+        -- landed, taken or out of reach: not again for a while
+        skipUntil[part] = os.clock() + (token and 5 or 30)
+    end
+    return arrived
+end
+
+-- One fast tween in `field`. Returns true when it flew (the caller looks again).
+function FastTween.step(field, shouldContinue)
+    local candidate = FastTween.find(field)
+    if not candidate then
+        return false
+    end
+    FastTween.fly(candidate, shouldContinue)
+    return true
+end
+
+-- The disk watcher (for the fall times) runs while any fast switch is on.
+local function watch()
+    local particles = workspace:FindFirstChild("Particles")
+    if not particles then
+        return false
+    end
+    for _, child in ipairs(particles:GetChildren()) do
+        record(child)
+    end
+    TaskManager:Add("fasttween.added", particles.ChildAdded:Connect(record))
+    TaskManager:Add("fasttween.removed", particles.ChildRemoved:Connect(forget))
+    return true
+end
+
+local function unwatch()
+    TaskManager:Cancel("fasttween.added")
+    TaskManager:Cancel("fasttween.removed")
+    table.clear(born)
+end
+
+function FastTween.init()
+    local watching = false
+    local function update()
+        local wanted = switchedOn()
+        if wanted and not watching then
+            watching = watch()
+        elseif not wanted and watching then
+            watching = false
+            unwatch()
+        end
+    end
+    for flag in pairs(SWITCHES) do
+        Binder.watch(flag, update)
+    end
+end
+
+return FastTween
 end
 BUNDLED_MODULES["Features/Farming/Patterns"] = function(...)
 --[=[
@@ -9638,6 +10053,34 @@ local function hideFuzzBombs()
     end))
 end
 
+-- Duped tokens (Digital Bee): drawn under the camera. Hidden for good, not deleted: the
+-- game's animator keeps them and Farm Duped Tokens still reads their positions and rings.
+local function hideDupedTokens()
+    local camera = workspace.CurrentCamera
+    if not camera then
+        return
+    end
+    local function wanted(instance)
+        if instance:IsA("BillboardGui") then
+            pcall(function()
+                instance.Enabled = false
+            end)
+        end
+        return true
+    end
+    local folder = camera:FindFirstChild("DupedTokens")
+    if folder then
+        hideDescendants("antilag.hideduped", folder, wanted)
+        return
+    end
+    -- the folder appears with the first duped token
+    TaskManager:Add("antilag.hideduped.folder", camera.ChildAdded:Connect(function(child)
+        if child.Name == "DupedTokens" then
+            hideDescendants("antilag.hideduped", child, wanted)
+        end
+    end))
+end
+
 -- Precise targets: the "Crosshair" parts the Precise bee's token makes in
 -- workspace.Particles. They are only drawn invisible (LocalTransparencyModifier);
 -- Atlas X's own Precise tracking reads the game's effect events, not these
@@ -9702,6 +10145,20 @@ local PRECISE_EFFECTS = {
 }
 local ALWAYS_SHOWN = { CogSawProjectile = true } -- [Atlas] RBC cog saws stay
 
+-- Falling coconuts, stars and meteors (FallingCoconut, FallingStar, MythicMeteor ...) make the
+-- warning disks Atlas X farms them by.
+local function fallingWanted()
+    for _, flag in ipairs({
+        "autofarm.farmshowers", "autofarm.farmmeteorshowers", "autofarm.farmcoconuts", "autofarm.farmcombococonuts",
+        "convert.coconut", "detected.fastshowertween", "detected.fastcoconuttween",
+    }) do
+        if Config.get(flag) == true then
+            return true
+        end
+    end
+    return false
+end
+
 local function effectAllowed(name)
     local lite = Config.get("special.lite")
     if PRECISE_EFFECTS[name] then
@@ -9716,6 +10173,8 @@ local function effectAllowed(name)
         return Config.get("autofarm.farmbubbles") or Config.get("face.bubbles") or Config.get("face.gbubbles")
     elseif name == "LocalFlames" then
         return Config.get("autofarm.farmflames") or Config.get("face.fires")
+    elseif type(name) == "string" and (string.find(name, "Falling", 1, true) or string.find(name, "Meteor", 1, true)) then
+        return fallingWanted()
     end
     return false
 end
@@ -9771,6 +10230,7 @@ function Performance.init()
     permanent("antilag.hidemarks", "Hide Marks", hideMarks)
     permanent("antilag.hidefuzz", "Hide Fuzz Bombs", hideFuzzBombs)
     permanent("antilag.hideprecisetargets", "Hide Precise Targets", hidePreciseTargets)
+    permanent("antilag.hideduped", "Hide Duped Tokens", hideDupedTokens)
     permanent("antilag.hideplayers", "Hide Other Players", function()
         local me = Player.get()
         TaskManager:Loop("antilag.hideplayers", 2, function()
@@ -13006,6 +13466,8 @@ function QuestFarming.actionFor(questTask, bees)
         if field then
             return { action = "field", field = field, blooms = true }
         end
+    elseif taskType == "Collect Tokens" and questTask.Tag == "Duped Ability" and Config.get("autoquest.dupedtokens") then
+        return { action = "duped" } -- duped tokens turn up in whatever field is farmed
     elseif taskType == "Donate To Wind Shrine" and Config.get("autoquest.windshrine") then
         return { action = "windshrine" }
     elseif taskType == "Collect Tokens" and Config.get("autoquest.tokens") then
@@ -13031,7 +13493,8 @@ local function describe(quest, questTask)
     return ("%s: %s %s (%d%%)"):format(quest.Name, tostring(questTask.Type), tostring(detail), percent)
 end
 
--- Picks the first unfinished task we can work on.
+-- Picks the first unfinished task we can work on. A Duped Ability task is worked on
+-- alongside it (plan.duped), since it needs no field of its own.
 function QuestFarming.pick()
     local quests, problem = QuestData.active()
     if not quests then
@@ -13039,6 +13502,7 @@ function QuestFarming.pick()
     end
     local givers = Config.get("autoquest.npcs")
     local bees = Hive.beeCount()
+    local chosen, duped = nil, nil
     for _, quest in ipairs(quests) do
         if quest.NPC == nil or givers[quest.NPC] then
             for _, questTask in ipairs(quest.Tasks) do
@@ -13047,13 +13511,22 @@ function QuestFarming.pick()
                     if plan then
                         plan.label = describe(quest, questTask)
                         plan.quest = quest.Name
-                        return plan
+                        if plan.action == "duped" then
+                            duped = duped or plan
+                        else
+                            chosen = chosen or plan
+                        end
                     end
                 end
             end
         end
     end
-    return nil, "no quest task to farm"
+    local plan = chosen or duped
+    if not plan then
+        return nil, "no quest task to farm"
+    end
+    plan.duped = duped ~= nil
+    return plan
 end
 
 local function apply(plan)
@@ -13070,6 +13543,9 @@ local function apply(plan)
     if plan and plan.rage then
         FarmState.questKinds.tokens = true
         FarmState.questTokens.Rage = true
+    end
+    if plan and plan.duped then
+        FarmState.questKinds.duped = true
     end
     if plan and plan.action == "field" then
         FarmState.setOverride("quest", plan.field, OVERRIDE_PRIORITY, plan.label)
@@ -13198,6 +13674,7 @@ return {
     "Features/Hive/ClaimHive",
     "Features/Farming/Convert",
     "Features/Farming/Autofarm",
+    "Features/Farming/FastTween",
     "Features/Farming/Face",
     "Features/Farming/Stand",
     "Features/Farming/AutoDig",
@@ -13238,7 +13715,7 @@ return {
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",
     "Features/Misc/SessionLog",
-    "Features/Webhook/Webhook",
+    -- "Features/Webhook/Webhook", -- hidden for now (owner): the tab is off in Tabs/Order.lua too
 }
 end
 BUNDLED_MODULES["Features/Runner"] = function(...)
@@ -19150,6 +19627,9 @@ local function report(result, options)
     if not options.label and result.distance < REPORT_DISTANCE then
         return
     end
+    if options.quiet and result.ok then
+        return -- many short flights (Fast Tween): only failures are worth a line
+    end
     local name = options.label or formatPosition(result.target)
     if result.ok then
         Logger.success(("[%s OK] reached %s (%d studs, %.1f s)"):format(result.mode == "Walk" and "Walk" or "Tween", name, result.distance, result.seconds))
@@ -19176,6 +19656,7 @@ end
         direct          true: skip Atlas's cave waypoint
         shouldContinue  function; returning false aborts the move
         label           name used in the [Tween OK] / [Tween FAIL] log line
+        quiet           true: no [Tween OK] line
 ]]
 function Movement.to(target, options)
     options = options or {}
@@ -20892,6 +21373,17 @@ function TokenKinds.options()
     return list
 end
 
+-- Rares List (Debug > Detected Features): stickers and every item but honey.
+function TokenKinds.rareOptions()
+    local list = { "Sticker" }
+    for _, entry in ipairs(ITEMS) do
+        if entry[1] ~= "Honey" then
+            table.insert(list, entry[1])
+        end
+    end
+    return list
+end
+
 local abilityIds = nil -- ability def name -> picture id, read from the game once
 
 local function loadAbilityIds()
@@ -21000,6 +21492,8 @@ BUNDLED_MODULES["Game/Tokens"] = function(...)
                                                  10 wide (not purple)
       meteorshowers   autofarm.farmmeteorshowers Particles "WarningDisk",
                                                  BrickColor Royal purple
+      duped           autofarm.farmdupedtokens   Camera.DupedTokens (Digital Bee),
+                                                 stood on until charged
 
     Kinds in URGENT are picked before anything else (something is about to
     land there); HOLD kinds are stood on until they are gone. Both are Atlas
@@ -21025,7 +21519,8 @@ local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atla
 -- each when touched, so they come before tokens; the farmer touches each and
 -- moves on (no hold; Precise Convert holds the last one, Autofarm.lua).
 Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true, precise = true }
-Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4 } -- max seconds
+Tokens.TIER = { duped = 1 } -- taken before ordinary tokens, like a priority token
+Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, duped = 6 } -- max seconds
 
 -- Settings key (autofarm.<key>) for each kind, in Farm Settings order.
 Tokens.SettingKeys = {
@@ -21047,6 +21542,7 @@ Tokens.SettingKeys = {
     { kind = "combococonuts", key = "farmcombococonuts" },
     { kind = "showers", key = "farmshowers" },
     { kind = "meteorshowers", key = "farmmeteorshowers" },
+    { kind = "duped", key = "farmdupedtokens" },
 }
 
 local function visible(part)
@@ -21462,7 +21958,23 @@ Tokens.Providers = {
             return isDisk(child) and isPurple(child)
         end)
     end,
+    -- Duped tokens (Digital Bee): the game draws them under the camera [Atlas handlers 82, 83].
+    duped = function()
+        local camera = workspace.CurrentCamera
+        return partsIn(camera and camera:FindFirstChild("DupedTokens"), function(child)
+            return child:FindFirstChild("FrontDecal") ~= nil
+        end)
+    end,
 }
+
+-- A duped token is charged by standing on it: its ring (Attachment.BillboardGuiBack.FrontCircle1)
+-- reads under 90 degrees when it is done [Atlas handler 279].
+function Tokens.charged(part)
+    local attachment = part:FindFirstChild("Attachment")
+    local gui = attachment and attachment:FindFirstChild("BillboardGuiBack")
+    local ring = gui and gui:FindFirstChild("FrontCircle1")
+    return ring ~= nil and ring.Rotation < 90
+end
 
 -- Priority Tokens (Farming > Farm Settings): token pictures (asset ids, see
 -- Game/TokenKinds) the farmer takes before other tokens. Set by Autofarm from
@@ -21501,16 +22013,16 @@ function Tokens.tier(part, kind)
     if kind == "tokens" and part and isPriority(part) then
         return 1
     end
-    return 0
+    return Tokens.TIER[kind] or 0
 end
 
 -- Recently visited targets are skipped for a few seconds so the farmer does
 -- not walk to the same token repeatedly while it fades.
-local visited = setmetatable({}, { __mode = "k" })
+local visited = setmetatable({}, { __mode = "k" }) -- part -> os.clock() until which it is skipped
 local SKIP_SECONDS = 3
 
-function Tokens.markVisited(part)
-    visited[part] = os.clock()
+function Tokens.markVisited(part, seconds)
+    visited[part] = os.clock() + (seconds or SKIP_SECONDS)
 end
 
 -- Clears the mark when the farmer turned away before reaching `part`.
@@ -21519,8 +22031,8 @@ function Tokens.unmarkVisited(part)
 end
 
 local function recentlyVisited(part)
-    local time = visited[part]
-    return time ~= nil and os.clock() - time < SKIP_SECONDS
+    local untilTime = visited[part]
+    return untilTime ~= nil and os.clock() < untilTime
 end
 
 --[[
@@ -21548,6 +22060,7 @@ local function partsOfKind(kind)
     providerAt[kind], providerParts[kind] = now, parts
     return parts
 end
+Tokens.partsOfKind = partsOfKind
 
 function Tokens.nearest(kinds, fieldName, origin, radius)
     local best, bestDistance, bestKind = nil, radius or math.huge, nil
@@ -21563,7 +22076,7 @@ function Tokens.nearest(kinds, fieldName, origin, radius)
     local maxRadius = radius or math.huge
     for _, kind in ipairs(kinds) do
         if Tokens.Providers[kind] then
-            local kindTier = Tokens.URGENT[kind] == true and 2 or 0
+            local kindTier = Tokens.URGENT[kind] == true and 2 or Tokens.TIER[kind] or 0
             for _, part in ipairs(partsOfKind(kind)) do
                 if not recentlyVisited(part) then
                     local position = part.Position
@@ -23621,6 +24134,7 @@ local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Binder = require("Features/Binder")
 local Codes = require("Features/Misc/Codes")
+local TokenKinds = require("Game/TokenKinds")
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Console = require("UI/Console")
@@ -23722,10 +24236,29 @@ return function(window)
     local detected = tab:AddSection("Detected Features")
     detected:AddLabel("Use this at your own risk")
     detected:AddMissing("Switch", "Run without autofarm")
-    detected:AddMissing("Switch", "Fast Shower Tween")
-    detected:AddMissing("Switch", "Fast Coconut Tween")
-    detected:AddMissing("Switch", "Fast Tween To Rares")
-    detected:AddMissing("Dropdown", "Rares List")
+    local FAST = "While Autofarm farms, flies at 300 studs/s "
+    local RISK = ". Detected: moving this fast can get you kicked"
+    detected:AddSwitch({
+        Text = "Fast Shower Tween",
+        Flag = "detected.fastshowertween",
+        Tooltip = FAST .. "to falling stars and meteors, smallest first, and waits on each until it lands" .. RISK,
+    })
+    detected:AddSwitch({
+        Text = "Fast Coconut Tween",
+        Flag = "detected.fastcoconuttween",
+        Tooltip = FAST .. "to coconuts and combo coconuts (Combo Amount applies) and waits until they land" .. RISK,
+    })
+    detected:AddSwitch({
+        Text = "Fast Tween To Rares",
+        Flag = "detected.fastraretween",
+        Tooltip = FAST .. "to tokens from the Rares List in your field" .. RISK,
+    })
+    detected:AddModal({
+        Text = "Rares List",
+        Flag = "detected.rares",
+        Options = TokenKinds.rareOptions(),
+        Tooltip = "Tokens for Fast Tween To Rares. Sticker: sticker tokens",
+    })
 
     -- Atlas X
     local codes = tab:AddSection("Codes", false, true)
@@ -23746,7 +24279,7 @@ return function(window)
     antiLag:AddSwitch({ Text = "Hide Particles", Flag = "misc.hideparticles", Tooltip = FOREVER .. "Particle emitters are deleted and the game's effects (fires, ripples, ability effects) are not played." })
     antiLag:AddSwitch({ Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" })
     antiLag:AddSwitch({ Text = "Hide Precise Targets", Flag = "antilag.hideprecisetargets", Tooltip = HIDDEN .. "the Precise bee's crosshair targets are drawn invisible; Farm Precise still touches them." })
-    antiLag:AddMissing("Switch", "Hide Duped Tokens")
+    antiLag:AddSwitch({ Text = "Hide Duped Tokens", Flag = "antilag.hideduped", Tooltip = HIDDEN .. "duped tokens (Digital Bee) are drawn invisible; Farm Duped Tokens still collects them." })
     antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Farm Precise Mark is on." })
     antiLag:AddSwitch({ Text = "Hide Fuzz Bombs", Flag = "antilag.hidefuzz", Tooltip = HIDDEN .. "fuzz bombs, except while Farm Fuzz Bombs is on." })
     antiLag:AddSwitch({ Text = "Hide Bees", Flag = "antilag.hidebees", Tooltip = HIDDEN .. "every bee model." })
@@ -23943,7 +24476,7 @@ return function(window)
     })
     farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
     farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
-    farmSettings:AddMissing("Switch", "Farm Duped Tokens")
+    farmSettings:AddSwitch({ Text = "Farm Duped Tokens", Flag = "autofarm.farmdupedtokens", Tooltip = "Stand on the tokens a Digital Bee duplicates until they are charged. Needs a Digital Bee" })
     farmSettings:AddSwitch({ Text = "Farm Blooms", Flag = "autofarm.farmblooms" })
     farmSettings:AddSwitch({ Text = "Farm Petals", Flag = "autofarm.farmpetals" })
     farmSettings:AddSwitch({ Text = "Farm Triangulate", Flag = "autofarm.farmtriangulate" })
@@ -24606,7 +25139,7 @@ return {
     { Module = "Tabs/Hive", Name = "Hive" },
     { Module = "Tabs/Toys", Name = "Toys" },
     { Module = "Tabs/RBC", Name = "RBC" },
-    { Module = "Tabs/Webhook", Name = "Webhook" },
+    -- { Module = "Tabs/Webhook", Name = "Webhook" }, -- hidden for now (owner); the code is kept
     { Module = "Tabs/Config", Name = "Config" },
     { Module = "Tabs/Debug", Name = "Debug" },
     { Module = "Tabs/Console", Name = "Console", Custom = true }, -- no columns: the tab builds its own views
@@ -24774,7 +25307,11 @@ return function(window)
         Flag = "autoquest.blooms",
         Tooltip = "For a petal task: farm the field with the most Bloom plants of that colour and go for blooms and petals",
     })
-    farming:AddMissing("Switch", "Do Duped Tokens")
+    farming:AddSwitch({
+        Text = "Do Duped Tokens",
+        Flag = "autoquest.dupedtokens",
+        Tooltip = "For a Duped Ability token task: stand on duped tokens while farming. Needs a Digital Bee",
+    })
     farming:AddSwitch({
         Text = "Do Wind Shrine",
         Flag = "autoquest.windshrine",
