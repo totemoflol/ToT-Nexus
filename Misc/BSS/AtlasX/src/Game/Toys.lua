@@ -24,6 +24,7 @@ local Toys = {}
 
 -- Toys that stand beyond a gate (two gates are called "Red HQ Gate": one open one is enough).
 local BEHIND_GATE = {
+    ["Blender"] = "Badge Build Gate", -- the Badge Bearers Guild's door
     ["Strawberry Dispenser"] = "Red HQ Gate",
     ["Treat Dispenser"] = "10 Bee Gate",
     ["Coconut Dispenser"] = "35 Bee Gate",
@@ -68,15 +69,24 @@ function Toys.blockedReason(name)
     if reason or not gateName then
         return reason
     end
+    return Toys.gateReason(gateName)
+end
+
+-- "behind the <gate> (what it asks for)" when no gate of that name is open, else nil.
+-- Reads game modules like blockedReason.
+function Toys.gateReason(gateName)
     local gates = workspace:FindFirstChild("Gates")
-    local found, open = false, false
+    local need = nil
     for _, gate in ipairs(gates and gates:GetChildren() or {}) do
         if gate.Name == gateName then
-            found = true
-            open = open or unmetRequirement(gate) == nil
+            local unmet = unmetRequirement(gate)
+            if not unmet then
+                return nil
+            end
+            need = unmet
         end
     end
-    return found and not open and ("behind the " .. gateName) or nil
+    return need and ("behind the %s (%s)"):format(gateName, need) or nil
 end
 
 function Toys.get(name)

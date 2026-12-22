@@ -68,6 +68,7 @@ return {
     "Features/Toys/MemoryMatch",
     "Features/Toys/StickerStacker",
     "Features/Toys/WindShrine",
+    "Features/Webhook/Report",
     "Features/Webhook/Webhook",
     "Game/BakedRoutes",
     "Game/BasicPlan",

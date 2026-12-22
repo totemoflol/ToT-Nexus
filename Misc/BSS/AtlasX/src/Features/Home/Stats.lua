@@ -18,12 +18,19 @@ local TaskManager = require("Core/TaskManager")
 local Stats = {}
 
 local SAMPLE_INTERVAL = 1 -- seconds between honey checks
+local HISTORY_LENGTH = 18 -- pieces kept by Stats.history (three hours)
+Stats.HISTORY_SECONDS = 600
 
 local startClock = os.clock()
 local lastHoney = nil -- honey at the previous check
 local startHoney = nil
 local earned = 0
+local history = {} -- piece number since the start -> honey earned in it
 local counters = {}
+
+local function currentPiece()
+    return math.floor((os.clock() - startClock) / Stats.HISTORY_SECONDS) + 1
+end
 
 local function sample()
     local honey = Player.honey()
@@ -33,6 +40,8 @@ local function sample()
     startHoney = startHoney or honey
     if lastHoney and honey > lastHoney then
         earned += honey - lastHoney
+        local piece = currentPiece()
+        history[piece] = (history[piece] or 0) + (honey - lastHoney)
     end
     lastHoney = honey
 end
@@ -48,6 +57,7 @@ function Stats.reset()
     lastHoney = nil
     startHoney = nil
     earned = 0
+    table.clear(history)
     table.clear(counters)
     sample()
 end
@@ -84,6 +94,17 @@ function Stats.honeyPerHour()
         return 0
     end
     return Stats.honeyEarned() / hours
+end
+
+-- Honey earned in each HISTORY_SECONDS since the start, oldest first (the last one still running).
+function Stats.history()
+    ensureSampling()
+    sample()
+    local list = {}
+    for piece = math.max(1, currentPiece() - HISTORY_LENGTH + 1), currentPiece() do
+        table.insert(list, history[piece] or 0)
+    end
+    return list
 end
 
 -- Lines for the Home tab / webhook.

@@ -150,6 +150,11 @@ function Blender.want(material, amount)
     if not Config.get("progression.enabled") then
         return false, "Auto Progression is off"
     end
+    local blocked = Toys.blockedReason("Blender")
+    if blocked then
+        lastText = "The Blender is " .. blocked
+        return false, "the Blender is " .. blocked
+    end
     local stats = GameModules.stats()
     if not stats then
         return false, "no stats"
@@ -181,7 +186,7 @@ function Blender.busy()
 end
 
 local function ready()
-    if os.clock() < blockedUntil then
+    if os.clock() < blockedUntil or Toys.blockedReason("Blender") then
         return false
     end
     local state, left = Blender.order()

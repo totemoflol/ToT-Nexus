@@ -306,6 +306,15 @@ return {
         interval = 30, -- minutes
         pinguser = false,
         userid = "",
+        items = false, -- the Send switches (Features/Webhook/Report.lua)
+        planters = false,
+        nectars = false,
+        stickers = false,
+        dappershop = false,
+        drives = false,
+        balloon = false,
+        graph = false,
+        questdone = false,
     },
 
     special = {

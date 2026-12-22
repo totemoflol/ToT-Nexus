@@ -19,6 +19,7 @@ local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Bugs = require("Game/Bugs")
 local Fields = require("Game/Fields")
+local Hive = require("Game/Hive")
 local Input = require("Game/Input")
 local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
@@ -30,10 +31,12 @@ local FIELD_MARGIN = 10 -- studs round the field that still count as in it
 local CENTRE_RADIUS = 6 -- studs from the middle that count as there
 local CHASE_RADIUS = 60 -- a chasing bug farther off than this is not waited for
 local GIVE_UP = 45 -- seconds of one fight (too high a level to hit, or stuck somewhere)
-local IGNORE_SECONDS = 90 -- a bug given up on is left alone this long
+-- A bug that survived GIVE_UP is too strong for this hive for now: every bug of the same
+-- name (type and level) is left alone this long, or until the hive has more bees.
+local TOO_STRONG_SECONDS = 600
 local CHECK_EVERY = 0.2
 
-local ignored = setmetatable({}, { __mode = "k" }) -- monster -> os.clock() until which it is left alone
+local tooStrong = {} -- monster name -> { untilTime, bees }
 local lastCheck, lastField, lastAnswer = -math.huge, nil, false
 
 local function isFieldBug(monster)
@@ -45,6 +48,18 @@ local function isFieldBug(monster)
     return false
 end
 
+local function leftAlone(monster)
+    local entry = tooStrong[monster.Name]
+    if not entry then
+        return false
+    end
+    if os.clock() >= entry.untilTime or Hive.beeCount() > entry.bees then
+        tooStrong[monster.Name] = nil
+        return false
+    end
+    return true
+end
+
 -- The field bugs the player should deal with now.
 function MobAvoidance.threats(field)
     local found = {}
@@ -53,7 +68,7 @@ function MobAvoidance.threats(field)
         return found
     end
     for _, monster in ipairs(Monsters.all()) do
-        if isFieldBug(monster) and (ignored[monster] or 0) < os.clock() then
+        if isFieldBug(monster) and not leftAlone(monster) then
             local at = Monsters.position(monster)
             if at and ((Monsters.isTargetingPlayer(monster) and (at - position).Magnitude <= CHASE_RADIUS)
                 or Fields.contains(field, at, FIELD_MARGIN)) then
@@ -110,9 +125,10 @@ function MobAvoidance.fight(field, continue)
     while #threats > 0 and continue() and Config.get("combat.avoidmobs") and Player.alive() do
         if os.clock() - started > GIVE_UP then
             for _, monster in ipairs(threats) do
-                ignored[monster] = os.clock() + IGNORE_SECONDS
+                tooStrong[monster.Name] = { untilTime = os.clock() + TOO_STRONG_SECONDS, bees = Hive.beeCount() }
             end
-            Logger.warn(("Avoid Mobs: %s is still alive after %d s, farming on"):format(threats[1].Name, GIVE_UP))
+            Logger.warn(("Avoid Mobs: %s survived %d s, too strong for now: ignored for %d minutes"):format(
+                threats[1].Name, GIVE_UP, TOO_STRONG_SECONDS // 60))
             break
         end
         goToCentre()

@@ -234,6 +234,14 @@ AtlasFormat.SAME = {
     "webhook.enabled",
     "webhook.url",
     "webhook.interval", -- minutes in both
+    "webhook.items",
+    "webhook.planters",
+    "webhook.nectars",
+    "webhook.stickers",
+    "webhook.dappershop",
+    "webhook.drives",
+    "webhook.balloon",
+    "webhook.graph",
     "autofarm.autodig",
     "autofarm.field2",
     "autofarm.field3",
@@ -288,6 +296,7 @@ AtlasFormat.CONVERTED = {
 
 -- Same setting, different key (Atlas X path -> Atlas path).
 AtlasFormat.RENAMED = {
+    ["webhook.questdone"] = "webhook.questdone2",
     ["autofarm.farmflames"] = "autofarm.farmfires",
     ["toys.stackselect"] = "toys.stackmethod", -- Atlas's toys.stackselect is a set of stickers
     ["toys.windshrineitem"] = "toys.shrineitem",

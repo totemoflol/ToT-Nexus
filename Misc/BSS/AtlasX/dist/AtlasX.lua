@@ -274,6 +274,14 @@ AtlasFormat.SAME = {
     "webhook.enabled",
     "webhook.url",
     "webhook.interval", -- minutes in both
+    "webhook.items",
+    "webhook.planters",
+    "webhook.nectars",
+    "webhook.stickers",
+    "webhook.dappershop",
+    "webhook.drives",
+    "webhook.balloon",
+    "webhook.graph",
     "autofarm.autodig",
     "autofarm.field2",
     "autofarm.field3",
@@ -328,6 +336,7 @@ AtlasFormat.CONVERTED = {
 
 -- Same setting, different key (Atlas X path -> Atlas path).
 AtlasFormat.RENAMED = {
+    ["webhook.questdone"] = "webhook.questdone2",
     ["autofarm.farmflames"] = "autofarm.farmfires",
     ["toys.stackselect"] = "toys.stackmethod", -- Atlas's toys.stackselect is a set of stickers
     ["toys.windshrineitem"] = "toys.shrineitem",
@@ -1644,6 +1653,15 @@ return {
         interval = 30, -- minutes
         pinguser = false,
         userid = "",
+        items = false, -- the Send switches (Features/Webhook/Report.lua)
+        planters = false,
+        nectars = false,
+        stickers = false,
+        dappershop = false,
+        drives = false,
+        balloon = false,
+        graph = false,
+        questdone = false,
     },
 
     special = {
@@ -3562,6 +3580,7 @@ local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Bugs = require("Game/Bugs")
 local Fields = require("Game/Fields")
+local Hive = require("Game/Hive")
 local Input = require("Game/Input")
 local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
@@ -3573,10 +3592,12 @@ local FIELD_MARGIN = 10 -- studs round the field that still count as in it
 local CENTRE_RADIUS = 6 -- studs from the middle that count as there
 local CHASE_RADIUS = 60 -- a chasing bug farther off than this is not waited for
 local GIVE_UP = 45 -- seconds of one fight (too high a level to hit, or stuck somewhere)
-local IGNORE_SECONDS = 90 -- a bug given up on is left alone this long
+-- A bug that survived GIVE_UP is too strong for this hive for now: every bug of the same
+-- name (type and level) is left alone this long, or until the hive has more bees.
+local TOO_STRONG_SECONDS = 600
 local CHECK_EVERY = 0.2
 
-local ignored = setmetatable({}, { __mode = "k" }) -- monster -> os.clock() until which it is left alone
+local tooStrong = {} -- monster name -> { untilTime, bees }
 local lastCheck, lastField, lastAnswer = -math.huge, nil, false
 
 local function isFieldBug(monster)
@@ -3588,6 +3609,18 @@ local function isFieldBug(monster)
     return false
 end
 
+local function leftAlone(monster)
+    local entry = tooStrong[monster.Name]
+    if not entry then
+        return false
+    end
+    if os.clock() >= entry.untilTime or Hive.beeCount() > entry.bees then
+        tooStrong[monster.Name] = nil
+        return false
+    end
+    return true
+end
+
 -- The field bugs the player should deal with now.
 function MobAvoidance.threats(field)
     local found = {}
@@ -3596,7 +3629,7 @@ function MobAvoidance.threats(field)
         return found
     end
     for _, monster in ipairs(Monsters.all()) do
-        if isFieldBug(monster) and (ignored[monster] or 0) < os.clock() then
+        if isFieldBug(monster) and not leftAlone(monster) then
             local at = Monsters.position(monster)
             if at and ((Monsters.isTargetingPlayer(monster) and (at - position).Magnitude <= CHASE_RADIUS)
                 or Fields.contains(field, at, FIELD_MARGIN)) then
@@ -3653,9 +3686,10 @@ function MobAvoidance.fight(field, continue)
     while #threats > 0 and continue() and Config.get("combat.avoidmobs") and Player.alive() do
         if os.clock() - started > GIVE_UP then
             for _, monster in ipairs(threats) do
-                ignored[monster] = os.clock() + IGNORE_SECONDS
+                tooStrong[monster.Name] = { untilTime = os.clock() + TOO_STRONG_SECONDS, bees = Hive.beeCount() }
             end
-            Logger.warn(("Avoid Mobs: %s is still alive after %d s, farming on"):format(threats[1].Name, GIVE_UP))
+            Logger.warn(("Avoid Mobs: %s survived %d s, too strong for now: ignored for %d minutes"):format(
+                threats[1].Name, GIVE_UP, TOO_STRONG_SECONDS // 60))
             break
         end
         goToCentre()
@@ -8326,12 +8360,19 @@ local TaskManager = require("Core/TaskManager")
 local Stats = {}
 
 local SAMPLE_INTERVAL = 1 -- seconds between honey checks
+local HISTORY_LENGTH = 18 -- pieces kept by Stats.history (three hours)
+Stats.HISTORY_SECONDS = 600
 
 local startClock = os.clock()
 local lastHoney = nil -- honey at the previous check
 local startHoney = nil
 local earned = 0
+local history = {} -- piece number since the start -> honey earned in it
 local counters = {}
+
+local function currentPiece()
+    return math.floor((os.clock() - startClock) / Stats.HISTORY_SECONDS) + 1
+end
 
 local function sample()
     local honey = Player.honey()
@@ -8341,6 +8382,8 @@ local function sample()
     startHoney = startHoney or honey
     if lastHoney and honey > lastHoney then
         earned += honey - lastHoney
+        local piece = currentPiece()
+        history[piece] = (history[piece] or 0) + (honey - lastHoney)
     end
     lastHoney = honey
 end
@@ -8356,6 +8399,7 @@ function Stats.reset()
     lastHoney = nil
     startHoney = nil
     earned = 0
+    table.clear(history)
     table.clear(counters)
     sample()
 end
@@ -8392,6 +8436,17 @@ function Stats.honeyPerHour()
         return 0
     end
     return Stats.honeyEarned() / hours
+end
+
+-- Honey earned in each HISTORY_SECONDS since the start, oldest first (the last one still running).
+function Stats.history()
+    ensureSampling()
+    sample()
+    local list = {}
+    for piece = math.max(1, currentPiece() - HISTORY_LENGTH + 1), currentPiece() do
+        table.insert(list, history[piece] or 0)
+    end
+    return list
 end
 
 -- Lines for the Home tab / webhook.
@@ -11648,6 +11703,11 @@ function Blender.want(material, amount)
     if not Config.get("progression.enabled") then
         return false, "Auto Progression is off"
     end
+    local blocked = Toys.blockedReason("Blender")
+    if blocked then
+        lastText = "The Blender is " .. blocked
+        return false, "the Blender is " .. blocked
+    end
     local stats = GameModules.stats()
     if not stats then
         return false, "no stats"
@@ -11679,7 +11739,7 @@ function Blender.busy()
 end
 
 local function ready()
-    if os.clock() < blockedUntil then
+    if os.clock() < blockedUntil or Toys.blockedReason("Blender") then
         return false
     end
     local state, left = Blender.order()
@@ -13969,6 +14029,227 @@ end
 
 return WindShrine
 end
+BUNDLED_MODULES["Features/Webhook/Report"] = function(...)
+--[[
+    Features/Webhook/Report.lua
+    The optional parts of the webhook message, one per Send switch
+    (Atlas "webhook embed formatting"). Each is read from the game when the
+    message is built and left out when there is nothing to show. Atlas's
+    honey graph was a picture drawn by its own web service; here it is a
+    small text graph, so nothing is sent to a third party.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Util = require("Core/Util")
+local Logger = require("Core/Logger")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+local Stats = require("Features/Home/Stats")
+
+local Report = {}
+
+local CHUNK = 1000 -- characters in one field (Discord allows 1024)
+local MAX_CHUNKS = 3
+
+-- Buff bar pictures (ReplicatedStorage.Buffs definitions) and how long a
+-- full bar lasts.
+local NECTARS = {
+    { "Comforting", "8137322789" },
+    { "Invigorating", "8137321630" },
+    { "Motivating", "8137317537" },
+    { "Refreshing", "8137318809" },
+    { "Satisfying", "8137320184" },
+}
+local NECTAR_SECONDS = 86400
+local BLESSING_ICON = "8083443467"
+local DRIVES = { "RedDrive", "BlueDrive", "WhiteDrive", "GlitchedDrive", "BrokenDrive" }
+local BARS = { "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" }
+
+-- "SunflowerSeed" -> "Sunflower Seed"
+local function readable(name)
+    return (tostring(name):gsub("(%l)(%u)", "%1 %2"))
+end
+
+local function eggs()
+    local stats = GameModules.stats()
+    return stats and type(stats.Eggs) == "table" and stats.Eggs or {}
+end
+
+local function items()
+    local inventory = eggs()
+    local names = {}
+    for name, amount in pairs(inventory) do
+        if (tonumber(amount) or 0) > 0 then
+            table.insert(names, name)
+        end
+    end
+    table.sort(names)
+    local lines = {}
+    for _, name in ipairs(names) do
+        table.insert(lines, ("%s: %s"):format(readable(name), Util.formatNumber(inventory[name])))
+    end
+    return lines
+end
+
+local function planters()
+    local lines = {}
+    for _, planter in ipairs(GameModules.myPlacedPlanters()) do
+        local growth = tonumber(planter.GrowthPercent)
+        if growth and growth <= 1 then
+            growth *= 100
+        end
+        table.insert(lines, ("%s Planter%s"):format(tostring(planter.Type),
+            growth and (": %d%% grown"):format(math.floor(growth)) or ""))
+    end
+    return lines
+end
+
+local function nectars()
+    local lines = {}
+    for _, entry in ipairs(NECTARS) do
+        local fill = Hive.buffFill(entry[2])
+        if fill and fill > 0 then
+            table.insert(lines, ("%s: %s left"):format(entry[1], Util.formatDuration(fill * NECTAR_SECONDS)))
+        end
+    end
+    return lines
+end
+
+local function balloon()
+    local lines = {}
+    local pollen = Hive.balloonPollen()
+    local tile = Hive.buffTile(BLESSING_ICON)
+    local label = tile and tile:FindFirstChild("Text", true)
+    if pollen > 0 then
+        table.insert(lines, "Pollen: " .. Util.formatNumber(pollen))
+    end
+    if tile then
+        table.insert(lines, "Blessing: " .. ((label and label.Text ~= "") and label.Text or "x1"))
+    end
+    return lines
+end
+
+local function drives()
+    local lines = {}
+    local inventory = eggs()
+    for _, name in ipairs(DRIVES) do
+        local amount = tonumber(inventory[name]) or 0
+        if amount > 0 then
+            table.insert(lines, ("%s: %s"):format(readable(name), Util.formatNumber(amount)))
+        end
+    end
+    return lines
+end
+
+-- What the Dapper Bear's rotating shop offers now.
+local function dapperShop()
+    local module = GameModules.get("ShopTools/CyclingShopTools")
+    if not module or type(module.GetCache) ~= "function" then
+        return {}
+    end
+    local ok, cache = pcall(module.GetCache)
+    if not ok or type(cache) ~= "table" then
+        return {}
+    end
+    local keys = {}
+    for key in pairs(cache) do
+        table.insert(keys, key)
+    end
+    table.sort(keys, function(a, b)
+        return tostring(a) < tostring(b)
+    end)
+    local lines, resets = {}, nil
+    for _, key in ipairs(keys) do
+        local entry = cache[key]
+        if type(entry) == "table" and type(entry.DisplayName) == "string" then
+            local pack = type(entry.Packs) == "table" and entry.Packs[1]
+            local quality = pack and tonumber(pack.Quality)
+            table.insert(lines, quality and ("%s - %.1f potential"):format(entry.DisplayName, quality * 5) or entry.DisplayName)
+            resets = resets or tonumber(entry.NextUpdate)
+        end
+    end
+    if resets then
+        table.insert(lines, 1, ("Resets <t:%d:R>"):format(resets))
+    end
+    return lines
+end
+
+-- A bar per ten minutes of the last three hours (Stats.history).
+local function graph()
+    local history = Stats.history()
+    local peak = 0
+    for _, amount in ipairs(history) do
+        peak = math.max(peak, amount)
+    end
+    if #history < 2 or peak <= 0 then
+        return {}
+    end
+    local bars = {}
+    for _, amount in ipairs(history) do
+        table.insert(bars, BARS[math.clamp(math.ceil(amount / peak * #BARS), 1, #BARS)])
+    end
+    return {
+        "`" .. table.concat(bars) .. "`",
+        ("Honey per %d min, last %d min. Peak %s"):format(Stats.HISTORY_SECONDS // 60,
+            #history * Stats.HISTORY_SECONDS // 60, Util.formatNumber(peak)),
+    }
+end
+
+local SECTIONS = {
+    { key = "graph", name = "Honey Graph", build = graph },
+    { key = "nectars", name = "Nectars", build = nectars, inline = true },
+    { key = "planters", name = "Planters", build = planters, inline = true },
+    { key = "balloon", name = "Balloon", build = balloon, inline = true },
+    { key = "drives", name = "Drives", build = drives, inline = true },
+    { key = "dappershop", name = "Dapper Shop", build = dapperShop },
+    { key = "items", name = "Items", build = items },
+}
+
+-- Joins lines into pieces of at most CHUNK characters.
+local function chunks(lines)
+    local pieces, current = {}, ""
+    for _, line in ipairs(lines) do
+        if current ~= "" and #current + #line + 1 > CHUNK then
+            table.insert(pieces, current)
+            current = ""
+        end
+        current = current == "" and line or (current .. "\n" .. line)
+    end
+    if current ~= "" then
+        table.insert(pieces, current)
+    end
+    return pieces
+end
+
+-- Embed fields for the switched-on sections.
+function Report.fields()
+    local fields = {}
+    for _, section in ipairs(SECTIONS) do
+        if Config.get("webhook." .. section.key) then
+            local ok, lines = pcall(section.build)
+            if not ok then
+                Logger.debug("Webhook " .. section.name .. ": " .. tostring(lines))
+                lines = {}
+            end
+            for index, piece in ipairs(chunks(lines)) do
+                if index > MAX_CHUNKS then
+                    break
+                end
+                table.insert(fields, {
+                    name = index == 1 and section.name or (section.name .. " (cont.)"),
+                    value = piece,
+                    inline = section.inline == true,
+                })
+            end
+        end
+    end
+    return fields
+end
+
+return Report
+end
 BUNDLED_MODULES["Features/Webhook/Webhook"] = function(...)
 --[[
     Features/Webhook/Webhook.lua
@@ -13991,9 +14272,18 @@ local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Runner = require("Features/Runner")
 local Stats = require("Features/Home/Stats")
+local Report = require("Features/Webhook/Report")
 local Player = require("Game/Player")
+local GameModules = require("Game/GameModules")
 
 local Webhook = {}
+
+local EVENT_CHECK = 15 -- seconds between looks at the quests and the event queue
+-- Alert texts that mention a sticker but are not a sticker being collected.
+local NOT_A_STICKER = { "Sticker Sprout", "Sticker Stacker", "Ticket (from Hidden Sticker)", "Badge", "Oh!", "🖨️" }
+
+local events = {} -- lines waiting to be sent
+local questsSeen = nil -- key -> quest name, the quests active at the last look
 
 function Webhook.validUrl(url)
     url = tostring(url or "")
@@ -14003,12 +14293,20 @@ function Webhook.validUrl(url)
         or string.match(url, "^https://canary%.discord%.com/api/webhooks/%d+/[%w_%-]+$") ~= nil
 end
 
-function Webhook.buildPayload(title)
-    local fields = {}
-    for _, line in ipairs(Stats.summary()) do
-        table.insert(fields, { name = line[1], value = line[2], inline = true })
+-- The message: the session stats and switched-on sections, or with `text`
+-- only that text (events).
+function Webhook.buildPayload(title, text)
+    local fields = nil
+    if not text then
+        fields = {}
+        for _, line in ipairs(Stats.summary()) do
+            table.insert(fields, { name = line[1], value = line[2], inline = true })
+        end
+        table.insert(fields, { name = "Current task", value = Runner.status(), inline = false })
+        for _, field in ipairs(Report.fields()) do
+            table.insert(fields, field)
+        end
     end
-    table.insert(fields, { name = "Current task", value = Runner.status(), inline = false })
 
     local content = nil
     local userId = Util.trim(Config.get("webhook.userid") or "")
@@ -14022,6 +14320,7 @@ function Webhook.buildPayload(title)
             {
                 title = title or (Info.Name .. " - " .. Player.get().Name),
                 color = 0x5684FF,
+                description = text,
                 fields = fields,
                 footer = { text = Info.Name .. " v" .. Info.Version },
             },
@@ -14030,7 +14329,7 @@ function Webhook.buildPayload(title)
 end
 
 -- Sends one message. Returns (ok, errorMessage).
-function Webhook.send(title)
+function Webhook.send(title, text)
     local url = Config.get("webhook.url")
     if not Webhook.validUrl(url) then
         return false, "Invalid webhook URL"
@@ -14038,7 +14337,7 @@ function Webhook.send(title)
     if not Env.request then
         return false, "This executor has no HTTP request function"
     end
-    local body = Util.jsonEncode(Webhook.buildPayload(title))
+    local body = Util.jsonEncode(Webhook.buildPayload(title, text))
     if not body then
         return false, "Could not encode message"
     end
@@ -14058,6 +14357,66 @@ function Webhook.send(title)
     return true
 end
 
+-- Send Stickers: the game's own alert when a sticker is collected.
+local function onAlert(alert)
+    task.wait() -- the text is set just after the label is added
+    if not Config.get("webhook.stickers") then
+        return
+    end
+    local ok, raw = pcall(function()
+        return alert.Text
+    end)
+    local text: string = ok and type(raw) == "string" and raw or ""
+    if not string.find(text, "Sticker", 1, true) then
+        return
+    end
+    for _, other in ipairs(NOT_A_STICKER) do
+        if string.find(text, other, 1, true) then
+            return
+        end
+    end
+    local clean = text:gsub("%(Sent To Sticker Inbox%)", ""):gsub("%(from Sprout%)", "")
+    table.insert(events, ("Collected sticker: %s <t:%d:R>"):format(Util.trim(clean), os.time()))
+end
+
+-- Send Quest Done: a quest that has left the active list was turned in.
+local function checkQuests()
+    if not Config.get("webhook.questdone") then
+        questsSeen = nil
+        return
+    end
+    local stats = GameModules.stats()
+    local active = stats and type(stats.Quests) == "table" and stats.Quests.Active
+    if type(active) ~= "table" then
+        return
+    end
+    local now = {}
+    for _, quest in ipairs(active) do
+        if type(quest) == "table" and quest.Name then
+            now[quest.Name .. "|" .. tostring(Util.jsonEncode(quest.StartValues or {}))] = quest.Name
+        end
+    end
+    for key, name in pairs(questsSeen or {}) do
+        if not now[key] then
+            table.insert(events, ("Quest done: %s <t:%d:R>"):format(name, os.time()))
+        end
+    end
+    questsSeen = now
+end
+
+local function flush()
+    checkQuests()
+    if #events == 0 then
+        return
+    end
+    local text = table.concat(events, "\n")
+    table.clear(events)
+    local ok, err = Webhook.send(Info.Name .. " - " .. Player.get().Name, text)
+    if not ok then
+        Logger.warn("Webhook: " .. tostring(err))
+    end
+end
+
 function Webhook.init()
     Binder.toggle("webhook.enabled", function()
         TaskManager:Loop("webhook", function()
@@ -14068,8 +14427,19 @@ function Webhook.init()
                 Logger.warn("Webhook: " .. tostring(err))
             end
         end)
+        questsSeen = nil
+        table.clear(events)
+        local gui = Player.get():FindFirstChild("PlayerGui")
+        local screen = gui and gui:FindFirstChild("ScreenGui")
+        local alerts = screen and screen:FindFirstChild("Alerts")
+        if alerts then
+            TaskManager:Add("webhook.alerts", alerts.ChildAdded:Connect(onAlert))
+        end
+        TaskManager:Loop("webhook.events", EVENT_CHECK, flush)
     end, function()
         TaskManager:Cancel("webhook")
+        TaskManager:Cancel("webhook.alerts")
+        TaskManager:Cancel("webhook.events")
     end, { automation = false })
 end
 
@@ -21032,6 +21402,7 @@ local Toys = {}
 
 -- Toys that stand beyond a gate (two gates are called "Red HQ Gate": one open one is enough).
 local BEHIND_GATE = {
+    ["Blender"] = "Badge Build Gate", -- the Badge Bearers Guild's door
     ["Strawberry Dispenser"] = "Red HQ Gate",
     ["Treat Dispenser"] = "10 Bee Gate",
     ["Coconut Dispenser"] = "35 Bee Gate",
@@ -21076,15 +21447,24 @@ function Toys.blockedReason(name)
     if reason or not gateName then
         return reason
     end
+    return Toys.gateReason(gateName)
+end
+
+-- "behind the <gate> (what it asks for)" when no gate of that name is open, else nil.
+-- Reads game modules like blockedReason.
+function Toys.gateReason(gateName)
     local gates = workspace:FindFirstChild("Gates")
-    local found, open = false, false
+    local need = nil
     for _, gate in ipairs(gates and gates:GetChildren() or {}) do
         if gate.Name == gateName then
-            found = true
-            open = open or unmetRequirement(gate) == nil
+            local unmet = unmetRequirement(gate)
+            if not unmet then
+                return nil
+            end
+            need = unmet
         end
     end
-    return found and not open and ("behind the " .. gateName) or nil
+    return need and ("behind the %s (%s)"):format(gateName, need) or nil
 end
 
 function Toys.get(name)
@@ -24593,15 +24973,15 @@ return function(window)
     local webhook = tab:AddSection("Webhook")
     webhook:AddSwitch({ Text = "Enable Webhook", Flag = "webhook.enabled" })
     webhook:AddTextbox({ Flag = "webhook.url", Secret = true, Wide = true, Placeholder = "Webhook URL" })
-    webhook:AddMissing("Switch", "Send Items")
-    webhook:AddMissing("Switch", "Send Planters")
-    webhook:AddMissing("Switch", "Send Nectars")
-    webhook:AddMissing("Switch", "Send Stickers")
-    webhook:AddMissing("Switch", "Send Dapper Shop")
-    webhook:AddMissing("Switch", "Send Drives")
-    webhook:AddMissing("Switch", "Send Balloon")
-    webhook:AddMissing("Switch", "Send Honey Graph")
-    webhook:AddMissing("Switch", "Send Quest Done")
+    webhook:AddSwitch({ Text = "Send Items", Flag = "webhook.items", Tooltip = "Add your inventory to each message" })
+    webhook:AddSwitch({ Text = "Send Planters", Flag = "webhook.planters", Tooltip = "Add your planters in the fields and how grown they are" })
+    webhook:AddSwitch({ Text = "Send Nectars", Flag = "webhook.nectars", Tooltip = "Add the nectar buffs and their time left" })
+    webhook:AddSwitch({ Text = "Send Stickers", Flag = "webhook.stickers", Tooltip = "Send a message when you collect a sticker" })
+    webhook:AddSwitch({ Text = "Send Dapper Shop", Flag = "webhook.dappershop", Tooltip = "Add what the Dapper Bear's shop offers and when it changes" })
+    webhook:AddSwitch({ Text = "Send Drives", Flag = "webhook.drives", Tooltip = "Add the drives you hold" })
+    webhook:AddSwitch({ Text = "Send Balloon", Flag = "webhook.balloon", Tooltip = "Add the pollen in your hive balloon and the Balloon Blessing" })
+    webhook:AddSwitch({ Text = "Send Honey Graph", Flag = "webhook.graph", Tooltip = "Add a small text graph of the honey made every 10 minutes" })
+    webhook:AddSwitch({ Text = "Send Quest Done", Flag = "webhook.questdone", Tooltip = "Send a message when a quest is turned in" })
     -- Atlas X
     webhook:AddSlider({ Text = "Send Every", Flag = "webhook.interval", Min = 5, Max = 180, Step = 5, Suffix = "m" })
     webhook:AddSwitch({ Text = "Ping Me", Flag = "webhook.pinguser" })
@@ -24609,8 +24989,18 @@ return function(window)
     webhook:AddButton({
         Text = "Send Test",
         Callback = function()
-            local ok, err = Webhook.send("Webhook test")
-            window:Notify("Webhook", ok and "Test message sent" or tostring(err))
+            -- built in its own thread: the report reads game modules, which lowers
+            -- the permissions of the thread doing it (the window needs ours)
+            local done, ok, err = false, false, nil
+            task.spawn(function()
+                ok, err = Webhook.send("Webhook test")
+                done = true
+            end)
+            local deadline = os.clock() + 20
+            while not done and os.clock() < deadline do
+                task.wait(0.1)
+            end
+            window:Notify("Webhook", ok and "Test message sent" or tostring(err or "No answer"))
         end,
     })
     webhook:AddLabel({ Text = "Sends honey, honey gained, honey per hour, pollen, conversions, uptime and the current task.", Sub = true })
