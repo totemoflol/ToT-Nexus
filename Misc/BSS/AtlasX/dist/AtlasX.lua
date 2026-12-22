@@ -12623,7 +12623,7 @@ local gateNoted = {} -- npc -> true once the log said why it is left out
 local PRIORITY = 83 -- between planters (80) and the wind shrine (85)
 local ARRIVE_WITHIN = 14 -- studs from the giver's platform before a remote is sent
 local SCAN_CACHE = 2 -- seconds a scan of the quest givers is reused
-local SETTLE_WAIT = 1.5 -- seconds to wait for the server after a remote
+local SETTLE_WAIT = 6 -- most seconds to wait for the server's answer to a remote
 local MIN_REST = 60 -- seconds a giver rests after a failed attempt (doubles)
 local MAX_REST = 1800
 local MIN_BETWEEN = 20 -- seconds between two remotes for the same giver
@@ -12764,9 +12764,14 @@ function AutoQuest.perform(action, job)
     end
     lastSent[npcName] = os.clock()
     local okSend, err = Remotes.event(fresh.remote, fresh.argument)
-    task.wait(SETTLE_WAIT)
-    local after = AutoQuest.actionFor(npcName)
-    if okSend and (not after or after.remote ~= fresh.remote or after.argument ~= fresh.argument) then
+    -- The new stats take a moment to arrive: look until the giver's state has moved on.
+    local changed, sentAt = false, os.clock()
+    while okSend and not changed and os.clock() - sentAt < SETTLE_WAIT do
+        task.wait(0.5)
+        local after = AutoQuest.actionFor(npcName)
+        changed = not after or after.remote ~= fresh.remote or after.argument ~= fresh.argument
+    end
+    if changed then
         rest[npcName] = nil
         Logger.success(("[Quest OK] %s: %s"):format(npcName, fresh.text))
         return true

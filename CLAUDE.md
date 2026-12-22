@@ -1367,6 +1367,23 @@ config unchanged by the tests. NOT tested: Tide Popper / Dark Scythe (no such co
 reach 24 / 16 is a guess from the game data), Get All, Precise Convert in stand mode, Face balloons / bubbles /
 fires taking over.
 
+Changed 2026-12-22 (5cbc7b6, 9f52947, 89bb873 and the next commit): a pass over broken and " !" features.
+Fixed: the Blender stands behind `workspace.Gates["Badge Build Gate"]` (15 badges): `Toys.gateReason` /
+`blockedReason` say so and `Blender.want` stops asking (it was sent back every 180 s). Avoid Mobs leaves a
+mob type that survived 90 s alone for 10 min, or until the hive has more bees. AutoQuest now looks for up to
+6 s for the giver's state to change before calling a quest remote failed (it looked once after 1.5 s; Black
+Bear logged "state did not change" although the quest was later active; the cause is a guess).
+New from " !": Webhook's 9 Send switches (`Features/Webhook/Report.lua` builds the embed fields, alerts and
+quest-list changes give the events, `Stats.history` feeds the honey graph). Quests: Auto Dapper Bear (left out
+while the "Dapper Shop" gate is shut), Farm Rage Tokens, Farm Blooms, Do Wind Shrine (`FarmState.questKinds`,
+`questTokens`). Planters: Planter Method "Nectar", Nectar Priority, Auto Quest Planters
+(`AutoPlanters.chooseField`, `Data.FieldNectar`).
+Checked live (15-bee account): the Blender message; a webhook payload built but never sent (no URL set); sticker
+and quest-done events with Send replaced; quest field picks with made-up tasks; the Dapper Bear skip log; the new
+switches on the Quests / Webhook / Planters tabs; planter field choice as a dry run (the account has no planters).
+NOT seen live: the quest overrides steering Autofarm, a wind shrine donation for a quest, the new Avoid Mobs
+rule, a planter actually planted by the new choice, a webhook really sent, the longer AutoQuest wait.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
@@ -1389,10 +1406,14 @@ Details of the f9b166d features:
   (`UI/Logo.lua`, honeycomb hexagon from three rotated frames) on the
   toggle button and title bar.
 
-Still " !": Farm Duped Tokens (Atlas finds them in its protected part),
-Priority Tokens, Pattern Start, and about 90 others
-(`grep -rn AddMissing src/Tabs`). Bigger items offered: Ant Challenge,
-Nectar Condenser, Moon / Star Amulets, Stick Bug, Auto Mutations.
+Still " !" (42 on 2026-12-22, `grep -rn AddMissing src/Tabs`): Farm / Do Duped Tokens
+(Atlas finds them in its protected part), Dashboard and Show Blender Messages (Atlas's
+own services), Auto Delete Stickers / BQ and Mutations (destroy things), Nectar
+Condenser, Moon / Star Amulets, RBC options, Guiding / Gummy / Pop / Scorching Star
+(need endgame items; cannot be tested on the owner's accounts), Commando options,
+Stick Bug, Booster Field Blacklist (needs "farm the boosted field", which Atlas X does
+not have), Planter Cycles, the Fast Tween switches (kick risk). Bigger items offered:
+Ant Challenge, Nectar Condenser, Moon / Star Amulets, Stick Bug, Auto Mutations.
 Possible tween extras: fly high over mob areas; labels for hive, toy and
 planter trips.
 
