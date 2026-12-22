@@ -1,18 +1,23 @@
 --[[
     Features/Combat/BugRun.lua
-    Bug Run: kills the bugs you switch on (Combat tab > Bug Run).
+    Kills the mobs switched on in Combat tab > Monsters (combat.bugtypes.<Type>).
 
-    Works like the boss fights (Features/Combat/BossKiller.lua): each bug
-    spawner has a timer (Game/Bugs.lua). When a switched-on bug's timer says
+    Works like the boss fights (Features/Combat/BossKiller.lua): each mob
+    spawner has a timer (Game/Bugs.lua). When a switched-on mob's timer says
     it is ready, the character goes to its spawner and stays there, walking
     around and jumping, while the bees fight; the fight ends when the timer
-    starts counting again (the bug is down). There is no time setting: it
-    fights until the bug is dead. Only a safety cap (FIGHT_CAP, 5 minutes,
-    like the bosses) keeps a bug that never spawns or never dies from
-    holding the character for ever. Stronger bugs go first (Werewolf, Spider, Scorpion, Mantis,
-    Rhino Beetle, Ladybug); when several spawners of one bug are ready the
-    nearest goes first. A spawner whose bug did not go down is left alone
-    for RETRY_AFTER seconds.
+    starts counting again (the mob is down). Then, with Collect Drops on, it
+    picks up the tokens lying round where the mob died. Every ready mob is
+    done in one go before farming carries on.
+
+    There is no time setting: it fights until the mob is dead. Only a safety
+    cap (FIGHT_CAP, 5 minutes, like the bosses) keeps a mob that never spawns
+    or never dies from holding the character for ever. Stronger mobs go first
+    (Werewolf, Spider, Scorpion, Mantis, Rhino Beetle, Ladybug); when several
+    spawners of one mob are ready the nearest goes first. Spawners behind a
+    bee gate the hive cannot pass are left out. A spawner that could not be
+    reached or did not go down is left alone for RETRY_AFTER seconds, one
+    that killed the player for DIED_RETRY.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -21,6 +26,8 @@ local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Bugs = require("Game/Bugs")
+local Hive = require("Game/Hive")
+local Tokens = require("Game/Tokens")
 local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
 local Input = require("Game/Input")
@@ -29,22 +36,41 @@ local Player = require("Game/Player")
 local BugRun = {}
 
 local RETRY_AFTER = 90
+local DIED_RETRY = 600 -- s; a mob that killed the player is too strong for now
 local FIGHT_CAP = 300 -- s; safety only, not a setting
 local CIRCLE_RADIUS = 10
+local LOOT_RADIUS = 30 -- studs round where the mob died
+local LOOT_SECONDS = 8 -- most spent picking up
+local LOOT_APPEAR = 1.5 -- the drops take a moment to show
 local retryAt = {} -- spawner name -> os.clock()
+local kills = {} -- type -> mobs killed this session
+local looting = false -- keeps Ready() true while the drops are picked up
 
--- The strongest switched-on bug with a ready spawner, and that spawner (the
+local beesAt, beesValue = -math.huge, 0
+local function beeCount()
+    if os.clock() - beesAt >= 2 then -- asked many times a second while walking
+        beesAt, beesValue = os.clock(), Hive.beeCount()
+    end
+    return beesValue
+end
+
+local function wanted(typeName)
+    return Config.get("combat.bugtypes." .. typeName) == true
+end
+
+local function available(spawner)
+    return os.clock() >= (retryAt[spawner.Name] or 0) and Bugs.reachable(spawner, beeCount()) and Bugs.isReady(spawner)
+end
+
+-- The strongest switched-on mob with a ready spawner, and that spawner (the
 -- nearest one when several are ready). Returns typeName, spawner or nil.
 function BugRun.next()
-    if Config.get("combat.bugrun") ~= true then
-        return nil
-    end
     local here = Player.position()
     for _, typeName in ipairs(Bugs.Types) do
-        if Config.get("combat.bugtypes." .. typeName) == true then
+        if wanted(typeName) then
             local best, bestDistance = nil, math.huge
             for _, spawner in ipairs(Bugs.spawners(typeName)) do
-                if os.clock() >= (retryAt[spawner.Name] or 0) and Bugs.isReady(spawner) then
+                if available(spawner) then
                     local distance = here and (spawner.Position - here).Magnitude or 0
                     if distance < bestDistance then
                         best, bestDistance = spawner, distance
@@ -59,45 +85,142 @@ function BugRun.next()
     return nil
 end
 
+-- Ready spawners of every switched-on mob (for the status line).
+local function readyCount()
+    local count = 0
+    for _, typeName in ipairs(Bugs.Types) do
+        if wanted(typeName) then
+            for _, spawner in ipairs(Bugs.spawners(typeName)) do
+                if available(spawner) then
+                    count += 1
+                end
+            end
+        end
+    end
+    return count
+end
+
+local function flat(a, b)
+    return (Vector3.new(a.X, 0, a.Z) - Vector3.new(b.X, 0, b.Z)).Magnitude
+end
+
+-- Where this spawner's mob is now (nil when none is near it).
+local function mobPosition(typeName, spawner)
+    local best, bestDistance = nil, 80
+    for _, monster in ipairs(Monsters.find(typeName)) do
+        local position = Monsters.position(monster)
+        if position and flat(position, spawner.Position) < bestDistance then
+            best, bestDistance = position, flat(position, spawner.Position)
+        end
+    end
+    return best
+end
+
+-- Walks over the tokens lying round `centre` (what the mob dropped).
+local function collectDrops(job, centre)
+    local started = os.clock()
+    local taken = {}
+    while os.clock() - started < LOOT_SECONDS and Runner.shouldContinue(job) do
+        local here = Player.position()
+        if not here then
+            return
+        end
+        local best, bestDistance = nil, math.huge
+        for _, token in ipairs(Tokens.Providers.tokens()) do
+            local at = token.Position
+            if not taken[token] and math.abs(at.Y - centre.Y) < 20 and flat(at, centre) <= LOOT_RADIUS
+                and flat(at, here) < bestDistance then
+                best, bestDistance = token, flat(at, here)
+            end
+        end
+        if best then
+            taken[best] = true
+            Movement.to(best.Position, {
+                mode = "Walk",
+                avoid = false,
+                fallbackTween = false,
+                tolerance = 2,
+                timeout = 2,
+                shouldContinue = function()
+                    return Runner.shouldContinue(job) and Tokens.available(best, "tokens")
+                end,
+            })
+        elseif os.clock() - started > LOOT_APPEAR then
+            return
+        else
+            task.wait(0.2)
+        end
+    end
+end
+
+-- A death on the way or in the fight: leave that spawner for a while.
+local function diedAt(typeName, spawner)
+    if Player.alive() then
+        return false
+    end
+    retryAt[spawner.Name] = os.clock() + DIED_RETRY
+    Logger.warn(("Monsters: died going for %s (%s); leaving it for %d min"):format(typeName, spawner.Name, DIED_RETRY // 60))
+    return true
+end
+
 function BugRun.run(job)
     local typeName, spawner = BugRun.next()
     if not spawner then
         return
     end
     local continue = function()
-        return Runner.shouldContinue(job) and Bugs.isReady(spawner)
+        return Runner.shouldContinue(job) and wanted(typeName) and Bugs.isReady(spawner)
     end
-    Runner.setStatus("Bug run: " .. typeName)
+    local ready = readyCount()
+    Runner.setStatus(ready > 1 and ("Monsters: %s (%d ready)"):format(typeName, ready) or ("Monsters: " .. typeName))
     local arrived = Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
         tolerance = 8,
         label = typeName,
         shouldContinue = continue,
     })
+    if diedAt(typeName, spawner) then
+        return
+    end
     if not arrived then
-        if Bugs.isReady(spawner) and Runner.shouldContinue(job) then
+        if continue() then
             retryAt[spawner.Name] = os.clock() + RETRY_AFTER -- could not get there
         end
         return
     end
 
-    Logger.info("Bug run: fighting " .. typeName)
+    Logger.info("Monsters: fighting " .. typeName)
     local started = os.clock()
-    local limit = FIGHT_CAP
     local angle = 0
-    while continue() and os.clock() - started < limit do
+    local diedNear = spawner.Position
+    while continue() and os.clock() - started < FIGHT_CAP do
+        diedNear = mobPosition(typeName, spawner) or diedNear
         if #Monsters.chasingPlayer() > 0 then
             Input.jump()
         end
         angle += math.pi / 3
         local target = spawner.Position + Vector3.new(math.cos(angle) * CIRCLE_RADIUS, 0, math.sin(angle) * CIRCLE_RADIUS)
         Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 2, shouldContinue = continue })
+        diedNear = mobPosition(typeName, spawner) or diedNear
         task.wait(0.2)
     end
 
+    if diedAt(typeName, spawner) then
+        return
+    end
     if not Bugs.isReady(spawner) then
-        Logger.success(typeName .. " is down")
-    elseif os.clock() - started >= limit then
-        Logger.warn(typeName .. " did not go down in " .. limit .. " s; trying again later")
+        kills[typeName] = (kills[typeName] or 0) + 1
+        Logger.success(("Monsters: %s is down (%d this session)"):format(typeName, kills[typeName]))
+        if Config.get("combat.bugloot") == true then
+            looting = true
+            Runner.setStatus("Monsters: picking up what " .. typeName .. " dropped")
+            local ok, err = pcall(collectDrops, job, diedNear)
+            looting = false
+            if not ok then
+                error(err, 0)
+            end
+        end
+    elseif os.clock() - started >= FIGHT_CAP then
+        Logger.warn(typeName .. " did not go down in " .. FIGHT_CAP .. " s; trying again later")
         retryAt[spawner.Name] = os.clock() + RETRY_AFTER
     end
 end
@@ -106,9 +229,8 @@ function BugRun.init()
     Runner.register({
         Name = "Bug run",
         Priority = 60,
-        Flag = "combat.bugrun",
         Ready = function()
-            return BugRun.next() ~= nil
+            return looting or BugRun.next() ~= nil
         end,
         Run = BugRun.run,
     })

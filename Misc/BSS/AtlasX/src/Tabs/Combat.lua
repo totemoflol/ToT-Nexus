@@ -10,6 +10,8 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Bugs = require("Game/Bugs")
 local Bosses = require("Game/Bosses")
+local Config = require("Configuration/ConfigManager")
+local Hive = require("Game/Hive")
 local FightItems = require("Features/Combat/FightItems")
 
 return function(window)
@@ -30,20 +32,38 @@ return function(window)
     bosses:AddSwitch({ Text = "Kill King Beetle", Flag = "combat.killkingbeetle" })
     bosses:AddSwitch({ Text = "Kill Tunnel Bear", Flag = "combat.killtunnelbear" })
 
-    local monsters = tab:AddSection("Monsters", false, true)
+    -- Monsters: the field mobs, weakest first (Features/Combat/BugRun.lua hunts the switched-on
+    -- ones). Beside each: how many of its spawners are ready, the time left, or the bees needed.
+    local monsters = tab:AddSection("Monsters", false, false)
     monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: go to the middle of the field and jump until it is dead" })
-
-    -- Bug Run: strongest bugs first, each with the time until it spawns
-    -- (Game/Bugs.lua reads the spawner timers like the boss timers).
-    local bugs = tab:AddSection("Bug Run", false, true)
-    bugs:AddSwitch({ Text = "Bug Run", Flag = "combat.bugrun", Tooltip = "Goes to the switched-on bugs when they spawn and fights until they are dead" })
-    local bugSwitches = {}
-    for _, typeName in ipairs(Bugs.Types) do
-        bugSwitches[typeName] = bugs:AddSwitch({ Text = typeName, Flag = "combat.bugtypes." .. typeName, Detail = true })
+    local mobSwitches = {}
+    for index = #Bugs.Types, 1, -1 do
+        local typeName = Bugs.Types[index]
+        mobSwitches[typeName] = monsters:AddSwitch({ Text = "Kill " .. typeName, Flag = "combat.bugtypes." .. typeName, Detail = true })
     end
+    local function setAll(value)
+        for _, typeName in ipairs(Bugs.Types) do
+            Config.set("combat.bugtypes." .. typeName, value)
+        end
+    end
+    local row = monsters:AddRow()
+    row:AddButton({
+        Text = "All",
+        Callback = function()
+            setAll(true)
+        end,
+    })
+    row:AddButton({
+        Text = "None",
+        Callback = function()
+            setAll(false)
+        end,
+    })
+    monsters:AddSwitch({ Text = "Collect Drops", Flag = "combat.bugloot", Tooltip = "After killing a mob, pick up the tokens lying where it died" })
     tab:Loop("ui.bugtimers", 1, function()
-        for typeName, switch in pairs(bugSwitches) do
-            switch:SetDetail((Bugs.status(typeName)))
+        local bees = Hive.beeCount()
+        for typeName, switch in pairs(mobSwitches) do
+            switch:SetDetail((Bugs.status(typeName, bees)))
         end
     end)
 

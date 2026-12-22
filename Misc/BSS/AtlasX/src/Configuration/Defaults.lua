@@ -120,8 +120,8 @@ return {
         crabmethod = "Tween", -- Atlas X: how the crab is fought: Tween (on an invisible platform above the field, the crab cannot hurt) or Walk (on the field)
         killtunnelbear = false, -- Tunnel Bear
         killkingbeetle = false, -- King Beetle
-        bugrun = false,
-        bugtypes = { -- which bugs Bug Run goes for (strongest first in the UI)
+        bugloot = true, -- after a mob dies, pick up the tokens it dropped
+        bugtypes = { -- Monsters section: which mobs are hunted when they spawn
             Werewolf = false,
             Spider = false,
             Scorpion = false,
