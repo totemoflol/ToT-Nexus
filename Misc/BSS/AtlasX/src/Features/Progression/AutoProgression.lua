@@ -682,6 +682,9 @@ local function codesStep(step)
     for _, code in ipairs(Route.dataList(step.Data)) do
         code = tostring(code)
         if not progress.codes[code] then
+            if not Remotes.connected() then
+                return "wait" -- a code sent now would be lost but remembered as redeemed
+            end
             local ok, err = Remotes.event("PromoCodeEvent", code)
             progress.codes[code] = true
             saveProgress()
@@ -703,6 +706,10 @@ end
 -- can be afforded), not a gate: "Bees to 50" ahead of the shopping list must not stop the shopping.
 -- What waits for a bee count says so itself (a step's "Bees").
 function AutoProgression.cycle()
+    if not Remotes.connected() then
+        setStatus("Disconnected from the server")
+        return nil
+    end
     local route = AutoProgression.route()
     local bees = Hive.beeCount()
     local field = nil

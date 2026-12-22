@@ -7569,6 +7569,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
 local Env = require("Core/Env")
+local Remotes = require("Game/Remotes")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
@@ -7578,18 +7579,31 @@ local AutoRejoin = {}
 -- Loads Atlas X again in the server rejoined (executors that keep a script across a teleport).
 local RELOAD = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Misc/BSS/AtlasX/dist/AtlasX.lua"))()'
 
+local RETRIES = 5
+local rejoining = false
+
 local function rejoin()
+    if rejoining then
+        return
+    end
+    rejoining = true
     Logger.warn("Disconnected - rejoining in 5 s")
     task.wait(5)
     if Env.queueOnTeleport then
         pcall(Env.queueOnTeleport, "task.wait(8) " .. RELOAD)
     end
-    local ok, err = pcall(function()
-        Services.TeleportService:Teleport(game.PlaceId, Services.Players.LocalPlayer)
-    end)
-    if not ok then
-        Logger.error("Rejoin failed: " .. tostring(err))
+    -- a teleport that works ends this script; one that fails is tried again
+    for attempt = 1, RETRIES do
+        local ok, err = pcall(function()
+            Services.TeleportService:Teleport(game.PlaceId, Services.Players.LocalPlayer)
+        end)
+        if not ok then
+            Logger.error("Rejoin failed: " .. tostring(err))
+        end
+        task.wait(30)
+        Logger.warn(("Still here: rejoin attempt %d of %d did not take"):format(attempt, RETRIES))
     end
+    rejoining = false
 end
 
 function AutoRejoin.init()
@@ -7600,6 +7614,9 @@ function AutoRejoin.init()
             end
         end)
         TaskManager:Add("misc.autorejoin", connection)
+        if not Remotes.connected() then
+            task.spawn(rejoin) -- the connection was already lost before this was switched on
+        end
     end, function()
         TaskManager:Cancel("misc.autorejoin")
     end, { automation = false })
@@ -10156,6 +10173,9 @@ local function codesStep(step)
     for _, code in ipairs(Route.dataList(step.Data)) do
         code = tostring(code)
         if not progress.codes[code] then
+            if not Remotes.connected() then
+                return "wait" -- a code sent now would be lost but remembered as redeemed
+            end
             local ok, err = Remotes.event("PromoCodeEvent", code)
             progress.codes[code] = true
             saveProgress()
@@ -10177,6 +10197,10 @@ end
 -- can be afforded), not a gate: "Bees to 50" ahead of the shopping list must not stop the shopping.
 -- What waits for a bee count says so itself (a step's "Bees").
 function AutoProgression.cycle()
+    if not Remotes.connected() then
+        setStatus("Disconnected from the server")
+        return nil
+    end
     local route = AutoProgression.route()
     local bees = Hive.beeCount()
     local field = nil
@@ -11442,10 +11466,16 @@ local lastProblem = nil
 local lastGumdrop = -math.huge
 local warnedEmpty = nil -- label of the task the "out of Gumdrops" warning was given for
 
+-- A field behind a bee gate only sends a smaller hive back.
+local function enterable(name, bees)
+    local info = Data.FieldInfo[name]
+    return not info or info.bees <= bees
+end
+
 local function colorField(color, bees)
     local key = color == "White" and "whitefield" or color == "Red" and "redfield" or color == "Blue" and "bluefield"
     local chosen = key and Config.get("autoquest." .. key)
-    if chosen and chosen ~= "Auto" and Fields.zone(chosen) then
+    if chosen and chosen ~= "Auto" and Fields.zone(chosen) and enterable(chosen, bees) then
         return chosen
     end
     return Data.bestField(color, bees) or Data.bestField(nil, bees)
@@ -11469,7 +11499,11 @@ function QuestFarming.actionFor(questTask, bees)
     end
     if (taskType == "Collect Pollen" and Config.get("autoquest.pollen"))
         or (taskType == "Collect Goo" and Config.get("autoquest.goo")) then
-        local field = validField(questTask.Zone) or colorField(questTask.Color, bees)
+        local field = validField(questTask.Zone)
+        if field and not enterable(field, bees) then
+            return nil -- needs more bees: work on another task meanwhile
+        end
+        field = field or colorField(questTask.Color, bees)
         if field then
             return { action = "field", field = field, goo = taskType == "Collect Goo" }
         end
@@ -11487,7 +11521,7 @@ function QuestFarming.actionFor(questTask, bees)
         end
     elseif taskType == "Collect Tokens" and Config.get("autoquest.tokens") then
         local field = validField(questTask.Zone)
-        if field then
+        if field and enterable(field, bees) then
             return { action = "field", field = field }
         end
     elseif taskType == "Match Pairs" and Config.get("autoquest.memorymatch") then
@@ -17628,6 +17662,14 @@ end
 
 function Remotes.exists(name)
     return Remotes.find(name) ~= nil
+end
+
+-- False once the client has lost the server: nothing sent arrives and a call never returns.
+function Remotes.connected()
+    local ok, count = pcall(function()
+        return #game:GetService("NetworkClient"):GetChildren()
+    end)
+    return not ok or count > 0
 end
 
 -- The last remote calls Atlas X made (name, first argument), newest last.

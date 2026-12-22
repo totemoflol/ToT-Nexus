@@ -40,6 +40,14 @@ function Remotes.exists(name)
     return Remotes.find(name) ~= nil
 end
 
+-- False once the client has lost the server: nothing sent arrives and a call never returns.
+function Remotes.connected()
+    local ok, count = pcall(function()
+        return #game:GetService("NetworkClient"):GetChildren()
+    end)
+    return not ok or count > 0
+end
+
 -- The last remote calls Atlas X made (name, first argument), newest last.
 -- Session recorder (Features/Misc/SessionLog.lua) reads it after a kick.
 local RECENT_MAX = 25

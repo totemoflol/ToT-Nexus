@@ -50,10 +50,16 @@ local lastProblem = nil
 local lastGumdrop = -math.huge
 local warnedEmpty = nil -- label of the task the "out of Gumdrops" warning was given for
 
+-- A field behind a bee gate only sends a smaller hive back.
+local function enterable(name, bees)
+    local info = Data.FieldInfo[name]
+    return not info or info.bees <= bees
+end
+
 local function colorField(color, bees)
     local key = color == "White" and "whitefield" or color == "Red" and "redfield" or color == "Blue" and "bluefield"
     local chosen = key and Config.get("autoquest." .. key)
-    if chosen and chosen ~= "Auto" and Fields.zone(chosen) then
+    if chosen and chosen ~= "Auto" and Fields.zone(chosen) and enterable(chosen, bees) then
         return chosen
     end
     return Data.bestField(color, bees) or Data.bestField(nil, bees)
@@ -77,7 +83,11 @@ function QuestFarming.actionFor(questTask, bees)
     end
     if (taskType == "Collect Pollen" and Config.get("autoquest.pollen"))
         or (taskType == "Collect Goo" and Config.get("autoquest.goo")) then
-        local field = validField(questTask.Zone) or colorField(questTask.Color, bees)
+        local field = validField(questTask.Zone)
+        if field and not enterable(field, bees) then
+            return nil -- needs more bees: work on another task meanwhile
+        end
+        field = field or colorField(questTask.Color, bees)
         if field then
             return { action = "field", field = field, goo = taskType == "Collect Goo" }
         end
@@ -95,7 +105,7 @@ function QuestFarming.actionFor(questTask, bees)
         end
     elseif taskType == "Collect Tokens" and Config.get("autoquest.tokens") then
         local field = validField(questTask.Zone)
-        if field then
+        if field and enterable(field, bees) then
             return { action = "field", field = field }
         end
     elseif taskType == "Match Pairs" and Config.get("autoquest.memorymatch") then

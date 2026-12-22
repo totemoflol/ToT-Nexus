@@ -1250,6 +1250,12 @@ ThreeBeeVee, DiscordMillion, LatePresents, Marshmallow, WalmartToys, Luther, Dys
 (`Env.queueOnTeleport`) before teleporting. Offline: simulation of the account's state (8 bees, a Gold egg, Canister worn). The second
 account in use (BJDHC1, not the owner's main) got its own config "BJDHC1" (autoload) so the shared "Atlas X" config is not changed.
 
+Changed 2026-12-22 (found live on BJDHC1: the client had lost the server, `GuiService:GetErrorCode()` = DisconnectConnectionLost, and Atlas X
+carried on: InvokeServer never returned, and new codes were saved as redeemed although never sent): `Remotes.connected()` (NetworkClient has
+children; seen 1 connected, 0 lost); Auto Progression does nothing and marks no code while disconnected; Auto Rejoin also acts when switched on
+after the loss and retries 5 times. Quest farming skipped a bee-gated zone check (sent an 8-bee hive to Pineapple Patch): a task whose field
+needs more bees is now passed over. Offline tests only so far.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
