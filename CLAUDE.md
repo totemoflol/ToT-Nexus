@@ -1351,6 +1351,22 @@ Treat (group) and Ant Pass (20 bees) left out with the reason in the tab, Royal 
 a probe build listed the route's materials (crafting ones, not Treat). NOT run live: the "route needs none" skip on an
 account in the group, the two-"sent back" pause.
 
+Changed 2026-12-22 (fcad740..0480501): Stand and Face (Farming tab folder, `Features/Farming/Stand.lua`;
+autofarm.stand / standfacing / standtokens / standradius / standspots, atlasx block). Autofarm holds one spot
+and facing instead of walking the pattern (for collectors that hit in front). Spot: saved for field + collector
+("Save Spot Here"), else the field's last saved one, else automatic: the centre moved back by the collector's
+reach (Collectors stamp: LineN (N-1)*2, Lance 24, Bow Rake 8, PointOffset1 2, LookDirProjection its value,
+Circle/Square/Ring/Petal/Point 0), facing the long side. Tokens "Get Nearby" (within standradius of the spot) /
+"Get All" / "Ignore", then back and face again (root CFrame; with shift lock on, the camera). Face Settings
+targets still win (FarmState.faceTarget); Face Center and the arrival shift lock are ignored in stand mode. The
+collector is read by its own TaskManager loop (game modules never from a UI thread). Measured live (Super-Scooper,
+Clover Field): a Line5 takes the flower stood on and four ahead, and changing Facing to North moved the drained
+line with it. Also checked live: walk to the spot, facing held, back after monster runs, Get Nearby (at most 13
+studs from the spot; facing kept in 135 of 140 samples), Save / Forget buttons, shift lock on and off, the saved
+config unchanged by the tests. NOT tested: Tide Popper / Dark Scythe (no such collector on the account; their
+reach 24 / 16 is a guess from the game data), Get All, Precise Convert in stand mode, Face balloons / bubbles /
+fires taking over.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
