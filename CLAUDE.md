@@ -1277,6 +1277,17 @@ Bug run with a small hive is not worth it (turned off for that account).
 Changed 2026-12-22 (owner: "don't put codes that need to be in group"): the default route no longer holds any group-only code (777, ClubBean,
 15MMembers, FOURtunate removed, the first two from the owner's own route). Imported routes with "Group" steps still redeem them for members.
 
+Changed 2026-12-22 (owner: "start bottom to up", tap a slot to change it, yellow for a change, compact): Hive tab
+rebuilt. `UI/HiveGrid.lua` mirrors the in-game hive (row 1 at the bottom, columns 2 and 4 half a cell higher,
+read from the live cells). Tapping a cell lays a bee picker over the grid; `hive.planedits` marks the player's
+cells, shown yellow until the hive has them (`HivePlan.cellView`: red = missing, green = done, grey = locked
+with the planned bee dimmed). Loading a comp lays it into the cells (`HivePlan.layout`: owned bees stay, then
+empty, other, locked slots from the bottom). Gone from the tab: Plan section (Plan Mode, Cell Bee, Count For /
+Count / Set Count), the Bee Counts mode (old count plans are laid into cells once) and the Auto Build switch
+(the Start / Stop Building button does it). Auto Build and Share start closed. Offline: layout, view and
+next-action tests pass. Live (BJDHC1, firesignal presses): cell positions, picker, yellow change, comp load,
+Copy My Hive, Clear; not looked at on screen, nothing built, the count-plan migration not run.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
