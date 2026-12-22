@@ -58,6 +58,12 @@ return {
         comboamount = 0, -- combo coconuts: only this combo or higher (0 = any)
         farmshowers = true,
         farmmeteorshowers = false,
+        -- Stand and Face (Features/Farming/Stand.lua), Atlas X only
+        stand = false, -- hold one spot and facing instead of walking the pattern
+        standfacing = "Auto", -- "Auto" (the saved way, else along the field) or a compass direction
+        standtokens = "Get Nearby", -- "Get Nearby" / "Get All" / "Ignore"
+        standradius = 16, -- "Get Nearby": studs from the spot
+        standspots = {}, -- "<field>|<collector>" and "<field>" -> { x, y, z, fx, fz }
     },
 
     -- Farming > Face Settings (Features/Farming/Face.lua); Atlas's defaults

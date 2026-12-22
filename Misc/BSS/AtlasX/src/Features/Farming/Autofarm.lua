@@ -29,6 +29,7 @@ local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
+local Stand = require("Features/Farming/Stand")
 local Stats = require("Features/Home/Stats")
 local PreciseLog = require("Game/PreciseLog")
 local Speed = require("Game/Speed")
@@ -181,7 +182,8 @@ local function holdOn(part, seconds, shouldContinue, kind)
 end
 
 -- Collects targets anywhere in the field (no radius). Returns false if the
--- job must stop. Puffshrooms and Robo Bear Challenge pass a radius.
+-- job must stop. Puffshrooms and Robo Bear Challenge pass a radius (around the
+-- character); Stand and Face passes a radius around `origin`, its spot.
 -- Pattern points the character could not walk to (a rock or a wall in the way) are skipped for a
 -- while. Third kick report: the farmer repeated "Walk stuck: flying to (-458, 125, 541) instead"
 -- every 5 s for minutes inside Pepper Patch: the hop was stuck, flew there (noclip) and met the
@@ -193,18 +195,19 @@ local function pointKey(point)
     return ("%d,%d"):format(point.X // 3, point.Z // 3)
 end
 
-local function collectTargets(job, field, radiusOverride)
+local function collectTargets(job, field, radiusOverride, origin)
     local kinds = targetKinds()
     if #kinds == 0 then
         return true
     end
     local radius = radiusOverride or math.huge
+    local own = radiusOverride == nil or origin ~= nil -- Autofarm's own farming
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
         end
         -- a bug in the field comes first (Avoid Mobs)
-        if not radiusOverride and MobAvoidance.threat(field) then
+        if own and MobAvoidance.threat(field) then
             Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
             MobAvoidance.fight(field, function()
                 return Runner.shouldContinue(job)
@@ -212,14 +215,14 @@ local function collectTargets(job, field, radiusOverride)
             Runner.setStatus("Farming " .. field)
             continue
         end
-        if not radiusOverride and preciseConvertActive() and standInPurple(job) then
+        if own and preciseConvertActive() and standInPurple(job) then
             continue
         end
         local position = Player.position()
         if not position then
             return false
         end
-        local target, _, kind = Tokens.nearest(kinds, field, position, radius)
+        local target, _, kind = Tokens.nearest(kinds, field, origin or position, radius)
         if not target then
             return true
         end
@@ -238,14 +241,14 @@ local function collectTargets(job, field, radiusOverride)
             if not Runner.shouldContinue(job) or not Tokens.available(target, kind) then
                 return false
             end
-            if not radiusOverride and MobAvoidance.threat(field) then
+            if own and MobAvoidance.threat(field) then
                 switched = true -- come back for this one after the fight
                 return false
             end
             if os.clock() >= nextCheck then
                 nextCheck = os.clock() + RECHECK_INTERVAL
                 local here = Player.position()
-                local other, otherDistance, otherKind = Tokens.nearest(kinds, field, here or position, radius)
+                local other, otherDistance, otherKind = Tokens.nearest(kinds, field, origin or here or position, radius)
                 if here and other and other ~= target then
                     local remaining = Vector3.new(target.Position.X - here.X, 0, target.Position.Z - here.Z).Magnitude
                     -- Switch to something that matters more, or to something clearly nearer of the
@@ -253,7 +256,8 @@ local function collectTargets(job, field, radiusOverride)
                     -- target and a nearer plain token, the old rule dropped the precise target, picked
                     -- it again next loop, and spun without moving until the target was gone.
                     local otherTier, targetTier = Tokens.tier(other, otherKind), Tokens.tier(target, kind)
-                    if otherTier > targetTier or (otherTier == targetTier and otherDistance + RETARGET_GAIN < remaining) then
+                    -- (distances from a fixed spot say nothing about which is nearer to the character)
+                    if otherTier > targetTier or (not origin and otherTier == targetTier and otherDistance + RETARGET_GAIN < remaining) then
                         switched = true
                         return false
                     end
@@ -388,6 +392,77 @@ end
 
 Autofarm.patternTargets = patternTargets
 
+-- Farming > Stand and Face (Features/Farming/Stand.lua): holds one spot and facing instead of
+-- walking the pattern. Tokens around the spot are fetched per the setting, then it goes back.
+local STAND_LOOK = 0.1 -- seconds between looks while standing
+local STAND_SLACK = 2 -- studs off the spot before walking back
+local STAND_RETRY = 10 -- seconds before trying again when the spot cannot be walked to
+
+local function standFarm(job, field)
+    local function go()
+        return Runner.shouldContinue(job) and Config.get("autofarm.stand") == true
+            and Autofarm.currentField() == field
+    end
+    local retryAt = 0
+    FarmState.standing = true
+    while go() do
+        local plan = Stand.plan(field)
+        local here = Player.position()
+        if not plan or not here then
+            return
+        end
+        if MobAvoidance.threat(field) then
+            Stand.release()
+            Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+            MobAvoidance.fight(field, go)
+            continue
+        end
+        if preciseConvertActive() then
+            Stand.release()
+            if standInPurple(job) then
+                continue
+            end
+        end
+        local mode = Config.get("autofarm.standtokens")
+        if mode ~= "Ignore" then
+            local radius = mode == "Get All" and math.huge or tonumber(Config.get("autofarm.standradius")) or 16
+            local kinds = targetKinds()
+            if #kinds > 0 and Tokens.nearest(kinds, field, plan.position, radius) then
+                Stand.release()
+                Runner.setStatus("Standing: picking up tokens in " .. field)
+                if not collectTargets(job, field, radius, plan.position) then
+                    return
+                end
+                task.wait()
+                continue -- back to the spot
+            end
+        end
+        if Movement.distance(here, plan.position) > STAND_SLACK and os.clock() >= retryAt then
+            Stand.release()
+            Runner.setStatus("Standing: going back to the spot in " .. field)
+            local reached, why = Movement.to(plan.position, {
+                mode = "Walk",
+                avoid = false, -- inside the field: open ground
+                fallbackTween = false, -- never fly a short hop
+                tolerance = 1.2,
+                timeout = 5,
+                shouldContinue = function()
+                    return go() and not MobAvoidance.threat(field)
+                end,
+            })
+            if not reached and why == "stuck" then
+                retryAt = os.clock() + STAND_RETRY
+            end
+            task.wait() -- never loop without yielding
+        else
+            Stand.face(plan.facing)
+            local swinging = Config.get("autofarm.autodig") == true
+            Runner.setStatus("Standing in " .. field .. " (" .. plan.source .. ")" .. (swinging and "" or ": turn on Auto Dig"))
+            task.wait(STAND_LOOK)
+        end
+    end
+end
+
 function Autofarm.run(job)
     local field = Autofarm.currentField()
     if not field then
@@ -428,6 +503,16 @@ function Autofarm.run(job)
     if (Config.get("autofarm.autosprinkler") or field == "Ant Field") and Sprinklers.needsPlacement(field) then
         Runner.setStatus("Placing sprinklers in " .. field)
         Sprinklers.place(field, continue)
+    end
+
+    if Config.get("autofarm.stand") == true then
+        local ok, err = pcall(standFarm, job, field)
+        FarmState.standing = false
+        Stand.release()
+        if not ok then
+            error(err, 0)
+        end
+        return
     end
 
     Runner.setStatus("Farming " .. field)

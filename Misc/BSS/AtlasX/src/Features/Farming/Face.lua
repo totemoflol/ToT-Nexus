@@ -107,6 +107,17 @@ local function shiftLocked()
     return ok and icon == LOCKED_ICON
 end
 
+Face.shiftLocked = shiftLocked
+
+-- The world direction of a compass name (the same convention as Shift Lock Direction), or nil.
+function Face.directionVector(name)
+    local direction = DIRECTIONS[name]
+    if not direction then
+        return nil
+    end
+    return CFrame.Angles(0, math.atan2(direction.X, direction.Y), 0).LookVector
+end
+
 -- Presses LeftShift (the game's shift-lock key) at most once a second.
 local function ensureShiftLock()
     if shiftLocked() or os.clock() - lastShiftPress < SHIFT_PRESS_COOLDOWN then
@@ -200,7 +211,8 @@ local function chooseTarget(field, origin)
         end
     end
 
-    if not best and Config.get("face.center") then
+    -- Stand and Face has its own facing: the centre is not a target then.
+    if not best and Config.get("face.center") and not FarmState.standing then
         local center = Fields.center(field)
         if center and flat(center, origin) > MIN_DISTANCE then
             best = { d = flat(center, origin), position = center }
@@ -218,6 +230,7 @@ local function step()
     local field = active and Fields.at(root.Position) or nil
     if not field then
         FarmState.stopDig = false
+        FarmState.faceTarget = false
         releaseGyro()
         return
     end
@@ -225,6 +238,7 @@ local function step()
     local target, stopDig = chooseTarget(field, root.Position)
     FarmState.stopDig = stopDig
     local position = target and (target.position or target.v.Position)
+    FarmState.faceTarget = position ~= nil -- Stand and Face leaves the turning to this
 
     if Config.get("face.method") == "BodyGyro" then
         if not gyro or gyro.Parent ~= root then
@@ -259,6 +273,7 @@ local function stop()
         connection = nil
     end
     FarmState.stopDig = false
+    FarmState.faceTarget = false
     releaseGyro()
 end
 
@@ -278,8 +293,8 @@ end
 
 -- [Atlas handler 202] Shift lock on, camera turned to face.sldirection.
 function Face.applyShiftLock()
-    if not Config.get("face.shiftlock") then
-        return
+    if not Config.get("face.shiftlock") or Config.get("autofarm.stand") then
+        return -- Stand and Face turns the character itself
     end
     ensureShiftLock()
     local direction = DIRECTIONS[Config.get("face.sldirection")] or DIRECTIONS.North

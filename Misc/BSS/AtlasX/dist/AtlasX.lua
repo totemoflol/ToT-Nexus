@@ -1396,6 +1396,12 @@ return {
         comboamount = 0, -- combo coconuts: only this combo or higher (0 = any)
         farmshowers = true,
         farmmeteorshowers = false,
+        -- Stand and Face (Features/Farming/Stand.lua), Atlas X only
+        stand = false, -- hold one spot and facing instead of walking the pattern
+        standfacing = "Auto", -- "Auto" (the saved way, else along the field) or a compass direction
+        standtokens = "Get Nearby", -- "Get Nearby" / "Get All" / "Ignore"
+        standradius = 16, -- "Get Nearby": studs from the spot
+        standspots = {}, -- "<field>|<collector>" and "<field>" -> { x, y, z, fx, fz }
     },
 
     -- Farming > Face Settings (Features/Farming/Face.lua); Atlas's defaults
@@ -4352,6 +4358,7 @@ local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
+local Stand = require("Features/Farming/Stand")
 local Stats = require("Features/Home/Stats")
 local PreciseLog = require("Game/PreciseLog")
 local Speed = require("Game/Speed")
@@ -4504,7 +4511,8 @@ local function holdOn(part, seconds, shouldContinue, kind)
 end
 
 -- Collects targets anywhere in the field (no radius). Returns false if the
--- job must stop. Puffshrooms and Robo Bear Challenge pass a radius.
+-- job must stop. Puffshrooms and Robo Bear Challenge pass a radius (around the
+-- character); Stand and Face passes a radius around `origin`, its spot.
 -- Pattern points the character could not walk to (a rock or a wall in the way) are skipped for a
 -- while. Third kick report: the farmer repeated "Walk stuck: flying to (-458, 125, 541) instead"
 -- every 5 s for minutes inside Pepper Patch: the hop was stuck, flew there (noclip) and met the
@@ -4516,18 +4524,19 @@ local function pointKey(point)
     return ("%d,%d"):format(point.X // 3, point.Z // 3)
 end
 
-local function collectTargets(job, field, radiusOverride)
+local function collectTargets(job, field, radiusOverride, origin)
     local kinds = targetKinds()
     if #kinds == 0 then
         return true
     end
     local radius = radiusOverride or math.huge
+    local own = radiusOverride == nil or origin ~= nil -- Autofarm's own farming
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
         end
         -- a bug in the field comes first (Avoid Mobs)
-        if not radiusOverride and MobAvoidance.threat(field) then
+        if own and MobAvoidance.threat(field) then
             Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
             MobAvoidance.fight(field, function()
                 return Runner.shouldContinue(job)
@@ -4535,14 +4544,14 @@ local function collectTargets(job, field, radiusOverride)
             Runner.setStatus("Farming " .. field)
             continue
         end
-        if not radiusOverride and preciseConvertActive() and standInPurple(job) then
+        if own and preciseConvertActive() and standInPurple(job) then
             continue
         end
         local position = Player.position()
         if not position then
             return false
         end
-        local target, _, kind = Tokens.nearest(kinds, field, position, radius)
+        local target, _, kind = Tokens.nearest(kinds, field, origin or position, radius)
         if not target then
             return true
         end
@@ -4561,14 +4570,14 @@ local function collectTargets(job, field, radiusOverride)
             if not Runner.shouldContinue(job) or not Tokens.available(target, kind) then
                 return false
             end
-            if not radiusOverride and MobAvoidance.threat(field) then
+            if own and MobAvoidance.threat(field) then
                 switched = true -- come back for this one after the fight
                 return false
             end
             if os.clock() >= nextCheck then
                 nextCheck = os.clock() + RECHECK_INTERVAL
                 local here = Player.position()
-                local other, otherDistance, otherKind = Tokens.nearest(kinds, field, here or position, radius)
+                local other, otherDistance, otherKind = Tokens.nearest(kinds, field, origin or here or position, radius)
                 if here and other and other ~= target then
                     local remaining = Vector3.new(target.Position.X - here.X, 0, target.Position.Z - here.Z).Magnitude
                     -- Switch to something that matters more, or to something clearly nearer of the
@@ -4576,7 +4585,8 @@ local function collectTargets(job, field, radiusOverride)
                     -- target and a nearer plain token, the old rule dropped the precise target, picked
                     -- it again next loop, and spun without moving until the target was gone.
                     local otherTier, targetTier = Tokens.tier(other, otherKind), Tokens.tier(target, kind)
-                    if otherTier > targetTier or (otherTier == targetTier and otherDistance + RETARGET_GAIN < remaining) then
+                    -- (distances from a fixed spot say nothing about which is nearer to the character)
+                    if otherTier > targetTier or (not origin and otherTier == targetTier and otherDistance + RETARGET_GAIN < remaining) then
                         switched = true
                         return false
                     end
@@ -4711,6 +4721,77 @@ end
 
 Autofarm.patternTargets = patternTargets
 
+-- Farming > Stand and Face (Features/Farming/Stand.lua): holds one spot and facing instead of
+-- walking the pattern. Tokens around the spot are fetched per the setting, then it goes back.
+local STAND_LOOK = 0.1 -- seconds between looks while standing
+local STAND_SLACK = 2 -- studs off the spot before walking back
+local STAND_RETRY = 10 -- seconds before trying again when the spot cannot be walked to
+
+local function standFarm(job, field)
+    local function go()
+        return Runner.shouldContinue(job) and Config.get("autofarm.stand") == true
+            and Autofarm.currentField() == field
+    end
+    local retryAt = 0
+    FarmState.standing = true
+    while go() do
+        local plan = Stand.plan(field)
+        local here = Player.position()
+        if not plan or not here then
+            return
+        end
+        if MobAvoidance.threat(field) then
+            Stand.release()
+            Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+            MobAvoidance.fight(field, go)
+            continue
+        end
+        if preciseConvertActive() then
+            Stand.release()
+            if standInPurple(job) then
+                continue
+            end
+        end
+        local mode = Config.get("autofarm.standtokens")
+        if mode ~= "Ignore" then
+            local radius = mode == "Get All" and math.huge or tonumber(Config.get("autofarm.standradius")) or 16
+            local kinds = targetKinds()
+            if #kinds > 0 and Tokens.nearest(kinds, field, plan.position, radius) then
+                Stand.release()
+                Runner.setStatus("Standing: picking up tokens in " .. field)
+                if not collectTargets(job, field, radius, plan.position) then
+                    return
+                end
+                task.wait()
+                continue -- back to the spot
+            end
+        end
+        if Movement.distance(here, plan.position) > STAND_SLACK and os.clock() >= retryAt then
+            Stand.release()
+            Runner.setStatus("Standing: going back to the spot in " .. field)
+            local reached, why = Movement.to(plan.position, {
+                mode = "Walk",
+                avoid = false, -- inside the field: open ground
+                fallbackTween = false, -- never fly a short hop
+                tolerance = 1.2,
+                timeout = 5,
+                shouldContinue = function()
+                    return go() and not MobAvoidance.threat(field)
+                end,
+            })
+            if not reached and why == "stuck" then
+                retryAt = os.clock() + STAND_RETRY
+            end
+            task.wait() -- never loop without yielding
+        else
+            Stand.face(plan.facing)
+            local swinging = Config.get("autofarm.autodig") == true
+            Runner.setStatus("Standing in " .. field .. " (" .. plan.source .. ")" .. (swinging and "" or ": turn on Auto Dig"))
+            task.wait(STAND_LOOK)
+        end
+    end
+end
+
 function Autofarm.run(job)
     local field = Autofarm.currentField()
     if not field then
@@ -4751,6 +4832,16 @@ function Autofarm.run(job)
     if (Config.get("autofarm.autosprinkler") or field == "Ant Field") and Sprinklers.needsPlacement(field) then
         Runner.setStatus("Placing sprinklers in " .. field)
         Sprinklers.place(field, continue)
+    end
+
+    if Config.get("autofarm.stand") == true then
+        local ok, err = pcall(standFarm, job, field)
+        FarmState.standing = false
+        Stand.release()
+        if not ok then
+            error(err, 0)
+        end
+        return
     end
 
     Runner.setStatus("Farming " .. field)
@@ -5589,6 +5680,17 @@ local function shiftLocked()
     return ok and icon == LOCKED_ICON
 end
 
+Face.shiftLocked = shiftLocked
+
+-- The world direction of a compass name (the same convention as Shift Lock Direction), or nil.
+function Face.directionVector(name)
+    local direction = DIRECTIONS[name]
+    if not direction then
+        return nil
+    end
+    return CFrame.Angles(0, math.atan2(direction.X, direction.Y), 0).LookVector
+end
+
 -- Presses LeftShift (the game's shift-lock key) at most once a second.
 local function ensureShiftLock()
     if shiftLocked() or os.clock() - lastShiftPress < SHIFT_PRESS_COOLDOWN then
@@ -5682,7 +5784,8 @@ local function chooseTarget(field, origin)
         end
     end
 
-    if not best and Config.get("face.center") then
+    -- Stand and Face has its own facing: the centre is not a target then.
+    if not best and Config.get("face.center") and not FarmState.standing then
         local center = Fields.center(field)
         if center and flat(center, origin) > MIN_DISTANCE then
             best = { d = flat(center, origin), position = center }
@@ -5700,6 +5803,7 @@ local function step()
     local field = active and Fields.at(root.Position) or nil
     if not field then
         FarmState.stopDig = false
+        FarmState.faceTarget = false
         releaseGyro()
         return
     end
@@ -5707,6 +5811,7 @@ local function step()
     local target, stopDig = chooseTarget(field, root.Position)
     FarmState.stopDig = stopDig
     local position = target and (target.position or target.v.Position)
+    FarmState.faceTarget = position ~= nil -- Stand and Face leaves the turning to this
 
     if Config.get("face.method") == "BodyGyro" then
         if not gyro or gyro.Parent ~= root then
@@ -5741,6 +5846,7 @@ local function stop()
         connection = nil
     end
     FarmState.stopDig = false
+    FarmState.faceTarget = false
     releaseGyro()
 end
 
@@ -5760,8 +5866,8 @@ end
 
 -- [Atlas handler 202] Shift lock on, camera turned to face.sldirection.
 function Face.applyShiftLock()
-    if not Config.get("face.shiftlock") then
-        return
+    if not Config.get("face.shiftlock") or Config.get("autofarm.stand") then
+        return -- Stand and Face turns the character itself
     end
     ensureShiftLock()
     local direction = DIRECTIONS[Config.get("face.sldirection")] or DIRECTIONS.North
@@ -5812,6 +5918,11 @@ local noConvert = {} -- source -> true
 -- Set by Face Settings (Face Refresh): while true the collector does not
 -- swing, so fresh flames are left alone.
 FarmState.stopDig = false
+
+-- Set by Autofarm while Stand and Face holds its spot, and by Face Settings while it has
+-- something to turn toward (Stand and Face then does not turn the character itself).
+FarmState.standing = false
+FarmState.faceTarget = false
 
 function FarmState.setOverride(source, field, priority, reason)
     overrides[source] = { field = field, priority = priority or 0, reason = reason }
@@ -6814,6 +6925,255 @@ function Sprouts._reset()
 end
 
 return Sprouts
+end
+BUNDLED_MODULES["Features/Farming/Stand"] = function(...)
+--[[
+    Features/Farming/Stand.lua
+    Farming > Stand and Face: instead of walking the pattern, Autofarm stands on one spot of the
+    field and keeps facing one way, so a collector that hits in front of it (Tide Popper, Dark
+    Scythe, Super-Scooper ...) keeps hitting the same flowers. Autofarm fetches tokens around the
+    spot (Get Nearby / Get All / Ignore) and comes back to it.
+
+    Where it stands, in this order:
+      1. the spot saved for the field and the collector held ("Save Spot Here"),
+      2. the spot last saved for the field with any collector,
+      3. automatic: the field centre; a collector that hits in front stands a little behind the
+         centre (as far as it reaches), facing along the field's long side.
+    Facing: the dropdown's compass direction, else the saved one, else the automatic one. A Face
+    Settings target (balloons, bubbles, blooms, fires) still comes first.
+
+    The collector's name and shape are read by a loop of their own, never from a UI thread
+    (requiring a game module can lower that thread's rights).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
+local Fields = require("Game/Fields")
+local Player = require("Game/Player")
+local GameModules = require("Game/GameModules")
+local Face = require("Features/Farming/Face")
+local FarmState = require("Features/Farming/FarmState")
+
+local Stand = {}
+
+Stand.Facings = { "Auto", "North", "South", "East", "West" }
+Stand.TokenModes = { "Get Nearby", "Get All", "Ignore" }
+
+local EDGE = 4 -- studs the automatic spot keeps from the field's edge
+local CAMERA_DOWN = 20 -- (shift lock) how far below its own height the camera looks, 30 studs out
+
+local held = { name = nil, back = 0 } -- the collector held and how far in front it reaches
+
+-- How far behind the field centre to stand so the hit lands around the centre: 0 for a
+-- collector that hits all around. The game's stamp names give the shape: "Line5" is five
+-- flowers (4 studs each) in front, "Lance" (Tide Popper) sends waves a long way, and
+-- LookDirProjection (Dark Scythe, Gummyballer) aims that many studs ahead.
+local function reachBack(info)
+    if type(info) ~= "table" then
+        return 0
+    end
+    if tonumber(info.LookDirProjection) then
+        return tonumber(info.LookDirProjection)
+    end
+    local stamp = tostring(info.Stamp or "")
+    if stamp == "Lance" then
+        return 24
+    elseif stamp == "Bow Rake" then
+        return 8
+    elseif stamp == "PointOffset1" then
+        return 2
+    end
+    local length = tonumber(string.match(stamp, "^Line(%d+)$"))
+    if length then
+        return length * 2 -- the middle of the line lands on the centre
+    end
+    return 0 -- Circle, Square, Ring, Petal, Point: around the character
+end
+
+-- Reads the collector held. Only from a loop of its own (see the header).
+function Stand.refresh()
+    local stats = GameModules.stats()
+    local name = stats and stats.EquippedCollector
+    if type(name) ~= "string" or name == held.name then
+        return
+    end
+    local collectors = GameModules.get("Collectors")
+    local get = collectors and collectors.Get
+    local ok, info = false, nil
+    if type(get) == "function" then
+        ok, info = pcall(get, name)
+    end
+    held = { name = name, back = ok and reachBack(info) or 0 }
+end
+
+local function spotKey(field, collector)
+    return field .. "|" .. (collector or "")
+end
+
+local function spots()
+    local all = Config.get("autofarm.standspots")
+    return type(all) == "table" and all or {}
+end
+
+local function savedSpot(field, collector)
+    local all = spots()
+    local spot = all[spotKey(field, collector)] or all[field]
+    if type(spot) == "table" and tonumber(spot.x) and tonumber(spot.z) then
+        return spot
+    end
+    return nil
+end
+
+local function round(value)
+    return math.floor(value * 100 + 0.5) / 100
+end
+
+-- Remembers where the character stands and which way it faces, for the field it is in.
+function Stand.save()
+    local root = Player.root()
+    if not root then
+        return false, "No character"
+    end
+    local field = Fields.at(root.Position)
+    if not field then
+        return false, "Stand inside a field first"
+    end
+    local look = root.CFrame.LookVector
+    local x, z = look.X, look.Z
+    local length = math.sqrt(x * x + z * z)
+    if length < 0.1 then
+        x, z, length = 0, -1, 1
+    end
+    local spot = {
+        x = round(root.Position.X), y = round(root.Position.Y), z = round(root.Position.Z),
+        fx = round(x / length), fz = round(z / length),
+    }
+    local all = Util.deepCopy(spots())
+    all[spotKey(field, held.name)] = spot
+    all[field] = spot -- the fallback for other collectors
+    Config.set("autofarm.standspots", all)
+    return true, field .. (held.name and (", " .. held.name) or "")
+end
+
+-- Forgets the spot of the field the character is in, for the collector held.
+function Stand.forget()
+    local root = Player.root()
+    local field = root and Fields.at(root.Position)
+    if not field then
+        return false, "Stand inside the field to forget its spot"
+    end
+    local all = Util.deepCopy(spots())
+    all[spotKey(field, held.name)] = nil
+    all[field] = nil
+    for key, spot in pairs(all) do
+        if string.sub(key, 1, #field + 1) == field .. "|" then
+            all[field] = spot
+            break
+        end
+    end
+    Config.set("autofarm.standspots", all)
+    return true, field
+end
+
+-- { position, facing (flat unit vector), source } for farming `field`, or nil.
+function Stand.plan(field)
+    local zone = Fields.zone(field)
+    if not zone then
+        return nil
+    end
+    local chosen = Face.directionVector(Config.get("autofarm.standfacing"))
+    local saved = savedSpot(field, held.name)
+    if saved then
+        local facing = chosen
+        if not facing then
+            local flat = Vector3.new(tonumber(saved.fx) or 0, 0, tonumber(saved.fz) or -1)
+            facing = flat.Magnitude > 0.1 and flat.Unit or Vector3.new(0, 0, -1)
+        end
+        return {
+            position = Vector3.new(saved.x, tonumber(saved.y) or zone.Position.Y + 3, saved.z),
+            facing = facing,
+            source = "saved spot",
+        }
+    end
+
+    local size = zone.Size
+    local facing = chosen
+    if not facing then
+        local axis = size.X >= size.Z and zone.CFrame.RightVector or zone.CFrame.LookVector
+        facing = Vector3.new(axis.X, 0, axis.Z).Unit
+    end
+    -- how far behind the centre the spot can be and stay inside the field
+    local along = zone.CFrame:VectorToObjectSpace(facing)
+    local room = math.huge
+    if math.abs(along.X) > 0.01 then
+        room = math.min(room, (size.X / 2) / math.abs(along.X))
+    end
+    if math.abs(along.Z) > 0.01 then
+        room = math.min(room, (size.Z / 2) / math.abs(along.Z))
+    end
+    local back = math.clamp(held.back, 0, math.max(room - EDGE, 0))
+    local position = zone.Position - facing * back
+    return {
+        position = Vector3.new(position.X, zone.Position.Y + 3, position.Z),
+        facing = facing,
+        source = "automatic spot",
+    }
+end
+
+-- Turns the character (with shift lock on: the camera) to `facing`. A Face Settings target wins.
+function Stand.face(facing)
+    local root = Player.root()
+    if not root or FarmState.faceTarget then
+        return
+    end
+    if Face.shiftLocked() then
+        local camera = workspace.CurrentCamera
+        local from = camera.CFrame.Position
+        camera.CFrame = CFrame.lookAt(from, from + facing * 30 - Vector3.new(0, CAMERA_DOWN, 0))
+        return
+    end
+    local humanoid = Player.humanoid()
+    if humanoid then
+        humanoid.AutoRotate = false
+    end
+    local look = root.CFrame.LookVector
+    local flat = math.sqrt(look.X * look.X + look.Z * look.Z)
+    if flat < 0.1 or look.X * facing.X + look.Z * facing.Z < 0.999 * flat then
+        root.CFrame = CFrame.lookAt(root.Position, root.Position + facing)
+    end
+end
+
+-- Gives turning back to the game (walking, fighting).
+function Stand.release()
+    local humanoid = Player.humanoid()
+    if humanoid then
+        humanoid.AutoRotate = true
+    end
+end
+
+-- One line for the tab: the collector, its shape, and the spot of the field stood in.
+function Stand.describe()
+    local name = held.name or "Collector not read yet"
+    local shape = held.name and (held.back > 0 and " (hits in front)" or " (hits around)") or ""
+    local root = Player.root()
+    local field = root and Fields.at(root.Position)
+    if not field then
+        return name .. shape .. ". Stand in a field to save a spot"
+    end
+    local spot = savedSpot(field, held.name) and "your saved spot" or "automatic spot"
+    return name .. shape .. ". " .. field .. ": " .. spot
+end
+
+function Stand.init()
+    TaskManager:Loop("stand.collector", 2, function()
+        Stand.refresh()
+    end)
+end
+
+return Stand
 end
 BUNDLED_MODULES["Features/Hive/BasicBees"] = function(...)
 --[[
@@ -12552,6 +12912,7 @@ return {
     "Features/Farming/Convert",
     "Features/Farming/Autofarm",
     "Features/Farming/Face",
+    "Features/Farming/Stand",
     "Features/Farming/AutoDig",
     "Features/Farming/Safety",
     "Features/Farming/Sprouts",
@@ -22799,6 +23160,7 @@ local FollowPlayer = require("Features/Misc/FollowPlayer")
 local Sprouts = require("Features/Farming/Sprouts")
 local Badges = require("Features/Farming/Badges")
 local Face = require("Features/Farming/Face")
+local Stand = require("Features/Farming/Stand")
 local Branch = require("UI/Branch")
 local Logger = require("Core/Logger")
 
@@ -22865,6 +23227,47 @@ return function(window)
         Flag = "autofarm.leavedanger",
         Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again",
     })
+
+    -- Atlas X: stand on one spot facing one way, for collectors that hit in front
+    local stand = tab:AddSection("Stand and Face", false, true)
+    stand:AddSwitch({
+        Text = "Stand Still Farming",
+        Flag = "autofarm.stand",
+        Tooltip = "Autofarm stands on one spot and faces one way instead of walking the pattern, for collectors that hit in front (Tide Popper, Dark Scythe). Keep Auto Dig on",
+    })
+    stand:AddDropdown({
+        Text = "Facing",
+        Flag = "autofarm.standfacing",
+        Options = Stand.Facings,
+        Tooltip = "Auto: the way you faced when you saved the spot, else along the field. Face Settings targets (balloons, bubbles, blooms, fires) still come first",
+    })
+    stand:AddDropdown({
+        Text = "Tokens",
+        Flag = "autofarm.standtokens",
+        Options = Stand.TokenModes,
+        Tooltip = "Get Nearby: fetch tokens within Token Range of the spot, then come back. Get All: every token in the field, then come back. Ignore: never leave the spot",
+    })
+    stand:AddSlider({ Text = "Token Range", Flag = "autofarm.standradius", Min = 4, Max = 40, Step = 1, Suffix = " studs", Tooltip = "Get Nearby: how far from the spot a token may be" })
+    local spotRow = stand:AddRow()
+    spotRow:AddButton({
+        Text = "Save Spot Here",
+        Tooltip = "Remembers where you stand and which way you face, for this field and the collector you hold. Switch Stand Still Farming off, walk there, face that way (shift lock helps), press this",
+        Callback = function()
+            local ok, detail = Stand.save()
+            window:Notify("Stand and Face", ok and ("Spot saved: " .. detail) or detail)
+        end,
+    })
+    spotRow:AddButton({
+        Text = "Forget Spot",
+        Callback = function()
+            local ok, detail = Stand.forget()
+            window:Notify("Stand and Face", ok and ("Spot forgotten: " .. detail) or detail)
+        end,
+    })
+    local spotLabel = stand:AddLabel({ Text = "Spot: ...", Sub = true })
+    tab:Loop("farming.standspot", 2, function()
+        spotLabel:Set(Stand.describe())
+    end)
 
     -- Atlas autofarm.* keys
     local farmSettings = tab:AddSection("Farm Settings", false, true)

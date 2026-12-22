@@ -22,6 +22,7 @@ local FollowPlayer = require("Features/Misc/FollowPlayer")
 local Sprouts = require("Features/Farming/Sprouts")
 local Badges = require("Features/Farming/Badges")
 local Face = require("Features/Farming/Face")
+local Stand = require("Features/Farming/Stand")
 local Branch = require("UI/Branch")
 local Logger = require("Core/Logger")
 
@@ -88,6 +89,47 @@ return function(window)
         Flag = "autofarm.leavedanger",
         Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again",
     })
+
+    -- Atlas X: stand on one spot facing one way, for collectors that hit in front
+    local stand = tab:AddSection("Stand and Face", false, true)
+    stand:AddSwitch({
+        Text = "Stand Still Farming",
+        Flag = "autofarm.stand",
+        Tooltip = "Autofarm stands on one spot and faces one way instead of walking the pattern, for collectors that hit in front (Tide Popper, Dark Scythe). Keep Auto Dig on",
+    })
+    stand:AddDropdown({
+        Text = "Facing",
+        Flag = "autofarm.standfacing",
+        Options = Stand.Facings,
+        Tooltip = "Auto: the way you faced when you saved the spot, else along the field. Face Settings targets (balloons, bubbles, blooms, fires) still come first",
+    })
+    stand:AddDropdown({
+        Text = "Tokens",
+        Flag = "autofarm.standtokens",
+        Options = Stand.TokenModes,
+        Tooltip = "Get Nearby: fetch tokens within Token Range of the spot, then come back. Get All: every token in the field, then come back. Ignore: never leave the spot",
+    })
+    stand:AddSlider({ Text = "Token Range", Flag = "autofarm.standradius", Min = 4, Max = 40, Step = 1, Suffix = " studs", Tooltip = "Get Nearby: how far from the spot a token may be" })
+    local spotRow = stand:AddRow()
+    spotRow:AddButton({
+        Text = "Save Spot Here",
+        Tooltip = "Remembers where you stand and which way you face, for this field and the collector you hold. Switch Stand Still Farming off, walk there, face that way (shift lock helps), press this",
+        Callback = function()
+            local ok, detail = Stand.save()
+            window:Notify("Stand and Face", ok and ("Spot saved: " .. detail) or detail)
+        end,
+    })
+    spotRow:AddButton({
+        Text = "Forget Spot",
+        Callback = function()
+            local ok, detail = Stand.forget()
+            window:Notify("Stand and Face", ok and ("Spot forgotten: " .. detail) or detail)
+        end,
+    })
+    local spotLabel = stand:AddLabel({ Text = "Spot: ...", Sub = true })
+    tab:Loop("farming.standspot", 2, function()
+        spotLabel:Set(Stand.describe())
+    end)
 
     -- Atlas autofarm.* keys
     local farmSettings = tab:AddSection("Farm Settings", false, true)

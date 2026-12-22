@@ -34,6 +34,7 @@ return {
     "Features/Farming/Safety",
     "Features/Farming/Sprinklers",
     "Features/Farming/Sprouts",
+    "Features/Farming/Stand",
     "Features/Hive/BasicBees",
     "Features/Hive/BeeRoller",
     "Features/Hive/ClaimHive",

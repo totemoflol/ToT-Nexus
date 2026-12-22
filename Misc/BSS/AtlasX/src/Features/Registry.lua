@@ -13,6 +13,7 @@ return {
     "Features/Farming/Convert",
     "Features/Farming/Autofarm",
     "Features/Farming/Face",
+    "Features/Farming/Stand",
     "Features/Farming/AutoDig",
     "Features/Farming/Safety",
     "Features/Farming/Sprouts",
