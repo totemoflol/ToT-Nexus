@@ -1299,6 +1299,26 @@ in-field walks) stand still while it jumps. Checked live (BJDHC1): one full-bag 
 Ladybug the farmer stood (speed 0) and jumped but was STILL hit about once a second, so dodging by standing is not proven to
 help. The 0.1 s jump check was not measured.
 
+Changed 2026-12-22 (later; owner: no Basic Bees, roll a Gifted Basic later, smoother tween that hugs obstacles and takes
+the fastest way, field bugs: go to the middle and jump until dead).
+- `Game/BasicPlan.lua` + `Features/Hive/BasicBees.lua` (Runner job 78, only with Auto Progression on, not while Auto Build
+  Hive is on): progression.nobasic puts a Royal Jelly on every plain Basic Bee (bought at 250k when affordable);
+  progression.giftedbasic, from progression.giftedbasicbees (35), alternates Basic egg / Royal Jelly on one Common-Epic
+  cell until a Gifted Basic, buying only with honey above 10M. Gifted, Legendary, Mythic and unknown bees are never used.
+  Gifted chance about 1 in 250 per use (wikis; not verified). The Bee Roller's Gifted Basic mode now alternates too
+  (the game takes no Basic egg on a Basic Bee: inferred from Atlas's worker, not tried). ready() must keep returning
+  true while the job runs (a cleared pending action cancelled the trip at once).
+- Tween: one flight along the whole route (`followPath`: the AlignPosition target runs just ahead on the path), so no
+  stop-start at waypoints. `Route.lua`: CLEARANCE 5, over each blocked stretch a taut string (upper hull) with ramps,
+  step round from 6 studs of climb, and the whole-trip arcs are compared when the outline is over 12% longer.
+- Avoid Mobs (`Features/Combat/MobAvoidance.lua`, now default on; saved configs keep their value): a field bug that
+  chases the player or stands in the farmed field -> middle of the field, jump until none is left (45 s cap, then
+  ignored 90 s). Replaces the stand-still hold.
+Checked: BasicPlan offline (10 cases). Live (BJDHC1): 10 planned trips clear (independent box sweep), each shorter than
+the previous build's; 5 flights averaged 77-78 of 80 studs/s with no mid-flight slowing; two Rhino Beetles died in about
+11 s with no damage taken (one fight only); one Royal Jelly on a Basic Bee (it gave a gifted Ninja Bee). NOT run live:
+buying Royal Jelly, the Gifted Basic roll, the Bee Roller change.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
