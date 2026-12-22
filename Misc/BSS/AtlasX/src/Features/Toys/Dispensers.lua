@@ -133,8 +133,8 @@ local function nextDueToy()
     local now = os.time()
     local due = nil
     for _, name in ipairs(selectedToys()) do
-        -- every due toy is checked, so the tab can say why one is left out
-        if (nextUse[name] or 0) <= now and not skipReason(name) and not due then
+        -- every selected toy is checked, so the tab can say why one is left out
+        if not skipReason(name) and not due and (nextUse[name] or 0) <= now then
             due = name
         end
     end
