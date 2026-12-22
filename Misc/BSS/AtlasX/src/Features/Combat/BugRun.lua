@@ -2,13 +2,16 @@
     Features/Combat/BugRun.lua
     Kills the mobs switched on in Combat tab > Monsters (combat.bugtypes.<Type>).
 
-    Works like the boss fights (Features/Combat/BossKiller.lua): each mob
-    spawner has a timer (Game/Bugs.lua). When a switched-on mob's timer says
-    it is ready, the character goes to its spawner and stays there, walking
-    around and jumping, while the bees fight; the fight ends when the timer
-    starts counting again (the mob is down). Then, with Collect Drops on, it
-    picks up the tokens lying round where the mob died. Every ready mob is
-    done in one go before farming carries on.
+    Each mob spawner has a timer (Game/Bugs.lua). When a switched-on mob's
+    timer says it is ready, the character goes to its spawner, STANDS STILL
+    and keeps jumping while the bees fight (walking round while jumping ran
+    into the mob); the fight ends when the timer starts counting again (the
+    mob is down). Then, with Collect Drops on, it picks up the tokens lying
+    round where the mob died. Every ready mob is done in one go before
+    farming carries on.
+
+    Health: a new fight starts only with HEALTH_START of it left, and below
+    HEALTH_FLEE the fight is left for later (farming meanwhile heals).
 
     There is no time setting: it fights until the mob is dead. Only a safety
     cap (FIGHT_CAP, 5 minutes, like the bosses) keeps a mob that never spawns
@@ -38,13 +41,25 @@ local BugRun = {}
 local RETRY_AFTER = 90
 local DIED_RETRY = 600 -- s; a mob that killed the player is too strong for now
 local FIGHT_CAP = 300 -- s; safety only, not a setting
-local CIRCLE_RADIUS = 10
+local SPAWN_WAIT = 5 -- s without a mob before stepping onto the spawner to wake it
+local HEALTH_START = 0.6 -- a fight begins only with this share of health
+local HEALTH_FLEE = 0.3 -- ...and is left below this one
 local LOOT_RADIUS = 30 -- studs round where the mob died
 local LOOT_SECONDS = 8 -- most spent picking up
 local LOOT_APPEAR = 1.5 -- the drops take a moment to show
 local retryAt = {} -- spawner name -> os.clock()
 local kills = {} -- type -> mobs killed this session
-local looting = false -- keeps Ready() true while the drops are picked up
+-- true while the job runs: Runner.shouldContinue asks Ready() again during the run, and
+-- "nothing else is ready" or "health is down" must not cancel a fight or the drop pickup.
+local busy = false
+
+local function healthShare()
+    local humanoid = Player.humanoid()
+    if not humanoid or humanoid.MaxHealth <= 0 then
+        return 1
+    end
+    return humanoid.Health / humanoid.MaxHealth
+end
 
 local beesAt, beesValue = -math.huge, 0
 local function beeCount()
@@ -163,7 +178,7 @@ local function diedAt(typeName, spawner)
     return true
 end
 
-function BugRun.run(job)
+local function hunt(job)
     local typeName, spawner = BugRun.next()
     if not spawner then
         return
@@ -190,18 +205,29 @@ function BugRun.run(job)
 
     Logger.info("Monsters: fighting " .. typeName)
     local started = os.clock()
-    local angle = 0
     local diedNear = spawner.Position
+    local woke = false
     while continue() and os.clock() - started < FIGHT_CAP do
-        diedNear = mobPosition(typeName, spawner) or diedNear
-        if #Monsters.chasingPlayer() > 0 then
-            Input.jump()
+        local at = mobPosition(typeName, spawner)
+        if at then
+            diedNear = at
+        elseif not woke and os.clock() - started > SPAWN_WAIT then
+            woke = true
+            Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
+                mode = "Walk",
+                fallbackTween = false,
+                tolerance = 3,
+                timeout = 3,
+                shouldContinue = continue,
+            })
         end
-        angle += math.pi / 3
-        local target = spawner.Position + Vector3.new(math.cos(angle) * CIRCLE_RADIUS, 0, math.sin(angle) * CIRCLE_RADIUS)
-        Movement.to(target, { mode = "Walk", tolerance = 3, timeout = 2, shouldContinue = continue })
-        diedNear = mobPosition(typeName, spawner) or diedNear
-        task.wait(0.2)
+        if healthShare() < HEALTH_FLEE and Player.alive() then
+            retryAt[spawner.Name] = os.clock() + RETRY_AFTER
+            Logger.warn(("Monsters: health is low, leaving %s (%s) for now"):format(typeName, spawner.Name))
+            return
+        end
+        Input.jump() -- ignored in the air, so this jumps again on each landing
+        task.wait(0.05)
     end
 
     if diedAt(typeName, spawner) then
@@ -211,17 +237,21 @@ function BugRun.run(job)
         kills[typeName] = (kills[typeName] or 0) + 1
         Logger.success(("Monsters: %s is down (%d this session)"):format(typeName, kills[typeName]))
         if Config.get("combat.bugloot") == true then
-            looting = true
             Runner.setStatus("Monsters: picking up what " .. typeName .. " dropped")
-            local ok, err = pcall(collectDrops, job, diedNear)
-            looting = false
-            if not ok then
-                error(err, 0)
-            end
+            collectDrops(job, diedNear)
         end
     elseif os.clock() - started >= FIGHT_CAP then
         Logger.warn(typeName .. " did not go down in " .. FIGHT_CAP .. " s; trying again later")
         retryAt[spawner.Name] = os.clock() + RETRY_AFTER
+    end
+end
+
+function BugRun.run(job)
+    busy = true
+    local ok, err = pcall(hunt, job)
+    busy = false
+    if not ok then
+        error(err, 0)
     end
 end
 
@@ -230,7 +260,7 @@ function BugRun.init()
         Name = "Bug run",
         Priority = 60,
         Ready = function()
-            return looting or BugRun.next() ~= nil
+            return busy or (healthShare() >= HEALTH_START and BugRun.next() ~= nil)
         end,
         Run = BugRun.run,
     })
