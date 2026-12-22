@@ -262,6 +262,35 @@ Data.FieldInfo = {
     ["Pepper Patch"] = { color = "Red", bees = 35 },
 }
 
+-- The nectar each field gives (NectarTypes.TypesForField) and each nectar's buff picture.
+Data.FieldNectar = {
+    ["Sunflower Field"] = "Satisfying",
+    ["Dandelion Field"] = "Comforting",
+    ["Mushroom Field"] = "Motivating",
+    ["Blue Flower Field"] = "Refreshing",
+    ["Clover Field"] = "Invigorating",
+    ["Strawberry Field"] = "Refreshing",
+    ["Spider Field"] = "Motivating",
+    ["Bamboo Field"] = "Comforting",
+    ["Pineapple Patch"] = "Satisfying",
+    ["Stump Field"] = "Motivating",
+    ["Cactus Field"] = "Invigorating",
+    ["Pumpkin Patch"] = "Satisfying",
+    ["Pine Tree Forest"] = "Comforting",
+    ["Rose Field"] = "Motivating",
+    ["Mountain Top Field"] = "Invigorating",
+    ["Coconut Field"] = "Refreshing",
+    ["Pepper Patch"] = "Invigorating",
+}
+Data.Nectars = {
+    { "Comforting", "8137322789" },
+    { "Invigorating", "8137321630" },
+    { "Motivating", "8137317537" },
+    { "Refreshing", "8137318809" },
+    { "Satisfying", "8137320184" },
+}
+Data.NectarSeconds = 86400 -- a full nectar buff bar
+
 -- Best field of a colour ("White", "Red", "Blue", or nil for any) that the
 -- player can enter with `bees` bees; `skip(field)` leaves fields out.
 function Data.bestField(color, bees, skip)

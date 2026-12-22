@@ -12,6 +12,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Util = require("Core/Util")
 local Logger = require("Core/Logger")
+local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local Stats = require("Features/Home/Stats")
@@ -21,16 +22,7 @@ local Report = {}
 local CHUNK = 1000 -- characters in one field (Discord allows 1024)
 local MAX_CHUNKS = 3
 
--- Buff bar pictures (ReplicatedStorage.Buffs definitions) and how long a
--- full bar lasts.
-local NECTARS = {
-    { "Comforting", "8137322789" },
-    { "Invigorating", "8137321630" },
-    { "Motivating", "8137317537" },
-    { "Refreshing", "8137318809" },
-    { "Satisfying", "8137320184" },
-}
-local NECTAR_SECONDS = 86400
+-- Buff bar pictures (ReplicatedStorage.Buffs definitions).
 local BLESSING_ICON = "8083443467"
 local DRIVES = { "RedDrive", "BlueDrive", "WhiteDrive", "GlitchedDrive", "BrokenDrive" }
 local BARS = { "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" }
@@ -76,10 +68,10 @@ end
 
 local function nectars()
     local lines = {}
-    for _, entry in ipairs(NECTARS) do
+    for _, entry in ipairs(Data.Nectars) do
         local fill = Hive.buffFill(entry[2])
         if fill and fill > 0 then
-            table.insert(lines, ("%s: %s left"):format(entry[1], Util.formatDuration(fill * NECTAR_SECONDS)))
+            table.insert(lines, ("%s: %s left"):format(entry[1], Util.formatDuration(fill * Data.NectarSeconds)))
         end
     end
     return lines

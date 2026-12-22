@@ -223,6 +223,9 @@ return {
 
     planters = {
         enabled = false,
+        method = "Manual", -- "Manual": each slot's field. "Nectar": the nectar running out
+        nectars = {}, -- nectars to keep up with "Nectar" (none chosen = all)
+        quests = false, -- plant where a quest task asks first
         slot1 = { enabled = true, planter = "Paper Planter", field = "Sunflower Field", hours = 1 },
         slot2 = { enabled = false, planter = "Plastic Planter", field = "Dandelion Field", hours = 1 },
         slot3 = { enabled = false, planter = "Candy Planter", field = "Strawberry Field", hours = 1 },

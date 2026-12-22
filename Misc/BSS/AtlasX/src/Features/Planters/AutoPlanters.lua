@@ -10,6 +10,10 @@
       (Atlas's method), otherwise the Activate (E) button.
     * Timers are stored in AtlasX/cache/planters-<player>.json so they
       survive rejoining.
+    * Which field: the slot's own, or (Planter Method "Nectar") a field of
+      the chosen nectar with the least buff time left, or (Auto Quest
+      Planters) a field an unfinished quest task asks for. No two planters
+      are put in one field.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -25,6 +29,9 @@ local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Remotes = require("Game/Remotes")
 local Input = require("Game/Input")
+local Data = require("Game/Data")
+local Hive = require("Game/Hive")
+local QuestData = require("Game/QuestData")
 
 local AutoPlanters = {}
 
@@ -124,16 +131,113 @@ local function actorId(model)
     return value and value.Value or nil
 end
 
+-- Another planter of ours is already in `field`.
+local function fieldTaken(field, exceptIndex)
+    for index = 1, SLOT_COUNT do
+        local entry = state[index]
+        if index ~= exceptIndex and entry and entry.planted and entry.field == field then
+            return true
+        end
+    end
+    return false
+end
+
+local function canPlant(field, index, bees)
+    local info = Data.FieldInfo[field]
+    return Fields.farmable(field) and Fields.zone(field) ~= nil and (not info or info.bees <= bees)
+        and not fieldTaken(field, index)
+end
+
+-- The most advanced field the hive can enter that gives `nectar` and has no planter yet.
+local function nectarField(nectar, index, bees)
+    local best, bestBees = nil, -1
+    for field, kind in pairs(Data.FieldNectar) do
+        local need = Data.FieldInfo[field] and Data.FieldInfo[field].bees or 0
+        if kind == nectar and canPlant(field, index, bees)
+            and (need > bestBees or (need == bestBees and field < best)) then
+            best, bestBees = field, need
+        end
+    end
+    return best
+end
+
+-- Auto Quest Planters: the field an unfinished quest task asks for.
+local function questField(index, bees)
+    local ok, quests = pcall(QuestData.active)
+    for _, quest in ipairs(ok and quests or {}) do
+        for _, questTask in ipairs(quest.Tasks) do
+            if not questTask.Done then
+                if questTask.Type == "Collect Nectar" then
+                    local field = questTask.NectarType and nectarField(questTask.NectarType, index, bees)
+                    if field then
+                        return field, questTask.NectarType .. " nectar for " .. quest.Name
+                    end
+                elseif questTask.Type == "Collect Pollen" and questTask.Zone and canPlant(questTask.Zone, index, bees) then
+                    return questTask.Zone, "pollen for " .. quest.Name
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Planter Method "Nectar": the chosen nectar with the least buff time left that no other
+-- planter is growing.
+local function nectarChoice(index, bees)
+    local wanted = Config.get("planters.nectars") or {}
+    local growing = {}
+    for other = 1, SLOT_COUNT do
+        local entry = state[other]
+        if other ~= index and entry and entry.planted and Data.FieldNectar[entry.field] then
+            growing[Data.FieldNectar[entry.field]] = true
+        end
+    end
+    local best, bestFill, bestField = nil, nil, nil
+    for _, nectar in ipairs(Data.Nectars) do
+        local name = nectar[1]
+        if (next(wanted) == nil or wanted[name]) and not growing[name] then
+            local fill = Hive.buffFill(nectar[2]) or 0
+            local field = nectarField(name, index, bees)
+            if field and (not bestFill or fill < bestFill) then
+                best, bestFill, bestField = name, fill, field
+            end
+        end
+    end
+    if best then
+        return bestField, best .. " nectar"
+    end
+    return nil
+end
+
+-- The field slot `index` should plant in now, and why.
+function AutoPlanters.chooseField(index)
+    local bees = Hive.beeCount()
+    if Config.get("planters.quests") == true then
+        local field, why = questField(index, bees)
+        if field then
+            return field, why
+        end
+    end
+    if Config.get("planters.method") == "Nectar" then
+        local field, why = nectarChoice(index, bees)
+        if field then
+            return field, why
+        end
+    end
+    return slotConfig(index).field, "slot setting"
+end
+
 local function plant(job, index)
     local slot = slotConfig(index)
     local offset = SLOT_OFFSETS[index]
-    local target = Fields.toWorld(slot.field, offset[1], offset[2])
+    local field, why = AutoPlanters.chooseField(index)
+    local target = Fields.toWorld(field, offset[1], offset[2])
     if not target then
-        Logger.warn("Planters: unknown field " .. tostring(slot.field))
+        Logger.warn("Planters: unknown field " .. tostring(field))
         retryAt[index] = os.clock() + RETRY_SECONDS
         return
     end
-    Runner.setStatus(("Planting %s in %s"):format(slot.planter, slot.field))
+    Runner.setStatus(("Planting %s in %s"):format(slot.planter, field))
     local arrived = Movement.to(target, {
         tolerance = 4,
         shouldContinue = function()
@@ -155,14 +259,14 @@ local function plant(job, index)
     state[index] = {
         planted = true,
         plantedAt = os.time(),
-        field = slot.field,
+        field = field,
         planter = slot.planter,
         x = position and position.X,
         y = position and position.Y,
         z = position and position.Z,
     }
     saveState()
-    Logger.info(("Planted %s in %s"):format(slot.planter, slot.field))
+    Logger.info(("Planted %s in %s (%s)"):format(slot.planter, field, why))
 end
 
 local function harvest(job, index)

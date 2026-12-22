@@ -226,6 +226,7 @@ AtlasFormat.SAME = {
     "rbc.materials",
     "rbc.materialsenabled",
     "planters.enabled",
+    "planters.method", -- "Nectar" means the same in Atlas; other methods act as Manual
     "toys.stickerstacker",
     "toys.windshrine",
     "vars.movement",

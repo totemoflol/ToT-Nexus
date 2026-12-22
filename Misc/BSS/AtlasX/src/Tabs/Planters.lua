@@ -4,13 +4,14 @@
     from Atlas's planters.* config keys and handlers ("Auto Planters",
     "Auto Quest Planters", planters.method / cycles / nectar); Atlas X's
     three manual slots follow. " !" marks Atlas features Atlas X does not
-    have yet.
+    have yet (planter cycles).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
+local Theme = require("UI/Theme")
 local AutoPlanters = require("Features/Planters/AutoPlanters")
 
 return function(window)
@@ -18,9 +19,23 @@ return function(window)
 
     local main = tab:AddSection("Planters")
     main:AddSwitch({ Text = "Auto Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
-    main:AddMissing("Dropdown", "Planter Method", { Note = "The three manual slots below are used." })
-    main:AddMissing("Switch", "Auto Quest Planters")
-    main:AddMissing("Dropdown", "Nectar Priority")
+    main:AddDropdown({
+        Text = "Planter Method",
+        Flag = "planters.method",
+        Options = { "Manual", "Nectar" },
+        Width = Theme.Sizes.WideControlWidth,
+        Tooltip = "Manual: each slot's own field. Nectar: the field of the nectar (from Nectar Priority) with the least buff time left; the slot keeps its planter and harvest time",
+    })
+    main:AddSwitch({
+        Text = "Auto Quest Planters",
+        Flag = "planters.quests",
+        Tooltip = "Plant first in the field a quest task asks for (nectar or pollen)",
+    })
+    local nectarNames = {}
+    for _, nectar in ipairs(Data.Nectars) do
+        table.insert(nectarNames, nectar[1])
+    end
+    main:AddModal({ Text = "Nectar Priority", Flag = "planters.nectars", Options = nectarNames })
     main:AddMissing("Slider", "Planter Cycles")
     local statusLabel = main:AddLabel({ Text = AutoPlanters.describe(), Sub = true })
     main:AddButton({
