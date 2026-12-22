@@ -21,6 +21,8 @@ local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Autofarm = require("Features/Farming/Autofarm")
+local Safety = require("Features/Farming/Safety")
+local MobAvoidance = require("Features/Combat/MobAvoidance")
 local QuestFarming = require("Features/Quests/QuestFarming")
 local Fields = require("Game/Fields")
 local Monsters = require("Game/Monsters")
@@ -98,7 +100,7 @@ local function allowed(info)
     if info.level < Config.get("puffshrooms.minlevel") or info.level > Config.get("puffshrooms.maxlevel") then
         return false
     end
-    if Config.isMember("puffshrooms.blacklist", info.field) then
+    if Config.isMember("puffshrooms.blacklist", info.field) or Safety.avoided(info.field) then
         return false
     end
     if info.field == "Coconut Field" and coconutCrabAlive() then
@@ -181,6 +183,14 @@ function Puffshrooms.run(job)
     local angle = 0
     local ok, err = pcall(function()
         while continue() and os.clock() - started < maxSeconds do
+            if MobAvoidance.threat(info.field) then
+                Runner.setStatus("Avoid Mobs: fighting in " .. info.field)
+                MobAvoidance.fight(info.field, continue)
+                if Safety.avoided(info.field) then
+                    return -- the mob won: leave this puffshroom
+                end
+                Runner.setStatus(("Puffshroom (lvl %d) in %s"):format(info.level, info.field))
+            end
             if not Autofarm.collectTargets(job, info.field, TOKEN_RADIUS) then
                 return
             end

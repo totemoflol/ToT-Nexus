@@ -1401,6 +1401,18 @@ effects, so no warning disks appeared; now let through while something farms the
 quest task) and Hide Duped Tokens (invisible only) are real now. Needs a Digital Bee. (4) Webhook: the tab (`Tabs/Order.lua`)
 and the feature (`Features/Registry.lua`) are commented out; code and config keys are kept.
 
+Changed 2026-12-22 (owner: "why does it keep dying to werewolf, it should auto check if theres a mob in that field and
+if there is it should kill and avoid it"). Superbia's tools did not load, so NOT seen live; causes found by reading:
+Avoid Mobs walked to the middle (maybe through the mob) and stood jumping (hits on a Ladybug were seen before), after
+45 s it ignored the mob for 10 min while farming beside it, Bug Run at 40% health stopped fighting but did not run, and
+a quick death was not counted by Safety (health >= 60 at the last sample). Now: `Game/Dodge.lua` (step to the spot
+farthest from every mob, inside the field, not passing close; jump) is used by Avoid Mobs and Bug Run; a chasing mob is
+never ignored; health under 40% or 60 s alive while chasing, or dying, = `Safety.flee(field)` (30 min or until more
+bees, only with Leave Dangerous Fields on) and a Tween to a safer field (Bug Run: or the hive), the spawner left too.
+Avoid Mobs also runs in Puffshrooms and before sprinkler placement. `Monsters.isTargetingPlayer` also compares names
+like Atlas. Offline: the dodge against a simulated chaser (under 2% of the time within 5 studs when the player is 3+
+studs/s faster; it cannot work against a faster mob) and the flee / ignore / Bug Run rules with stubs.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

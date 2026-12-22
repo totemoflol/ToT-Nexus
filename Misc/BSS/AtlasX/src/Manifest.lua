@@ -76,6 +76,7 @@ return {
     "Game/Bosses",
     "Game/Bugs",
     "Game/Data",
+    "Game/Dodge",
     "Game/Effects",
     "Game/Fields",
     "Game/GameModules",

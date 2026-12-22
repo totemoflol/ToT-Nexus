@@ -63,11 +63,15 @@ function Monsters.find(prefix, minLevel, maxLevel)
     return found
 end
 
--- True when the monster's Target value points at the local player's character.
+-- True when the monster's Target value points at the local player: their character, or anything
+-- else carrying their name (Atlas compares the names [handler 262 area, original ~36395]).
 function Monsters.isTargetingPlayer(monster)
     local target = monster:FindFirstChild("Target")
-    local character = Player.character()
-    return target ~= nil and character ~= nil and target.Value == character
+    local value = target and target.Value
+    if not value then
+        return false
+    end
+    return value == Player.character() or (typeof(value) == "Instance" and value.Name == Player.get().Name)
 end
 
 -- Monsters within `radius` studs of `position`.

@@ -87,7 +87,7 @@ return function(window)
     farm:AddSwitch({
         Text = "Leave Dangerous Fields",
         Flag = "autofarm.leavedanger",
-        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again",
+        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again. A mob that wins a fight (Avoid Mobs, Kill mob) gets its field left at once, for 30 minutes or until the hive has more bees",
     })
 
     -- Atlas X: stand on one spot facing one way, for collectors that hit in front

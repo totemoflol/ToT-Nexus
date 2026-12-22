@@ -104,7 +104,7 @@ return {
     },
 
     combat = {
-        avoidmobs = true, -- a bug in the field: go to the middle and jump until it is dead
+        avoidmobs = true, -- a bug in the field: keep out of its reach while the bees kill it; leave if it wins
         killvicious = false,
         viciousmin = 1,
         viciousmax = 12,

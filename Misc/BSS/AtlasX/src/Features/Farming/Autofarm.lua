@@ -231,10 +231,13 @@ local function collectTargets(job, field, radiusOverride, origin)
         end
         -- a bug in the field comes first (Avoid Mobs)
         if own and MobAvoidance.threat(field) then
-            Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+            Runner.setStatus("Avoid Mobs: fighting in " .. field)
             MobAvoidance.fight(field, function()
                 return Runner.shouldContinue(job)
             end)
+            if Autofarm.currentField() ~= field then
+                return false -- the bug won: on to the safer field
+            end
             Runner.setStatus("Farming " .. field)
             continue
         end
@@ -447,7 +450,7 @@ local function standFarm(job, field)
         end
         if MobAvoidance.threat(field) then
             Stand.release()
-            Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+            Runner.setStatus("Avoid Mobs: fighting in " .. field)
             MobAvoidance.fight(field, go)
             continue
         end
@@ -547,6 +550,15 @@ function Autofarm.run(job)
         Face.applyShiftLock() -- [Atlas] on reaching the field
     end
 
+    -- A bug already in the field is dealt with before anything else is set up there.
+    if MobAvoidance.threat(field) then
+        Runner.setStatus("Avoid Mobs: fighting in " .. field)
+        MobAvoidance.fight(field, continue)
+        if Autofarm.currentField() ~= field then
+            return
+        end
+    end
+
     -- The Ant Challenge asks for a sprinkler even when Auto Sprinkler is off.
     if (Config.get("autofarm.autosprinkler") or field == "Ant Field") and Sprinklers.needsPlacement(field) then
         Runner.setStatus("Placing sprinklers in " .. field)
@@ -574,8 +586,11 @@ function Autofarm.run(job)
                 return
             end
             if MobAvoidance.threat(field) then -- collectTargets looks only when something is to be collected
-                Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+                Runner.setStatus("Avoid Mobs: fighting in " .. field)
                 MobAvoidance.fight(field, continue)
+                if Autofarm.currentField() ~= field then
+                    return
+                end
                 Runner.setStatus("Farming " .. field)
             end
             local key = pointKey(target)

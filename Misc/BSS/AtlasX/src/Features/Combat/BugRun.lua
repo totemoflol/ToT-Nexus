@@ -3,17 +3,17 @@
     Kills the mobs switched on in Combat tab > Monsters (combat.bugtypes.<Type>).
 
     Each mob spawner has a timer (Game/Bugs.lua). When a switched-on mob's
-    timer says it is ready, the character goes to its spawner, STANDS STILL
-    and keeps jumping while the bees fight (walking round while jumping ran
-    into the mob); the fight ends when the timer starts counting again (the
-    mob is down). Then, with Collect Drops on, it picks up the tokens lying
+    timer says it is ready, the character goes to its spawner and, while the
+    bees fight, keeps out of the mob's reach, jumping (Game/Dodge.lua); the
+    fight ends when the timer starts counting again (the mob is down). Then, with Collect Drops on, it picks up the tokens lying
     round where the mob died. Every ready mob is done in one go before
     farming carries on.
 
     Health: a new fight starts only with HEALTH_START of it left, and below
-    HEALTH_FLEE the fight is left; farming meanwhile heals. A spawner whose
-    mob did that, or killed the player, is too strong for now: it is left
-    until the hive has more bees, or TOO_STRONG_RETRY.
+    HEALTH_FLEE the character flies away to a safer field (or the hive). A
+    spawner whose mob did that, or killed the player, is too strong for now:
+    it and its field are left until the hive has more bees, or
+    TOO_STRONG_RETRY.
 
     There is no time setting: it fights until the mob is dead. Only a safety
     cap (FIGHT_CAP, 5 minutes, like the bosses) keeps a mob that never spawns
@@ -30,7 +30,11 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
+local Safety = require("Features/Farming/Safety")
 local Bugs = require("Game/Bugs")
+local Data = require("Game/Data")
+local Dodge = require("Game/Dodge")
+local Fields = require("Game/Fields")
 local Hive = require("Game/Hive")
 local Tokens = require("Game/Tokens")
 local Monsters = require("Game/Monsters")
@@ -56,14 +60,6 @@ local kills = {} -- type -> mobs killed this session
 -- "nothing else is ready" or "health is down" must not cancel a fight or the drop pickup.
 local busy = false
 
-local function healthShare()
-    local humanoid = Player.humanoid()
-    if not humanoid or humanoid.MaxHealth <= 0 then
-        return 1
-    end
-    return humanoid.Health / humanoid.MaxHealth
-end
-
 local beesAt, beesValue = -math.huge, 0
 local function beeCount()
     if os.clock() - beesAt >= 2 then -- asked many times a second while walking
@@ -76,10 +72,31 @@ local function wanted(typeName)
     return Config.get("combat.bugtypes." .. typeName) == true
 end
 
+local fieldsNear = {} -- spawner name -> fields it stands in or beside (spawners do not move)
+
+local function fieldsOf(spawner)
+    local list = fieldsNear[spawner.Name]
+    if not list then
+        list = {}
+        for _, field in ipairs(Data.Fields) do
+            if Fields.contains(field, spawner.Position, 20) then
+                table.insert(list, field)
+            end
+        end
+        fieldsNear[spawner.Name] = list
+    end
+    return list
+end
+
 local function available(spawner)
     local bees = tooStrong[spawner.Name]
     if bees and beeCount() > bees then -- a bigger hive: try it again
         tooStrong[spawner.Name], retryAt[spawner.Name] = nil, nil
+    end
+    for _, field in ipairs(fieldsOf(spawner)) do
+        if Safety.avoided(field) then
+            return false
+        end
     end
     return os.clock() >= (retryAt[spawner.Name] or 0) and Bugs.reachable(spawner, beeCount()) and Bugs.isReady(spawner)
 end
@@ -87,6 +104,26 @@ end
 local function leaveAsTooStrong(spawner)
     tooStrong[spawner.Name] = beeCount()
     retryAt[spawner.Name] = os.clock() + TOO_STRONG_RETRY
+    for _, field in ipairs(fieldsOf(spawner)) do
+        Safety.flee(field) -- the mob walks its field: farming there is no safer
+    end
+end
+
+-- Flies out of the mob's reach: a safer field, else the hive.
+local function escape(job, spawner)
+    local field = fieldsOf(spawner)[1]
+    local away = field and Safety.avoided(field) and Safety.substitute(field)
+    local goal = (away and away ~= field and Fields.center(away)) or Player.hivePosition()
+    if goal then
+        Movement.to(goal + Vector3.new(0, 3, 0), {
+            mode = "Tween",
+            tolerance = 8,
+            label = "safety",
+            shouldContinue = function()
+                return Runner.shouldContinue(job)
+            end,
+        })
+    end
 end
 
 -- The weakest switched-on mob with a ready spawner, and that spawner (the
@@ -181,6 +218,18 @@ local function collectDrops(job, centre)
     end
 end
 
+-- The mobs to keep away from: this one (at `at`) and any other after the player.
+local function dangers(at)
+    local list = at and { at } or {}
+    for _, monster in ipairs(Monsters.chasingPlayer()) do
+        local position = Monsters.position(monster)
+        if position and (not at or (position - at).Magnitude > 1) then
+            table.insert(list, position)
+        end
+    end
+    return list
+end
+
 -- A death on the way or in the fight: leave that spawner for a while.
 local function diedAt(typeName, spawner)
     if Player.alive() then
@@ -201,15 +250,25 @@ local function hunt(job)
     end
     local ready = readyCount()
     Runner.setStatus(ready > 1 and ("Monsters: %s (%d ready)"):format(typeName, ready) or ("Monsters: " .. typeName))
+    -- the approach stops as soon as the mob is near: walking on would go into it
+    local met, nextLook = false, 0
+    local function beforeTheMob()
+        if os.clock() >= nextLook then
+            nextLook = os.clock() + 0.1
+            local at, here = mobPosition(typeName, spawner), Player.position()
+            met = met or (at ~= nil and here ~= nil and flat(at, here) < Dodge.NEAR)
+        end
+        return not met and continue()
+    end
     local arrived = Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
         tolerance = 8,
         label = typeName,
-        shouldContinue = continue,
+        shouldContinue = beforeTheMob,
     })
     if diedAt(typeName, spawner) then
         return
     end
-    if not arrived then
+    if not arrived and not met then
         if continue() then
             retryAt[spawner.Name] = os.clock() + RETRY_AFTER -- could not get there
         end
@@ -220,28 +279,40 @@ local function hunt(job)
     local started = os.clock()
     local diedNear = spawner.Position
     local woke = false
+    local field = fieldsOf(spawner)[1]
+    local area = field and Dodge.fieldArea(field) or Dodge.circleArea(spawner.Position, 30)
+    local state = {}
     while continue() and os.clock() - started < FIGHT_CAP do
         local at = mobPosition(typeName, spawner)
+        local threats = dangers(at) -- also a mob that chased the character far from its spawner
         if at then
             diedNear = at
-        elseif not woke and os.clock() - started > SPAWN_WAIT then
+        elseif #threats == 0 and not woke and os.clock() - started > SPAWN_WAIT then
             woke = true
+            met = false
             Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
                 mode = "Walk",
                 fallbackTween = false,
                 tolerance = 3,
                 timeout = 3,
-                shouldContinue = continue,
+                shouldContinue = beforeTheMob,
             })
         end
-        if healthShare() < HEALTH_FLEE and Player.alive() then
+        if Player.healthShare() < HEALTH_FLEE and Player.alive() then
+            Dodge.stop(state)
             leaveAsTooStrong(spawner)
-            Logger.warn(("Monsters: health is low, leaving %s (%s); trying again with more bees or in %d min"):format(typeName, spawner.Name, TOO_STRONG_RETRY // 60))
+            Logger.warn(("Monsters: %s is winning, flying off (%s); trying again with more bees or in %d min"):format(typeName, spawner.Name, TOO_STRONG_RETRY // 60))
+            escape(job, spawner)
             return
         end
-        Input.jump() -- ignored in the air, so this jumps again on each landing
+        if #threats > 0 then
+            Dodge.step(state, threats, area)
+        else
+            Input.jump() -- waiting for it to spawn
+        end
         task.wait(0.05)
     end
+    Dodge.stop(state)
 
     if diedAt(typeName, spawner) then
         return
@@ -273,7 +344,7 @@ function BugRun.init()
         Name = "Bug run",
         Priority = 60,
         Ready = function()
-            return busy or (healthShare() >= HEALTH_START and BugRun.next() ~= nil)
+            return busy or (Player.healthShare() >= HEALTH_START and BugRun.next() ~= nil)
         end,
         Run = BugRun.run,
     })

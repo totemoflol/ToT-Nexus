@@ -1460,7 +1460,7 @@ return {
     },
 
     combat = {
-        avoidmobs = true, -- a bug in the field: go to the middle and jump until it is dead
+        avoidmobs = true, -- a bug in the field: keep out of its reach while the bees kill it; leave if it wins
         killvicious = false,
         viciousmin = 1,
         viciousmax = 12,
@@ -3011,17 +3011,17 @@ BUNDLED_MODULES["Features/Combat/BugRun"] = function(...)
     Kills the mobs switched on in Combat tab > Monsters (combat.bugtypes.<Type>).
 
     Each mob spawner has a timer (Game/Bugs.lua). When a switched-on mob's
-    timer says it is ready, the character goes to its spawner, STANDS STILL
-    and keeps jumping while the bees fight (walking round while jumping ran
-    into the mob); the fight ends when the timer starts counting again (the
-    mob is down). Then, with Collect Drops on, it picks up the tokens lying
+    timer says it is ready, the character goes to its spawner and, while the
+    bees fight, keeps out of the mob's reach, jumping (Game/Dodge.lua); the
+    fight ends when the timer starts counting again (the mob is down). Then, with Collect Drops on, it picks up the tokens lying
     round where the mob died. Every ready mob is done in one go before
     farming carries on.
 
     Health: a new fight starts only with HEALTH_START of it left, and below
-    HEALTH_FLEE the fight is left; farming meanwhile heals. A spawner whose
-    mob did that, or killed the player, is too strong for now: it is left
-    until the hive has more bees, or TOO_STRONG_RETRY.
+    HEALTH_FLEE the character flies away to a safer field (or the hive). A
+    spawner whose mob did that, or killed the player, is too strong for now:
+    it and its field are left until the hive has more bees, or
+    TOO_STRONG_RETRY.
 
     There is no time setting: it fights until the mob is dead. Only a safety
     cap (FIGHT_CAP, 5 minutes, like the bosses) keeps a mob that never spawns
@@ -3038,7 +3038,11 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
+local Safety = require("Features/Farming/Safety")
 local Bugs = require("Game/Bugs")
+local Data = require("Game/Data")
+local Dodge = require("Game/Dodge")
+local Fields = require("Game/Fields")
 local Hive = require("Game/Hive")
 local Tokens = require("Game/Tokens")
 local Monsters = require("Game/Monsters")
@@ -3064,14 +3068,6 @@ local kills = {} -- type -> mobs killed this session
 -- "nothing else is ready" or "health is down" must not cancel a fight or the drop pickup.
 local busy = false
 
-local function healthShare()
-    local humanoid = Player.humanoid()
-    if not humanoid or humanoid.MaxHealth <= 0 then
-        return 1
-    end
-    return humanoid.Health / humanoid.MaxHealth
-end
-
 local beesAt, beesValue = -math.huge, 0
 local function beeCount()
     if os.clock() - beesAt >= 2 then -- asked many times a second while walking
@@ -3084,10 +3080,31 @@ local function wanted(typeName)
     return Config.get("combat.bugtypes." .. typeName) == true
 end
 
+local fieldsNear = {} -- spawner name -> fields it stands in or beside (spawners do not move)
+
+local function fieldsOf(spawner)
+    local list = fieldsNear[spawner.Name]
+    if not list then
+        list = {}
+        for _, field in ipairs(Data.Fields) do
+            if Fields.contains(field, spawner.Position, 20) then
+                table.insert(list, field)
+            end
+        end
+        fieldsNear[spawner.Name] = list
+    end
+    return list
+end
+
 local function available(spawner)
     local bees = tooStrong[spawner.Name]
     if bees and beeCount() > bees then -- a bigger hive: try it again
         tooStrong[spawner.Name], retryAt[spawner.Name] = nil, nil
+    end
+    for _, field in ipairs(fieldsOf(spawner)) do
+        if Safety.avoided(field) then
+            return false
+        end
     end
     return os.clock() >= (retryAt[spawner.Name] or 0) and Bugs.reachable(spawner, beeCount()) and Bugs.isReady(spawner)
 end
@@ -3095,6 +3112,26 @@ end
 local function leaveAsTooStrong(spawner)
     tooStrong[spawner.Name] = beeCount()
     retryAt[spawner.Name] = os.clock() + TOO_STRONG_RETRY
+    for _, field in ipairs(fieldsOf(spawner)) do
+        Safety.flee(field) -- the mob walks its field: farming there is no safer
+    end
+end
+
+-- Flies out of the mob's reach: a safer field, else the hive.
+local function escape(job, spawner)
+    local field = fieldsOf(spawner)[1]
+    local away = field and Safety.avoided(field) and Safety.substitute(field)
+    local goal = (away and away ~= field and Fields.center(away)) or Player.hivePosition()
+    if goal then
+        Movement.to(goal + Vector3.new(0, 3, 0), {
+            mode = "Tween",
+            tolerance = 8,
+            label = "safety",
+            shouldContinue = function()
+                return Runner.shouldContinue(job)
+            end,
+        })
+    end
 end
 
 -- The weakest switched-on mob with a ready spawner, and that spawner (the
@@ -3189,6 +3226,18 @@ local function collectDrops(job, centre)
     end
 end
 
+-- The mobs to keep away from: this one (at `at`) and any other after the player.
+local function dangers(at)
+    local list = at and { at } or {}
+    for _, monster in ipairs(Monsters.chasingPlayer()) do
+        local position = Monsters.position(monster)
+        if position and (not at or (position - at).Magnitude > 1) then
+            table.insert(list, position)
+        end
+    end
+    return list
+end
+
 -- A death on the way or in the fight: leave that spawner for a while.
 local function diedAt(typeName, spawner)
     if Player.alive() then
@@ -3209,15 +3258,25 @@ local function hunt(job)
     end
     local ready = readyCount()
     Runner.setStatus(ready > 1 and ("Monsters: %s (%d ready)"):format(typeName, ready) or ("Monsters: " .. typeName))
+    -- the approach stops as soon as the mob is near: walking on would go into it
+    local met, nextLook = false, 0
+    local function beforeTheMob()
+        if os.clock() >= nextLook then
+            nextLook = os.clock() + 0.1
+            local at, here = mobPosition(typeName, spawner), Player.position()
+            met = met or (at ~= nil and here ~= nil and flat(at, here) < Dodge.NEAR)
+        end
+        return not met and continue()
+    end
     local arrived = Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
         tolerance = 8,
         label = typeName,
-        shouldContinue = continue,
+        shouldContinue = beforeTheMob,
     })
     if diedAt(typeName, spawner) then
         return
     end
-    if not arrived then
+    if not arrived and not met then
         if continue() then
             retryAt[spawner.Name] = os.clock() + RETRY_AFTER -- could not get there
         end
@@ -3228,28 +3287,40 @@ local function hunt(job)
     local started = os.clock()
     local diedNear = spawner.Position
     local woke = false
+    local field = fieldsOf(spawner)[1]
+    local area = field and Dodge.fieldArea(field) or Dodge.circleArea(spawner.Position, 30)
+    local state = {}
     while continue() and os.clock() - started < FIGHT_CAP do
         local at = mobPosition(typeName, spawner)
+        local threats = dangers(at) -- also a mob that chased the character far from its spawner
         if at then
             diedNear = at
-        elseif not woke and os.clock() - started > SPAWN_WAIT then
+        elseif #threats == 0 and not woke and os.clock() - started > SPAWN_WAIT then
             woke = true
+            met = false
             Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
                 mode = "Walk",
                 fallbackTween = false,
                 tolerance = 3,
                 timeout = 3,
-                shouldContinue = continue,
+                shouldContinue = beforeTheMob,
             })
         end
-        if healthShare() < HEALTH_FLEE and Player.alive() then
+        if Player.healthShare() < HEALTH_FLEE and Player.alive() then
+            Dodge.stop(state)
             leaveAsTooStrong(spawner)
-            Logger.warn(("Monsters: health is low, leaving %s (%s); trying again with more bees or in %d min"):format(typeName, spawner.Name, TOO_STRONG_RETRY // 60))
+            Logger.warn(("Monsters: %s is winning, flying off (%s); trying again with more bees or in %d min"):format(typeName, spawner.Name, TOO_STRONG_RETRY // 60))
+            escape(job, spawner)
             return
         end
-        Input.jump() -- ignored in the air, so this jumps again on each landing
+        if #threats > 0 then
+            Dodge.step(state, threats, area)
+        else
+            Input.jump() -- waiting for it to spawn
+        end
         task.wait(0.05)
     end
+    Dodge.stop(state)
 
     if diedAt(typeName, spawner) then
         return
@@ -3281,7 +3352,7 @@ function BugRun.init()
         Name = "Bug run",
         Priority = 60,
         Ready = function()
-            return busy or (healthShare() >= HEALTH_START and BugRun.next() ~= nil)
+            return busy or (Player.healthShare() >= HEALTH_START and BugRun.next() ~= nil)
         end,
         Run = BugRun.run,
     })
@@ -3589,26 +3660,28 @@ BUNDLED_MODULES["Features/Combat/MobAvoidance"] = function(...)
 --[[
     Features/Combat/MobAvoidance.lua
     `combat.avoidmobs`: a bug in the field being farmed. The farmer stops
-    farming, goes to the middle of the field and jumps until it is dead (the
-    bees do the killing; jumping makes most attacks miss). Walking on while
-    jumping often ran into the monster.
+    farming and fights it: the bees do the killing while the character keeps
+    out of its reach, jumping (Game/Dodge.lua). If the bug wins (health under
+    FLEE_HEALTH, or still alive after GIVE_UP while it chases), the character
+    flies to a safer field and this one is left for a while (Safety.flee).
 
     Only the field bugs (Game/Bugs.lua types) count: one that is chasing the
     player, or one standing inside the field. Bosses, the Vicious Bee and the
     Ant Challenge have their own features.
 
-    Used by Autofarm: threat(field) is cheap enough to ask while walking,
-    fight(field, continue) does the standing and jumping.
+    Used by Autofarm and Puffshrooms: threat(field) is cheap enough to ask while
+    walking, fight(field, continue) does the fighting.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
+local Safety = require("Features/Farming/Safety")
 local Bugs = require("Game/Bugs")
+local Dodge = require("Game/Dodge")
 local Fields = require("Game/Fields")
 local Hive = require("Game/Hive")
-local Input = require("Game/Input")
 local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
@@ -3616,11 +3689,12 @@ local Player = require("Game/Player")
 local MobAvoidance = {}
 
 local FIELD_MARGIN = 10 -- studs round the field that still count as in it
-local CENTRE_RADIUS = 6 -- studs from the middle that count as there
 local CHASE_RADIUS = 60 -- a chasing bug farther off than this is not waited for
-local GIVE_UP = 45 -- seconds of one fight (too high a level to hit, or stuck somewhere)
--- A bug that survived GIVE_UP is too strong for this hive for now: every bug of the same
--- name (type and level) is left alone this long, or until the hive has more bees.
+local GIVE_UP = 60 -- seconds of one fight (too high a level to hit, or stuck somewhere)
+local FLEE_HEALTH = 0.4 -- of full health: below this a chasing bug has won
+-- A bug that survived GIVE_UP without chasing is stuck or out of reach: every bug of the same
+-- name (type and level) is left alone this long, or until the hive has more bees. A chasing
+-- one is never ignored.
 local TOO_STRONG_SECONDS = 600
 local CHECK_EVERY = 0.2
 
@@ -3656,10 +3730,10 @@ function MobAvoidance.threats(field)
         return found
     end
     for _, monster in ipairs(Monsters.all()) do
-        if isFieldBug(monster) and not leftAlone(monster) then
+        if isFieldBug(monster) then
             local at = Monsters.position(monster)
             if at and ((Monsters.isTargetingPlayer(monster) and (at - position).Magnitude <= CHASE_RADIUS)
-                or Fields.contains(field, at, FIELD_MARGIN)) then
+                or (not leftAlone(monster) and Fields.contains(field, at, FIELD_MARGIN))) then
                 table.insert(found, monster)
             end
         end
@@ -3679,53 +3753,91 @@ function MobAvoidance.threat(field)
     return lastAnswer
 end
 
-local function fromCentre(centre)
-    local position = Player.position()
-    if not position then
-        return 0
+local function chasing(threats)
+    for _, monster in ipairs(threats) do
+        if Monsters.isTargetingPlayer(monster) then
+            return monster
+        end
     end
-    return (Vector3.new(position.X, 0, position.Z) - Vector3.new(centre.X, 0, centre.Z)).Magnitude
+    return nil
 end
 
--- Goes to the middle of the field and jumps until no bug is left (or GIVE_UP).
--- `continue` returns false when the caller has to stop.
-function MobAvoidance.fight(field, continue)
-    local centre = Fields.center(field)
-    if not centre then
-        return
-    end
-    local started = os.clock()
-    local function goToCentre()
-        if fromCentre(centre) <= CENTRE_RADIUS then
-            return
+local function positions(threats)
+    local list = {}
+    for _, monster in ipairs(threats) do
+        local at = Monsters.position(monster)
+        if at then
+            table.insert(list, at)
         end
+    end
+    return list
+end
+
+-- The bug won: leaves `field` and flies to a safer one. False when there is none (or Leave
+-- Dangerous Fields is off).
+local function escape(field, name, continue)
+    Safety.flee(field)
+    local away = Safety.avoided(field) and Safety.substitute(field)
+    if not away or away == field then
+        return false
+    end
+    Logger.warn(("Avoid Mobs: %s is winning; leaving %s for %s"):format(name, field, away))
+    local centre = Fields.center(away)
+    if centre then
         Movement.to(centre + Vector3.new(0, 3, 0), {
-            mode = Config.get("autofarm.movement"),
-            avoid = false,
-            fallbackTween = false,
-            tolerance = CENTRE_RADIUS - 2,
-            timeout = 6,
+            mode = "Tween", -- flying: nothing on the ground reaches the character
+            tolerance = 8,
+            label = away,
             shouldContinue = continue,
         })
     end
+    return true
+end
+
+-- Fights the bugs in `field` until none is left, they win (escape) or GIVE_UP.
+-- `continue` returns false when the caller has to stop.
+function MobAvoidance.fight(field, continue)
+    local area = Dodge.fieldArea(field)
+    if not area then
+        return
+    end
+    local started = os.clock()
+    local state = {}
     local threats = MobAvoidance.threats(field)
     local lastLook = os.clock()
+    local cornered = false -- nowhere safer to go: keep dodging
+    local last = threats[1] and threats[1].Name or "the bug"
     while #threats > 0 and continue() and Config.get("combat.avoidmobs") and Player.alive() do
-        if os.clock() - started > GIVE_UP then
+        last = threats[1].Name
+        local chaser = chasing(threats)
+        local tooLong = os.clock() - started > GIVE_UP
+        if chaser and not cornered and (tooLong or Player.healthShare() < FLEE_HEALTH) then
+            Dodge.stop(state)
+            if escape(field, chaser.Name, continue) then
+                lastCheck = -math.huge
+                return
+            end
+            cornered = true
+        elseif not chaser and tooLong then
             for _, monster in ipairs(threats) do
                 tooStrong[monster.Name] = { untilTime = os.clock() + TOO_STRONG_SECONDS, bees = Hive.beeCount() }
             end
-            Logger.warn(("Avoid Mobs: %s survived %d s, too strong for now: ignored for %d minutes"):format(
-                threats[1].Name, GIVE_UP, TOO_STRONG_SECONDS // 60))
+            Logger.warn(("Avoid Mobs: %s survived %d s out of reach: ignored for %d minutes"):format(
+                last, GIVE_UP, TOO_STRONG_SECONDS // 60))
             break
         end
-        goToCentre()
-        Input.jump() -- ignored while in the air, so this jumps again on each landing
+        Dodge.step(state, positions(threats), area)
         task.wait(0.05)
         if os.clock() - lastLook >= CHECK_EVERY then
             lastLook = os.clock()
             threats = MobAvoidance.threats(field)
         end
+    end
+    Dodge.stop(state)
+    if not Player.alive() then
+        Safety.flee(field)
+        Logger.warn(("Avoid Mobs: died fighting %s in %s%s"):format(last, field,
+            Safety.avoided(field) and "; farming another field for a while" or ""))
     end
     lastCheck = -math.huge
 end
@@ -3756,6 +3868,8 @@ local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Autofarm = require("Features/Farming/Autofarm")
+local Safety = require("Features/Farming/Safety")
+local MobAvoidance = require("Features/Combat/MobAvoidance")
 local QuestFarming = require("Features/Quests/QuestFarming")
 local Fields = require("Game/Fields")
 local Monsters = require("Game/Monsters")
@@ -3833,7 +3947,7 @@ local function allowed(info)
     if info.level < Config.get("puffshrooms.minlevel") or info.level > Config.get("puffshrooms.maxlevel") then
         return false
     end
-    if Config.isMember("puffshrooms.blacklist", info.field) then
+    if Config.isMember("puffshrooms.blacklist", info.field) or Safety.avoided(info.field) then
         return false
     end
     if info.field == "Coconut Field" and coconutCrabAlive() then
@@ -3916,6 +4030,14 @@ function Puffshrooms.run(job)
     local angle = 0
     local ok, err = pcall(function()
         while continue() and os.clock() - started < maxSeconds do
+            if MobAvoidance.threat(info.field) then
+                Runner.setStatus("Avoid Mobs: fighting in " .. info.field)
+                MobAvoidance.fight(info.field, continue)
+                if Safety.avoided(info.field) then
+                    return -- the mob won: leave this puffshroom
+                end
+                Runner.setStatus(("Puffshroom (lvl %d) in %s"):format(info.level, info.field))
+            end
             if not Autofarm.collectTargets(job, info.field, TOKEN_RADIUS) then
                 return
             end
@@ -4621,10 +4743,13 @@ local function collectTargets(job, field, radiusOverride, origin)
         end
         -- a bug in the field comes first (Avoid Mobs)
         if own and MobAvoidance.threat(field) then
-            Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+            Runner.setStatus("Avoid Mobs: fighting in " .. field)
             MobAvoidance.fight(field, function()
                 return Runner.shouldContinue(job)
             end)
+            if Autofarm.currentField() ~= field then
+                return false -- the bug won: on to the safer field
+            end
             Runner.setStatus("Farming " .. field)
             continue
         end
@@ -4837,7 +4962,7 @@ local function standFarm(job, field)
         end
         if MobAvoidance.threat(field) then
             Stand.release()
-            Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+            Runner.setStatus("Avoid Mobs: fighting in " .. field)
             MobAvoidance.fight(field, go)
             continue
         end
@@ -4937,6 +5062,15 @@ function Autofarm.run(job)
         Face.applyShiftLock() -- [Atlas] on reaching the field
     end
 
+    -- A bug already in the field is dealt with before anything else is set up there.
+    if MobAvoidance.threat(field) then
+        Runner.setStatus("Avoid Mobs: fighting in " .. field)
+        MobAvoidance.fight(field, continue)
+        if Autofarm.currentField() ~= field then
+            return
+        end
+    end
+
     -- The Ant Challenge asks for a sprinkler even when Auto Sprinkler is off.
     if (Config.get("autofarm.autosprinkler") or field == "Ant Field") and Sprinklers.needsPlacement(field) then
         Runner.setStatus("Placing sprinklers in " .. field)
@@ -4964,8 +5098,11 @@ function Autofarm.run(job)
                 return
             end
             if MobAvoidance.threat(field) then -- collectTargets looks only when something is to be collected
-                Runner.setStatus("Avoid Mobs: jumping in the middle of " .. field)
+                Runner.setStatus("Avoid Mobs: fighting in " .. field)
                 MobAvoidance.fight(field, continue)
+                if Autofarm.currentField() ~= field then
+                    return
+                end
                 Runner.setStatus("Farming " .. field)
             end
             local key = pointKey(target)
@@ -6653,7 +6790,9 @@ BUNDLED_MODULES["Features/Farming/Safety"] = function(...)
     Leaves a field the hive is too weak for (`autofarm.leavedanger`). Monsters there can kill a small
     account in seconds, over and over. After DEATHS deaths in one field within WINDOW seconds the field
     is avoided for AVOID seconds: quest tasks for it are passed over, "Farm best field" skips it, and if
-    it is the chosen field the best other one is farmed instead. Then it is tried again.
+    it is the chosen field the best other one is farmed instead. Then it is tried again. A mob that wins
+    a fight (Avoid Mobs, Kill <mob>) gets its field left at once (Safety.flee), for FLEE_SECONDS or
+    until the hive has more bees.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -6665,6 +6804,7 @@ local Binder = require("Features/Binder")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local Hive = require("Game/Hive")
+local Monsters = require("Game/Monsters")
 local Player = require("Game/Player")
 
 local Safety = {}
@@ -6673,9 +6813,39 @@ local DEATHS = 2
 local WINDOW = 240
 local AVOID = 900
 local HURT_BELOW = 60 -- a death after being this hurt is a monster's; a reset goes from full health to none
+local HURT_CHASED = 95 -- ...or any hurt at all with a mob after the player a moment before
+local FLEE_SECONDS = 1800 -- a field whose mob won a fight
 
 local recent = {} -- field -> times of the last deaths there
 local avoidUntil = {} -- field -> os.clock() until which it is left alone
+local fled = {} -- field -> { untilTime, bees }
+
+local beesAt, bees = -math.huge, 0
+local function beeCount()
+    if os.clock() - beesAt >= 5 then -- asked often; reading the hive costs
+        beesAt, bees = os.clock(), Hive.beeCount()
+    end
+    return bees
+end
+
+-- A mob in `field` won a fight: leave it, until the hive has more bees or FLEE_SECONDS pass.
+function Safety.flee(field)
+    if field then
+        fled[field] = { untilTime = os.clock() + FLEE_SECONDS, bees = beeCount() }
+    end
+end
+
+local function fledFrom(field)
+    local entry = fled[field]
+    if not entry then
+        return false
+    end
+    if os.clock() >= entry.untilTime or beeCount() > entry.bees then
+        fled[field] = nil
+        return false
+    end
+    return true
+end
 
 -- Records a death in `field`; true when that makes the field avoided.
 function Safety.note(field, now)
@@ -6697,7 +6867,7 @@ function Safety.avoided(field)
     if not Config.get("autofarm.leavedanger") then
         return false
     end
-    return (avoidUntil[field] or 0) > os.clock()
+    return (avoidUntil[field] or 0) > os.clock() or fledFrom(field)
 end
 
 -- Not worth fleeing into: fields whose monsters kill a small hive just as fast.
@@ -6719,8 +6889,10 @@ end
 -- the other fields with strong monsters are left out as well.
 function Safety.bestField(color, bees)
     local weak = false
-    for name in pairs(avoidUntil) do
-        weak = weak or Safety.avoided(name)
+    for _, list in ipairs({ avoidUntil, fled }) do
+        for name in pairs(list) do
+            weak = weak or Safety.avoided(name)
+        end
     end
     if not weak then
         return Data.bestField(color, bees) or Data.bestField(nil, bees)
@@ -6737,9 +6909,10 @@ end
 function Safety.clear()
     recent = {}
     avoidUntil = {}
+    fled = {}
 end
 
-local lastField, lastHealth, dead = nil, 100, false
+local lastField, lastHealth, chasedAt, dead = nil, 100, -math.huge, false
 
 local function watch()
     local humanoid = Player.humanoid()
@@ -6749,9 +6922,13 @@ local function watch()
         lastHealth = health
         local position = Player.position()
         lastField = position and Fields.at(position) or nil
+        if #Monsters.chasingPlayer() > 0 then
+            chasedAt = os.clock()
+        end
     elseif not dead then
         dead = true
-        if lastField and lastHealth < HURT_BELOW and Safety.note(lastField, os.clock()) then
+        local byMob = lastHealth < HURT_BELOW or (os.clock() - chasedAt < 1 and lastHealth < HURT_CHASED)
+        if lastField and byMob and Safety.note(lastField, os.clock()) then
             Logger.warn(("Died %d times in %s; leaving it for %d minutes"):format(DEATHS, lastField, AVOID // 60))
         end
     end
@@ -16097,6 +16274,147 @@ Data.PuffshroomRarities = { "Common", "Rare", "Epic", "Legendary", "Mythic" }
 
 return Data
 end
+BUNDLED_MODULES["Game/Dodge"] = function(...)
+--[[
+    Game/Dodge.lua
+    Keeping out of a mob's reach while the bees kill it. Standing still and
+    jumping was still hit (seen on a Ladybug: about once a second), and walking
+    to the middle of the field could walk into the mob. So, while a mob is near:
+    step to the spot round the character that is farthest from every mob, stays
+    in the area and does not pass close to one. Jump all the while.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Fields = require("Game/Fields")
+local Input = require("Game/Input")
+local Player = require("Game/Player")
+
+local Dodge = {}
+
+Dodge.NEAR = 26 -- a mob closer than this (flat) is moved away from...
+local STOP = 34 -- ...until every mob is this far
+local STEP = 16 -- studs to the spot chosen each tick
+local DIRECTIONS = 16
+local PASS = 10 -- a way that comes this close to a mob is not taken
+local FAR_ENOUGH = 40 -- farther than this from every mob is no better
+local CENTRE_PULL = 0.05 -- per stud from the middle: a tie-break only (more pinned it near the mob in simulation)
+
+local function length(x, z)
+    return math.sqrt(x * x + z * z)
+end
+
+-- Flat distance from (px, pz) to the segment (ax, az)-(bx, bz).
+local function toSegment(px, pz, ax, az, bx, bz)
+    local abx, abz = bx - ax, bz - az
+    local squared = abx * abx + abz * abz
+    local t = squared > 0 and math.clamp(((px - ax) * abx + (pz - az) * abz) / squared, 0, 1) or 0
+    return length(px - (ax + abx * t), pz - (az + abz * t))
+end
+
+--[[
+    The spot to step to from (meX, meZ). `mobs` = { { x, z }, ... }; `area` =
+    { x, z (its middle), outside(x, z) -> studs outside it }; lastX, lastZ =
+    the direction taken before, or nil. Returns x, z, directionX, directionZ.
+]]
+function Dodge.pick(meX, meZ, mobs, area, lastX, lastZ)
+    local nearest = math.huge
+    for _, mob in ipairs(mobs) do
+        nearest = math.min(nearest, length(meX - mob.x, meZ - mob.z))
+    end
+    local bestX, bestZ, bestDX, bestDZ, bestScore
+    for index = 0, DIRECTIONS - 1 do
+        local angle = index / DIRECTIONS * 2 * math.pi
+        local dx, dz = math.cos(angle), math.sin(angle)
+        local x, z = meX + dx * STEP, meZ + dz * STEP
+        local closest, pass = math.huge, math.huge
+        for _, mob in ipairs(mobs) do
+            closest = math.min(closest, length(x - mob.x, z - mob.z))
+            pass = math.min(pass, toSegment(mob.x, mob.z, meX, meZ, x, z))
+        end
+        local score = math.min(closest, FAR_ENOUGH)
+        if pass < math.min(PASS, nearest - 0.5) then
+            score -= 100 + (PASS - pass) -- the way runs into it
+        end
+        score -= 2 * area.outside(x, z) + CENTRE_PULL * length(x - area.x, z - area.z)
+        if lastX then
+            score += 3 * (dx * lastX + dz * lastZ) -- no dithering
+        end
+        if not bestScore or score > bestScore then
+            bestX, bestZ, bestDX, bestDZ, bestScore = x, z, dx, dz, score
+        end
+    end
+    return bestX, bestZ, bestDX, bestDZ
+end
+
+-- A field, a little inside its edges.
+function Dodge.fieldArea(field)
+    local zone = Fields.zone(field)
+    if not zone then
+        return nil
+    end
+    local frame, size, middle = zone.CFrame, zone.Size, zone.Position
+    local halfX, halfZ = size.X / 2 - 3, size.Z / 2 - 3
+    return {
+        x = middle.X,
+        z = middle.Z,
+        outside = function(x, z)
+            local point = frame:PointToObjectSpace(Vector3.new(x, middle.Y, z))
+            return length(math.max(0, math.abs(point.X) - halfX), math.max(0, math.abs(point.Z) - halfZ))
+        end,
+    }
+end
+
+-- The ground within `radius` of `position` (a spawner outside every field).
+function Dodge.circleArea(position, radius)
+    return {
+        x = position.X,
+        z = position.Z,
+        outside = function(x, z)
+            return math.max(0, length(x - position.X, z - position.Z) - radius)
+        end,
+    }
+end
+
+--[[
+    One tick of a fight: steps away from the mobs at `positions` when one is
+    near, else stands; jumps either way. `state` is a table kept between ticks.
+]]
+function Dodge.step(state, positions, area)
+    local humanoid, root = Player.humanoid(), Player.root()
+    if not (humanoid and root) then
+        return
+    end
+    local here = root.Position
+    local mobs, nearest = {}, math.huge
+    for _, position in ipairs(positions) do
+        table.insert(mobs, { x = position.X, z = position.Z })
+        nearest = math.min(nearest, length(position.X - here.X, position.Z - here.Z))
+    end
+    if nearest < Dodge.NEAR or (state.moving and nearest < STOP) then
+        local x, z, dx, dz = Dodge.pick(here.X, here.Z, mobs, area, state.dx, state.dz)
+        state.moving, state.dx, state.dz = true, dx, dz
+        humanoid:MoveTo(Vector3.new(x, here.Y, z))
+    elseif state.moving then
+        state.moving, state.dx, state.dz = false, nil, nil
+        humanoid:MoveTo(here) -- stop
+    end
+    Input.jump() -- ignored in the air, so this jumps again on each landing
+end
+
+-- Ends the walk order a dodge left behind.
+function Dodge.stop(state)
+    if state.moving then
+        state.moving = false
+        local humanoid, root = Player.humanoid(), Player.root()
+        if humanoid and root then
+            humanoid:MoveTo(root.Position)
+        end
+    end
+end
+
+return Dodge
+end
 BUNDLED_MODULES["Game/Effects"] = function(...)
 --[[
     Game/Effects.lua
@@ -18545,11 +18863,15 @@ function Monsters.find(prefix, minLevel, maxLevel)
     return found
 end
 
--- True when the monster's Target value points at the local player's character.
+-- True when the monster's Target value points at the local player: their character, or anything
+-- else carrying their name (Atlas compares the names [handler 262 area, original ~36395]).
 function Monsters.isTargetingPlayer(monster)
     local target = monster:FindFirstChild("Target")
-    local character = Player.character()
-    return target ~= nil and character ~= nil and target.Value == character
+    local value = target and target.Value
+    if not value then
+        return false
+    end
+    return value == Player.character() or (typeof(value) == "Instance" and value.Name == Player.get().Name)
 end
 
 -- Monsters within `radius` studs of `position`.
@@ -19775,6 +20097,15 @@ end
 function Player.alive()
     local humanoid = Player.humanoid()
     return humanoid ~= nil and humanoid.Health > 0 and Player.root() ~= nil
+end
+
+-- Health as a share of full health (1 when there is no character).
+function Player.healthShare()
+    local humanoid = Player.humanoid()
+    if not humanoid or humanoid.MaxHealth <= 0 then
+        return 1
+    end
+    return humanoid.Health / humanoid.MaxHealth
 end
 
 -- Waits for a living character (after a reset/death). Returns the root part or nil.
@@ -23505,7 +23836,7 @@ return function(window)
     -- Monsters: the field mobs, weakest first (Features/Combat/BugRun.lua hunts the switched-on
     -- ones). Beside each: how many of its spawners are ready, the time left, or the bees needed.
     local monsters = tab:AddSection("Monsters", false, false)
-    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: go to the middle of the field and jump until it is dead" })
+    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the bees fight it while the character keeps out of its reach, jumping. If it wins, the character flies to a safer field and leaves this one for a while (Farming > Leave Dangerous Fields)" })
     local mobSwitches = {}
     for index = #Bugs.Types, 1, -1 do
         local typeName = Bugs.Types[index]
@@ -24391,7 +24722,7 @@ return function(window)
     farm:AddSwitch({
         Text = "Leave Dangerous Fields",
         Flag = "autofarm.leavedanger",
-        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again",
+        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again. A mob that wins a fight (Avoid Mobs, Kill mob) gets its field left at once, for 30 minutes or until the hive has more bees",
     })
 
     -- Atlas X: stand on one spot facing one way, for collectors that hit in front

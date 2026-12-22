@@ -36,6 +36,15 @@ function Player.alive()
     return humanoid ~= nil and humanoid.Health > 0 and Player.root() ~= nil
 end
 
+-- Health as a share of full health (1 when there is no character).
+function Player.healthShare()
+    local humanoid = Player.humanoid()
+    if not humanoid or humanoid.MaxHealth <= 0 then
+        return 1
+    end
+    return humanoid.Health / humanoid.MaxHealth
+end
+
 -- Waits for a living character (after a reset/death). Returns the root part or nil.
 function Player.waitForCharacter(timeout)
     local deadline = os.clock() + (timeout or 15)
