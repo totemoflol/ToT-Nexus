@@ -43,7 +43,9 @@ local RETRY_PAUSE = 180 -- after a use the game did not accept
 local NEAR_HIVE = 12
 
 local nextAt, lastCheck = 0, -math.huge
-local pending = nil -- the action found by ready()
+-- The action found by ready(). It stays set while the job runs: Runner.shouldContinue asks
+-- ready() again during the run, and a cleared one cancelled the trip to the hive at once.
+local pending = nil
 local rollCell = nil
 local startedRolling = false
 
@@ -156,8 +158,7 @@ local function ready()
     return pending ~= nil
 end
 
-local function run(job)
-    pending = nil
+local function batch(job)
     for _ = 1, MAX_PER_BATCH do
         if not Runner.shouldContinue(job) or not enabled() then
             return
@@ -188,6 +189,11 @@ local function run(job)
         end
         task.wait(STEP_WAIT)
     end
+end
+
+local function run(job)
+    batch(job)
+    pending = nil
     lastCheck = os.clock() - CHECK_EVERY + 2 -- look again shortly
 end
 
