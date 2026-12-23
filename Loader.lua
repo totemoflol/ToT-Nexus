@@ -15,6 +15,7 @@
         context.cancelled()            true once the window was closed
 ]]
 
+local NAME = "ToT Hub" -- what the player sees, whatever the game
 local BASE = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/"
 local VERSION = "2.0"
 local DOWNLOAD_TIMEOUT = 45
@@ -211,10 +212,10 @@ local function launch(entry, waitForScript, window)
     end
     if not chunk then
         step(1, "failed")
-        return false, ("%s could not be downloaded: %s"):format(entry.Script, tostring(reason))
+        return false, ("%s could not be downloaded: %s"):format(NAME, tostring(reason))
     end
     step(1, "done", "Connected")
-    step(2, "active", "Starting " .. entry.Script)
+    step(2, "active", "Starting " .. NAME)
 
     local finished, problem, abandoned = false, nil, false
     local deadline = os.clock() + START_SECONDS
@@ -234,7 +235,7 @@ local function launch(entry, waitForScript, window)
         if not ok then
             problem = tostring(result)
             if abandoned then -- the window is gone
-                notify(entry.Script .. ": " .. problem)
+                notify(NAME .. ": " .. problem)
             end
         end
         finished = true
@@ -250,7 +251,7 @@ local function launch(entry, waitForScript, window)
         step(2, "failed")
         return false, problem
     end
-    step(2, "done", entry.Script .. " is running")
+    step(2, "done", NAME .. " is running")
     return true
 end
 
