@@ -257,8 +257,7 @@ button("Close", "X", UDim2.new(1, -36, 0, 6), UDim2.fromOffset(26, 24), handle.S
 
 local function check()
     if (flying or jumping) and not onlyFriends() then
-        switch("fly", false)
-        switch("jump", false)
+        
         notify("Switched off: someone here is not your friend")
     end
 end
