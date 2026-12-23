@@ -193,7 +193,7 @@ local function stalls(pick, need)
         return false
     end
     local visit = onSite[pick.name]
-    if not visit then
+    if not visit or pick.remaining > visit.remaining then -- the first look, or its next tier
         onSite[pick.name] = { remaining = pick.remaining, seconds = 0 }
         return false
     end
