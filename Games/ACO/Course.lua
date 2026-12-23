@@ -657,6 +657,8 @@ function Course.walk(route, alive)
         end
         local direction = distance > 0.1 and flat(target - start).Unit or Vector3.zero
         local close = step.jump and 1.4 or step.edge and 0.35 or 0.9
+        -- MoveTo stops up to a stud short, so a leg that is walked through is aimed a little past its end
+        local aim = target + (step.jump and Vector3.zero or direction * 2)
         local nudged = false
         local last = root.Position
         while true do
@@ -686,7 +688,7 @@ function Course.walk(route, alive)
                 humanoid.Jump = true
                 limit = os.clock() + 1.2
             end
-            humanoid:MoveTo(target)
+            humanoid:MoveTo(aim)
             RunService.Heartbeat:Wait()
         end
     end
