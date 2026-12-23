@@ -78,16 +78,9 @@ Changed 2026-12-23 (owner): everything is open to everybody. `Premium.lua` (with
 gone; Emoji Mystery Potato AutoBuy is in the Shop tab (same saved flag `EmojiBuy`). `Loader/Whitelist.lua` stays: it only
 guards the admin panel and the import tool.
 
-## RAGDOLL BEASTS (`Games/RB/`, place 126155782129981), 2026-12-23
+## RAGDOLL BEASTS: dropped (2026-12-23, owner)
 
-PvP game; the server moves every body (all parts anchored on the client, 30 snapshots a second). The client only sends
-`Remotes.InputSnapshot` (move, look, left hand, right hand, jump), built from `getrenv()._G.classes.InputMain.GetInputState()`, which can be
-replaced. Read live: no jump in mid-air, a move of 4 is as fast as 1, credits come from Robux products or the auction house (whether wins pay
-is not known), cosmetics only. `Fly.lua` (run on its own, not in the hub's catalog): Fly Camera and High Jump (arms down / up every 0.3 s
-while jump is held), only while alone in the tutorial. Do not build anything here that helps against other players in a match.
-Tested live (Borxtzz, Delta, 9af3644): camera 40 studs a second forward and up, down and sideways, body still, camera back to the game;
-three High Jumps of 4 s each reached 4.1, 4.1 and 7.7 studs (plain: under 3); closing gives the game its own input back. Real mouse and key
-presses; NOT tested: a finger, the switch-off when a match starts or somebody joins.
+`Games/RB/` was removed; the fly camera panel and its notes are in the git history (9af3644, 7e0527d).
 
 ## AFK Clone Obby (`Games/ACO/`, place 122834286334543), 2026-12-23
 

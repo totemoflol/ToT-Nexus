@@ -24,7 +24,6 @@ Games/
   ACO/                  AFK Clone Obby
     Main.lua              what the hub runs, one file (generated)
     src/                  its source; the window comes from BSS/src/UI
-  RB/                   RAGDOLL BEASTS (Fly.lua, run on its own; not in the hub)
 Assets/               ToT.png, the badge on the toggle button
 Research/             nothing in here is loaded by a player
   BSS/atlas/            recovered script and notes
