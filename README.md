@@ -4,27 +4,29 @@
 loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Loader.lua"))()
 ```
 
-The loader finds the game you are in and runs its script. In any other game it
-lists the supported ones.
+The loader finds the game you are in and runs its script. In any other game it lists the supported ones.
 
-| Game | Script | File |
-|---|---|---|
-| Bee Swarm Simulator | ToT Hub | `Games/BSS/Atlas X Loader.lua` |
-| Idle Potato Game | ToT Hub | `Games/Idle Potato Game/MainScript.lua` |
-
-## Where things are
-
-| Path | What it is |
-|---|---|
-| `Loader.lua` | The loader. Its address must not change. |
-| `Loader/` | `Catalog.lua` (supported games) and `Interface.lua` (the window) |
-| `Games/<name>/` | The scripts of each game |
-| `Misc/BSS/AtlasX/` | The Bee Swarm script itself. Its address must not change. |
-| `Misc/BSS/atlas/`, `Misc/BSS/tools/` | Atlas research, its build tools and its offline tests (`tools/sim/`) |
-| `Projects/Idle Dinosaur/` | UI and design documents of the Idle Dinosaur game |
-| `tools/` | Developer tools, and the old script library |
-| `Whitelist.lua` | Global whitelist; the admin panel writes to it here |
-| `Archive/Old Loader/` | The loader before version 2.0 |
+```
+Loader.lua            start here; its address must not change
+Loader/               the loader's parts
+  Catalog.lua           supported games
+  Interface.lua         the window
+  Whitelist.lua         global whitelist (the admin panel writes to it here)
+  Tools/                admin panel, import tool
+Games/
+  BSS/                  Bee Swarm Simulator
+    Loader.lua            what the hub runs
+    dist/ToTHub.lua       the finished script in one file (generated)
+    Main.lua, src/        its source
+    Hive Monitor/
+  IPG/                  Idle Potato Game (MainScript.lua is what the hub runs)
+Research/             nothing in here is loaded by a player
+  BSS/atlas/            recovered script and notes
+  BSS/tools/            build script, offline tests (sim/), route recorder
+  Idle Dinosaur/        UI and design documents
+  Old Loader/           the loader before version 2.0 and its script library
+Misc/                 one file that forwards the old Bee Swarm address to the new one
+```
 
 ## Adding a game
 

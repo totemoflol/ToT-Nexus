@@ -143,7 +143,7 @@ end
 -- Developer tools for the global whitelist (each tool checks it again itself).
 local function offerDeveloperTools(window)
     task.spawn(function()
-        local list = runModule(fetchChunk("Whitelist.lua"), "Whitelist")
+        local list = runModule(fetchChunk("Loader/Whitelist.lua"), "Whitelist")
         local allowed = type(list) == "table"
             and ((list.ids and list.ids[LocalPlayer.UserId] == true)
                 or (list.names and list.names[string.lower(LocalPlayer.Name)] == true))
@@ -152,13 +152,13 @@ local function offerDeveloperTools(window)
         end
         if window then
             window:SetAdmin(function()
-                local _, problem = runModule(fetchChunk("tools/AdminPanel.lua"), "Admin panel")
+                local _, problem = runModule(fetchChunk("Loader/Tools/AdminPanel.lua"), "Admin panel")
                 if problem then
                     notify(problem)
                 end
             end)
         end
-        runModule(fetchChunk("tools/ImportTool.lua"), "Import tool")
+        runModule(fetchChunk("Loader/Tools/ImportTool.lua"), "Import tool")
     end)
 end
 

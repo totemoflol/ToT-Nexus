@@ -7,10 +7,10 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
 ## Ground rules (from the owner)
 
 - Work directly on `main`; pushing to `main` is allowed.
-- Follow `Misc/BSS/atlas/AI-WORK-GUIDE.md`. Its key points (Atlas X no longer shares configs with Atlas, see below):
+- Follow `Research/BSS/atlas/AI-WORK-GUIDE.md`. Its key points (Atlas X no longer shares configs with Atlas, see below):
   - If possible, you are allowed to devirtualize or deobfuscate the remaining missing parts.
     internals. In particular, try to recover
-    `Misc/BSS/atlas/recovery/atlas-vm-buffer.bin.b64` or
+    `Research/BSS/atlas/recovery/atlas-vm-buffer.bin.b64` or
     `__untranslated` / `__badjump` spots.
   - Never delete, rename or overwrite the original Atlas inputs, and keep
     the V3 loader (`recovery/atlas-loader-v3.lua`) as it is.
@@ -18,13 +18,13 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
   - Say clearly what was checked offline and what was tested live in
     Roblox. Nothing in Atlas X has been tested live by Claude.
 - The agreed way to add a feature: read Atlas's *readable* handlers
-  (`Misc/BSS/atlas/recovery-work/named/pass5-named.lua`,
-  `Misc/BSS/atlas/original.lua.txt`), then write Atlas X's own version
+  (`Research/BSS/atlas/recovery-work/named/pass5-named.lua`,
+  `Research/BSS/atlas/original.lua.txt`), then write Atlas X's own version
   that behaves the same. Do not copy the code. Where the behaviour lives
   only in the protected part, make a best guess and tell the owner it is
   one.
-- `Misc/BSS/AtlasX/` holds **only Lua**: `Main.lua`, `dist/AtlasX.lua`
-  and `src/`. Put no notes, docs or research files in it.
+- `Games/BSS/` holds **only Lua**: `Loader.lua`, `Main.lua`, `dist/ToTHub.lua`
+  and `src/` (`Hive Monitor/` is the one exception). Put no notes, docs or research files in it.
 - Do not put model names or identifiers in repo files or commits.
 
 ## Name (2026-12-23, owner)
@@ -42,29 +42,32 @@ and GUI object names keep the old name on purpose (the autoexec, saved configs a
 
 ## Repository layout and the loader
 
-See `README.md`. `Loader.lua` (root), `Whitelist.lua` (the admin panel commits to it) and `Misc/BSS/AtlasX/`
-(the owner's autoexec and Auto Rejoin load it) must keep their paths. `Loader/Catalog.lua` lists the games,
-`Loader/Interface.lua` is the window. `Games/BSS/Atlas X Loader.lua` only downloads and runs
-`Misc/BSS/AtlasX/dist/AtlasX.lua` (Main.lua as fallback), so there is one copy of Atlas X.
+See `README.md`. Reorganised 2026-12-23 (owner: loader, Games > BSS / IPG, Research). `Loader.lua` (root) must keep its path;
+`Loader/Whitelist.lua` is committed to by `Loader/Tools/AdminPanel.lua`. `Games/BSS/` is the Bee Swarm script (notes
+below say "Atlas X", older ones `Misc/BSS/AtlasX/`): `Loader.lua` (run by the hub), `Main.lua`, `src/`, `dist/ToTHub.lua`.
+Everything players never load is in `Research/`. Commit-pinned addresses from before the move keep the old paths
+(`<hash>/Misc/BSS/AtlasX/dist/AtlasX.lua`), also in `Main.lua`'s `PREVIOUS_BUILD` until it is raised to a newer build.
+`Misc/BSS/AtlasX/dist/AtlasX.lua` only forwards to the new bundle: autoexecs and copies started before the move use it.
+`Research/BSS/atlas/recovery/run-loader-v3.lua` starts the untouched V3 loader, whose own addresses name the old folder.
 
 Changed 2026-12-22: repository organised (Games/, Projects/, Archive/) and loader 2.0 written. A game script
-gets `context` (`status(text, seconds)`, `cancelled()`). The old library window (`tools/GeneralScripts.lua`) is
+gets `context` (`status(text, seconds)`, `cancelled()`). The old library window (`Research/Old Loader/GeneralScripts.lua`) is
 only opened by the archived loader now. Checked offline: 14 scenarios on mocked Roblox objects (both games,
 other game, joining, errors, retry, slow start, closing, running twice, no window) and a drawn preview of the
 window with a stand-in font and picture. NOT run in Roblox.
 
-## Atlas X layout (`Misc/BSS/AtlasX/`)
+## Atlas X layout (`Games/BSS/`)
 
 - `Main.lua` is the loader: `Source = "remote"` fetches `src/` files.
-  `dist/AtlasX.lua` is the single-file bundle. When the bundle fails to
+  `dist/ToTHub.lua` is the single-file bundle. When the bundle fails to
   start, `Main.lua` runs `PREVIOUS_BUILD` (a bundle by commit) instead and
   writes the reason to `AtlasX/start-error.txt`. Raise that commit once a
   newer build has been seen working in the game.
 - Loadstring for the owner:
-  `loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Misc/BSS/AtlasX/dist/AtlasX.lua"))()`
+  `loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/dist/ToTHub.lua"))()`
 - Every module starts with `local require = ...` and requires by path,
   e.g. `require("Game/Fields")`.
-- `src/Manifest.lua` and `dist/AtlasX.lua` are **generated**: after
+- `src/Manifest.lua` and `dist/ToTHub.lua` are **generated**: after
   changing anything in `src/`, rebuild them (see "Build and tests").
 - `src/Configuration/`:
   - `Defaults.lua` holds every setting.
@@ -173,7 +176,7 @@ Tested live 2026-12-12 (commits 5ae9a2d, 6a83198):
   Preset 1, save, reload; all 186 UI flags have defaults.
 - Backups of the owner's configs from before the migration:
   `AtlasX_Dev/backup/` in the executor workspace.
-- Build script: `Misc/BSS/tools/atlasx_build.py` (see below).
+- Build script: `Research/BSS/tools/atlasx_build.py` (see below).
 
 Changed 2026-12-13 (commits 473afa5..9df79e0):
 - Auto Progression: GetCost can return a list (honey + materials) for
@@ -462,17 +465,17 @@ Per Bug" slider and combat.bugrunwait are gone; it fights until the spawner time
 a 300 s safety cap (FIGHT_CAP, like the bosses' MAX_FIGHT) so a bug that never spawns cannot hold the
 character for ever.
 
-Changed 2026-12-14: cleanup and ChatGPT brief. `Misc/BSS/AtlasX/` was checked: only `.lua` files, no module
+Changed 2026-12-14: cleanup and ChatGPT brief. `Games/BSS/` was checked: only `.lua` files, no module
 unreferenced by `Main.lua`/`src`; the stale header of `Configuration/AtlasFormat.lua` (it still said Atlas X
-used Atlas's files) was corrected. The build script is now in the repo: `Misc/BSS/tools/atlasx_build.py <AtlasX dir>`
-(same output as the scratchpad copy; a rebuild of unchanged sources is byte-identical). `Misc/BSS/chatgpt.md`
+used Atlas's files) was corrected. The build script is now in the repo: `Research/BSS/tools/atlasx_build.py <AtlasX dir>`
+(same output as the scratchpad copy; a rebuild of unchanged sources is byte-identical). `Research/BSS/chatgpt.md`
 (outside `AtlasX/` on purpose, which stays Lua only) is the brief for ChatGPT to implement the " !" features:
 rules, load-time/performance rules, code layout, and per feature which Atlas handler (line ranges in
 `pass5-named.lua`) and config keys apply, marked READABLE / PARTIAL / PROTECTED. Offline only: nothing in the
 brief was run in the game.
 
 Changed 2026-12-14 — Toys > Wind Shrine now shows a read-only Favour label in
-`Misc/BSS/AtlasX/src/Tabs/Toys.lua`. It uses the cached value identified in
+`Games/BSS/src/Tabs/Toys.lua`. It uses the cached value identified in
 handler 66. After startup it checks every five seconds while the tab is visible
 and the section is expanded. Missing data shows "Unavailable" and logs one
 warning. The label is independent of Auto Wind Shrine and has no saved setting.
@@ -513,7 +516,7 @@ Changed 2026-12-14: Walk mode walks into walls (owner report). `Game/Movement.lu
 a jump when stuck: no path planning. Read for the fix: Atlas does not use PathfindingService in its readable part; it runs its
 own A* over a waypoint graph (handler 191, lines 37976-38229; edge labels "", Jump, Jump1, CoconutJump, MultiJump, Drop, Wait and
 cannon/portal/slingshot actions) and follows the result in handler 185 (36917-37105); the graph data itself is protected, so
-Atlas X needs its own source (PathfindingService plus a small hand-checked route table). `Misc/BSS/chatgpt.md` was REPLACED by a
+Atlas X needs its own source (PathfindingService plus a small hand-checked route table). `Research/BSS/chatgpt.md` was REPLACED by a
 brief for ChatGPT for this one task (design, performance rules, four probe scripts for the owner to run in the game because the
 map cannot be seen offline, build/test steps, live test list). The probes were only compile-checked. Nothing in Atlas X was
 changed for this yet. Owner then asked for a more complex, better solution (executor Astra 6.3): the brief now describes a
@@ -618,7 +621,7 @@ Patch on foot with 10 jumps 5 times (17-25 s; two runs needed one restart at ste
 (walking down, 11.4 s) every time. Other recorded routes can be added to `RecordedRoutes.list` the same way (Stump Field is the
 other field still using the Tween fallback).
 
-Changed 2026-12-15 (Route Recorder): `Misc/BSS/tools/RouteRecorder.lua` (a tool for the owner, not part of Atlas X; the owner
+Changed 2026-12-15 (Route Recorder): `Research/BSS/tools/RouteRecorder.lua` (a tool for the owner, not part of Atlas X; the owner
 runs it by loadstring while walking by hand). Draggable window: name box, REC / PAUSE (one button), UNDO PIECE, CLOSE ROUTE, NEW
 ROUTE, COPY LUA, COPY JSON, "-" minimizes. A route is recorded in pieces (REC ... PAUSE, repeat). Samples every 0.1 s (kept when
 moved 0.6 studs or each second) with state, floor part, normal, glider; events for jump key, state changes and the E key. CLOSE
@@ -681,7 +684,7 @@ short flights are clear and they save < 1.5 s). Live: Mountain Top -> hive 12.7 
 829 studs), Pine Tree -> hive 15.6 s with 3.2 s of glide ("about 4 s faster, planned in 22 ms"), Clover -> hive 11.0 s ("2 s faster"). Not tested:
 through the full Atlas X, without a glider, the failure path (glider not opening).
 
-Changed 2026-12-15 (ChatGPT brief): `Misc/BSS/chatgpt.md` was rewritten (the old Walk-pathfinding brief is in git history). Part A is a step-by-step
+Changed 2026-12-15 (ChatGPT brief): `Research/BSS/chatgpt.md` was rewritten (the old Walk-pathfinding brief is in git history). Part A is a step-by-step
 setup of a live link between ChatGPT and the owner's game on the owner's Ubuntu VPS (an MCP server bound to 127.0.0.1 behind a Caddy
 reverse proxy with TLS and a secret path, ufw, a systemd unit, the Lua side connecting out over wss); Part B is the working brief for Atlas X
 (rules, movement stack, measured facts, build, how to test live, open work). Offline only: nothing in Part A was run; the MCP server project
@@ -703,7 +706,7 @@ logic tested with stub modules in a Luau interpreter; NOTHING of this was seen i
   `FarmState.override(exceptSource)` is new. Logic checked with stubs (8 cases). The tree's look, the switch showing/hiding and the crab trip: NOT seen.
 - Baked routes: `Game/BakedRoutes.lua` (empty list + `find(start, goal, bees)`, 10 stub tests pass), used first by `Movement.walkTo` (setting `vars.walkbaked`,
   Config > Movement > Use Baked Routes; a baked route has no planning, no glide shortcuts; a stuck step still replans). `Movement.transportsFor(target)` is exported.
-  `Misc/BSS/tools/BakeRoutes.lua` (executor script, uses the test loader getgenv().AXG) writes the entries for every field both ways to AtlasX_Recordings/baked-routes.lua
+  `Research/BSS/tools/BakeRoutes.lua` (executor script, uses the test loader getgenv().AXG) writes the entries for every field both ways to AtlasX_Recordings/baked-routes.lua
   and the clipboard. TO DO in the game: run it, paste the text into BakedRoutes.list, walk every route once, keep the ones that arrive.
 
 Changed 2026-12-15 (Coconut Crab kill method, tested live through the full Atlas X): the owner pointed at Atlas's crab kill: an invisible platform
@@ -1502,7 +1505,7 @@ starts in 1.5 s from the bundle without the fallback (longest frame 0.13 s); 12 
 unload leaves no window, handle or movers. 8 min of farming: 59.6 FPS, longest frame 0.073 s, no stall over 0.12 s, no
 script errors. 12 Ladybugs / Rhino Beetles killed, health 100 the whole time, 0 deaths. Trips of 100-550 studs all
 `[Tween OK]`. One conversion (Convert Now): flew 546 studs to the pad, emptied the bag, flew back. Quest turned in and
-the next one taken, egg hatched, Royal Jelly on a Basic Bee. `PREVIOUS_BUILD` is now ac6a0f0.
+the next one taken, egg hatched, Royal Jelly on a Basic Bee. `PREVIOUS_BUILD` was ac6a0f0 (a9083e0 since the reorganisation: ToT Hub, Precise paused).
 Found and fixed (4bf3c83): a Werewolf stops at the edge of its area, 28 studs from the middle of Pumpkin Patch, and its
 `Target` goes on and off every second. Avoid Mobs stood there for 60 s, "ignored" it and then flew back to the middle 5
 times in 5 s. Now: 15 s with no mob within 22 studs and none losing health ends the fight, and an ignored mob counts
@@ -1594,7 +1597,7 @@ The SUPERBIA MCP server runs Luau in the owner's Roblox client (Delta).
 "403 Forbidden" is Superbia's own server refusing, not the game.
 
 A dev loader is installed in the executor workspace:
-- `AtlasX_Dev/run.lua` downloads main's `dist/AtlasX.lua` to
+- `AtlasX_Dev/run.lua` downloads main's `dist/ToTHub.lua` to
   `AtlasX_Dev/base.lua` (again when `getgenv().AtlasXDevRefresh = true`),
   swaps in modules from `AtlasX_Dev/overrides/` (file name = module path
   with "/" as ".", e.g. `Game.Movement.lua`), and exposes the module loader
@@ -1607,11 +1610,11 @@ A dev loader is installed in the executor workspace:
 
 ## Build and tests
 
-- `python3 Misc/BSS/tools/atlasx_build.py Misc/BSS/AtlasX` writes `src/Manifest.lua` and `dist/AtlasX.lua`. Run it
+- `python3 Research/BSS/tools/atlasx_build.py Games/BSS` writes `src/Manifest.lua` and `dist/ToTHub.lua`. Run it
   after every change in `src/` or `Main.lua`; a rebuild of unchanged sources is byte-identical.
 - Check syntax with `luau-compile` and lint with `luau-analyze` (official Luau release, `luau-ubuntu.zip` from the
   GitHub releases). Unknown Roblox globals are expected.
-- `Misc/BSS/tools/sim/` runs the whole of Atlas X offline: `LUAU=<path to luau> python3 Misc/BSS/tools/sim/run.py --all`
+- `Research/BSS/tools/sim/` runs the whole of Atlas X offline: `LUAU=<path to luau> python3 Research/BSS/tools/sim/run.py --all`
   (start, all switches, four farming sessions, 10 things that go wrong, controls, touch at 4 screen sizes, unload,
   settings kept, broken bundle; under a minute). One test: `run.py play --pre 'MINUTES = 1'`; the names are the files in
   `tests/`. `mock/` is Roblox (classes from the API dump, scheduler, layout, physics, services), `world.luau` a small Bee

@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Runs Atlas X in a copy of Roblox that is only a program: no game, no account, no network.
+
+    run.py start                          one test (tests/start.luau), printed in full
+    run.py play --pre 'MINUTES = 1'       Lua run first; the globals are named in the tests
+    run.py start --dist                   dist/ToTHub.lua instead of the files in src/
+    run.py --all                          the whole round, four at a time, ok or FAIL per test
+    run.py look --pictures DIR            also writes the screens as JSON for draw.js
+
+Needs the Luau command line (github.com/luau-lang/luau, releases): $LUAU, or `luau` on the PATH.
+What passes here still has to be looked at in the game: map, server and looks are stand-ins.
+"""
+import argparse, concurrent.futures, json, os, re, shutil, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCE = os.path.normpath(os.path.join(HERE, *['..'] * 4, 'Games', 'BSS'))
+RAW = 'https://raw.githubusercontent.com/totemoflol/ToT-Nexus/'
+MOCK = ['classes', 'fonts', 'values', 'engine', 'physics', 'services']
+
+
+def read(path):
+    with open(path, encoding='utf-8') as file:
+        return file.read()
+
+
+def quote(text):
+    level = 0
+    while ']' + '=' * level + ']' in text or text.endswith(']' + '=' * level):
+        level += 1
+    return '[' + '=' * level + '[\n' + text + ']' + '=' * level + ']'
+
+
+def previous_build():
+    """The bundle Main.lua falls back to, from the git history."""
+    commit = re.search(r'ToT-Nexus/([0-9a-f]{40})/', read(os.path.join(SOURCE, 'Main.lua'))).group(1)
+    text = subprocess.run(['git', 'show', commit + ':Misc/BSS/AtlasX/dist/AtlasX.lua'], cwd=HERE,
+                          capture_output=True, text=True, check=True).stdout
+    return RAW + commit + '/Misc/BSS/AtlasX/dist/AtlasX.lua', text
+
+
+def run(test, pre='', dist=False, source=SOURCE, pictures=None):
+    luau = os.environ.get('LUAU') or shutil.which('luau')
+    if not luau:
+        sys.exit('Luau was not found: set LUAU to the program (github.com/luau-lang/luau, releases)')
+    dist = dist or test == 'broken'
+    files = {}
+    for folder, _, names in os.walk(source):
+        for name in names:
+            path = os.path.relpath(os.path.join(folder, name), source).replace(os.sep, '/')
+            if name.endswith('.lua') and (dist or not path.startswith('dist/')):
+                files[RAW + 'main/Games/BSS/' + path] = read(os.path.join(source, path))
+    if test == 'broken':
+        url, text = previous_build()
+        files[url] = text
+    parts = ['DIST = true' if dist else '', pre]
+    parts += [read(os.path.join(HERE, 'mock', name + '.luau')) for name in MOCK]
+    parts += ['do'] + ['SIM.http[%s] = %s' % (json.dumps(k), quote(v)) for k, v in sorted(files.items())] + ['end']
+    parts += [read(os.path.join(HERE, name + '.luau')) for name in ('world', 'lib', 'picture')]
+    parts.append(read(os.path.join(HERE, 'tests', test + '.luau')))
+    with tempfile.TemporaryDirectory() as folder:
+        with open(os.path.join(folder, 'program.luau'), 'w', encoding='utf-8') as file:
+            file.write('\n'.join(parts))
+        done = subprocess.run([os.path.abspath(luau), '-O1', 'program.luau'], cwd=folder, capture_output=True,
+                              text=True, timeout=900)
+    lines = []
+    for line in done.stdout.splitlines():
+        if line.startswith('@@SNAP '):
+            _, name, body = line.split(' ', 2)
+            if pictures:
+                os.makedirs(pictures, exist_ok=True)
+                with open(os.path.join(pictures, name + '.json'), 'w', encoding='utf-8') as file:
+                    file.write(body)
+        else:
+            lines.append(line)
+    if done.returncode:
+        lines.append('FAIL\tthe program stopped: ' + done.stderr[-3000:])
+    return lines
+
+
+def passed(lines):
+    return any(re.fullmatch(r'errors\s+0', line) for line in lines) and not any(l.startswith('FAIL') for l in lines)
+
+
+def configs(pre='', dist=False, source=SOURCE, pictures=None):
+    """Settings written by one start are the same after the next."""
+    wrote = run('config_write', pre, dist, source)
+    saved = [line for line in wrote if line.startswith('@@CONFIG ')]
+    if not saved or not passed(wrote):
+        return wrote + ['FAIL\tno settings were saved']
+    data = json.loads(saved[0][9:])
+    files = '{' + ', '.join('[%s] = %s' % (json.dumps(k), quote(v)) for k, v in data['files'].items()
+                            if isinstance(v, str)) + '}'
+    folders = sorted({k[:i] for k in data['files'] for i, letter in enumerate(k) if letter == '/'})
+    folders = '{' + ', '.join('[%s] = true' % json.dumps(name) for name in folders) + '}'
+    before = 'FILESYS = %s\nFOLDERS = %s\nWANTED = %s\n' % (files, folders, quote(json.dumps(data['values'])))
+    return run('config_read', before + pre, dist, source)
+
+
+def whole_round():
+    jobs = [('start', '', False), ('start', '', True), ('controls', '', False), ('controls', '', True),
+            ('unload', '', False), ('unload', '', True), ('configs', '', False)]
+    jobs += [('switches', 'PART, PARTS = %d, 4' % part, False) for part in range(4)]
+    farm = 'autofarm.enabled=true;autofarm.field1=Sunflower Field'
+    jobs += [('play', 'SET = "%s"' % setting, False) for setting in (
+        farm, farm + ';vars.movement=Walk',
+        'autofarm.enabled=true;autofarm.field1=Pineapple Patch;combat.avoidmobs=true',
+        farm + ';toys.enabled=true;autoquest.enabled=true;questfarming.enabled=true;planters.enabled=true;'
+        'combat.bugtypes.Ladybug=true;combat.bugtypes.Rhino Beetle=true;autofarm.farmbadges=true')]
+    jobs += [('scenes', 'SCENE = "%s"' % name, False) for name in re.findall(
+        r'^function SCENES\.(\w+)', read(os.path.join(HERE, 'tests', 'scenes.luau')), re.M)]
+    jobs += [('touch', 'TOUCH, VIEWX, VIEWY = true, %d, %d' % size, True)
+             for size in ((844, 390), (667, 375), (800, 450), (1180, 820))]
+    jobs += [('broken', 'BREAK_AT = %s' % json.dumps(at) + more, True) for at, more in (
+        ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ''),
+        ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ' NO_PREVIOUS = true'))]
+    good = True
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        work = [(job, pool.submit(configs, *job[1:]) if job[0] == 'configs' else pool.submit(run, *job))
+                for job in jobs]
+        for (test, pre, dist), result in work:
+            lines = result.result()
+            ok = passed(lines)
+            good = good and ok
+            print('%-5s%s%s  %s' % ('ok' if ok else 'FAIL', test, ' (bundle)' if dist else '', pre[:90]), flush=True)
+            if not ok:
+                bad = [l for l in lines if l.startswith(('FAIL', 'ERR', 'differs'))]
+                print('\n'.join('       ' + l[:300] for l in bad[:8]), flush=True)
+    return good
+
+
+def main():
+    options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    options.add_argument('test', nargs='?')
+    options.add_argument('--all', action='store_true')
+    options.add_argument('--pre', default='')
+    options.add_argument('--dist', action='store_true')
+    options.add_argument('--source', default=SOURCE)
+    options.add_argument('--pictures')
+    given = options.parse_args()
+    if given.all:
+        sys.exit(0 if whole_round() else 1)
+    if not given.test:
+        options.error('name a test, or --all')
+    lines = (configs if given.test == 'configs' else lambda *rest: run(given.test, *rest))(
+        given.pre, given.dist, given.source, given.pictures)
+    print('\n'.join(lines))
+    sys.exit(0 if passed(lines) else 1)
+
+
+if __name__ == '__main__':
+    main()

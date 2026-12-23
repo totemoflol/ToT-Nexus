@@ -16,14 +16,14 @@ return {
     {
         Name = "Bee Swarm Simulator",
         About = "Farming, quests, hive and bosses",
-        Path = "Games/BSS/Atlas X Loader.lua",
+        Path = "Games/BSS/Loader.lua",
         PlaceIds = { 1537690962 },
         Accent = Color3.fromRGB(246, 187, 66),
     },
     {
         Name = "Idle Potato Game",
         About = "Selling, upgrades and rebirths",
-        Path = "Games/Idle Potato Game/MainScript.lua",
+        Path = "Games/IPG/MainScript.lua",
         PlaceIds = { 122079988266644 },
         UniverseId = 9655897254,
         Accent = Color3.fromRGB(226, 150, 98),
