@@ -530,7 +530,7 @@ function Window:ReserveTab(options)
     tab.Built = false
     tab.Placeholder = Create.text({
         Name = "Loading",
-        Text = "Loading " .. options.Name .. "...",
+        Text = "Loading " .. (options.Title or options.Name) .. "...",
         TextColor3 = "@Hint",
         TextXAlignment = Enum.TextXAlignment.Center,
         Size = UDim2.fromScale(1, 1),

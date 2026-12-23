@@ -1,5 +1,5 @@
 -- Pictures of the tabs after two minutes of farming (run.py --pictures). THEMES and TABS are lists
--- with commas; "Farming/Farm Settings" opens only that folder.
+-- with commas; "Farming/Field Settings" opens only that folder.
 SIM.layoutEvery = 0
 SIM.boot()
 SIM.run(2)

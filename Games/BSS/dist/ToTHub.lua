@@ -630,6 +630,410 @@ end
 
 return AtlasFormat
 end
+BUNDLED_MODULES["Configuration/AtlasImport"] = function(...)
+--[[
+    Configuration/AtlasImport.lua
+    Turns a config made with the Atlas script into ToT Hub settings and says what it could not take over.
+
+        local result = AtlasImport.convert(config, current)
+        result.Settings    a whole settings table (Configuration/Defaults.lua)
+        result.Groups      { { Title, Items = { "Puppy Balls", ... } }, ... } for the player to read
+
+    Configuration/AtlasFormat.lua knows the keys the two have in common; the rest is here, checked
+    against a real Atlas config with every key in it (its default.json, 2026-12-23). Only what the
+    config has switched on is listed, and what belongs to another switch only when that one is on too.
+    Nothing that deletes, or that can get the player kicked, is switched on by a conversion.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local AtlasFormat = require("Configuration/AtlasFormat")
+local Defaults = require("Configuration/Defaults")
+local Paused = require("Configuration/Paused")
+local Util = require("Core/Util")
+local Data = require("Game/Data")
+local TokenKinds = require("Game/TokenKinds")
+
+local AtlasImport = {}
+
+-- An Atlas config has these; one is recognised by a few of them.
+local CATEGORIES = {
+    "autofarm", "autoquest", "convert", "combat", "vars", "toys", "planters", "puffshrooms", "rbc", "face", "beesmas",
+    "dispensers", "boosters", "antilag", "memorymatch", "stickbug", "amulet", "sprouts",
+}
+local ENOUGH = 4
+
+-- Kept from the player's own settings: Atlas has nothing like them.
+local KEPT = { "hive.saved", "hive.savedname", "progression.saved", "autofarm.standspots", "special.lite" }
+
+local PATTERN_STARTS = { "Top Left", "Top Right", "Bottom Left", "Bottom Right", "Closest" }
+local SPROUT_RARITIES = { "Basic", "Rare", "Epic", "Legendary", "Supreme", "Moon", "Gummy", "Festive" }
+local GIVERS = {
+    blackbear = "Black Bear", blackbear2 = "Black Bear", brownbear = "Brown Bear", motherbear = "Mother Bear",
+    pandabear = "Panda Bear", sciencebear = "Science Bear", polarbear = "Polar Bear", spiritbear = "Spirit Bear",
+    buckobee = "Bucko Bee", rileybee = "Riley Bee", honeybee = "Honey Bee", onett = "Onett", dapperbear = "Dapper Bear",
+}
+local MOBS = {
+    killWerewolf = "Werewolf", killSpider = "Spider", killScorpion = "Scorpion", killMantis = "Mantis",
+    killRhinoBeetle = "Rhino Beetle", killLadybug = "Ladybug",
+}
+
+-- { Atlas key, what to call it, the switch it belongs to }
+local MISSING = {
+    { "autofarm.farmpuppyball", "Puppy balls" },
+    { "autofarm.autoxflame", "Auto X Flame" },
+    { "autofarm.combofield", "A field of its own for combo coconuts" },
+    { "misc.farmmultiplefields", "Farming several fields in turn" },
+    { "combat.killAphid", "Aphids" },
+    { "combat.babylove", "Baby Love for fights" },
+    { "combat.craboil", "Oil for the Coconut Crab", "combat.killcrab" },
+    { "combat.lootmondo", "Mondo Chick loot", "combat.killmondochick" },
+    { "combat.mondoprep", "Getting ready for the Mondo Chick", "combat.killmondochick" },
+    { "convert.festivegift", "Festive Gift while converting" },
+    { "convert.useEnzymesBalloon", "Enzymes for the hive balloon" },
+    { "autoquest.feedbees", "Quest tasks: feeding bees", "autoquest.enabled" },
+    { "autoquest.treats", "Quest tasks: treats", "autoquest.enabled" },
+    { "autoquest.levelbees", "Quest tasks: levelling bees", "autoquest.enabled" },
+    { "autoquest.sharebeans", "Quest tasks: sharing Jelly Beans", "autoquest.enabled" },
+    { "autoquest.toys", "Quest tasks: using toys", "autoquest.enabled" },
+    { "autoquest.tools", "Quest tasks: tools", "autoquest.enabled" },
+    { "autoquest.rj", "Quest tasks: Royal Jelly", "autoquest.enabled" },
+    { "autoquest.craft", "Quest tasks: crafting", "autoquest.enabled" },
+    { "autoquest.xmas", "Beesmas quests", "autoquest.enabled" },
+    { "autoquest.beebear", "Bee Bear quests", "autoquest.enabled" },
+    { "autoquest.gummybear", "Gummy Bear quests", "autoquest.enabled" },
+    { "autoquest.stickbug", "Stick Bug quests", "autoquest.enabled" },
+    { "stickbug.tickets", "Paying tickets for Stick Bug", "stickbug.enabled" },
+    { "stickbug.spawn", "Spawning Stick Bug", "stickbug.enabled" },
+    { "memorymatch.blacklist", "Items to skip in Memory Match" },
+    { "puffshrooms.maintain", "Keeping puffshrooms alive", "puffshrooms.enabled" },
+    { "planters.rewards.enabled", "Planter rewards", "planters.enabled" },
+    { "planters.manual.farmfield", "Farming where a planter stands", "planters.enabled" },
+    { "toys.stickerprinter", "Sticker Printer" },
+    { "toys.hiddenstickers", "Hidden stickers" },
+    { "toys.farmwinds", "Farming winds" },
+    { "rbc.buypass", "Robo Bear: buying passes", "rbc.enabled" },
+    { "rbc.buydrives", "Robo Bear: buying drives", "rbc.enabled" },
+    { "rbc.usedrives", "Robo Bear: using drives", "rbc.enabled" },
+    { "rbc.cogconvert", "Robo Bear: converting cogs", "rbc.enabled" },
+    { "rbc.homepage", "Robo Bear: home page upgrades", "rbc.enabled" },
+    { "rbc.highestcog", "Robo Bear: stopping at a cog count", "rbc.enabled" },
+    { "rbc.rerollquests", "Robo Bear: quest rerolls", "rbc.enabled" },
+    { "rbc.rerollbees", "Robo Bear: bee rerolls", "rbc.enabled" },
+    { "rbc.rerollupgrades", "Robo Bear: upgrade rerolls", "rbc.enabled" },
+    { "rbc.precise", "Robo Bear: Precise", "rbc.enabled" },
+    { "beesmas.roboparty", "Beesmas: Robo Party" },
+    { "beesmas.gummybeacon", "Beesmas: Gummy Beacon" },
+    { "beesmas.snowflake", "Beesmas: Snowflakes" },
+    { "beesmas.coolbreeze", "Beesmas: Cool Breeze" },
+    { "beesmas.snowbear", "Beesmas: Snow Bear" },
+    { "beesmas.honeymaskforwreath", "Beesmas: Honey Mask for the wreath" },
+    { "beesmas.partyspawn", "Beesmas: party spawns" },
+    { "beesmas.onettlidart", "Beesmas: Onett's Lid Art" },
+}
+local AMULETS = { kb = "King Beetle", sb = "Stick Bug", snail = "Stump Snail", ant = "Ant", rbc = "Robo Bear" }
+
+-- Left off on purpose, or the values do not fit: { Atlas key, what to do, the switch it belongs to }
+local YOURSELF = {
+    { "detected.fastshowertween", "Fast flights to showers (they can get you kicked)" },
+    { "detected.fastcoconuttween", "Fast flights to coconuts (they can get you kicked)" },
+    { "detected.fastraretween", "Fast flights to rare tokens (they can get you kicked)" },
+    { "toys.discardstickers", "Deleting stickers" },
+    { "misc.bqdel2", "Deleting beequips" },
+    { "misc.bqbuy", "Buying beequips" },
+    { "amulet.star3", "Rolling Star Amulets" },
+    { "amulet.moon4", "Rolling Moon Amulets" },
+    { "toys.stackselect", "The stickers for the Sticker Stack", "toys.stickerstacker" },
+    { "misc.follow", "Following a player (type the name)" },
+    { "autofarm.farmposenabled", "Standing on one spot (Farming > Stand and Face)" },
+    { "autoquest.oldtool", "The collector for quests" },
+    { "misc.custompatterns", "Your own patterns" },
+}
+
+local function get(config, path)
+    return Util.getPath(config, path)
+end
+
+-- What Atlas keeps for "on": true, or a table with something in it. "None" is a field not chosen.
+local function isOn(value)
+    if type(value) == "table" then
+        return next(value) ~= nil
+    end
+    return value == true or type(value) == "string" and value ~= "" and value ~= "None"
+end
+
+local function setOf(value, allowed)
+    local set, any = {}, false
+    for name, on in pairs(type(value) == "table" and value or {}) do
+        if on == true and (not allowed or table.find(allowed, name)) then
+            set[name], any = true, true
+        end
+    end
+    return set, any
+end
+
+-- True for a config of the Atlas script itself (one written by ToT Hub has its own block in it).
+function AtlasImport.isAtlas(config)
+    if type(config) ~= "table" or config[AtlasFormat.EXTRA_KEY] ~= nil or AtlasFormat.isLegacy(config) then
+        return false
+    end
+    local found = 0
+    for _, category in ipairs(CATEGORIES) do
+        found += type(config[category]) == "table" and 1 or 0
+    end
+    return found >= ENOUGH
+end
+
+function AtlasImport.convert(config, current)
+    config = Util.deepCopy(config)
+    config[AtlasFormat.EXTRA_KEY] = nil -- an old copy of ToT Hub's own settings, from when they shared the file
+    local changed = {}
+    local missing, yourself = {}, {}
+
+    local bare = AtlasFormat.stripImported(Util.deepCopy(config)) -- without the webhook and the detected features
+    local values = AtlasFormat.decode(bare)
+    local function put(path, value)
+        if value ~= nil then
+            Util.setPath(values, path, value)
+        end
+    end
+    -- the Atlas value of `path` when it has the type our setting needs
+    local function typed(path, kind)
+        local value = get(bare, path)
+        if type(value) == kind then
+            return value
+        end
+        return nil
+    end
+
+    -- farming
+    local pattern = typed("autofarm.pattern", "string")
+    if pattern and not table.find(Data.Patterns, pattern) then
+        put("autofarm.pattern", Defaults.autofarm.pattern)
+        table.insert(changed, ("Pattern %s: now %s"):format(pattern, Defaults.autofarm.pattern))
+    end
+    if not table.find(PATTERN_STARTS, get(bare, "autofarm.patternstart")) then
+        put("autofarm.patternstart", "Closest")
+    end
+    local field = typed("autofarm.field1", "string")
+    if field and not Data.FieldInfo[field] then
+        put("autofarm.field1", Defaults.autofarm.field1)
+        table.insert(changed, ("Field %s: now %s"):format(field, Defaults.autofarm.field1))
+    end
+    put("autofarm.farmbadges", isOn(get(bare, "autofarm.farmbadges")) or isOn(get(bare, "autofarm.badgesclaim")))
+    put("autofarm.autoguidingstar", isOn(get(bare, "autofarm.autoguidingstar")))
+    local tokens, unknown = TokenKinds.namesOf(setOf(get(bare, "autofarm.prioritytokens")))
+    put("autofarm.prioritytokens", tokens)
+    if unknown > 0 then
+        table.insert(yourself, ("Ability tokens to pick up first: %d"):format(unknown))
+    end
+
+    -- fights: Atlas has one switch per mob
+    local mobs = {}
+    for key, name in pairs(MOBS) do
+        mobs[name] = get(bare, "combat." .. key) == true
+    end
+    put("combat.bugtypes", mobs)
+    put("combat.crabmethod", typed("combat.crabmethod", "string"))
+    put("stickbug.enabled", get(bare, "stickbug.enabled") == true)
+
+    -- quests: whom to visit is spread over two places in Atlas, and Auto Quest also farms for them
+    local givers = setOf(get(bare, "autoquest.claim2"), Data.QuestGivers)
+    for key, name in pairs(GIVERS) do
+        if get(bare, "autoquest." .. key) == true then
+            givers[name] = true
+        end
+    end
+    put("autoquest.npcs", givers)
+    put("autoquest.farm", get(bare, "autoquest.enabled") == true)
+
+    -- dispensers and toys: there is one main switch here
+    local toys = setOf(get(values, "toys.list"))
+    toys["Honey Dispenser"] = get(bare, "dispensers.honey") == true or nil
+    toys["Blueberry Dispenser"] = get(bare, "dispensers.blueberry") == true or nil
+    toys["Samovar"] = get(bare, "beesmas.samovar") == true or nil
+    put("toys.list", toys)
+    local boosters, anyBooster = setOf(get(bare, "boosters.allowed"), Data.toyNames(Data.Boosters))
+    if get(bare, "boosters.enabled2") == true then
+        put("toys.usebooster", anyBooster)
+        put("toys.farmboosted", true)
+    end
+    if anyBooster then
+        put("toys.boosters", boosters)
+    end
+    put("toys.boosterblacklist", (setOf(get(bare, "boosters.fieldsblacklist"))))
+    put("toys.enabled", get(bare, "toys.enabled") == true or next(toys) ~= nil)
+    put("toys.nectarcondenser", get(bare, "toys.nectarcondenser") == true)
+    put("toys.nectars", (setOf(get(bare, "toys.nectars"))))
+    local items, anyItem = setOf(get(bare, "toys.materials"), Data.UsableItems)
+    if anyItem then
+        put("items.list", items)
+        put("items.autouse", get(bare, "toys.materials2") == true)
+    end
+
+    -- Memory Match has a main switch here as well
+    local games = false
+    for _, game in ipairs({ "memorymatch.basic", "memorymatch.mega", "memorymatch.night", "memorymatch.extreme", "beesmas.wintermm" }) do
+        games = games or get(bare, game) == true
+    end
+    put("memorymatch.enabled", games)
+
+    -- progression
+    put("progression.enabled", get(bare, "toys.prog") == true)
+    put("progression.preset", type(get(bare, "toys.route")) == "table" and "Imported" or Defaults.progression.preset)
+
+    -- planters: up to four fields per slot in Atlas, three here
+    local method = typed("planters.method", "string")
+    local cycles = 1
+    for index = 1, 3 do
+        local slot = get(bare, "planters.manual.planter" .. index)
+        if type(slot) == "table" then
+            local own = { enabled = slot.plant == true, planter = slot.planter, field = slot.field1, hours = tonumber(slot.timetoharvest) }
+            for step = 2, 3 do
+                local nextField = slot["field" .. step]
+                if Data.FieldInfo[nextField] then
+                    own["field" .. step] = nextField
+                    cycles = math.max(cycles, step)
+                end
+            end
+            if method == "Cycles" then
+                for step = 1, 3 do
+                    local planted = get(bare, ("planters.cycles.cycle%d.planter%d"):format(step, index))
+                    if type(planted) == "table" and planted.planter ~= "None" and Data.FieldInfo[planted.field] then
+                        local suffix = step == 1 and "" or tostring(step)
+                        own["planter" .. suffix], own["field" .. suffix] = planted.planter, planted.field
+                        own.enabled, cycles = true, math.max(cycles, step)
+                    end
+                end
+            end
+            for key, value in pairs(own) do
+                if string.find(key, "^planter") and not table.find(Data.Planters, value) then
+                    own[key] = nil
+                elseif key == "field" and not Data.FieldInfo[value] then
+                    own[key] = nil
+                end
+            end
+            put("planters.slot" .. index, own)
+        end
+    end
+    put("planters.cycles", cycles)
+    put("planters.method", method == "Nectar" and "Nectar" or "Manual")
+    put("planters.quests", get(bare, "autoquest.planters") == true)
+    local nectars = {}
+    for _, nectar in ipairs(Data.Nectars) do
+        if get(bare, "planters.nectar." .. string.lower(nectar[1])) == true then
+            nectars[nectar[1]] = true
+        end
+    end
+    put("planters.nectars", nectars)
+
+    -- puffshrooms and sprouts
+    local lowest = table.find(Data.PuffshroomRarities, get(bare, "puffshrooms.rarity")) or 1
+    local rarities = {}
+    for index = lowest, #Data.PuffshroomRarities do
+        rarities[Data.PuffshroomRarities[index]] = true
+    end
+    put("puffshrooms.rarities", rarities)
+    put("puffshrooms.minlevel", typed("puffshrooms.min", "number"))
+    put("puffshrooms.maxlevel", typed("puffshrooms.max", "number"))
+    put("puffshrooms.blacklist", (setOf(get(bare, "puffshrooms.blacklistedfields"))))
+    put("puffshrooms.priorityfield", (next((setOf(get(bare, "puffshrooms.priorityfields"))))))
+    local barred, anyBarred = setOf(get(bare, "sprouts.fieldsblacklist"))
+    if anyBarred then -- fields to leave out there, fields to go to here
+        local fields = {}
+        for name in pairs(Data.FieldInfo) do
+            fields[name] = not barred[name] or nil
+        end
+        put("sprouts.fields", fields)
+    end
+    put("sprouts.rarities", (setOf(get(bare, "sprouts.rarity3"), SPROUT_RARITIES)))
+
+    -- Robo Bear Challenge: switches there, names here
+    put("rbc.usemask", get(bare, "rbc.mask") == true)
+    put("rbc.usetool", get(bare, "rbc.tool") == true)
+    put("rbc.goldcogs", typed("rbc.goldcogmowers", "boolean"))
+    for _, key in ipairs({ "preset", "redtool", "bluetool", "whitetool" }) do
+        put("rbc." .. key, typed("rbc." .. key, "string"))
+    end
+    for _, key in ipairs({ "upgrades", "materials" }) do
+        local names = Util.setToList((setOf(get(bare, "rbc." .. key))))
+        put("rbc." .. key, #names > 0 and table.concat(names, ", ") or nil)
+    end
+
+    -- the rest
+    put("vars.dynamicwalkspeed", get(bare, "vars.walkdynamic") == true)
+    local multiplier = typed("vars.walkspeed2", "number")
+    put("vars.dynamicwalkspeedmult", multiplier and math.clamp(multiplier, 1, 2))
+    put("follow.blacklist", (setOf(get(bare, "misc.followfieldblacklist"))))
+    put("misc.anonymous", get(bare, "misc.anonymous") == true)
+    put("antilag.hideduped", get(bare, "antilag.dupedtokens") == true)
+
+    -- what does not come along
+    local function collect(list, rules)
+        for _, rule in ipairs(rules) do
+            if isOn(get(config, rule[1])) and (not rule[3] or isOn(get(config, rule[3]))) then
+                table.insert(list, rule[2])
+            end
+        end
+    end
+    collect(missing, MISSING)
+    local rolls = {}
+    for prefix, name in pairs(AMULETS) do
+        for _, suffix in ipairs({ "", "2", "3", "4" }) do
+            if isOn(get(config, "amulet." .. prefix .. suffix)) then
+                rolls[name .. " Amulet rolls"] = true
+            end
+        end
+    end
+    for _, name in ipairs(Util.setToList(rolls)) do
+        table.insert(missing, name)
+    end
+    if isOn(get(config, "webhook.enabled")) then
+        table.insert(missing, "Discord webhook")
+    end
+    local own = {}
+    collect(own, YOURSELF)
+    for index, text in ipairs(own) do
+        table.insert(yourself, index, text)
+    end
+    local paused = {}
+    if Paused.Precise then
+        if isOn(get(config, "autofarm.farmprecise")) then
+            table.insert(paused, "Precise Targets")
+        end
+        if isOn(get(config, "convert.standInPrecise")) then
+            table.insert(paused, "Stand In Purple Target")
+        end
+    end
+
+    -- the window and what only ToT Hub has stay as the player has them
+    local settings = Util.merge(Defaults, values)
+    if type(current) == "table" then
+        settings.ui = Util.deepCopy(current.ui) or settings.ui
+        for _, path in ipairs(KEPT) do
+            local value = get(current, path)
+            if value ~= nil then
+                Util.setPath(settings, path, Util.deepCopy(value))
+            end
+        end
+    end
+
+    local groups = {}
+    for _, group in ipairs({
+        { Title = "Not in ToT Hub", Items = missing },
+        { Title = "Left off: set these yourself if you want them", Items = yourself },
+        { Title = "Switched off in ToT Hub for now (kicks)", Items = paused },
+        { Title = "Changed", Items = changed },
+    }) do
+        if #group.Items > 0 then
+            table.insert(groups, group)
+        end
+    end
+    return { Settings = settings, Groups = groups }
+end
+
+return AtlasImport
+end
 BUNDLED_MODULES["Configuration/Beta"] = function(...)
 --[[
     Configuration/Beta.lua
@@ -723,12 +1127,12 @@ BUNDLED_MODULES["Configuration/ConfigManager"] = function(...)
     but are saved only in ToT Hub's own place:
         AtlasX/configs/<name>.json         one config
         AtlasX/autoload-<player>.json      the config that loads for a player
-    Nothing is read from or written to another script's folders. An Atlas
-    config can still be imported (Config tab > Import Config, pasted text);
-    it becomes a new preset here. Settings ToT Hub has no key for are kept in
-    the file unchanged, and ToT Hub settings Atlas has no key for are kept in
-    the file's "atlasx" block, so a config exported from here also imports
-    into Atlas.
+    Nothing is ever written to another script's folders. An Atlas config is
+    converted (Configuration/AtlasImport.lua) when the player says so: pasted
+    under Import Config, or chosen from the executor's "atlas" folder
+    (UI/ConvertDialog.lua asks first). It becomes a config of its own here.
+    ToT Hub settings Atlas has no key for are kept in the file's "atlasx"
+    block, so a config exported from here also imports into Atlas.
 
     The first time ToT Hub starts without a config of its own, the settings
     that only ToT Hub has (theme, toggle icon, Lite Mode ...) are copied
@@ -749,6 +1153,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Defaults = require("Configuration/Defaults")
 local AtlasFormat = require("Configuration/AtlasFormat")
+local AtlasImport = require("Configuration/AtlasImport")
 local BetaStart = require("Configuration/BetaStart")
 local Info = require("Configuration/Info")
 local Util = require("Core/Util")
@@ -759,7 +1164,7 @@ local Pacer = require("Loading/Pacer")
 local Config = {}
 
 local BACKUP_FOLDER = Info.Folder .. "/backups"
-local SHARED_FOLDER = "atlas" -- the other script's folder: read once for the first start, never written
+local SHARED_FOLDER = "atlas" -- the other script's folder: only read
 Config.DEFAULT_NAME = "ToT Hub" -- used when the player has no autoload
 local OLD_DEFAULT_NAME = "Atlas X" -- its name before 2026-12-23
 local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one write
@@ -1334,6 +1739,75 @@ function Config.import(json)
     end
     local name = AtlasFormat.nextPresetName(Config.exists)
     local ok, writeErr = writeConfigFile(name, text)
+    if not ok then
+        return false, tostring(writeErr)
+    end
+    return true, name
+end
+
+-------------------------------------------------------------------------------
+-- Atlas configs (UI/ConvertDialog.lua)
+-------------------------------------------------------------------------------
+
+-- Names of the configs in the executor's "atlas" folder; Atlas's own "default" last.
+function Config.atlasNames()
+    local names, default = {}, false
+    for _, file in ipairs(FileSystem.list(SHARED_FOLDER, ".json")) do
+        local name = string.gsub(file, "%.json$", "")
+        if name == "default" then
+            default = true
+        elseif AtlasFormat.validateName(name) then
+            table.insert(names, name)
+        end
+    end
+    if default then
+        table.insert(names, "default")
+    end
+    return names
+end
+
+-- The one Atlas loads for `playerName`, else the first that is not its "default". nil without any.
+function Config.atlasInUse(playerName)
+    local names = Config.atlasNames()
+    local ok, autoload = FileSystem.read("atlas-" .. tostring(playerName) .. ".json")
+    local name = ok and AtlasFormat.parseAutoload(autoload) or nil
+    if name and table.find(names, name) then
+        return name
+    end
+    return names[1] ~= "default" and names[1] or nil
+end
+
+-- One of them, decoded; nil and the problem when it cannot be read.
+function Config.readAtlas(name)
+    if not table.find(Config.atlasNames(), name) then
+        return nil, "Config not found"
+    end
+    return readConfigFile(SHARED_FOLDER .. "/" .. name .. ".json")
+end
+
+-- The decoded text when it is a config of the Atlas script itself, else nil.
+function Config.pastedAtlas(text)
+    local decoded = AtlasFormat.decodeImport(text)
+    return decoded and AtlasImport.isAtlas(decoded) and decoded or nil
+end
+
+-- { Settings, Groups }: see Configuration/AtlasImport.lua. Saves nothing.
+function Config.convertAtlas(decoded)
+    return AtlasImport.convert(decoded, data)
+end
+
+-- Saves converted settings as a new config, called `wanted` when that name is free and allowed, else
+-- "Preset N". The loaded config stays. Returns ok, name or message.
+function Config.addConverted(settings, wanted)
+    local okName, name = Config.validateName(wanted)
+    if not okName or Config.exists(name) then
+        name = AtlasFormat.nextPresetName(Config.exists)
+    end
+    local json, err = Util.jsonEncode(AtlasFormat.encode(settings, nil))
+    if not json then
+        return false, err
+    end
+    local ok, writeErr = writeConfigFile(name, json)
     if not ok then
         return false, tostring(writeErr)
     end
@@ -4549,7 +5023,7 @@ local function escape(field, name, continue)
     if not away or away == field then
         return false
     end
-    Logger.warn(("Avoid Mobs: %s is winning; leaving %s for %s"):format(name, field, away))
+    Logger.warn(("Field mobs: %s is winning; leaving %s for %s"):format(name, field, away))
     local centre = Fields.center(away)
     if centre then
         Movement.to(centre + Vector3.new(0, 3, 0), {
@@ -4605,7 +5079,7 @@ local function fightIn(field, continue)
             for _, monster in ipairs(threats) do
                 tooStrong[monster.Name] = { untilTime = os.clock() + TOO_STRONG_SECONDS, bees = Hive.beeCount() }
             end
-            Logger.info(("Avoid Mobs: %s cannot reach you: farming on, ignored for %d minutes unless it comes close"):format(
+            Logger.info(("Field mobs: %s cannot reach you: farming on, ignored for %d minutes unless it comes close"):format(
                 last, TOO_STRONG_SECONDS // 60))
             break
         end
@@ -4627,7 +5101,7 @@ local function fightIn(field, continue)
     Dodge.stop(state)
     if not Player.alive() then
         Safety.flee(field)
-        Logger.warn(("Avoid Mobs: died fighting %s in %s%s"):format(last, field,
+        Logger.warn(("Field mobs: died fighting %s in %s%s"):format(last, field,
             Safety.avoided(field) and "; farming another field for a while" or ""))
     end
     lastCheck = -math.huge
@@ -4842,7 +5316,7 @@ function Puffshrooms.run(job)
     local ok, err = pcall(function()
         while continue() and os.clock() - started < maxSeconds do
             if MobAvoidance.threat(info.field) then
-                Runner.setStatus("Avoid Mobs: fighting in " .. info.field)
+                Runner.setStatus("Field mobs: fighting in " .. info.field)
                 MobAvoidance.fight(info.field, continue)
                 if Safety.avoided(info.field) then
                     return -- the mob won: leave this puffshroom
@@ -5897,7 +6371,7 @@ local function collectTargets(job, field, radiusOverride, origin, stopAt)
         end
         -- a bug in the field comes first (Avoid Mobs)
         if own and MobAvoidance.threat(field) then
-            Runner.setStatus("Avoid Mobs: fighting in " .. field)
+            Runner.setStatus("Field mobs: fighting in " .. field)
             MobAvoidance.fight(field, function()
                 return Runner.shouldContinue(job)
             end)
@@ -6116,7 +6590,7 @@ local function standFarm(job, field)
         end
         if MobAvoidance.threat(field) then
             Stand.release()
-            Runner.setStatus("Avoid Mobs: fighting in " .. field)
+            Runner.setStatus("Field mobs: fighting in " .. field)
             MobAvoidance.fight(field, go)
             continue
         end
@@ -6224,7 +6698,7 @@ function Autofarm.run(job)
 
     -- A bug already in the field is dealt with before anything else is set up there.
     if MobAvoidance.threat(field) then
-        Runner.setStatus("Avoid Mobs: fighting in " .. field)
+        Runner.setStatus("Field mobs: fighting in " .. field)
         MobAvoidance.fight(field, continue)
         if Autofarm.currentField() ~= field then
             return
@@ -6258,7 +6732,7 @@ function Autofarm.run(job)
                 return
             end
             if MobAvoidance.threat(field) then -- collectTargets looks only when something is to be collected
-                Runner.setStatus("Avoid Mobs: fighting in " .. field)
+                Runner.setStatus("Field mobs: fighting in " .. field)
                 MobAvoidance.fight(field, continue)
                 if Autofarm.currentField() ~= field then
                     return
@@ -7120,7 +7594,7 @@ function Convert.run(job)
 
         local hivePosition = Player.hivePosition()
         if not hivePosition or not Hive.owned() then
-            Logger.warnEvery(120, "No hive to convert at (enable Hive > Auto Claim Hive)")
+            Logger.warnEvery(120, "No hive to convert at (enable Extras > Hive > Claim A Hive)")
             Runner.setStatus("The bag is full, but you have no hive")
             task.wait(5)
             return
@@ -9158,7 +9632,7 @@ end
 -- Why no Magic Bean is planted now (or nil when it should be).
 function Sprouts.plantProblem()
     if not Config.get("sprouts.plant") then
-        return "Auto Plant Sprouts is off"
+        return "Plant Sprouts is off"
     end
     local left = tonumber(Config.get("sprouts.left")) or 0
     if (tonumber(Config.get("sprouts.amount")) or 0) <= 0 or left <= 0 then
@@ -9650,9 +10124,9 @@ local function dropGumdrops()
         return
     end
     if not Boosts.hasPassive("Gummy Star") then
-        Logger.warnEvery(1800, "Auto Gummy Star: no worn amulet has the Gummy Star ability, so no Gumdrops are used")
+        Logger.warnEvery(1800, "Gummy Star: no worn amulet has the Gummy Star ability, so no Gumdrops are used")
     elseif GameModules.itemCount("Gumdrops") <= 0 then
-        Logger.warnEvery(1800, "Auto Gummy Star: you have no Gumdrops")
+        Logger.warnEvery(1800, "Gummy Star: you have no Gumdrops")
     else
         lastDrop = now
         Remotes.useItem("Gumdrops")
@@ -10160,7 +10634,7 @@ end
 
 local function step()
     if Util.countSet(Config.get("hive.bqdeletetypes")) == 0 then
-        Notify.show("Auto BQ Delete", "Tick the beequips to delete first", 6)
+        Notify.show("Delete Beequips", "Tick the beequips to delete first", 6)
         Config.set("hive.bqdelete", false)
         return false
     end
@@ -10174,7 +10648,7 @@ local function step()
     if key(Beequips.next()) == id then
         ignored += 1
         if ignored >= MAX_IGNORED then
-            Logger.warn("Auto BQ Delete: the game does not delete " .. name .. "; switched off")
+            Logger.warn("Delete Beequips: the game does not delete " .. name .. "; switched off")
             Config.set("hive.bqdelete", false)
             return false
         end
@@ -11249,11 +11723,11 @@ end
 
 local function finish(message, good)
     if good then
-        Logger.success("Auto Mutations: " .. message)
+        Logger.success("Mutations: " .. message)
     else
-        Logger.warn("Auto Mutations: " .. message)
+        Logger.warn("Mutations: " .. message)
     end
-    Notify.show("Auto Mutations", message, 8)
+    Notify.show("Mutations", message, 8)
     Config.set("hive.mutate", false)
     return false
 end
@@ -12444,7 +12918,7 @@ local function update()
         module.Spawn = spawn
     elseif not warned then
         warned = true
-        Logger.warn("Anti Lag: honey tokens cannot be taken away here (the game's token code was not found)")
+        Logger.warn("Less Lag: honey tokens cannot be taken away here (the game's token code was not found)")
     end
 end
 
@@ -12940,10 +13414,10 @@ local FOLDER_WIPES = {
         -- Farm Leaves finds its flowers here
         return not Config.get("autofarm.farmleaves")
     end },
-    { "antilag.hidedecorations", "Destroy Decorations", "Decorations", function(child)
+    { "antilag.hidedecorations", "Remove Decorations", "Decorations", function(child)
         return child.Name ~= "Diamond Mask Hall" and child.Name ~= "30BeeZone" -- Safe Triggers' parts
     end },
-    { "antilag.hideballoons", "Destroy Balloons", "Balloons", function(child)
+    { "antilag.hideballoons", "Remove Balloons", "Balloons", function(child)
         return child.Name ~= "HiveBalloons" and child.Name ~= "FieldBalloons" -- hive balloon conversion / Farm Balloons
     end },
 }
@@ -13258,7 +13732,7 @@ function Performance.init()
             end
         end)
     end
-    permanent("antilag.textures", "Destroy Textures", wipeTextures)
+    permanent("antilag.textures", "Remove Textures", wipeTextures)
     permanent("antilag.hidebees", "Hide Bees", function()
         local bees = inFolder("Bees")
         if bees then
@@ -17470,7 +17944,7 @@ function QuestFarming.dropStep()
     if gumdropCount() <= 0 then
         if warnedEmpty ~= current.label then
             warnedEmpty = current.label
-            Logger.warn("Goo Method is Gumdrops but you have none: farming " .. current.label .. " passively")
+            Logger.warn("Goo Comes From is Gumdrops but you have none: farming " .. current.label .. " passively")
         end
         return false
     end
@@ -17578,7 +18052,7 @@ local function putBack()
         local name = usual
         usual = nil
         Remotes.equip(name, "Collector")
-        Logger.info("Use Old Tool: back to " .. name)
+        Logger.info("Quest collector: back to " .. name)
     end
 end
 
@@ -17593,7 +18067,7 @@ local function step()
         nextTry = os.clock() + 15
         usual = usual or worn
         Remotes.equip(wanted, "Collector")
-        Logger.info("Use Old Tool: " .. wanted .. " for the quest")
+        Logger.info("Quest collector: " .. wanted .. " for the quest")
     end
 end
 
@@ -18017,10 +18491,10 @@ Amulets.StarStats = {
 }
 
 local KINDS = {
-    { flag = "amulet.moon", stats = "amulet.moonstats", need = "amulet.moonneed", title = "Auto Moon Amulet", amulet = function()
+    { flag = "amulet.moon", stats = "amulet.moonstats", need = "amulet.moonneed", title = "Moon Amulet rolls", amulet = function()
         return "Moon Amulet"
     end },
-    { flag = "amulet.star", stats = "amulet.starstats", need = "amulet.starneed", title = "Auto Star Amulet", amulet = function()
+    { flag = "amulet.star", stats = "amulet.starstats", need = "amulet.starneed", title = "Star Amulet rolls", amulet = function()
         return tostring(Config.get("amulet.startier")) .. " Star Amulet"
     end },
 }
@@ -18575,7 +19049,7 @@ local function unneededReason(name)
         return nil
     end
     if name == "Free Robo Pass Dispenser" then
-        return not (Config.get("rbc.enabled") and Config.get("rbc.autostart")) and "Robo Bear Challenge > Auto Start is off" or nil
+        return not (Config.get("rbc.enabled") and Config.get("rbc.autostart")) and "Robo Bear > Start By Itself is off" or nil
     elseif name == "Free Ant Pass Dispenser" then
         return Config.get("ant.enabled") ~= true and "the Ant Challenge is off" or nil
     end
@@ -19351,7 +19825,7 @@ local ignored = 0
 
 local function deleteStep()
     if Util.countSet(Config.get("toys.deletestickers")) == 0 then
-        Notify.show("Auto Delete Stickers", "Tick the stickers to delete first", 6)
+        Notify.show("Delete Stickers", "Tick the stickers to delete first", 6)
         Config.set("toys.autodelete", false)
         return false
     end
@@ -19365,7 +19839,7 @@ local function deleteStep()
     if same == name and left == count then
         ignored += 1
         if ignored >= MAX_IGNORED then
-            Logger.warn("Auto Delete Stickers: the game does not delete " .. name .. "; switched off")
+            Logger.warn("Delete Stickers: the game does not delete " .. name .. "; switched off")
             Config.set("toys.autodelete", false)
             return false
         end
@@ -26886,6 +27360,24 @@ function TokenKinds.rareOptions()
     return list
 end
 
+-- The names of a set of item picture ids, and how many of the ids are no item (abilities: their
+-- pictures are only known to the game). For configs that keep ids.
+function TokenKinds.namesOf(ids)
+    local names, unknown = {}, 0
+    for id in pairs(ids) do
+        local name = nil
+        for _, entry in ipairs(ITEMS) do
+            name = entry[2] == tostring(id) and entry[1] or name
+        end
+        if name then
+            names[name] = true
+        else
+            unknown += 1
+        end
+    end
+    return names, unknown
+end
+
 local abilityIds = nil -- ability def name -> picture id, read from the game once
 
 local function loadAbilityIds()
@@ -26903,7 +27395,7 @@ local function loadAbilityIds()
         defs = okBuild and built or nil
     end
     if type(defs) ~= "table" or not collectibles or type(collectibles.GetVisuals) ~= "function" then
-        Logger.warn("Priority Tokens: could not read the ability pictures from the game; only item tokens can be prioritised")
+        Logger.warn("Pick Up First: could not read the ability pictures from the game; only item tokens can be prioritised")
         local empty = abilityIds
         abilityIds = nil -- try again on the next change of the setting
         return empty
@@ -28734,7 +29226,7 @@ function Bootstrap.start(launcher)
 
     local entries = {}
     for _, entry in ipairs(TabOrder) do
-        local tab = window:ReserveTab({ Name = entry.Name, Split = entry.Split ~= false, Custom = entry.Custom == true })
+        local tab = window:ReserveTab({ Name = entry.Name, Title = entry.Title, Split = entry.Split ~= false, Custom = entry.Custom == true })
         table.insert(entries, { Module = entry.Module, Name = entry.Name, Tab = tab })
     end
 
@@ -28751,7 +29243,7 @@ function Bootstrap.start(launcher)
             return
         end
         entry.Done = true
-        progress("Loading " .. entry.Name)
+        progress("Loading " .. (entry.Title or entry.Name))
         protect("Tab " .. entry.Name, function()
             local build = require(entry.Module)
             build(window, app)
@@ -28760,7 +29252,7 @@ function Bootstrap.start(launcher)
             -- the module failed before AddTab: drop the placeholder text
             entry.Tab.Built = true
             if entry.Tab.Placeholder then
-                entry.Tab.Placeholder.Text = "This tab failed to load (see Debug > Show Console)"
+                entry.Tab.Placeholder.Text = "This tab failed to load (see Tools > Show Console)"
             end
         end
     end
@@ -28964,13 +29456,13 @@ return function(window)
 
     -- Left column ------------------------------------------------------------
     -- [Atlas shot] in this order
-    local combat = tab:AddSection("Combat")
-    combat:AddSwitch({ Text = "Auto Demon Mask", Flag = "combat.demonmask", Tooltip = "Wear the Demon Mask while fighting" })
-    combat:AddModal({ Text = "Demon Mask Whitelist", Flag = "combat.dmwhitelist", Options = { "Commando Chick", "Coconut Crab", "Tunnel Bear", "King Beetle", "Stump Snail" }, Tooltip = "Bosses to wear the Demon Mask for (none ticked = all)" })
-    combat:AddSwitch({ Text = "Auto Stingers", Flag = "combat.stingers", Tooltip = "Use a Stinger (x1.5 bee attack for 30 s) every 30 s during the fights ticked in Stingers Whitelist" })
-    combat:AddModal({ Text = "Stingers Whitelist", Flag = "combat.wlstingers", Options = FightItems.FIGHTS, Tooltip = "Fights where Auto Stingers is used (none ticked = none)" })
-    combat:AddSwitch({ Text = "Auto Star Saw", Flag = "combat.starsaw", Tooltip = "Keep using Stingers so every third one summons the Star Saw (a Star Amulet ability): in the fights ticked in Star Saw Whitelist, and while a Star Aura runs" })
-    combat:AddModal({ Text = "Star Saw Whitelist", Flag = "combat.wlstarsaw", Options = FightItems.FIGHTS, Tooltip = "Fights where Auto Star Saw is used (none ticked = only while a Star Aura runs)" })
+    local combat = tab:AddSection("Gear In Fights")
+    combat:AddSwitch({ Text = "Wear Demon Mask", Flag = "combat.demonmask", Tooltip = "Wear the Demon Mask while fighting" })
+    combat:AddModal({ Text = "Demon Mask Fights", Flag = "combat.dmwhitelist", Options = { "Commando Chick", "Coconut Crab", "Tunnel Bear", "King Beetle", "Stump Snail" }, Tooltip = "Bosses to wear the Demon Mask for (none ticked = all)" })
+    combat:AddSwitch({ Text = "Use Stingers", Flag = "combat.stingers", Tooltip = "Use a Stinger (x1.5 bee attack for 30 s) every 30 s during the fights ticked in Stinger Fights" })
+    combat:AddModal({ Text = "Stinger Fights", Flag = "combat.wlstingers", Options = FightItems.FIGHTS, Tooltip = "Fights where Use Stingers is used (none ticked = none)" })
+    combat:AddSwitch({ Text = "Use Star Saw", Flag = "combat.starsaw", Tooltip = "Keep using Stingers so every third one summons the Star Saw (a Star Amulet ability): in the fights ticked in Star Saw Fights, and while a Star Aura runs" })
+    combat:AddModal({ Text = "Star Saw Fights", Flag = "combat.wlstarsaw", Options = FightItems.FIGHTS, Tooltip = "Fights where Use Star Saw is used (none ticked = only while a Star Aura runs)" })
 
     -- Features/Combat/BossKiller.lua: fights a boss when its timer says it is up
     local bosses = tab:AddSection("Bosses", false, true)
@@ -28980,7 +29472,7 @@ return function(window)
     -- Monsters: the field mobs, weakest first (Features/Combat/BugRun.lua hunts the switched-on
     -- ones). Beside each: how many of its spawners are ready, the time left, or the bees needed.
     local monsters = tab:AddSection("Monsters", false, false)
-    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the character flies to the middle of the field (never into the bug), stands still there and jumps while the bees fight. If it wins, the character flies to a safer field and leaves this one for a while (Farming > Leave Dangerous Fields)" })
+    monsters:AddSwitch({ Text = "Fight Field Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the character flies to the middle of the field (never into the bug), stands still there and jumps while the bees fight. If it wins, the character flies to a safer field and leaves this one for a while (Farming > Leave Dangerous Fields)" })
     local mobSwitches = {}
     for index = #Bugs.Types, 1, -1 do
         local typeName = Bugs.Types[index]
@@ -29016,8 +29508,8 @@ return function(window)
     vicious:AddSwitch({ Text = "Kill Vicious Bee", Flag = "combat.killvicious" })
     vicious:AddSlider({ Text = "Min Level", Flag = "combat.viciousmin", Min = 1, Max = 12 })
     vicious:AddSlider({ Text = "Max Level", Flag = "combat.viciousmax", Min = 1, Max = 12 })
-    vicious:AddSwitch({ Text = "Gifted Vicious Only", Flag = "combat.giftedvicious", Tooltip = "Fight only Gifted Vicious Bees, not the plain ones" })
-    vicious:AddSwitch({ Text = "Donate Vials", Flag = "combat.donatevials", Tooltip = "With 3 or more Cloud Vials, give them all to the Wind Shrine" })
+    vicious:AddSwitch({ Text = "Only Gifted Ones", Flag = "combat.giftedvicious", Tooltip = "Fight only Gifted Vicious Bees, not the plain ones" })
+    vicious:AddSwitch({ Text = "Give Vials To Wind Shrine", Flag = "combat.donatevials", Tooltip = "With 3 or more Cloud Vials, give them all to the Wind Shrine" })
 
     local crab = tab:AddSection("Coconut Crab", false, true)
     crab:AddSwitch({ Text = "Kill Coconut Crab", Flag = "combat.killcrab" })
@@ -29046,20 +29538,20 @@ return function(window)
     windy:AddSlider({ Text = "Max Level", Flag = "combat.windymax", Min = 1, Max = 25 })
 
     local ants = tab:AddSection("Ant Challenge", true, true)
-    ants:AddSwitch({ Text = "Auto Ant Challenge", Flag = "ant.enabled", Tooltip = "With an Ant Pass and 20+ bees: start the challenge, plant a sprinkler, farm the Ant Field and dodge the ants" })
-    ants:AddSwitch({ Text = "Use Ant Pass", Flag = "ant.antpass", Tooltip = "With no Ant Pass left, buy one at the Ant Pass Dispenser (costs Tickets)" })
+    ants:AddSwitch({ Text = "Play Ant Challenge", Flag = "ant.enabled", Tooltip = "With an Ant Pass and 20+ bees: start the challenge, plant a sprinkler, farm the Ant Field and dodge the ants" })
+    ants:AddSwitch({ Text = "Buy Ant Passes", Flag = "ant.antpass", Tooltip = "With no Ant Pass left, buy one at the Ant Pass Dispenser (costs Tickets)" })
 
     local snail = tab:AddSection("Stump Snail", true, true)
     snail:AddSwitch({ Text = "Kill Stump Snail", Flag = "combat.snail" })
 
     local commando = tab:AddSection("Commando Chick", true, true)
     commando:AddSwitch({ Text = "Kill Commando Chick", Flag = "combat.killcommando" })
-    commando:AddDropdown({ Text = "Commando Method", Flag = "combat.commandomethod", Options = { "Walk", "Tween" }, Tooltip = "Tween: stand on an invisible platform in its den while the bees fight. Walk: fight on foot" })
-    commando:AddSwitch({ Text = "Help Others", Flag = "combat.commandohelp", Tooltip = "Also fight a Commando Chick another player started, while your own timer still counts" })
-    commando:AddSwitch({ Text = "Back Off From Shell", Flag = "combat.commandoshell", Tooltip = "Stand aside while it hides in its shell, and come back when it is out" })
+    commando:AddDropdown({ Text = "Kill Method", Flag = "combat.commandomethod", Options = { "Walk", "Tween" }, Tooltip = "Tween: stand on an invisible platform in its den while the bees fight. Walk: fight on foot" })
+    commando:AddSwitch({ Text = "Join Other Fights", Flag = "combat.commandohelp", Tooltip = "Also fight a Commando Chick another player started, while your own timer still counts" })
+    commando:AddSwitch({ Text = "Step Back From Shell", Flag = "combat.commandoshell", Tooltip = "Stand aside while it hides in its shell, and come back when it is out" })
 
     local stickbug = tab:AddSection("Stick Bug Challenge", true, true)
-    stickbug:AddSwitch({ Text = "Auto Stick Bug", Flag = "stickbug.enabled", Tooltip = "Starts the challenge with the free entry (every 36 hours, never the one for tickets) and fights above the bug. A challenge that is already running is joined" })
+    stickbug:AddSwitch({ Text = "Play Stick Bug", Flag = "stickbug.enabled", Tooltip = "Starts the challenge with the free entry (every 36 hours, never the one for tickets) and fights above the bug. A challenge that is already running is joined" })
     stickbug:AddSwitch({ Text = "Collect Loot", Flag = "stickbug.loot", Tooltip = "Pick up tokens for a few seconds before following the bug to its next field" })
     local stickbugStatus = stickbug:AddLabel({ Text = "Status: -", Sub = true })
     tab:Loop("ui.stickbug", 2, function()
@@ -29073,8 +29565,8 @@ BUNDLED_MODULES["Tabs/Config"] = function(...)
 --[[
     Tabs/Config.lua
     The Config tab: Movement and the window's own settings on the left, configs on the right.
-    Configs are saved in ToT Hub's own folder (AtlasX/configs) in the same file format Atlas uses
-    (Configuration/AtlasFormat.lua), so a config can be imported from there or exported to there.
+    Configs are saved in ToT Hub's own folder (AtlasX/configs). An Atlas config, pasted or from the
+    executor's folder, is converted after a question (UI/ConvertDialog.lua).
     The text boxes act when you press Enter.
 ]]
 
@@ -29086,6 +29578,7 @@ local Info = require("Configuration/Info")
 local Env = require("Core/Env")
 local Util = require("Core/Util")
 local Player = require("Game/Player")
+local ConvertDialog = require("UI/ConvertDialog")
 
 local CREATE_OPTIONS = { "Default", "Copy Current" }
 
@@ -29096,11 +29589,11 @@ return function(window, app)
     -- Movement (left) ------------------------------------------------------------
     -- [Atlas shot] in this order
     local movement = tab:AddSection("Movement")
-    movement:AddDropdown({ Text = "Movement", Flag = "vars.movement", Options = { "Tween", "Walk" }, Wide = true })
-    movement:AddSwitch({ Text = "Enable Walk Speed", Flag = "vars.walkspeedenabled" })
+    movement:AddDropdown({ Text = "Travel By", Flag = "vars.movement", Options = { "Tween", "Walk" }, Wide = true })
+    movement:AddSwitch({ Text = "Change Walk Speed", Flag = "vars.walkspeedenabled" })
     movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100 })
     movement:AddSwitch({
-        Text = "Dynamic Walk Speed",
+        Text = "Scale Walk Speed",
         Flag = "vars.dynamicwalkspeed",
         Tooltip = "Walk speed = your BASE speed (gear and bees, no Haste or other buffs) times Speed Multiplier, and never below what the game gives you at that moment. Haste is x2 at ten stacks, so the multiplier never stacks on a buff. Replaces the fixed Walk Speed while on",
     })
@@ -29119,16 +29612,16 @@ return function(window, app)
         })
     end
     -- [Atlas] tween speed is 1-12 (x10 studs/s, handler 186)
-    movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
+    movement:AddSlider({ Text = "Flight Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
     movement:AddLabel("Speeds above 70 and 8 are not recommended")
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
     -- ToT Hub
     movement:AddSwitch({ Text = "Glide Downhill", Flag = "vars.walkglide", Tooltip = "When the way goes downhill, Walk opens the equipped glider and glides down instead of walking round (needs a glider; only used when it saves a few seconds)" })
-    movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
+    movement:AddSwitch({ Text = "Change Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
 
     -- Configs (right) ----------------------------------------------------------------
-    local profiles = tab:AddSection("Settings", true)
+    local profiles = tab:AddSection("Configs", true)
     local selected = Config.currentName()
     local loadedLabel = profiles:AddLabel("Loaded: " .. selected)
     local profileDropdown = profiles:AddDropdown({
@@ -29190,6 +29683,32 @@ return function(window, app)
             done(ok, "Created config " .. tostring(result), result)
         end,
     })
+
+    -- An Atlas config was converted (or not).
+    local function converted(ok, result, loaded)
+        if ok then
+            select(result)
+        end
+        done(ok, loaded and ("Converted. You are on %s now"):format(tostring(result))
+            or ("Converted to %s. Press Load to use it"):format(tostring(result)), result)
+    end
+    if #Config.atlasNames() > 0 then
+        profiles:AddDropdown({
+            Text = "Convert Atlas Config",
+            Options = Config.atlasNames,
+            Action = true,
+            Wide = true,
+            Tooltip = "The Atlas configs in your executor's folder. Shows what does not come along before anything is done",
+            Callback = function(name)
+                local decoded, problem = Config.readAtlas(name)
+                if decoded then
+                    ConvertDialog.show(window, decoded, name, converted)
+                else
+                    window:Notify("Config", tostring(problem))
+                end
+            end,
+        })
+    end
 
     -- A box that does something with its text when Enter is pressed, and is empty again afterwards.
     local function actionBox(section, placeholder, tooltip, run)
@@ -29256,7 +29775,12 @@ return function(window, app)
         end,
     })
     -- [Atlas] handler 32: paste a config and press Enter
-    actionBox(share, "Import Config", "Paste a config (JSON) and press Enter; it is saved as a new Preset N here and your loaded config stays as it is", function(text)
+    actionBox(share, "Import Config", "Paste a config (a ToT Hub or an Atlas one) and press Enter; it is saved as a new Preset N here and your loaded config stays as it is", function(text)
+        local atlas = Config.pastedAtlas(text)
+        if atlas then
+            ConvertDialog.show(window, atlas, nil, converted)
+            return
+        end
         local ok, result = Config.import(text)
         done(ok, "Imported config as " .. tostring(result), result)
     end)
@@ -29323,6 +29847,8 @@ return function(window, app)
             app.unload()
         end,
     })
+
+    ConvertDialog.offer(window, playerName, converted)
 
     return tab
 end
@@ -29526,9 +30052,9 @@ return function(window)
     end)
 
     -- [Atlas shot] in this order
-    local debug = tab:AddSection("Debug")
-    debug:AddSwitch({ Text = "Anonymous Mode", Flag = "misc.anonymous", Tooltip = "Show your username as X on your hive slot, the hive pad and the leaderboards, and hide the player list" })
-    debug:AddSwitch({ Text = "Mobile Toggle Button", Flag = "ui.mobilebutton" })
+    local debug = tab:AddSection("General")
+    debug:AddSwitch({ Text = "Hide My Name", Flag = "misc.anonymous", Tooltip = "Show your username as X on your hive slot, the hive pad and the leaderboards, and hide the player list" })
+    debug:AddSwitch({ Text = "Round Button", Flag = "ui.mobilebutton" })
     debug:AddSwitch({ Text = "Show Console", Flag = "ui.console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
     -- ToT Hub
@@ -29541,7 +30067,7 @@ return function(window)
     })
 
     -- [Atlas shot] Atlas's detected features (Atlas warns they can get you reset)
-    local detected = tab:AddSection("Detected Features")
+    local detected = tab:AddSection("Risky")
     detected:AddLabel("Use this at your own risk")
     detected:AddSwitch({
         Text = "Run Without Autofarm",
@@ -29549,27 +30075,27 @@ return function(window)
         Tooltip = "The fast tweens below also work with Autofarm off, in the field you stand in",
     })
     local FAST = "While Autofarm farms, flies at 300 studs/s "
-    local RISK = ". Detected: moving this fast can get you kicked"
+    local RISK = ". Moving this fast can get you kicked"
     detected:AddSwitch({
-        Text = "Fast Shower Tween",
+        Text = "Fly To Showers",
         Flag = "detected.fastshowertween",
         Tooltip = FAST .. "to falling stars and meteors, smallest first, and waits on each until it lands" .. RISK,
     })
     detected:AddSwitch({
-        Text = "Fast Coconut Tween",
+        Text = "Fly To Coconuts",
         Flag = "detected.fastcoconuttween",
-        Tooltip = FAST .. "to coconuts and combo coconuts (Combo Amount applies) and waits until they land" .. RISK,
+        Tooltip = FAST .. "to coconuts and combo coconuts (Lowest Combo applies) and waits until they land" .. RISK,
     })
     detected:AddSwitch({
-        Text = "Fast Tween To Rares",
+        Text = "Fly To Rare Tokens",
         Flag = "detected.fastraretween",
-        Tooltip = FAST .. "to tokens from the Rares List in your field" .. RISK,
+        Tooltip = FAST .. "to tokens from Rare Tokens in your field" .. RISK,
     })
     detected:AddModal({
-        Text = "Rares List",
+        Text = "Rare Tokens",
         Flag = "detected.rares",
         Options = TokenKinds.rareOptions(),
-        Tooltip = "Tokens for Fast Tween To Rares. Sticker: sticker tokens",
+        Tooltip = "Tokens for Fly To Rare Tokens. Sticker: sticker tokens",
     })
 
     -- ToT Hub
@@ -29583,13 +30109,13 @@ return function(window)
         end,
     })
 
-    local antiLag = tab:AddSection("Anti Lag", true)
+    local antiLag = tab:AddSection("Less Lag", true)
     local FOREVER = "Removed for good: switching it off does nothing, it only comes back when you rejoin. "
     local HIDDEN = "Hidden for good (not deleted: the game's own scripts still use these and error when they are gone): "
-    antiLag:AddSwitch({ Text = "Anti Lag", Flag = "antilag.enabled", Tooltip = "Lowest graphics quality, still water, no shadows or fog" })
-    antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
-    antiLag:AddSwitch({ Text = "Disable 3D Rendering", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
-    antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; this window stays" })
+    antiLag:AddSwitch({ Text = "Lowest Graphics", Flag = "antilag.enabled", Tooltip = "Lowest graphics quality, still water, no shadows or fog" })
+    antiLag:AddSwitch({ Text = "No Pollen Numbers", Flag = "misc.disablepopups" })
+    antiLag:AddSwitch({ Text = "Draw Nothing", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
+    antiLag:AddSwitch({ Text = "Hide The Game UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; this window stays" })
     antiLag:AddSwitch({ Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" })
     antiLag:AddSwitch({ Text = "Anti Honeystorm", Flag = "antilag.honeystorm", Tooltip = "Takes the yellow fog away, and the honey tokens while a Honeystorm runs. Honey you walk over still counts, but Autofarm does not go for it" })
     antiLag:AddSwitch({ Text = "Remove Honey Tokens", Flag = "antilag.removehoney", Tooltip = "Plain honey tokens are never drawn, storm or not. Honey you walk over still counts, but Autofarm does not go for it" })
@@ -29597,14 +30123,14 @@ return function(window)
     antiLag:AddSwitch({ Text = "Hide Tokens", Flag = "antilag.hidetokens", Tooltip = HIDDEN .. "tokens are drawn invisible but stay collectable." })
     antiLag:AddSwitch({ Text = "Hide Particles", Flag = "misc.hideparticles", Tooltip = FOREVER .. "Particle emitters are deleted and the game's effects (fires, ripples, ability effects) are not played." })
     antiLag:AddSwitch({ Text = "Hide Precise Targets", Flag = "antilag.hideprecisetargets", Tooltip = HIDDEN .. "the Precise bee's crosshair targets are drawn invisible." })
-    antiLag:AddSwitch({ Text = "Hide Duped Tokens", Flag = "antilag.hideduped", Tooltip = HIDDEN .. "duped tokens (Digital Bee) are drawn invisible; Farm Duped Tokens still collects them." })
-    antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Farm Precise Mark is on." })
-    antiLag:AddSwitch({ Text = "Hide Fuzz Bombs", Flag = "antilag.hidefuzz", Tooltip = HIDDEN .. "fuzz bombs, except while Farm Fuzz Bombs is on." })
+    antiLag:AddSwitch({ Text = "Hide Duped Tokens", Flag = "antilag.hideduped", Tooltip = HIDDEN .. "duped tokens (Digital Bee) are drawn invisible; Duped Tokens (Farming) still collects them." })
+    antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Precise Marks (Farming) is on." })
+    antiLag:AddSwitch({ Text = "Hide Fuzz Bombs", Flag = "antilag.hidefuzz", Tooltip = HIDDEN .. "fuzz bombs, except while Fuzz Bombs (Farming) is on." })
     antiLag:AddSwitch({ Text = "Hide Bees", Flag = "antilag.hidebees", Tooltip = HIDDEN .. "every bee model." })
-    antiLag:AddSwitch({ Text = "Hide Flowers", Flag = "antilag.hideflowers", Tooltip = FOREVER .. "Not done while Farm Leaves is on." })
-    antiLag:AddSwitch({ Text = "Destroy Balloons", Flag = "antilag.hideballoons", Tooltip = FOREVER .. "The hive balloon stays (conversion needs it); your field balloons stay while Farm Balloons is on." })
-    antiLag:AddSwitch({ Text = "Destroy Textures", Flag = "antilag.textures", Tooltip = FOREVER .. "Textures and decals on the map are deleted (effects and tokens keep theirs)." })
-    antiLag:AddSwitch({ Text = "Destroy Decorations", Flag = "antilag.hidedecorations", Tooltip = FOREVER .. "Safe Triggers' parts stay." })
+    antiLag:AddSwitch({ Text = "Hide Flowers", Flag = "antilag.hideflowers", Tooltip = FOREVER .. "Not done while Leaves (Farming) is on." })
+    antiLag:AddSwitch({ Text = "Remove Balloons", Flag = "antilag.hideballoons", Tooltip = FOREVER .. "The hive balloon stays (conversion needs it); your field balloons stay while Balloons (Farming) is on." })
+    antiLag:AddSwitch({ Text = "Remove Textures", Flag = "antilag.textures", Tooltip = FOREVER .. "Textures and decals on the map are deleted (effects and tokens keep theirs)." })
+    antiLag:AddSwitch({ Text = "Remove Decorations", Flag = "antilag.hidedecorations", Tooltip = FOREVER .. "Safe Triggers' parts stay." })
     antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = HIDDEN .. "other players' characters." })
 
     return tab
@@ -29694,7 +30220,7 @@ return function(window)
     farm:AddSwitch({
         Text = "Leave Dangerous Fields",
         Flag = "autofarm.leavedanger",
-        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again. A mob that wins a fight (Avoid Mobs, Kill mob) gets its field left at once, for 30 minutes or until the hive has more bees",
+        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again. A mob that wins a fight (Fight Field Mobs, Kill mob) gets its field left at once, for 30 minutes or until the hive has more bees",
     })
 
     -- ToT Hub: stand on one spot facing one way, for collectors that hit in front
@@ -29708,7 +30234,7 @@ return function(window)
         Text = "Facing",
         Flag = "autofarm.standfacing",
         Options = Stand.Facings,
-        Tooltip = "Auto: the way you faced when you saved the spot, else along the field. Face Settings targets (balloons, bubbles, blooms, fires) still come first",
+        Tooltip = "Auto: the way you faced when you saved the spot, else along the field. Look Direction targets (balloons, bubbles, blooms, fires) still come first",
     })
     stand:AddDropdown({
         Text = "Tokens",
@@ -29739,11 +30265,11 @@ return function(window)
     end)
 
     -- Atlas autofarm.* keys
-    local farmSettings = tab:AddSection("Farm Settings", false, true)
+    local farmSettings = tab:AddSection("Field Settings", false, true)
     farmSettings:AddHeading("Moving")
     farmSettings:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
     farmSettings:AddDropdown({
-        Text = "Pattern Start",
+        Text = "Start Corner",
         Flag = "autofarm.patternstart",
         Options = { "Top Left", "Top Right", "Bottom Left", "Bottom Right", "Closest" },
         Tooltip = "Corner of the field where the pattern begins; Closest starts at the corner nearest to you",
@@ -29751,44 +30277,44 @@ return function(window)
     farmSettings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
     farmSettings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
     farmSettings:AddHeading("Tokens")
-    farmSettings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
+    farmSettings:AddSwitch({ Text = "Collect Tokens", Flag = "autofarm.farmtokens" })
     farmSettings:AddSwitch({
-        Text = "Ignore Honey Tokens",
+        Text = "Skip Honey Tokens",
         Flag = "autofarm.ignorehoneytokens",
         Tooltip = "Leaves the plain honey tokens alone so only the power tokens are picked up",
     })
     farmSettings:AddModal({
-        Text = "Priority Tokens",
+        Text = "Pick Up First",
         Flag = "autofarm.prioritytokens",
         Options = TokenKinds.options(),
         Tooltip = "Tokens picked up before all others (after falling coconuts and precise targets), nearest first. Choose abilities, fruit, treats or other items",
     })
-    farmSettings:AddSwitch({ Text = "Farm Duped Tokens", Flag = "autofarm.farmdupedtokens", Tooltip = "Stand on the tokens a Digital Bee duplicates until they are charged. Needs a Digital Bee" })
+    farmSettings:AddSwitch({ Text = "Duped Tokens", Flag = "autofarm.farmdupedtokens", Tooltip = "Stand on the tokens a Digital Bee duplicates until they are charged. Needs a Digital Bee" })
     farmSettings:AddHeading("In the field")
-    farmSettings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
-    farmSettings:AddSwitch({ Text = "Farm Balloons", Flag = "autofarm.farmballoons2", Tooltip = "Stand under your field balloons" })
-    farmSettings:AddSwitch({ Text = "Farm Fires", Flag = "autofarm.farmflames" })
-    farmSettings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
-    farmSettings:AddSwitch({ Text = "Farm Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walk to flowers with a leaf on them" })
-    farmSettings:AddSwitch({ Text = "Farm Marks", Flag = "autofarm.farmmarks" })
-    farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
-    farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
-    farmSettings:AddSwitch({ Text = "Farm Blooms", Flag = "autofarm.farmblooms" })
-    farmSettings:AddSwitch({ Text = "Farm Petals", Flag = "autofarm.farmpetals" })
-    farmSettings:AddSwitch({ Text = "Farm Triangulate", Flag = "autofarm.farmtriangulate" })
+    farmSettings:AddSwitch({ Text = "Bubbles", Flag = "autofarm.farmbubbles" })
+    farmSettings:AddSwitch({ Text = "Balloons", Flag = "autofarm.farmballoons2", Tooltip = "Stand under your field balloons" })
+    farmSettings:AddSwitch({ Text = "Flames", Flag = "autofarm.farmflames" })
+    farmSettings:AddSwitch({ Text = "Clouds", Flag = "autofarm.farmclouds" })
+    farmSettings:AddSwitch({ Text = "Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walk to flowers with a leaf on them" })
+    farmSettings:AddSwitch({ Text = "Marks", Flag = "autofarm.farmmarks" })
+    farmSettings:AddSwitch({ Text = "Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
+    farmSettings:AddSwitch({ Text = "Fireflies", Flag = "autofarm.farmfireflies" })
+    farmSettings:AddSwitch({ Text = "Blooms", Flag = "autofarm.farmblooms" })
+    farmSettings:AddSwitch({ Text = "Petals", Flag = "autofarm.farmpetals" })
+    farmSettings:AddSwitch({ Text = "Triangles", Flag = "autofarm.farmtriangulate" })
     farmSettings:AddHeading("Falling")
-    farmSettings:AddSwitch({ Text = "Farm Coconuts", Flag = "autofarm.farmcoconuts", Tooltip = "Stand where a coconut is about to land" })
-    farmSettings:AddSwitch({ Text = "Farm Combo Coconuts", Flag = "autofarm.farmcombococonuts" })
-    farmSettings:AddSlider({ Text = "Combo Amount", Flag = "autofarm.comboamount", Min = 0, Max = 50, Tooltip = "Only combo coconuts at this combo or higher (0 = any)" })
-    farmSettings:AddSwitch({ Text = "Farm Showers", Flag = "autofarm.farmshowers" })
-    farmSettings:AddSwitch({ Text = "Farm Meteor Showers", Flag = "autofarm.farmmeteorshowers" })
+    farmSettings:AddSwitch({ Text = "Coconuts", Flag = "autofarm.farmcoconuts", Tooltip = "Stand where a coconut is about to land" })
+    farmSettings:AddSwitch({ Text = "Combo Coconuts", Flag = "autofarm.farmcombococonuts" })
+    farmSettings:AddSlider({ Text = "Lowest Combo", Flag = "autofarm.comboamount", Min = 0, Max = 50, Tooltip = "Only combo coconuts at this combo or higher (0 = any)" })
+    farmSettings:AddSwitch({ Text = "Star Showers", Flag = "autofarm.farmshowers" })
+    farmSettings:AddSwitch({ Text = "Meteor Showers", Flag = "autofarm.farmmeteorshowers" })
     farmSettings:AddHeading("Precise")
     if Paused.Precise then
-        farmSettings:AddCrossed("Switch", "Farm Precise", Paused.Precise)
+        farmSettings:AddCrossed("Switch", "Precise Targets", Paused.Precise)
     else
-        farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
+        farmSettings:AddSwitch({ Text = "Precise Targets", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
     end
-    farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
+    farmSettings:AddSwitch({ Text = "Precise Marks", Flag = "autofarm.farmprecisemark" })
     if Paused.Precise then
         farmSettings:AddCrossed("Switch", "Finish Precise Groups", Paused.Precise)
     else
@@ -29813,7 +30339,7 @@ return function(window)
         Tooltip = "Precise marks are only touched when the Precision buff is missing, below x10, or has this many seconds left or fewer (it lasts 60). At 60 they are always touched; at 0 only when the buff has run out.",
     })
     farmSettings:AddHeading("Sprinklers")
-    farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
+    farmSettings:AddDropdown({ Text = "Sprinkler Spot", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
     local sprinklerLabel = farmSettings:AddLabel({ Text = "Sprinkler: ...", Sub = true })
     tab:Loop("farming.sprinkler", 2, function()
         sprinklerLabel:Set("Sprinkler: " .. (Sprinklers.equipped() or "none equipped") .. " (detected)")
@@ -29828,40 +30354,40 @@ return function(window)
     })
 
     -- Atlas convert.* keys
-    local convert = tab:AddSection("Convert Settings", false, true)
-    convert:AddSwitch({ Text = "Convert Honey", Flag = "convert.convertHoney", Tooltip = "Convert pollen to honey when the bag is full. Off: only the hive balloon is converted (if that is on)" })
-    convert:AddSlider({ Text = "Convert At", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
-    convert:AddSwitch({ Text = "Wait Before Converting", Flag = "convert.waitBeforeConverting", Tooltip = "When the bag is full, keep farming for Time To Wait seconds before going to convert" })
-    convert:AddSlider({ Text = "Time To Wait", Flag = "convert.timeToWait", Min = 0, Max = 60, Suffix = "s" })
-    convert:AddSwitch({ Text = "Reset When Converting", Flag = "convert.resetWhenConverting", Tooltip = "When the bag is full and you are away from the hive, respawn to get there at once, then go back to the field" })
+    local convert = tab:AddSection("Converting", false, true)
+    convert:AddSwitch({ Text = "Make Honey", Flag = "convert.convertHoney", Tooltip = "Convert pollen to honey when the bag is full. Off: only the hive balloon is converted (if that is on)" })
+    convert:AddSlider({ Text = "When The Bag Is At", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
+    convert:AddSwitch({ Text = "Stay A Bit Longer", Flag = "convert.waitBeforeConverting", Tooltip = "When the bag is full, keep farming for the time in Stay For before going to convert" })
+    convert:AddSlider({ Text = "Stay For", Flag = "convert.timeToWait", Min = 0, Max = 60, Suffix = "s" })
+    convert:AddSwitch({ Text = "Respawn To Get Home", Flag = "convert.resetWhenConverting", Tooltip = "When the bag is full and you are away from the hive, respawn to get there at once, then go back to the field" })
     convert:AddHeading("Hive balloon")
-    convert:AddSwitch({ Text = "Convert Hive Balloon", Flag = "convert.convertHiveBalloon" })
-    convert:AddTextbox({ Text = "Convert Balloon At", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
-    convert:AddSwitch({ Text = "Always Convert Balloon", Flag = "convert.alwaysConvertBalloon", Tooltip = "Empty the hive balloon on every trip to the hive, whatever it holds (needs Convert Hive Balloon)" })
-    convert:AddSwitch({ Text = "Convert At 6x Bubble Bloat", Flag = "convert.convert6xBubbleBloat", Tooltip = "Empty the hive balloon while Bubble Bloat is at x6, when the hive converts six times faster (needs Convert Hive Balloon)" })
+    convert:AddSwitch({ Text = "Empty Hive Balloon", Flag = "convert.convertHiveBalloon" })
+    convert:AddTextbox({ Text = "Empty Balloon From", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
+    convert:AddSwitch({ Text = "Empty Balloon Every Trip", Flag = "convert.alwaysConvertBalloon", Tooltip = "Empty the hive balloon on every trip to the hive, whatever it holds (needs Empty Hive Balloon)" })
+    convert:AddSwitch({ Text = "Empty Balloon At 6x Bloat", Flag = "convert.convert6xBubbleBloat", Tooltip = "Empty the hive balloon while Bubble Bloat is at x6, when the hive converts six times faster (needs Empty Hive Balloon)" })
     convert:AddHeading("Converting in the field")
     convert:AddSwitch({ Text = "Instant Converter", Flag = "convert.instantToggle" })
     convert:AddDropdown({ Text = "Converter", Flag = "convert.instantType", Options = Data.InstantConverters })
-    convert:AddSwitch({ Text = "Convert In Field", Flag = "convert.convertField", Tooltip = "Use the instant converter from where you stand in the field. Off: walk to the converter first (needs Instant Converter)" })
-    convert:AddSwitch({ Text = "Use Coconuts", Flag = "convert.coconut", Tooltip = "At Coconut At, use a Coconut item and catch the falling coconut: it turns pollen into honey tokens" })
-    convert:AddSlider({ Text = "Coconut At", Flag = "convert.coconutAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
+    convert:AddSwitch({ Text = "Convert Where I Stand", Flag = "convert.convertField", Tooltip = "Use the instant converter from where you stand in the field. Off: walk to the converter first (needs Instant Converter)" })
+    convert:AddSwitch({ Text = "Use Coconuts", Flag = "convert.coconut", Tooltip = "From Coconut From on, use a Coconut item and catch the falling coconut: it turns pollen into honey tokens" })
+    convert:AddSlider({ Text = "Coconut From", Flag = "convert.coconutAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
     if Paused.Precise then
-        convert:AddCrossed("Switch", "Stand In Precise", Paused.Precise)
+        convert:AddCrossed("Switch", "Stand In Purple Target", Paused.Precise)
     else
         convert:AddSwitch({
-            Text = "Stand In Precise",
+            Text = "Stand In Purple Target",
             Flag = "convert.standInPrecise",
             Tooltip = "Once the bag reaches Precise At, stand on a purple Precise target until the bee shoots it, so the shot hits you",
         })
     end
     if Paused.Precise then
-        convert:AddCrossed("Slider", "Precise At", Paused.Precise)
+        convert:AddCrossed("Slider", "Purple Target From", Paused.Precise)
     else
-        convert:AddSlider({ Text = "Precise At", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
+        convert:AddSlider({ Text = "Purple Target From", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
     end
     convert:AddHeading("Mask")
-    convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
-    convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
+    convert:AddSwitch({ Text = "Wear Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
+    convert:AddDropdown({ Text = "Usual Mask", Flag = "convert.defaultMask", Options = Data.Masks })
     convert:AddButton({
         Text = "Convert Now",
         Callback = function()
@@ -29871,14 +30397,14 @@ return function(window)
     })
 
     -- Atlas autofarm.auto*star keys
-    local stars = tab:AddSection("Star Settings", false, true)
-    stars:AddSwitch({ Text = "Auto Guiding Star", Flag = "autofarm.autoguidingstar", Tooltip = "Farm the field a Guiding Star hangs over, yours or another player's" })
-    stars:AddSwitch({ Text = "Auto Gummy Star", Flag = "autofarm.autogummystar", Tooltip = "Drops Gumdrops while farming to call the Gummy Star (up to 75 for one star), then stays in the field while it runs. Needs the ability on a worn Star Amulet" })
-    stars:AddSwitch({ Text = "Auto Pop Star", Flag = "autofarm.autopopstar", Tooltip = "While the Pop Star runs: no trip to the hive, and bubbles are popped to make it grow" })
-    stars:AddSwitch({ Text = "Auto Scorching Star", Flag = "autofarm.autoscorchingstar", Tooltip = "While the Scorching Star runs: no trip to the hive, and the farmer goes to the flames to make it grow. It empties the bag when it ends" })
+    local stars = tab:AddSection("Stars", false, true)
+    stars:AddSwitch({ Text = "Guiding Star", Flag = "autofarm.autoguidingstar", Tooltip = "Farm the field a Guiding Star hangs over, yours or another player's" })
+    stars:AddSwitch({ Text = "Gummy Star", Flag = "autofarm.autogummystar", Tooltip = "Drops Gumdrops while farming to call the Gummy Star (up to 75 for one star), then stays in the field while it runs. Needs the ability on a worn Star Amulet" })
+    stars:AddSwitch({ Text = "Pop Star", Flag = "autofarm.autopopstar", Tooltip = "While the Pop Star runs: no trip to the hive, and bubbles are popped to make it grow" })
+    stars:AddSwitch({ Text = "Scorching Star", Flag = "autofarm.autoscorchingstar", Tooltip = "While the Scorching Star runs: no trip to the hive, and the farmer goes to the flames to make it grow. It empties the bag when it ends" })
 
     -- Atlas misc.custompatterns. ToT Hub's own patterns are JSON point lists.
-    local patterns = tab:AddSection("Custom Patterns", false, true)
+    local patterns = tab:AddSection("My Patterns", false, true)
     patterns:AddButton({
         Text = "Load Natro Patterns",
         Tooltip = "Reads the .ahk pattern files in the executor's workspace folder " .. NatroPatterns.FOLDER .. " and adds them to the Pattern list",
@@ -29932,31 +30458,31 @@ return function(window)
     })
 
     -- Atlas face.* keys
-    local face = tab:AddSection("Face Settings", false, true)
-    face:AddDropdown({ Text = "Face Method", Flag = "face.method", Options = Face.Methods, Tooltip = "Shift Lock turns the camera; BodyGyro turns the character" })
+    local face = tab:AddSection("Look Direction", false, true)
+    face:AddDropdown({ Text = "Turn With", Flag = "face.method", Options = Face.Methods, Tooltip = "Shift Lock turns the camera; BodyGyro turns the character" })
     face:AddSwitch({ Text = "Shift Lock", Flag = "face.shiftlock", Tooltip = "Shift lock on when Autofarm reaches the field" })
     face:AddDropdown({ Text = "Shift Lock Direction", Flag = "face.sldirection", Options = Face.Directions })
-    face:AddSwitch({ Text = "Face Center", Flag = "face.center", Tooltip = "Face the field centre when there is nothing else to face" })
-    face:AddSwitch({ Text = "Face Balloons", Flag = "face.balloons" })
-    face:AddSwitch({ Text = "Face Gifted Balloons", Flag = "face.gballoons" })
-    face:AddSwitch({ Text = "Face Bubbles", Flag = "face.bubbles" })
-    face:AddSwitch({ Text = "Face Gifted Bubbles", Flag = "face.gbubbles" })
-    face:AddSwitch({ Text = "Face Blooms", Flag = "face.blooms" })
-    face:AddSwitch({ Text = "Face Fires", Flag = "face.fires" })
-    face:AddSwitch({ Text = "Face Refresh", Flag = "face.refresh", Tooltip = "With Face Fires: face flames older than 3 s, and stop swinging near fresh ones" })
+    face:AddSwitch({ Text = "Look At Middle", Flag = "face.center", Tooltip = "Face the field centre when there is nothing else to face" })
+    face:AddSwitch({ Text = "Look At Balloons", Flag = "face.balloons" })
+    face:AddSwitch({ Text = "Look At Gifted Balloons", Flag = "face.gballoons" })
+    face:AddSwitch({ Text = "Look At Bubbles", Flag = "face.bubbles" })
+    face:AddSwitch({ Text = "Look At Gifted Bubbles", Flag = "face.gbubbles" })
+    face:AddSwitch({ Text = "Look At Blooms", Flag = "face.blooms" })
+    face:AddSwitch({ Text = "Look At Flames", Flag = "face.fires" })
+    face:AddSwitch({ Text = "Old Flames Only", Flag = "face.refresh", Tooltip = "With Look At Flames: look at flames older than 3 s, and stop swinging near fresh ones" })
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open, in this order
-    local sprouts = tab:AddSection("Sprout Settings", true, false)
+    local sprouts = tab:AddSection("Sprouts", true, false)
     sprouts:AddSwitch({ Text = "Farm Sprouts", Flag = "sprouts.enabled", Tooltip = "Farm the field a sprout is in until it is gone" })
-    sprouts:AddDropdown({ Text = "Allowed Fields", Flag = "sprouts.fields", Multi = true, Options = Fields.names, Tooltip = "Fields to farm sprouts in (none ticked = all)" })
+    sprouts:AddDropdown({ Text = "Sprout Fields", Flag = "sprouts.fields", Multi = true, Options = Fields.names, Tooltip = "Fields to farm sprouts in (none ticked = all)" })
     sprouts:AddDropdown({ Text = "Sprout Rarity", Flag = "sprouts.rarities", Multi = true, Options = Sprouts.Rarities, Tooltip = "Sprouts to farm (none ticked = all)" })
-    sprouts:AddSwitch({ Text = "Auto Plant Sprouts", Flag = "sprouts.plant", Tooltip = "Use Magic Beans in the main field while Amount Left is above 0" })
+    sprouts:AddSwitch({ Text = "Plant Sprouts", Flag = "sprouts.plant", Tooltip = "Use Magic Beans in the main field while Amount Left is above 0" })
     sprouts:AddSwitch({ Text = "Collect Tokens", Flag = "sprouts.collect", Tooltip = "Keep farming the field for 20 seconds after the sprout is gone" })
-    sprouts:AddSwitch({ Text = "Plant During Day Only", Flag = "sprouts.plantday" })
-    sprouts:AddSwitch({ Text = "Plant During Night Only", Flag = "sprouts.plantnight" })
+    sprouts:AddSwitch({ Text = "Plant Only By Day", Flag = "sprouts.plantday" })
+    sprouts:AddSwitch({ Text = "Plant Only At Night", Flag = "sprouts.plantnight" })
     sprouts:AddTextbox({
-        Text = "Amount To Plant",
+        Text = "How Many To Plant",
         Wide = true,
         Placeholder = "Amount...",
         Compute = {
@@ -29994,10 +30520,10 @@ return function(window)
     follow:AddSwitch({
         Text = "Follow Player",
         Flag = "follow.enabled",
-        Tooltip = "Walks or tweens after the chosen player (Config > Movement decides which)",
+        Tooltip = "Walks or tweens after the chosen player (Settings > Movement decides which)",
     })
     follow:AddDropdown({ Text = "Player", Flag = "follow.player", Options = FollowPlayer.playerNames })
-    follow:AddModal({ Text = "Field Blacklist", Flag = "follow.blacklist", Options = Fields.names })
+    follow:AddModal({ Text = "Not In These Fields", Flag = "follow.blacklist", Options = Fields.names })
     follow:AddSlider({ Text = "Keep Distance", Flag = "follow.distance", Min = 3, Max = 40, Suffix = " studs" })
     local followStatus = follow:AddLabel({ Text = FollowPlayer.status(), Sub = true })
     tab:Loop("ui.follow", 1, function()
@@ -30480,7 +31006,7 @@ return function(window)
         window:Notify("Stop Everything", Runner.isPaused() and "Paused" or "Resumed", 2)
     end
     quick:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Same switch as Farming > Autofarm" })
-    quick:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled" })
+    quick:AddSwitch({ Text = "Use Dispensers", Flag = "toys.enabled" })
     quick:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled" })
     local refresh
     local buttons = quick:AddRow()
@@ -30551,8 +31077,9 @@ BUNDLED_MODULES["Tabs/Order"] = function(...)
     Tabs/Order.lua
     Tabs in sidebar order (Atlas's order; Progression and Hive are ToT Hub's own tabs). Each entry names the module in
     Tabs/ that builds the tab (it returns function(window)), the tab name and
-    its options. Every button appears at once; the contents are built
-    in this order, the open tab first (Loading/Bootstrap.lua).
+    its options. Title is what the sidebar shows; Name stays as it is (saved
+    settings and the code use it). Every button appears at once; the contents
+    are built in this order, the open tab first (Loading/Bootstrap.lua).
 ]]
 
 return {
@@ -30563,11 +31090,11 @@ return {
     { Module = "Tabs/Progression", Name = "Progression" },
     { Module = "Tabs/Planters", Name = "Planters" },
     { Module = "Tabs/Hive", Name = "Hive" },
-    { Module = "Tabs/Toys", Name = "Toys" },
-    { Module = "Tabs/RBC", Name = "RBC" },
+    { Module = "Tabs/Toys", Name = "Toys", Title = "Extras" },
+    { Module = "Tabs/RBC", Name = "RBC", Title = "Robo Bear" },
     -- { Module = "Tabs/Webhook", Name = "Webhook" }, -- hidden for now (owner); the code is kept
-    { Module = "Tabs/Config", Name = "Config" },
-    { Module = "Tabs/Debug", Name = "Debug" },
+    { Module = "Tabs/Config", Name = "Config", Title = "Settings" },
+    { Module = "Tabs/Debug", Name = "Debug", Title = "Tools" },
     { Module = "Tabs/Console", Name = "Console", Custom = true }, -- no columns: the tab builds its own views
     { Module = "Tabs/Special", Name = "Special" },
 }
@@ -30602,16 +31129,16 @@ return function(window)
     local tab = window:AddTab({ Name = "Planters", Split = true })
 
     local main = tab:AddSection("Planters")
-    main:AddSwitch({ Text = "Auto Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
+    main:AddSwitch({ Text = "Use Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
     main:AddDropdown({
-        Text = "Planter Method",
+        Text = "Field Chosen By",
         Flag = "planters.method",
         Options = { "Manual", "Nectar" },
         Wide = true,
-        Tooltip = "Manual: each slot's own field. Nectar: the field of the nectar (from Nectar Priority) with the least buff time left; the slot keeps its planter and harvest time",
+        Tooltip = "Manual: each slot's own field. Nectar: the field of the nectar (from Nectars To Keep Up) with the least buff time left; the slot keeps its planter and harvest time",
     })
     main:AddSwitch({
-        Text = "Auto Quest Planters",
+        Text = "Quests First",
         Flag = "planters.quests",
         Tooltip = "Plant first in the field a quest task asks for (nectar or pollen)",
     })
@@ -30619,9 +31146,9 @@ return function(window)
     for _, nectar in ipairs(Data.Nectars) do
         table.insert(nectarNames, nectar[1])
     end
-    main:AddModal({ Text = "Nectar Priority", Flag = "planters.nectars", Options = nectarNames })
+    main:AddModal({ Text = "Nectars To Keep Up", Flag = "planters.nectars", Options = nectarNames })
     main:AddSlider({
-        Text = "Planter Cycles",
+        Text = "Steps Per Slot",
         Flag = "planters.cycles",
         Min = 1,
         Max = 3,
@@ -30648,8 +31175,8 @@ return function(window)
         section:AddDropdown({ Text = "Planter", Flag = prefix .. ".planter", Options = Data.Planters })
         section:AddDropdown({ Text = "Field", Flag = prefix .. ".field", Options = Fields.names })
         for step = 2, 3 do
-            section:AddDropdown({ Text = ("Cycle %d Planter"):format(step), Flag = prefix .. ".planter" .. step, Options = withSame(Data.Planters) })
-            section:AddDropdown({ Text = ("Cycle %d Field"):format(step), Flag = prefix .. ".field" .. step, Options = withSame(Fields.names) })
+            section:AddDropdown({ Text = ("Step %d Planter"):format(step), Flag = prefix .. ".planter" .. step, Options = withSame(Data.Planters) })
+            section:AddDropdown({ Text = ("Step %d Field"):format(step), Flag = prefix .. ".field" .. step, Options = withSame(Fields.names) })
         end
         section:AddSlider({ Text = "Harvest After", Flag = prefix .. ".hours", Min = 0.5, Max = 24, Step = 0.5, Suffix = "h" })
     end
@@ -31456,22 +31983,22 @@ local function colorFieldOptions(color)
 end
 
 local function giverSwitch(section, name, tooltip)
-    section:AddSwitch({ Text = "Auto " .. name, Flag = "autoquest.npcs", Member = name, Tooltip = tooltip })
+    section:AddSwitch({ Text = name, Flag = "autoquest.npcs", Member = name, Tooltip = tooltip })
 end
 
 return function(window)
     local tab = window:AddTab({ Name = "Quests", Split = true })
 
     -- Left column ------------------------------------------------------------
-    -- [Atlas shot] Auto Quest and the "Auto Claim Quests" list
+    -- [Atlas shot] Auto Quest and the "Quest Givers" list
     local quests = tab:AddSection("Quests")
     quests:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
-    quests:AddModal({ Text = "Auto Claim Quests", Flag = "autoquest.npcs", Options = Data.QuestGivers })
+    quests:AddModal({ Text = "Quest Givers", Flag = "autoquest.npcs", Options = Data.QuestGivers })
 
     -- [Atlas shot] one switch per quest giver. ToT Hub keeps one list of
-    -- quest givers (the same list as "Auto Claim Quests") and does every
+    -- quest givers (the same list as "Quest Givers") and does every
     -- quest a giver offers, so a bear in both folders has one setting.
-    local main = tab:AddSection("Main Quest Toggles")
+    local main = tab:AddSection("Story Quests")
     giverSwitch(main, "Black Bear")
     giverSwitch(main, "Mother Bear")
     giverSwitch(main, "Panda Bear")
@@ -31480,8 +32007,8 @@ return function(window)
     giverSwitch(main, "Onett")
     giverSwitch(main, "Spirit Bear")
 
-    local repeatable = tab:AddSection("Repeatable Quest Toggles")
-    giverSwitch(repeatable, "Black Bear", "Same setting as Main Quest Toggles > Auto Black Bear")
+    local repeatable = tab:AddSection("Repeating Quests")
+    giverSwitch(repeatable, "Black Bear", "Same setting as Story Quests > Black Bear")
     giverSwitch(repeatable, "Brown Bear")
     giverSwitch(repeatable, "Bucko Bee")
     giverSwitch(repeatable, "Riley Bee")
@@ -31490,7 +32017,7 @@ return function(window)
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] in this order
-    local farming = tab:AddSection("Quest Settings", true)
+    local farming = tab:AddSection("Doing Quests", true)
     farming:AddSwitch({
         Text = "Farm Quests",
         Flag = "autoquest.farm",
@@ -31498,55 +32025,55 @@ return function(window)
     })
     local questStatus = farming:AddLabel({ Text = QuestFarming.status(), Sub = true })
     farming:AddHeading("Fields")
-    farming:AddDropdown({ Text = "Best Blue Field", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Wide = true })
-    farming:AddDropdown({ Text = "Best Red Field", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Wide = true })
-    farming:AddDropdown({ Text = "Best White Field", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Wide = true })
+    farming:AddDropdown({ Text = "Field For Blue", Flag = "autoquest.bluefield", Options = colorFieldOptions("Blue"), Wide = true })
+    farming:AddDropdown({ Text = "Field For Red", Flag = "autoquest.redfield", Options = colorFieldOptions("Red"), Wide = true })
+    farming:AddDropdown({ Text = "Field For White", Flag = "autoquest.whitefield", Options = colorFieldOptions("White"), Wide = true })
     farming:AddDropdown({
-        Text = "Goo Method",
+        Text = "Goo Comes From",
         Flag = "autoquest.goomethod",
         Options = { "Passive", "Gumdrops" },
         Wide = true,
         Tooltip = "How a Collect Goo quest task is finished. Passive: farm the field as usual and rely on gummy gear and bees (Gummy Boots, Gummy Bee ...), nothing is used up. Gumdrops: while the task needs goo and you stand in its field, a Gumdrops is dropped about every 2.5 s (needs Gumdrops in your inventory; Passive is used when you have none). Needs Farm Quests and Farm Goo",
     })
     farming:AddHeading("Tasks to do")
-    farming:AddSwitch({ Text = "Farm Pollen", Flag = "autoquest.pollen" })
-    farming:AddSwitch({ Text = "Farm Goo", Flag = "autoquest.goo" })
-    farming:AddSwitch({ Text = "Farm Mobs", Flag = "autoquest.mobs" })
+    farming:AddSwitch({ Text = "Pollen", Flag = "autoquest.pollen" })
+    farming:AddSwitch({ Text = "Goo", Flag = "autoquest.goo" })
+    farming:AddSwitch({ Text = "Mobs", Flag = "autoquest.mobs" })
     farming:AddSwitch({
-        Text = "Farm Ants",
+        Text = "Ants",
         Flag = "autoquest.ants",
         Tooltip = "The Ant Field cannot be farmed (it is entered by playing the Ant Challenge). When a quest task asks for it, fly to the Ant Challenge platform, where the game asks for the ticket, and wait there a few seconds (needs Farm Quests and 15 bees)",
     })
     farming:AddSwitch({
-        Text = "Farm Rage Tokens",
+        Text = "Rage Tokens",
         Flag = "autoquest.ragetokens",
         Tooltip = "For a Rage token task: farm a field with a bug ready (Rage tokens come out while bees fight) and take Rage tokens first. Needs a bee with the Rage ability",
     })
-    farming:AddSwitch({ Text = "Farm Puffshrooms", Flag = "autoquest.puffshrooms" })
+    farming:AddSwitch({ Text = "Puffshrooms", Flag = "autoquest.puffshrooms" })
     farming:AddSwitch({
-        Text = "Farm Blooms",
+        Text = "Blooms",
         Flag = "autoquest.blooms",
         Tooltip = "For a petal task: farm the field with the most Bloom plants of that colour and go for blooms and petals",
     })
     farming:AddSwitch({
-        Text = "Do Duped Tokens",
+        Text = "Duped Tokens",
         Flag = "autoquest.dupedtokens",
         Tooltip = "For a Duped Ability token task: stand on duped tokens while farming. Needs a Digital Bee",
     })
     farming:AddSwitch({
-        Text = "Do Wind Shrine",
+        Text = "Wind Shrine",
         Flag = "autoquest.windshrine",
-        Tooltip = "For a donation task: donate the item and amount set in Toys > Wind Shrine, once every interval set there",
+        Tooltip = "For a donation task: donate the item and amount set in Extras > Wind Shrine, once every interval set there",
     })
-    farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
+    farming:AddSwitch({ Text = "Memory Match", Flag = "autoquest.memorymatch" })
     farming:AddSwitch({
-        Text = "Use Old Tool",
+        Text = "Wear Another Collector",
         Flag = "autoquest.oldtool",
-        Tooltip = "Wear the Quest Collector while a quest's field is farmed, then put your usual one back",
+        Tooltip = "Wear the Collector For Quests while a quest's field is farmed, then put your usual one back",
     })
-    farming:AddDropdown({ Text = "Quest Collector", Flag = "autoquest.questtool", Options = QuestTool.owned, Wide = true })
+    farming:AddDropdown({ Text = "Collector For Quests", Flag = "autoquest.questtool", Options = QuestTool.owned, Wide = true })
     -- ToT Hub
-    farming:AddSwitch({ Text = "Farm Tokens", Flag = "autoquest.tokens" })
+    farming:AddSwitch({ Text = "Tokens", Flag = "autoquest.tokens" })
 
     tab:Loop("ui.quests", 2, function()
         questStatus:Set(QuestFarming.status())
@@ -31574,12 +32101,12 @@ return function(window)
     local tab = window:AddTab({ Name = "RBC", Split = true })
 
     local challenge = tab:AddSection("Robo Bear Challenge")
-    challenge:AddSwitch({ Text = "Auto RBC", Flag = "rbc.enabled", Tooltip = "Fight the challenge mobs while a Robo Bear Challenge runs" })
-    challenge:AddSwitch({ Text = "Auto Start", Flag = "rbc.autostart", Tooltip = "Talk to Robo Bear to start a challenge (needs a Robo Pass)" })
+    challenge:AddSwitch({ Text = "Play Robo Bear Challenge", Flag = "rbc.enabled", Tooltip = "Fight the challenge mobs while a Robo Bear Challenge runs" })
+    challenge:AddSwitch({ Text = "Start By Itself", Flag = "rbc.autostart", Tooltip = "Talk to Robo Bear to start a challenge (needs a Robo Pass)" })
     challenge:AddSlider({ Text = "Start Attempt Every", Flag = "rbc.startinterval", Min = 1, Max = 60, Suffix = "m" })
     challenge:AddSwitch({ Text = "Collect When No Mobs", Flag = "rbc.farmidle" })
     challenge:AddSwitch({ Text = "Track Mobs", Flag = "rbc.trackmobs", Tooltip = "Also go after the ticked targets the game moves as flying entities instead of monsters" })
-    challenge:AddDropdown({ Text = "RBC Preset", Flag = "rbc.preset", Options = RoboChallenge.Presets, Tooltip = "Your hive's colour: wears that colour's mask and collector (Gear). Where one is not set, the general one is worn" })
+    challenge:AddDropdown({ Text = "Colour Set", Flag = "rbc.preset", Options = RoboChallenge.Presets, Tooltip = "Your hive's colour: wears that colour's mask and collector (Gear). Where one is not set, the general one is worn" })
     local status = challenge:AddLabel({ Text = RoboChallenge.status(), Sub = true })
     tab:Loop("ui.rbc", 2, function()
         status:Set(RoboChallenge.status())
@@ -31593,21 +32120,21 @@ return function(window)
     mobs:AddSwitch({ Text = "Mechsquitos", Flag = "rbc.mech" })
 
     local gear = tab:AddSection("Gear", true)
-    gear:AddSwitch({ Text = "Auto RBC Mask", Flag = "rbc.usemask", Tooltip = "Wear this mask during the challenge (Convert > Default mask afterwards)" })
+    gear:AddSwitch({ Text = "Wear A Mask", Flag = "rbc.usemask", Tooltip = "Wear this mask during the challenge (Farming > Converting > Usual Mask afterwards)" })
     gear:AddDropdown({ Text = "Mask", Flag = "rbc.mask", Options = Data.Masks })
-    gear:AddSwitch({ Text = "Auto RBC Tool", Flag = "rbc.usetool" })
+    gear:AddSwitch({ Text = "Wear A Collector", Flag = "rbc.usetool" })
     gear:AddTextbox({ Text = "Collector", Flag = "rbc.tool", Placeholder = "e.g. Porcelain Dipper", Wide = true })
 
     for _, color in ipairs({ "Red", "Blue", "White" }) do
         local key = "rbc." .. color:lower()
         gear:AddDropdown({ Text = color .. " Mask", Flag = key .. "mask", Options = Data.Masks })
-        gear:AddTextbox({ Text = color .. " Collector", Flag = key .. "tool", Placeholder = "for the " .. color .. " preset", Wide = true })
+        gear:AddTextbox({ Text = color .. " Collector", Flag = key .. "tool", Placeholder = "for the " .. color .. " set", Wide = true })
     end
 
     local shop = tab:AddSection("Upgrades & Materials", true)
-    shop:AddSwitch({ Text = "Auto Buy Upgrades", Flag = "rbc.upgradesenabled" })
+    shop:AddSwitch({ Text = "Buy Upgrades", Flag = "rbc.upgradesenabled" })
     shop:AddTextbox({ Text = "Upgrades", Flag = "rbc.upgrades", Placeholder = "comma separated, best first", Wide = true })
-    shop:AddSwitch({ Text = "Auto Use Materials", Flag = "rbc.materialsenabled" })
+    shop:AddSwitch({ Text = "Use Materials", Flag = "rbc.materialsenabled" })
     shop:AddTextbox({ Text = "Materials", Flag = "rbc.materials", Placeholder = "comma separated, best first", Wide = true })
     shop:AddLabel({
         Text = "Type the names exactly as the game shows them on the upgrade and material buttons. The first name found on screen is picked.",
@@ -31617,12 +32144,12 @@ return function(window)
     -- Atlas warned when a list switch was turned on with nothing selected.
     window.Maid:Give(Config.onChanged("rbc.upgradesenabled", function(enabled)
         if enabled and #RoboChallenge.parseList(Config.get("rbc.upgrades")) == 0 then
-            window:Notify("Auto Buy Upgrades", "No upgrades selected")
+            window:Notify("Buy Upgrades", "No upgrades selected")
         end
     end))
     window.Maid:Give(Config.onChanged("rbc.materialsenabled", function(enabled)
         if enabled and #RoboChallenge.parseList(Config.get("rbc.materials")) == 0 then
-            window:Notify("Auto Use Materials", "No materials selected")
+            window:Notify("Use Materials", "No materials selected")
         end
     end))
 
@@ -31654,7 +32181,7 @@ return function(window)
     lite:AddLabel({ Text = "Lowest graphics, no shadows, fog, post effects or grass", Sub = true })
     lite:AddLabel({ Text = "Particles, the game's effects and pollen pop-ups off", Sub = true })
     lite:AddLabel({ Text = "No animated background, moving logo or turning border here", Sub = true })
-    lite:AddLabel({ Text = "Fully reversible. Hide Flowers / Bees etc. (Debug > Anti Lag) are not part of it: they cannot be undone", Sub = true })
+    lite:AddLabel({ Text = "Fully reversible. Hide Flowers / Bees etc. (Tools > Less Lag) are not part of it: they cannot be undone", Sub = true })
 
     local appearance = tab:AddSection("Appearance", true)
     appearance:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names(), Wide = true })
@@ -31764,7 +32291,7 @@ return function(window)
 
     -- Left column ------------------------------------------------------------
     local toys = tab:AddSection("Dispensers", false, true)
-    toys:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
+    toys:AddSwitch({ Text = "Use Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
     toys:AddSwitch({
         Text = "Only What Progression Needs",
         Flag = "toys.onlyneeded",
@@ -31785,13 +32312,13 @@ return function(window)
     toys:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
     toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
     toys:AddSwitch({ Text = "Farm Boosted Field", Flag = "toys.farmboosted", Tooltip = "While a field has a boost of yours (boosters, dice), Autofarm works there" })
-    toys:AddModal({ Text = "Booster Field Blacklist", Flag = "toys.boosterblacklist", Options = Fields.names, Tooltip = "Boosts of these fields are ignored" })
+    toys:AddModal({ Text = "Ignore Boosts In", Flag = "toys.boosterblacklist", Options = Fields.names, Tooltip = "Boosts of these fields are ignored" })
     toys:AddHeading("Timers")
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
 
     local memory = tab:AddSection("Memory Match", false, true)
-    memory:AddSwitch({ Text = "Auto Memory Match", Flag = "memorymatch.enabled", Tooltip = "Master switch: play the games switched on below when they are ready" })
+    memory:AddSwitch({ Text = "Play Memory Match", Flag = "memorymatch.enabled", Tooltip = "Master switch: play the games switched on below when they are ready" })
     memory:AddHeading("Games")
     gameSwitch(memory, "Memory Match", "memorymatch.basic")
     gameSwitch(memory, "Mega Memory Match", "memorymatch.mega")
@@ -31803,7 +32330,7 @@ return function(window)
     memory:AddButton({ Text = "Reset Timers", Callback = MemoryMatch.resetTimers })
 
     local shrine = tab:AddSection("Wind Shrine", false, true)
-    shrine:AddSwitch({ Text = "Auto Wind Shrine", Flag = "toys.windshrine" })
+    shrine:AddSwitch({ Text = "Donate To Wind Shrine", Flag = "toys.windshrine" })
     shrine:AddDropdown({ Text = "Item", Flag = "toys.windshrineitem", Options = Data.WindShrineItems })
     shrine:AddSlider({ Text = "Amount", Flag = "toys.windshrineamount", Min = 1, Max = 100 })
     -- Atlas handler 66 displays the player's cached Wind Shrine favour.
@@ -31838,14 +32365,14 @@ return function(window)
 
     -- Atlas toys.materials (Atlas logs "Using material:"); ToT Hub uses items on a timer
     local materials = tab:AddSection("Materials", false, true)
-    materials:AddSwitch({ Text = "Auto Use Materials", Flag = "items.autouse" })
+    materials:AddSwitch({ Text = "Use Materials", Flag = "items.autouse" })
     materials:AddModal({ Text = "Materials", Flag = "items.list", Options = Data.UsableItems })
     materials:AddSlider({ Text = "Use Every", Flag = "items.interval", Min = 5, Max = 600, Step = 5, Suffix = "s" })
 
     local stickers = tab:AddSection("Stickers", false, true)
-    stickers:AddSwitch({ Text = "Auto Sticker Stacker", Flag = "toys.stickerstacker" })
-    stickers:AddDropdown({ Text = "Stack Method", Flag = "toys.stackselect", Options = Data.StickerStackItems })
-    stickers:AddModal({ Text = "Stickers To Stack", Flag = "toys.stackstickers", Options = StickerNames, Tooltip = "For Stack Method Stickers: the stickers that may be used up. Vouchers, skins and star signs never are" })
+    stickers:AddSwitch({ Text = "Use Sticker Stack", Flag = "toys.stickerstacker" })
+    stickers:AddDropdown({ Text = "Pay With", Flag = "toys.stackselect", Options = Data.StickerStackItems })
+    stickers:AddModal({ Text = "Stickers To Stack", Flag = "toys.stackstickers", Options = StickerNames, Tooltip = "For Pay With Stickers: the stickers that may be used up. Vouchers, skins and star signs never are" })
     -- ToT Hub
     stickers:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
     stickers:AddButton({
@@ -31856,36 +32383,36 @@ return function(window)
         end,
     })
     stickers:AddHeading("Deleting (for good)")
-    stickers:AddSwitch({ Text = "Auto Delete Stickers", Flag = "toys.autodelete", Tooltip = "Deletes the ticked stickers from your book and keeps Keep Of Each. They cannot be brought back" })
+    stickers:AddSwitch({ Text = "Delete Stickers", Flag = "toys.autodelete", Tooltip = "Deletes the ticked stickers from your book and keeps Keep Of Each. They cannot be brought back" })
     stickers:AddModal({ Text = "Stickers To Delete", Flag = "toys.deletestickers", Options = StickerNames })
     stickers:AddSlider({ Text = "Keep Of Each", Flag = "toys.deletekeep", Min = 0, Max = 10 })
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open, these four
-    local misc = tab:AddSection("Miscellaneous", true)
-    toySwitch(misc, "Auto Honeystorm", "Honeystorm")
-    toySwitch(misc, "Auto Wealth Clock", "Wealth Clock")
-    toySwitch(misc, "Auto Sprout Summoner", "Sprout Summoner")
-    toySwitch(misc, "Auto Meteor Shower", "Mythic Meteor Shower")
+    local misc = tab:AddSection("Map Machines", true)
+    toySwitch(misc, "Honeystorm", "Honeystorm")
+    toySwitch(misc, "Wealth Clock", "Wealth Clock")
+    toySwitch(misc, "Sprout Summoner", "Sprout Summoner")
+    toySwitch(misc, "Meteor Shower", "Mythic Meteor Shower")
 
     local dapper = tab:AddSection("Dapper Bear Shop", true, true)
-    dapper:AddSwitch({ Text = "Auto Dapper Bear Shop", Flag = "toys.dappershop", Tooltip = "Buys the ticked planters you do not have. Honey stays above Progression > Keep Honey. Wear a mask and boots: the door asks for them" })
+    dapper:AddSwitch({ Text = "Shop At Dapper Bear", Flag = "toys.dappershop", Tooltip = "Buys the ticked planters you do not have. Honey stays above Progression > Keep Honey. Wear a mask and boots: the door asks for them" })
     dapper:AddModal({ Text = "Planters To Buy", Flag = "toys.dapperitems", Options = DapperShop.Planters })
     local dapperStatus = dapper:AddLabel({ Text = "Status: Off", Sub = true })
 
     local nectar = tab:AddSection("Nectar Condenser", true, true)
-    nectar:AddSwitch({ Text = "Auto Nectar Condenser", Flag = "toys.nectarcondenser", Tooltip = "Turns 12 hours of a ticked nectar into a vial whenever its buff has that much left (35 bees, 10 vials of a kind at most)" })
+    nectar:AddSwitch({ Text = "Use Nectar Condenser", Flag = "toys.nectarcondenser", Tooltip = "Turns 12 hours of a ticked nectar into a vial whenever its buff has that much left (35 bees, 10 vials of a kind at most)" })
     nectar:AddModal({ Text = "Nectars", Flag = "toys.nectars", Options = NectarCondenser.Nectars })
     local nectarStatus = nectar:AddLabel({ Text = "Status: Off", Sub = true })
 
-    local moon = tab:AddSection("Auto Moon Amulet", true, true)
-    moon:AddSwitch({ Text = "Auto Moon Amulet", Flag = "amulet.moon", Tooltip = "Rolls (100 Moon Charms each) until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Others are turned down" })
+    local moon = tab:AddSection("Moon Amulet", true, true)
+    moon:AddSwitch({ Text = "Roll Moon Amulets", Flag = "amulet.moon", Tooltip = "Rolls (100 Moon Charms each) until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Others are turned down" })
     moon:AddModal({ Text = "Moon Amulet Stats", Flag = "amulet.moonstats", Options = Amulets.MoonStats })
     moon:AddSlider({ Text = "Stats Needed", Flag = "amulet.moonneed", Min = 1, Max = 4, Tooltip = "How many of the ticked stats the amulet must have" })
     moon:AddSlider({ Text = "Max Rolls", Flag = "amulet.maxrolls", Min = 1, Max = 50, Tooltip = "Most rolls each time a switch is turned on (moon and star alike)" })
 
-    local star = tab:AddSection("Auto Star Amulet", true, true)
-    star:AddSwitch({ Text = "Auto Star Amulet", Flag = "amulet.star", Tooltip = "Rolls until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Per roll: Bronze 25M honey, Silver 50M, Gold 250M, Diamond 1B, Supreme 10B" })
+    local star = tab:AddSection("Star Amulet", true, true)
+    star:AddSwitch({ Text = "Roll Star Amulets", Flag = "amulet.star", Tooltip = "Rolls until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Per roll: Bronze 25M honey, Silver 50M, Gold 250M, Diamond 1B, Supreme 10B" })
     star:AddDropdown({ Text = "Amulet", Flag = "amulet.startier", Options = Amulets.Tiers })
     star:AddModal({ Text = "Star Amulet Stats", Flag = "amulet.starstats", Options = Amulets.StarStats })
     star:AddSlider({ Text = "Stats Needed", Flag = "amulet.starneed", Min = 1, Max = 8, Tooltip = "How many of the ticked stats the amulet must have" })
@@ -31893,11 +32420,11 @@ return function(window)
     star:AddSwitch({ Text = "Roll Double", Flag = "amulet.rolldouble", Tooltip = "Supreme with over 500 billion honey: answer the generator's question with Yes. Off: No" })
     local amuletStatus = star:AddLabel({ Text = "Status: Off", Sub = true })
 
-    -- Atlas hive.* / "Auto Royal Jelly" / "Auto Gifted Basic Bee" / "Auto Mutations"
+    -- Atlas hive.* / "Auto Royal Jelly" / "Auto Gifted Basic Bee" / "Feed For Mutations"
     local hive = tab:AddSection("Hive", true, true)
     rollerSwitch(hive, "Auto Royal Jelly", "Royal Jelly")
     rollerSwitch(hive, "Auto Gifted Basic Bee", "Gifted Basic")
-    hive:AddSwitch({ Text = "Auto Mutations", Flag = "hive.mutate", Tooltip = "Feeds the bee in the cell below until it has a ticked mutation or Max Uses is reached. The bee itself does not change" })
+    hive:AddSwitch({ Text = "Feed For Mutations", Flag = "hive.mutate", Tooltip = "Feeds the bee in the cell below until it has a ticked mutation or Max Uses is reached. The bee itself does not change" })
     -- ToT Hub
     hive:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
     hive:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
@@ -31907,17 +32434,17 @@ return function(window)
     hive:AddModal({ Text = "Mutations", Flag = "hive.mutations", Options = Mutations.Names })
     hive:AddDropdown({ Text = "Mutation Food", Flag = "hive.mutatefood", Options = Mutations.Foods, Tooltip = "Bitterberry: small chance. Atomic Treat: always a random mutation. Neonberry: makes the bee radioactive for a while" })
     hive:AddHeading("Slots and eggs")
-    hive:AddSwitch({ Text = "Auto Claim Hive", Flag = "hive.autoclaim" })
+    hive:AddSwitch({ Text = "Claim A Hive", Flag = "hive.autoclaim" })
     hive:AddSwitch({ Text = "Buy Hive Slots", Flag = "hive.buyslots", Tooltip = "Buys slots until 50 or out of honey" })
     hive:AddSwitch({ Text = "Hatch Into Empty Cells", Flag = "hive.hatch" })
     hive:AddDropdown({ Text = "Egg", Flag = "hive.hatchegg", Options = Data.Eggs })
     local cellsLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
 
     hive:AddHeading("Beequips")
-    hive:AddSwitch({ Text = "Auto BQ Buy", Flag = "hive.bqbuy", Tooltip = "Buys the ticked beequips when Dapper Bear offers them with enough potential (honey and tickets)" })
+    hive:AddSwitch({ Text = "Buy Beequips", Flag = "hive.bqbuy", Tooltip = "Buys the ticked beequips when Dapper Bear offers them with enough potential (honey and tickets)" })
     hive:AddModal({ Text = "Beequips To Buy", Flag = "hive.bqbuytypes", Options = Beequips.Names })
     hive:AddSlider({ Text = "Buy From Potential", Flag = "hive.bqbuyquality", Min = 0, Max = 100, Step = 5, Suffix = "%" })
-    hive:AddSwitch({ Text = "Auto BQ Delete", Flag = "hive.bqdelete", Tooltip = "Deletes ticked beequips below that potential from storage and inbox, for good. Worn, cased, waxed and permanent ones are kept" })
+    hive:AddSwitch({ Text = "Delete Beequips", Flag = "hive.bqdelete", Tooltip = "Deletes ticked beequips below that potential from storage and inbox, for good. Worn, cased, waxed and permanent ones are kept" })
     hive:AddModal({ Text = "Beequips To Delete", Flag = "hive.bqdeletetypes", Options = Beequips.Names })
     hive:AddSlider({ Text = "Delete Below Potential", Flag = "hive.bqdeletebelow", Min = 5, Max = 100, Step = 5, Suffix = "%" })
 
@@ -36387,6 +36914,103 @@ return function(section, options)
     return control
 end
 end
+BUNDLED_MODULES["UI/ConvertDialog"] = function(...)
+--[[
+    UI/ConvertDialog.lua
+    Asks before an Atlas config is taken over, and lists what does not come along
+    (Configuration/AtlasImport.lua).
+
+        ConvertDialog.show(window, decoded, "Preset 1", done)    -- done(ok, name or message, loaded)
+        ConvertDialog.offer(window, playerName)                  -- once per player: there are Atlas configs
+
+    The offer comes when the window is open and nothing else lies over it. Whatever the answer, it is
+    not asked again; Config > Atlas Configs does the same at any time.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local FileSystem = require("Core/FileSystem")
+local Info = require("Configuration/Info")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
+local Pacer = require("Loading/Pacer")
+local Dialog = require("UI/Dialog")
+
+local ConvertDialog = {}
+
+local ASKED = Info.Folder .. "/cache/atlas-offer.json" -- { [player] = true }
+
+function ConvertDialog.show(window, decoded, name, done, closed)
+    local result = Config.convertAtlas(decoded)
+    local function finish(use)
+        -- converted again: the window's own settings are taken from now
+        local ok, saved = Config.addConverted(Config.convertAtlas(decoded).Settings, name)
+        local loaded = false
+        if ok and use then
+            local err
+            loaded, err = Config.load(saved)
+            if not loaded then
+                ok, saved = false, err
+            end
+        end
+        if ok then
+            Logger.info(("Atlas config converted to %s%s"):format(saved, loaded and " and loaded" or ""))
+        end
+        done(ok, saved, loaded)
+    end
+    Dialog.open(window, {
+        Title = "Convert this Atlas config?",
+        Text = ("%s becomes a new ToT Hub config. Your Atlas file is not changed, and neither is the config you use now. %s"):format(
+            name and ('"%s"'):format(name) or "It",
+            #result.Groups > 0 and "These parts of it do not come along:" or "Everything in it works here."),
+        Groups = result.Groups,
+        Buttons = {
+            { Text = "Convert And Use", Kind = "primary", Callback = function()
+                finish(true)
+            end },
+            { Text = "Only Convert", Callback = function()
+                finish(false)
+            end },
+            { Text = "Cancel" },
+        },
+        Closed = closed,
+    })
+end
+
+local function askedBefore()
+    local ok, text = FileSystem.read(ASKED)
+    local asked = ok and Util.jsonDecode(text) or nil
+    return type(asked) == "table" and asked or {}
+end
+
+function ConvertDialog.offer(window, playerName, done)
+    if not FileSystem.available() or askedBefore()[playerName] then
+        return
+    end
+    local name = Config.atlasInUse(playerName)
+    local decoded = name and Config.readAtlas(name)
+    if not decoded then
+        return
+    end
+    TaskManager:Loop("atlas.offer", 1, function()
+        if not Pacer.isComplete() or not window:IsOpen() or window.OverlayPanel then
+            return true
+        end
+        ConvertDialog.show(window, decoded, name, done, function()
+            if window:IsOpen() then -- closed with the whole window is no answer: ask at the next start
+                local asked = askedBefore()
+                asked[playerName] = true
+                FileSystem.write(ASKED, Util.jsonEncode(asked), false)
+            end
+        end)
+        return false -- ends the loop
+    end)
+end
+
+return ConvertDialog
+end
 BUNDLED_MODULES["UI/Create"] = function(...)
 --[[
     UI/Create.lua
@@ -36575,6 +37199,160 @@ function Create.nextOrder()
 end
 
 return Create
+end
+BUNDLED_MODULES["UI/Dialog"] = function(...)
+--[[
+    UI/Dialog.lua
+    A question in a panel over the window: a title, a text, an optional list in groups that
+    scrolls, and a row of buttons. A press beside it closes it, like Cancel.
+
+        Dialog.open(window, {
+            Title = "Convert this config?",
+            Text = "It becomes a new config here.",
+            Groups = { { Title = "Not in ToT Hub", Items = { "Puppy balls", "Aphids" } } },
+            Buttons = {
+                { Text = "Convert And Use", Kind = "primary", Callback = fn },
+                { Text = "Cancel" },            -- every button closes the panel first
+            },
+            Closed = fn,                        -- however it was closed
+        })
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Create = require("UI/Create")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local Dialog = {}
+
+local WIDTH, MARGIN = 440, 14
+local BUTTON, GAP = 26, 6
+local LINE = 18 -- px for one item
+local MOST = 0.88 -- share of the window it may take
+
+local function textButton(parent, spec, order, width, onClick)
+    local button = Create("TextButton", {
+        Name = "Button",
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = order,
+        Size = width,
+        Parent = parent,
+    }, { Create.corner("Corner") })
+    local label = Create.text({
+        Name = "Label",
+        Text = spec.Text,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 2,
+        Parent = button,
+    })
+    Style.button(button, label, spec.Kind)
+    button.MouseButton1Click:Connect(onClick)
+    return button
+end
+
+function Dialog.open(window, options)
+    local groups = options.Groups or {}
+    window:OpenOverlay(function(overlay)
+        local lines = 0
+        for _, group in ipairs(groups) do
+            lines += #group.Items + 1.6 -- its title and the space under it
+        end
+        local textHeight = options.TextHeight or 34
+        local top = 38 + textHeight + 8
+        local bottom = MARGIN + BUTTON + 10
+        local wanted = top + lines * LINE + bottom
+        local panel = Create("Frame", {
+            Name = "Dialog",
+            Active = true, -- a press on it must not close it
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(0, WIDTH, MOST, 0),
+            BackgroundColor3 = "@Section",
+            BorderSizePixel = 0,
+            Parent = overlay,
+        }, {
+            Create.corner("CardCorner"),
+            Create("UISizeConstraint", { MaxSize = Vector2.new(WIDTH, wanted) }), -- no taller than what is in it
+        })
+        Style.edge(panel, 0.88)
+        Create.text({
+            Name = "Title",
+            Text = options.Title,
+            Font = Theme.Fonts.Bold,
+            TextSize = 15,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Position = UDim2.fromOffset(MARGIN, 10),
+            Size = UDim2.new(1, -2 * MARGIN, 0, 20),
+            Parent = panel,
+        })
+        Create.text({
+            Name = "Text",
+            Text = options.Text or "",
+            TextSize = 12,
+            TextColor3 = "@SubText",
+            TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            Position = UDim2.fromOffset(MARGIN, 36),
+            Size = UDim2.new(1, -2 * MARGIN, 0, textHeight),
+            Parent = panel,
+        })
+        if #groups > 0 then
+            local list = Create("ScrollingFrame", {
+                Name = "List",
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                CanvasSize = UDim2.fromOffset(0, lines * LINE),
+                ScrollingDirection = Enum.ScrollingDirection.Y,
+                ScrollBarThickness = 3,
+                ScrollBarImageColor3 = "@Text",
+                ScrollBarImageTransparency = 0.7,
+                Position = UDim2.fromOffset(MARGIN, top),
+                Size = UDim2.new(1, -2 * MARGIN + 6, 1, -top - bottom),
+                Parent = panel,
+            })
+            local y = 0
+            local function line(name, text, properties)
+                properties.Name, properties.Text, properties.Parent = name, text, list
+                properties.TextTruncate = Enum.TextTruncate.AtEnd
+                properties.Position = UDim2.fromOffset(name == "Item" and 10 or 0, y)
+                properties.Size = UDim2.new(1, name == "Item" and -20 or -10, 0, LINE)
+                Create.text(properties)
+                y += LINE
+            end
+            for _, group in ipairs(groups) do
+                line("Group", group.Title, { Font = Theme.Fonts.Bold, TextSize = 12 })
+                for _, item in ipairs(group.Items) do
+                    line("Item", item, { TextSize = 12, TextColor3 = "@SubText" })
+                end
+                y += LINE * 0.6
+            end
+        end
+        local row = Create("Frame", {
+            Name = "Buttons",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, MARGIN, 1, -MARGIN),
+            Size = UDim2.new(1, -2 * MARGIN, 0, BUTTON),
+            Parent = panel,
+        }, { Create.list(GAP, Enum.FillDirection.Horizontal) })
+        local count = #options.Buttons
+        for order, spec in ipairs(options.Buttons) do
+            textButton(row, spec, order, UDim2.new(1 / count, -GAP * (count - 1) / count, 1, 0), function()
+                window:CloseOverlay()
+                if spec.Callback then
+                    task.spawn(spec.Callback)
+                end
+            end)
+        end
+        return panel
+    end, options.Closed)
+end
+
+return Dialog
 end
 BUNDLED_MODULES["UI/Drag"] = function(...)
 --[[
@@ -38092,7 +38870,7 @@ function Window:ReserveTab(options)
     tab.Built = false
     tab.Placeholder = Create.text({
         Name = "Loading",
-        Text = "Loading " .. options.Name .. "...",
+        Text = "Loading " .. (options.Title or options.Name) .. "...",
         TextColor3 = "@Hint",
         TextXAlignment = Enum.TextXAlignment.Center,
         Size = UDim2.fromScale(1, 1),
@@ -40272,7 +41050,7 @@ local function buildButton(self, order)
     self.Button = button
     self.Label = Create.text({
         Name = "Label",
-        Text = self.Name,
+        Text = self.Title,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = button,
     })
@@ -40359,6 +41137,7 @@ function Tab.new(window, options)
     local self = setmetatable({
         Window = window,
         Name = options.Name,
+        Title = options.Title or options.Name,
         Sections = {},
         Refreshers = {},
     }, Tab)

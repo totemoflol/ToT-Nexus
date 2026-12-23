@@ -200,7 +200,7 @@ function Puffshrooms.run(job)
     local ok, err = pcall(function()
         while continue() and os.clock() - started < maxSeconds do
             if MobAvoidance.threat(info.field) then
-                Runner.setStatus("Avoid Mobs: fighting in " .. info.field)
+                Runner.setStatus("Field mobs: fighting in " .. info.field)
                 MobAvoidance.fight(info.field, continue)
                 if Safety.avoided(info.field) then
                     return -- the mob won: leave this puffshroom

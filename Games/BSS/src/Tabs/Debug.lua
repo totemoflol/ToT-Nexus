@@ -23,9 +23,9 @@ return function(window)
     end)
 
     -- [Atlas shot] in this order
-    local debug = tab:AddSection("Debug")
-    debug:AddSwitch({ Text = "Anonymous Mode", Flag = "misc.anonymous", Tooltip = "Show your username as X on your hive slot, the hive pad and the leaderboards, and hide the player list" })
-    debug:AddSwitch({ Text = "Mobile Toggle Button", Flag = "ui.mobilebutton" })
+    local debug = tab:AddSection("General")
+    debug:AddSwitch({ Text = "Hide My Name", Flag = "misc.anonymous", Tooltip = "Show your username as X on your hive slot, the hive pad and the leaderboards, and hide the player list" })
+    debug:AddSwitch({ Text = "Round Button", Flag = "ui.mobilebutton" })
     debug:AddSwitch({ Text = "Show Console", Flag = "ui.console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
     -- ToT Hub
@@ -38,7 +38,7 @@ return function(window)
     })
 
     -- [Atlas shot] Atlas's detected features (Atlas warns they can get you reset)
-    local detected = tab:AddSection("Detected Features")
+    local detected = tab:AddSection("Risky")
     detected:AddLabel("Use this at your own risk")
     detected:AddSwitch({
         Text = "Run Without Autofarm",
@@ -46,27 +46,27 @@ return function(window)
         Tooltip = "The fast tweens below also work with Autofarm off, in the field you stand in",
     })
     local FAST = "While Autofarm farms, flies at 300 studs/s "
-    local RISK = ". Detected: moving this fast can get you kicked"
+    local RISK = ". Moving this fast can get you kicked"
     detected:AddSwitch({
-        Text = "Fast Shower Tween",
+        Text = "Fly To Showers",
         Flag = "detected.fastshowertween",
         Tooltip = FAST .. "to falling stars and meteors, smallest first, and waits on each until it lands" .. RISK,
     })
     detected:AddSwitch({
-        Text = "Fast Coconut Tween",
+        Text = "Fly To Coconuts",
         Flag = "detected.fastcoconuttween",
-        Tooltip = FAST .. "to coconuts and combo coconuts (Combo Amount applies) and waits until they land" .. RISK,
+        Tooltip = FAST .. "to coconuts and combo coconuts (Lowest Combo applies) and waits until they land" .. RISK,
     })
     detected:AddSwitch({
-        Text = "Fast Tween To Rares",
+        Text = "Fly To Rare Tokens",
         Flag = "detected.fastraretween",
-        Tooltip = FAST .. "to tokens from the Rares List in your field" .. RISK,
+        Tooltip = FAST .. "to tokens from Rare Tokens in your field" .. RISK,
     })
     detected:AddModal({
-        Text = "Rares List",
+        Text = "Rare Tokens",
         Flag = "detected.rares",
         Options = TokenKinds.rareOptions(),
-        Tooltip = "Tokens for Fast Tween To Rares. Sticker: sticker tokens",
+        Tooltip = "Tokens for Fly To Rare Tokens. Sticker: sticker tokens",
     })
 
     -- ToT Hub
@@ -80,13 +80,13 @@ return function(window)
         end,
     })
 
-    local antiLag = tab:AddSection("Anti Lag", true)
+    local antiLag = tab:AddSection("Less Lag", true)
     local FOREVER = "Removed for good: switching it off does nothing, it only comes back when you rejoin. "
     local HIDDEN = "Hidden for good (not deleted: the game's own scripts still use these and error when they are gone): "
-    antiLag:AddSwitch({ Text = "Anti Lag", Flag = "antilag.enabled", Tooltip = "Lowest graphics quality, still water, no shadows or fog" })
-    antiLag:AddSwitch({ Text = "Disable Pollen Pop-ups", Flag = "misc.disablepopups" })
-    antiLag:AddSwitch({ Text = "Disable 3D Rendering", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
-    antiLag:AddSwitch({ Text = "Hide BSS UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; this window stays" })
+    antiLag:AddSwitch({ Text = "Lowest Graphics", Flag = "antilag.enabled", Tooltip = "Lowest graphics quality, still water, no shadows or fog" })
+    antiLag:AddSwitch({ Text = "No Pollen Numbers", Flag = "misc.disablepopups" })
+    antiLag:AddSwitch({ Text = "Draw Nothing", Flag = "antilag.disable3d", Tooltip = "Stops drawing the 3D world (saves the most CPU/GPU); the UI keeps working" })
+    antiLag:AddSwitch({ Text = "Hide The Game UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; this window stays" })
     antiLag:AddSwitch({ Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" })
     antiLag:AddSwitch({ Text = "Anti Honeystorm", Flag = "antilag.honeystorm", Tooltip = "Takes the yellow fog away, and the honey tokens while a Honeystorm runs. Honey you walk over still counts, but Autofarm does not go for it" })
     antiLag:AddSwitch({ Text = "Remove Honey Tokens", Flag = "antilag.removehoney", Tooltip = "Plain honey tokens are never drawn, storm or not. Honey you walk over still counts, but Autofarm does not go for it" })
@@ -94,14 +94,14 @@ return function(window)
     antiLag:AddSwitch({ Text = "Hide Tokens", Flag = "antilag.hidetokens", Tooltip = HIDDEN .. "tokens are drawn invisible but stay collectable." })
     antiLag:AddSwitch({ Text = "Hide Particles", Flag = "misc.hideparticles", Tooltip = FOREVER .. "Particle emitters are deleted and the game's effects (fires, ripples, ability effects) are not played." })
     antiLag:AddSwitch({ Text = "Hide Precise Targets", Flag = "antilag.hideprecisetargets", Tooltip = HIDDEN .. "the Precise bee's crosshair targets are drawn invisible." })
-    antiLag:AddSwitch({ Text = "Hide Duped Tokens", Flag = "antilag.hideduped", Tooltip = HIDDEN .. "duped tokens (Digital Bee) are drawn invisible; Farm Duped Tokens still collects them." })
-    antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Farm Precise Mark is on." })
-    antiLag:AddSwitch({ Text = "Hide Fuzz Bombs", Flag = "antilag.hidefuzz", Tooltip = HIDDEN .. "fuzz bombs, except while Farm Fuzz Bombs is on." })
+    antiLag:AddSwitch({ Text = "Hide Duped Tokens", Flag = "antilag.hideduped", Tooltip = HIDDEN .. "duped tokens (Digital Bee) are drawn invisible; Duped Tokens (Farming) still collects them." })
+    antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Precise Marks (Farming) is on." })
+    antiLag:AddSwitch({ Text = "Hide Fuzz Bombs", Flag = "antilag.hidefuzz", Tooltip = HIDDEN .. "fuzz bombs, except while Fuzz Bombs (Farming) is on." })
     antiLag:AddSwitch({ Text = "Hide Bees", Flag = "antilag.hidebees", Tooltip = HIDDEN .. "every bee model." })
-    antiLag:AddSwitch({ Text = "Hide Flowers", Flag = "antilag.hideflowers", Tooltip = FOREVER .. "Not done while Farm Leaves is on." })
-    antiLag:AddSwitch({ Text = "Destroy Balloons", Flag = "antilag.hideballoons", Tooltip = FOREVER .. "The hive balloon stays (conversion needs it); your field balloons stay while Farm Balloons is on." })
-    antiLag:AddSwitch({ Text = "Destroy Textures", Flag = "antilag.textures", Tooltip = FOREVER .. "Textures and decals on the map are deleted (effects and tokens keep theirs)." })
-    antiLag:AddSwitch({ Text = "Destroy Decorations", Flag = "antilag.hidedecorations", Tooltip = FOREVER .. "Safe Triggers' parts stay." })
+    antiLag:AddSwitch({ Text = "Hide Flowers", Flag = "antilag.hideflowers", Tooltip = FOREVER .. "Not done while Leaves (Farming) is on." })
+    antiLag:AddSwitch({ Text = "Remove Balloons", Flag = "antilag.hideballoons", Tooltip = FOREVER .. "The hive balloon stays (conversion needs it); your field balloons stay while Balloons (Farming) is on." })
+    antiLag:AddSwitch({ Text = "Remove Textures", Flag = "antilag.textures", Tooltip = FOREVER .. "Textures and decals on the map are deleted (effects and tokens keep theirs)." })
+    antiLag:AddSwitch({ Text = "Remove Decorations", Flag = "antilag.hidedecorations", Tooltip = FOREVER .. "Safe Triggers' parts stay." })
     antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = HIDDEN .. "other players' characters." })
 
     return tab

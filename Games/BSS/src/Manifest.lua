@@ -5,6 +5,7 @@
 
 return {
     "Configuration/AtlasFormat",
+    "Configuration/AtlasImport",
     "Configuration/Beta",
     "Configuration/BetaStart",
     "Configuration/Channel",
@@ -169,7 +170,9 @@ return {
     "UI/Controls/Slider",
     "UI/Controls/Switch",
     "UI/Controls/Textbox",
+    "UI/ConvertDialog",
     "UI/Create",
+    "UI/Dialog",
     "UI/Drag",
     "UI/HiveEditor",
     "UI/HiveGrid",

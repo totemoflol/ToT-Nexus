@@ -80,9 +80,9 @@ local function dropGumdrops()
         return
     end
     if not Boosts.hasPassive("Gummy Star") then
-        Logger.warnEvery(1800, "Auto Gummy Star: no worn amulet has the Gummy Star ability, so no Gumdrops are used")
+        Logger.warnEvery(1800, "Gummy Star: no worn amulet has the Gummy Star ability, so no Gumdrops are used")
     elseif GameModules.itemCount("Gumdrops") <= 0 then
-        Logger.warnEvery(1800, "Auto Gummy Star: you have no Gumdrops")
+        Logger.warnEvery(1800, "Gummy Star: you have no Gumdrops")
     else
         lastDrop = now
         Remotes.useItem("Gumdrops")

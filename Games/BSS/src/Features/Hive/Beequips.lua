@@ -64,7 +64,7 @@ end
 
 local function step()
     if Util.countSet(Config.get("hive.bqdeletetypes")) == 0 then
-        Notify.show("Auto BQ Delete", "Tick the beequips to delete first", 6)
+        Notify.show("Delete Beequips", "Tick the beequips to delete first", 6)
         Config.set("hive.bqdelete", false)
         return false
     end
@@ -78,7 +78,7 @@ local function step()
     if key(Beequips.next()) == id then
         ignored += 1
         if ignored >= MAX_IGNORED then
-            Logger.warn("Auto BQ Delete: the game does not delete " .. name .. "; switched off")
+            Logger.warn("Delete Beequips: the game does not delete " .. name .. "; switched off")
             Config.set("hive.bqdelete", false)
             return false
         end

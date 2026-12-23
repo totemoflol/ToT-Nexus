@@ -1,8 +1,8 @@
 --[[
     Tabs/Config.lua
     The Config tab: Movement and the window's own settings on the left, configs on the right.
-    Configs are saved in ToT Hub's own folder (AtlasX/configs) in the same file format Atlas uses
-    (Configuration/AtlasFormat.lua), so a config can be imported from there or exported to there.
+    Configs are saved in ToT Hub's own folder (AtlasX/configs). An Atlas config, pasted or from the
+    executor's folder, is converted after a question (UI/ConvertDialog.lua).
     The text boxes act when you press Enter.
 ]]
 
@@ -14,6 +14,7 @@ local Info = require("Configuration/Info")
 local Env = require("Core/Env")
 local Util = require("Core/Util")
 local Player = require("Game/Player")
+local ConvertDialog = require("UI/ConvertDialog")
 
 local CREATE_OPTIONS = { "Default", "Copy Current" }
 
@@ -24,11 +25,11 @@ return function(window, app)
     -- Movement (left) ------------------------------------------------------------
     -- [Atlas shot] in this order
     local movement = tab:AddSection("Movement")
-    movement:AddDropdown({ Text = "Movement", Flag = "vars.movement", Options = { "Tween", "Walk" }, Wide = true })
-    movement:AddSwitch({ Text = "Enable Walk Speed", Flag = "vars.walkspeedenabled" })
+    movement:AddDropdown({ Text = "Travel By", Flag = "vars.movement", Options = { "Tween", "Walk" }, Wide = true })
+    movement:AddSwitch({ Text = "Change Walk Speed", Flag = "vars.walkspeedenabled" })
     movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100 })
     movement:AddSwitch({
-        Text = "Dynamic Walk Speed",
+        Text = "Scale Walk Speed",
         Flag = "vars.dynamicwalkspeed",
         Tooltip = "Walk speed = your BASE speed (gear and bees, no Haste or other buffs) times Speed Multiplier, and never below what the game gives you at that moment. Haste is x2 at ten stacks, so the multiplier never stacks on a buff. Replaces the fixed Walk Speed while on",
     })
@@ -47,16 +48,16 @@ return function(window, app)
         })
     end
     -- [Atlas] tween speed is 1-12 (x10 studs/s, handler 186)
-    movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
+    movement:AddSlider({ Text = "Flight Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
     movement:AddLabel("Speeds above 70 and 8 are not recommended")
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
     -- ToT Hub
     movement:AddSwitch({ Text = "Glide Downhill", Flag = "vars.walkglide", Tooltip = "When the way goes downhill, Walk opens the equipped glider and glides down instead of walking round (needs a glider; only used when it saves a few seconds)" })
-    movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
+    movement:AddSwitch({ Text = "Change Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
 
     -- Configs (right) ----------------------------------------------------------------
-    local profiles = tab:AddSection("Settings", true)
+    local profiles = tab:AddSection("Configs", true)
     local selected = Config.currentName()
     local loadedLabel = profiles:AddLabel("Loaded: " .. selected)
     local profileDropdown = profiles:AddDropdown({
@@ -118,6 +119,32 @@ return function(window, app)
             done(ok, "Created config " .. tostring(result), result)
         end,
     })
+
+    -- An Atlas config was converted (or not).
+    local function converted(ok, result, loaded)
+        if ok then
+            select(result)
+        end
+        done(ok, loaded and ("Converted. You are on %s now"):format(tostring(result))
+            or ("Converted to %s. Press Load to use it"):format(tostring(result)), result)
+    end
+    if #Config.atlasNames() > 0 then
+        profiles:AddDropdown({
+            Text = "Convert Atlas Config",
+            Options = Config.atlasNames,
+            Action = true,
+            Wide = true,
+            Tooltip = "The Atlas configs in your executor's folder. Shows what does not come along before anything is done",
+            Callback = function(name)
+                local decoded, problem = Config.readAtlas(name)
+                if decoded then
+                    ConvertDialog.show(window, decoded, name, converted)
+                else
+                    window:Notify("Config", tostring(problem))
+                end
+            end,
+        })
+    end
 
     -- A box that does something with its text when Enter is pressed, and is empty again afterwards.
     local function actionBox(section, placeholder, tooltip, run)
@@ -184,7 +211,12 @@ return function(window, app)
         end,
     })
     -- [Atlas] handler 32: paste a config and press Enter
-    actionBox(share, "Import Config", "Paste a config (JSON) and press Enter; it is saved as a new Preset N here and your loaded config stays as it is", function(text)
+    actionBox(share, "Import Config", "Paste a config (a ToT Hub or an Atlas one) and press Enter; it is saved as a new Preset N here and your loaded config stays as it is", function(text)
+        local atlas = Config.pastedAtlas(text)
+        if atlas then
+            ConvertDialog.show(window, atlas, nil, converted)
+            return
+        end
         local ok, result = Config.import(text)
         done(ok, "Imported config as " .. tostring(result), result)
     end)
@@ -251,6 +283,8 @@ return function(window, app)
             app.unload()
         end,
     })
+
+    ConvertDialog.offer(window, playerName, converted)
 
     return tab
 end

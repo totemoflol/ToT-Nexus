@@ -11,12 +11,12 @@
     but are saved only in ToT Hub's own place:
         AtlasX/configs/<name>.json         one config
         AtlasX/autoload-<player>.json      the config that loads for a player
-    Nothing is read from or written to another script's folders. An Atlas
-    config can still be imported (Config tab > Import Config, pasted text);
-    it becomes a new preset here. Settings ToT Hub has no key for are kept in
-    the file unchanged, and ToT Hub settings Atlas has no key for are kept in
-    the file's "atlasx" block, so a config exported from here also imports
-    into Atlas.
+    Nothing is ever written to another script's folders. An Atlas config is
+    converted (Configuration/AtlasImport.lua) when the player says so: pasted
+    under Import Config, or chosen from the executor's "atlas" folder
+    (UI/ConvertDialog.lua asks first). It becomes a config of its own here.
+    ToT Hub settings Atlas has no key for are kept in the file's "atlasx"
+    block, so a config exported from here also imports into Atlas.
 
     The first time ToT Hub starts without a config of its own, the settings
     that only ToT Hub has (theme, toggle icon, Lite Mode ...) are copied
@@ -37,6 +37,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Defaults = require("Configuration/Defaults")
 local AtlasFormat = require("Configuration/AtlasFormat")
+local AtlasImport = require("Configuration/AtlasImport")
 local BetaStart = require("Configuration/BetaStart")
 local Info = require("Configuration/Info")
 local Util = require("Core/Util")
@@ -47,7 +48,7 @@ local Pacer = require("Loading/Pacer")
 local Config = {}
 
 local BACKUP_FOLDER = Info.Folder .. "/backups"
-local SHARED_FOLDER = "atlas" -- the other script's folder: read once for the first start, never written
+local SHARED_FOLDER = "atlas" -- the other script's folder: only read
 Config.DEFAULT_NAME = "ToT Hub" -- used when the player has no autoload
 local OLD_DEFAULT_NAME = "Atlas X" -- its name before 2026-12-23
 local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one write
@@ -622,6 +623,75 @@ function Config.import(json)
     end
     local name = AtlasFormat.nextPresetName(Config.exists)
     local ok, writeErr = writeConfigFile(name, text)
+    if not ok then
+        return false, tostring(writeErr)
+    end
+    return true, name
+end
+
+-------------------------------------------------------------------------------
+-- Atlas configs (UI/ConvertDialog.lua)
+-------------------------------------------------------------------------------
+
+-- Names of the configs in the executor's "atlas" folder; Atlas's own "default" last.
+function Config.atlasNames()
+    local names, default = {}, false
+    for _, file in ipairs(FileSystem.list(SHARED_FOLDER, ".json")) do
+        local name = string.gsub(file, "%.json$", "")
+        if name == "default" then
+            default = true
+        elseif AtlasFormat.validateName(name) then
+            table.insert(names, name)
+        end
+    end
+    if default then
+        table.insert(names, "default")
+    end
+    return names
+end
+
+-- The one Atlas loads for `playerName`, else the first that is not its "default". nil without any.
+function Config.atlasInUse(playerName)
+    local names = Config.atlasNames()
+    local ok, autoload = FileSystem.read("atlas-" .. tostring(playerName) .. ".json")
+    local name = ok and AtlasFormat.parseAutoload(autoload) or nil
+    if name and table.find(names, name) then
+        return name
+    end
+    return names[1] ~= "default" and names[1] or nil
+end
+
+-- One of them, decoded; nil and the problem when it cannot be read.
+function Config.readAtlas(name)
+    if not table.find(Config.atlasNames(), name) then
+        return nil, "Config not found"
+    end
+    return readConfigFile(SHARED_FOLDER .. "/" .. name .. ".json")
+end
+
+-- The decoded text when it is a config of the Atlas script itself, else nil.
+function Config.pastedAtlas(text)
+    local decoded = AtlasFormat.decodeImport(text)
+    return decoded and AtlasImport.isAtlas(decoded) and decoded or nil
+end
+
+-- { Settings, Groups }: see Configuration/AtlasImport.lua. Saves nothing.
+function Config.convertAtlas(decoded)
+    return AtlasImport.convert(decoded, data)
+end
+
+-- Saves converted settings as a new config, called `wanted` when that name is free and allowed, else
+-- "Preset N". The loaded config stays. Returns ok, name or message.
+function Config.addConverted(settings, wanted)
+    local okName, name = Config.validateName(wanted)
+    if not okName or Config.exists(name) then
+        name = AtlasFormat.nextPresetName(Config.exists)
+    end
+    local json, err = Util.jsonEncode(AtlasFormat.encode(settings, nil))
+    if not json then
+        return false, err
+    end
+    local ok, writeErr = writeConfigFile(name, json)
     if not ok then
         return false, tostring(writeErr)
     end

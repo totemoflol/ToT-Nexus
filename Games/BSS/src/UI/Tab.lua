@@ -42,7 +42,7 @@ local function buildButton(self, order)
     self.Button = button
     self.Label = Create.text({
         Name = "Label",
-        Text = self.Name,
+        Text = self.Title,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = button,
     })
@@ -129,6 +129,7 @@ function Tab.new(window, options)
     local self = setmetatable({
         Window = window,
         Name = options.Name,
+        Title = options.Title or options.Name,
         Sections = {},
         Refreshers = {},
     }, Tab)

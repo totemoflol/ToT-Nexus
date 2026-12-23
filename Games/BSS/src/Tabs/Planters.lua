@@ -27,16 +27,16 @@ return function(window)
     local tab = window:AddTab({ Name = "Planters", Split = true })
 
     local main = tab:AddSection("Planters")
-    main:AddSwitch({ Text = "Auto Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
+    main:AddSwitch({ Text = "Use Planters", Flag = "planters.enabled", Tooltip = "Plant and harvest the enabled slots" })
     main:AddDropdown({
-        Text = "Planter Method",
+        Text = "Field Chosen By",
         Flag = "planters.method",
         Options = { "Manual", "Nectar" },
         Wide = true,
-        Tooltip = "Manual: each slot's own field. Nectar: the field of the nectar (from Nectar Priority) with the least buff time left; the slot keeps its planter and harvest time",
+        Tooltip = "Manual: each slot's own field. Nectar: the field of the nectar (from Nectars To Keep Up) with the least buff time left; the slot keeps its planter and harvest time",
     })
     main:AddSwitch({
-        Text = "Auto Quest Planters",
+        Text = "Quests First",
         Flag = "planters.quests",
         Tooltip = "Plant first in the field a quest task asks for (nectar or pollen)",
     })
@@ -44,9 +44,9 @@ return function(window)
     for _, nectar in ipairs(Data.Nectars) do
         table.insert(nectarNames, nectar[1])
     end
-    main:AddModal({ Text = "Nectar Priority", Flag = "planters.nectars", Options = nectarNames })
+    main:AddModal({ Text = "Nectars To Keep Up", Flag = "planters.nectars", Options = nectarNames })
     main:AddSlider({
-        Text = "Planter Cycles",
+        Text = "Steps Per Slot",
         Flag = "planters.cycles",
         Min = 1,
         Max = 3,
@@ -73,8 +73,8 @@ return function(window)
         section:AddDropdown({ Text = "Planter", Flag = prefix .. ".planter", Options = Data.Planters })
         section:AddDropdown({ Text = "Field", Flag = prefix .. ".field", Options = Fields.names })
         for step = 2, 3 do
-            section:AddDropdown({ Text = ("Cycle %d Planter"):format(step), Flag = prefix .. ".planter" .. step, Options = withSame(Data.Planters) })
-            section:AddDropdown({ Text = ("Cycle %d Field"):format(step), Flag = prefix .. ".field" .. step, Options = withSame(Fields.names) })
+            section:AddDropdown({ Text = ("Step %d Planter"):format(step), Flag = prefix .. ".planter" .. step, Options = withSame(Data.Planters) })
+            section:AddDropdown({ Text = ("Step %d Field"):format(step), Flag = prefix .. ".field" .. step, Options = withSame(Fields.names) })
         end
         section:AddSlider({ Text = "Harvest After", Flag = prefix .. ".hours", Min = 0.5, Max = 24, Step = 0.5, Suffix = "h" })
     end

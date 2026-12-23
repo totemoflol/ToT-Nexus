@@ -119,7 +119,7 @@ local ignored = 0
 
 local function deleteStep()
     if Util.countSet(Config.get("toys.deletestickers")) == 0 then
-        Notify.show("Auto Delete Stickers", "Tick the stickers to delete first", 6)
+        Notify.show("Delete Stickers", "Tick the stickers to delete first", 6)
         Config.set("toys.autodelete", false)
         return false
     end
@@ -133,7 +133,7 @@ local function deleteStep()
     if same == name and left == count then
         ignored += 1
         if ignored >= MAX_IGNORED then
-            Logger.warn("Auto Delete Stickers: the game does not delete " .. name .. "; switched off")
+            Logger.warn("Delete Stickers: the game does not delete " .. name .. "; switched off")
             Config.set("toys.autodelete", false)
             return false
         end

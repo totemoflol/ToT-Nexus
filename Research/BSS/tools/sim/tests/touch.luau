@@ -32,7 +32,7 @@ local list = SIM.find(openByTouch("Farming", "Field"), function(object)
 end)
 tap(list)
 tap(list)
-local switchFrame = openByTouch("Farming", "Convert Honey")
+local switchFrame = openByTouch("Farming", "Make Honey")
 local switch = SIM.find(switchFrame, function(object)
     return object:IsA("TextButton") and object.Name ~= "Info"
 end) or switchFrame

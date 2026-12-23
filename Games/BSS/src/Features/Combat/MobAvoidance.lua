@@ -192,7 +192,7 @@ local function escape(field, name, continue)
     if not away or away == field then
         return false
     end
-    Logger.warn(("Avoid Mobs: %s is winning; leaving %s for %s"):format(name, field, away))
+    Logger.warn(("Field mobs: %s is winning; leaving %s for %s"):format(name, field, away))
     local centre = Fields.center(away)
     if centre then
         Movement.to(centre + Vector3.new(0, 3, 0), {
@@ -248,7 +248,7 @@ local function fightIn(field, continue)
             for _, monster in ipairs(threats) do
                 tooStrong[monster.Name] = { untilTime = os.clock() + TOO_STRONG_SECONDS, bees = Hive.beeCount() }
             end
-            Logger.info(("Avoid Mobs: %s cannot reach you: farming on, ignored for %d minutes unless it comes close"):format(
+            Logger.info(("Field mobs: %s cannot reach you: farming on, ignored for %d minutes unless it comes close"):format(
                 last, TOO_STRONG_SECONDS // 60))
             break
         end
@@ -270,7 +270,7 @@ local function fightIn(field, continue)
     Dodge.stop(state)
     if not Player.alive() then
         Safety.flee(field)
-        Logger.warn(("Avoid Mobs: died fighting %s in %s%s"):format(last, field,
+        Logger.warn(("Field mobs: died fighting %s in %s%s"):format(last, field,
             Safety.avoided(field) and "; farming another field for a while" or ""))
     end
     lastCheck = -math.huge

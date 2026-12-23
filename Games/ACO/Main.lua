@@ -7680,7 +7680,7 @@ function Window:ReserveTab(options)
     tab.Built = false
     tab.Placeholder = Create.text({
         Name = "Loading",
-        Text = "Loading " .. options.Name .. "...",
+        Text = "Loading " .. (options.Title or options.Name) .. "...",
         TextColor3 = "@Hint",
         TextXAlignment = Enum.TextXAlignment.Center,
         Size = UDim2.fromScale(1, 1),
@@ -9384,7 +9384,7 @@ local function buildButton(self, order)
     self.Button = button
     self.Label = Create.text({
         Name = "Label",
-        Text = self.Name,
+        Text = self.Title,
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = button,
     })
@@ -9471,6 +9471,7 @@ function Tab.new(window, options)
     local self = setmetatable({
         Window = window,
         Name = options.Name,
+        Title = options.Title or options.Name,
         Sections = {},
         Refreshers = {},
     }, Tab)

@@ -70,7 +70,7 @@ return function(window)
         window:Notify("Stop Everything", Runner.isPaused() and "Paused" or "Resumed", 2)
     end
     quick:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Same switch as Farming > Autofarm" })
-    quick:AddSwitch({ Text = "Auto Dispensers", Flag = "toys.enabled" })
+    quick:AddSwitch({ Text = "Use Dispensers", Flag = "toys.enabled" })
     quick:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled" })
     local refresh
     local buttons = quick:AddRow()

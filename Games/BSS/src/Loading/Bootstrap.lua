@@ -148,7 +148,7 @@ function Bootstrap.start(launcher)
 
     local entries = {}
     for _, entry in ipairs(TabOrder) do
-        local tab = window:ReserveTab({ Name = entry.Name, Split = entry.Split ~= false, Custom = entry.Custom == true })
+        local tab = window:ReserveTab({ Name = entry.Name, Title = entry.Title, Split = entry.Split ~= false, Custom = entry.Custom == true })
         table.insert(entries, { Module = entry.Module, Name = entry.Name, Tab = tab })
     end
 
@@ -165,7 +165,7 @@ function Bootstrap.start(launcher)
             return
         end
         entry.Done = true
-        progress("Loading " .. entry.Name)
+        progress("Loading " .. (entry.Title or entry.Name))
         protect("Tab " .. entry.Name, function()
             local build = require(entry.Module)
             build(window, app)
@@ -174,7 +174,7 @@ function Bootstrap.start(launcher)
             -- the module failed before AddTab: drop the placeholder text
             entry.Tab.Built = true
             if entry.Tab.Placeholder then
-                entry.Tab.Placeholder.Text = "This tab failed to load (see Debug > Show Console)"
+                entry.Tab.Placeholder.Text = "This tab failed to load (see Tools > Show Console)"
             end
         end
     end

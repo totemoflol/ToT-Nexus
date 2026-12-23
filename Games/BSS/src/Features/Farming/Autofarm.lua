@@ -252,7 +252,7 @@ local function collectTargets(job, field, radiusOverride, origin, stopAt)
         end
         -- a bug in the field comes first (Avoid Mobs)
         if own and MobAvoidance.threat(field) then
-            Runner.setStatus("Avoid Mobs: fighting in " .. field)
+            Runner.setStatus("Field mobs: fighting in " .. field)
             MobAvoidance.fight(field, function()
                 return Runner.shouldContinue(job)
             end)
@@ -471,7 +471,7 @@ local function standFarm(job, field)
         end
         if MobAvoidance.threat(field) then
             Stand.release()
-            Runner.setStatus("Avoid Mobs: fighting in " .. field)
+            Runner.setStatus("Field mobs: fighting in " .. field)
             MobAvoidance.fight(field, go)
             continue
         end
@@ -579,7 +579,7 @@ function Autofarm.run(job)
 
     -- A bug already in the field is dealt with before anything else is set up there.
     if MobAvoidance.threat(field) then
-        Runner.setStatus("Avoid Mobs: fighting in " .. field)
+        Runner.setStatus("Field mobs: fighting in " .. field)
         MobAvoidance.fight(field, continue)
         if Autofarm.currentField() ~= field then
             return
@@ -613,7 +613,7 @@ function Autofarm.run(job)
                 return
             end
             if MobAvoidance.threat(field) then -- collectTargets looks only when something is to be collected
-                Runner.setStatus("Avoid Mobs: fighting in " .. field)
+                Runner.setStatus("Field mobs: fighting in " .. field)
                 MobAvoidance.fight(field, continue)
                 if Autofarm.currentField() ~= field then
                     return

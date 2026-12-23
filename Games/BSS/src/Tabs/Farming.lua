@@ -81,7 +81,7 @@ return function(window)
     farm:AddSwitch({
         Text = "Leave Dangerous Fields",
         Flag = "autofarm.leavedanger",
-        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again. A mob that wins a fight (Avoid Mobs, Kill mob) gets its field left at once, for 30 minutes or until the hive has more bees",
+        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again. A mob that wins a fight (Fight Field Mobs, Kill mob) gets its field left at once, for 30 minutes or until the hive has more bees",
     })
 
     -- ToT Hub: stand on one spot facing one way, for collectors that hit in front
@@ -95,7 +95,7 @@ return function(window)
         Text = "Facing",
         Flag = "autofarm.standfacing",
         Options = Stand.Facings,
-        Tooltip = "Auto: the way you faced when you saved the spot, else along the field. Face Settings targets (balloons, bubbles, blooms, fires) still come first",
+        Tooltip = "Auto: the way you faced when you saved the spot, else along the field. Look Direction targets (balloons, bubbles, blooms, fires) still come first",
     })
     stand:AddDropdown({
         Text = "Tokens",
@@ -126,11 +126,11 @@ return function(window)
     end)
 
     -- Atlas autofarm.* keys
-    local farmSettings = tab:AddSection("Farm Settings", false, true)
+    local farmSettings = tab:AddSection("Field Settings", false, true)
     farmSettings:AddHeading("Moving")
     farmSettings:AddDropdown({ Text = "Pattern", Flag = "autofarm.pattern", Options = Patterns.allNames })
     farmSettings:AddDropdown({
-        Text = "Pattern Start",
+        Text = "Start Corner",
         Flag = "autofarm.patternstart",
         Options = { "Top Left", "Top Right", "Bottom Left", "Bottom Right", "Closest" },
         Tooltip = "Corner of the field where the pattern begins; Closest starts at the corner nearest to you",
@@ -138,44 +138,44 @@ return function(window)
     farmSettings:AddSlider({ Text = "Pattern Size", Flag = "autofarm.patternsize", Min = 10, Max = 100, Step = 5, Suffix = "%" })
     farmSettings:AddDropdown({ Text = "Move In Field", Flag = "autofarm.movement", Options = { "Walk", "Tween" } })
     farmSettings:AddHeading("Tokens")
-    farmSettings:AddSwitch({ Text = "Farm Tokens", Flag = "autofarm.farmtokens" })
+    farmSettings:AddSwitch({ Text = "Collect Tokens", Flag = "autofarm.farmtokens" })
     farmSettings:AddSwitch({
-        Text = "Ignore Honey Tokens",
+        Text = "Skip Honey Tokens",
         Flag = "autofarm.ignorehoneytokens",
         Tooltip = "Leaves the plain honey tokens alone so only the power tokens are picked up",
     })
     farmSettings:AddModal({
-        Text = "Priority Tokens",
+        Text = "Pick Up First",
         Flag = "autofarm.prioritytokens",
         Options = TokenKinds.options(),
         Tooltip = "Tokens picked up before all others (after falling coconuts and precise targets), nearest first. Choose abilities, fruit, treats or other items",
     })
-    farmSettings:AddSwitch({ Text = "Farm Duped Tokens", Flag = "autofarm.farmdupedtokens", Tooltip = "Stand on the tokens a Digital Bee duplicates until they are charged. Needs a Digital Bee" })
+    farmSettings:AddSwitch({ Text = "Duped Tokens", Flag = "autofarm.farmdupedtokens", Tooltip = "Stand on the tokens a Digital Bee duplicates until they are charged. Needs a Digital Bee" })
     farmSettings:AddHeading("In the field")
-    farmSettings:AddSwitch({ Text = "Farm Bubbles", Flag = "autofarm.farmbubbles" })
-    farmSettings:AddSwitch({ Text = "Farm Balloons", Flag = "autofarm.farmballoons2", Tooltip = "Stand under your field balloons" })
-    farmSettings:AddSwitch({ Text = "Farm Fires", Flag = "autofarm.farmflames" })
-    farmSettings:AddSwitch({ Text = "Farm Clouds", Flag = "autofarm.farmclouds" })
-    farmSettings:AddSwitch({ Text = "Farm Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walk to flowers with a leaf on them" })
-    farmSettings:AddSwitch({ Text = "Farm Marks", Flag = "autofarm.farmmarks" })
-    farmSettings:AddSwitch({ Text = "Farm Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
-    farmSettings:AddSwitch({ Text = "Farm Fireflies", Flag = "autofarm.farmfireflies" })
-    farmSettings:AddSwitch({ Text = "Farm Blooms", Flag = "autofarm.farmblooms" })
-    farmSettings:AddSwitch({ Text = "Farm Petals", Flag = "autofarm.farmpetals" })
-    farmSettings:AddSwitch({ Text = "Farm Triangulate", Flag = "autofarm.farmtriangulate" })
+    farmSettings:AddSwitch({ Text = "Bubbles", Flag = "autofarm.farmbubbles" })
+    farmSettings:AddSwitch({ Text = "Balloons", Flag = "autofarm.farmballoons2", Tooltip = "Stand under your field balloons" })
+    farmSettings:AddSwitch({ Text = "Flames", Flag = "autofarm.farmflames" })
+    farmSettings:AddSwitch({ Text = "Clouds", Flag = "autofarm.farmclouds" })
+    farmSettings:AddSwitch({ Text = "Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walk to flowers with a leaf on them" })
+    farmSettings:AddSwitch({ Text = "Marks", Flag = "autofarm.farmmarks" })
+    farmSettings:AddSwitch({ Text = "Fuzz Bombs", Flag = "autofarm.farmfuzzbombs" })
+    farmSettings:AddSwitch({ Text = "Fireflies", Flag = "autofarm.farmfireflies" })
+    farmSettings:AddSwitch({ Text = "Blooms", Flag = "autofarm.farmblooms" })
+    farmSettings:AddSwitch({ Text = "Petals", Flag = "autofarm.farmpetals" })
+    farmSettings:AddSwitch({ Text = "Triangles", Flag = "autofarm.farmtriangulate" })
     farmSettings:AddHeading("Falling")
-    farmSettings:AddSwitch({ Text = "Farm Coconuts", Flag = "autofarm.farmcoconuts", Tooltip = "Stand where a coconut is about to land" })
-    farmSettings:AddSwitch({ Text = "Farm Combo Coconuts", Flag = "autofarm.farmcombococonuts" })
-    farmSettings:AddSlider({ Text = "Combo Amount", Flag = "autofarm.comboamount", Min = 0, Max = 50, Tooltip = "Only combo coconuts at this combo or higher (0 = any)" })
-    farmSettings:AddSwitch({ Text = "Farm Showers", Flag = "autofarm.farmshowers" })
-    farmSettings:AddSwitch({ Text = "Farm Meteor Showers", Flag = "autofarm.farmmeteorshowers" })
+    farmSettings:AddSwitch({ Text = "Coconuts", Flag = "autofarm.farmcoconuts", Tooltip = "Stand where a coconut is about to land" })
+    farmSettings:AddSwitch({ Text = "Combo Coconuts", Flag = "autofarm.farmcombococonuts" })
+    farmSettings:AddSlider({ Text = "Lowest Combo", Flag = "autofarm.comboamount", Min = 0, Max = 50, Tooltip = "Only combo coconuts at this combo or higher (0 = any)" })
+    farmSettings:AddSwitch({ Text = "Star Showers", Flag = "autofarm.farmshowers" })
+    farmSettings:AddSwitch({ Text = "Meteor Showers", Flag = "autofarm.farmmeteorshowers" })
     farmSettings:AddHeading("Precise")
     if Paused.Precise then
-        farmSettings:AddCrossed("Switch", "Farm Precise", Paused.Precise)
+        farmSettings:AddCrossed("Switch", "Precise Targets", Paused.Precise)
     else
-        farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
+        farmSettings:AddSwitch({ Text = "Precise Targets", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
     end
-    farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
+    farmSettings:AddSwitch({ Text = "Precise Marks", Flag = "autofarm.farmprecisemark" })
     if Paused.Precise then
         farmSettings:AddCrossed("Switch", "Finish Precise Groups", Paused.Precise)
     else
@@ -200,7 +200,7 @@ return function(window)
         Tooltip = "Precise marks are only touched when the Precision buff is missing, below x10, or has this many seconds left or fewer (it lasts 60). At 60 they are always touched; at 0 only when the buff has run out.",
     })
     farmSettings:AddHeading("Sprinklers")
-    farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
+    farmSettings:AddDropdown({ Text = "Sprinkler Spot", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
     local sprinklerLabel = farmSettings:AddLabel({ Text = "Sprinkler: ...", Sub = true })
     tab:Loop("farming.sprinkler", 2, function()
         sprinklerLabel:Set("Sprinkler: " .. (Sprinklers.equipped() or "none equipped") .. " (detected)")
@@ -215,40 +215,40 @@ return function(window)
     })
 
     -- Atlas convert.* keys
-    local convert = tab:AddSection("Convert Settings", false, true)
-    convert:AddSwitch({ Text = "Convert Honey", Flag = "convert.convertHoney", Tooltip = "Convert pollen to honey when the bag is full. Off: only the hive balloon is converted (if that is on)" })
-    convert:AddSlider({ Text = "Convert At", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
-    convert:AddSwitch({ Text = "Wait Before Converting", Flag = "convert.waitBeforeConverting", Tooltip = "When the bag is full, keep farming for Time To Wait seconds before going to convert" })
-    convert:AddSlider({ Text = "Time To Wait", Flag = "convert.timeToWait", Min = 0, Max = 60, Suffix = "s" })
-    convert:AddSwitch({ Text = "Reset When Converting", Flag = "convert.resetWhenConverting", Tooltip = "When the bag is full and you are away from the hive, respawn to get there at once, then go back to the field" })
+    local convert = tab:AddSection("Converting", false, true)
+    convert:AddSwitch({ Text = "Make Honey", Flag = "convert.convertHoney", Tooltip = "Convert pollen to honey when the bag is full. Off: only the hive balloon is converted (if that is on)" })
+    convert:AddSlider({ Text = "When The Bag Is At", Flag = "convert.convertHoneyAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
+    convert:AddSwitch({ Text = "Stay A Bit Longer", Flag = "convert.waitBeforeConverting", Tooltip = "When the bag is full, keep farming for the time in Stay For before going to convert" })
+    convert:AddSlider({ Text = "Stay For", Flag = "convert.timeToWait", Min = 0, Max = 60, Suffix = "s" })
+    convert:AddSwitch({ Text = "Respawn To Get Home", Flag = "convert.resetWhenConverting", Tooltip = "When the bag is full and you are away from the hive, respawn to get there at once, then go back to the field" })
     convert:AddHeading("Hive balloon")
-    convert:AddSwitch({ Text = "Convert Hive Balloon", Flag = "convert.convertHiveBalloon" })
-    convert:AddTextbox({ Text = "Convert Balloon At", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
-    convert:AddSwitch({ Text = "Always Convert Balloon", Flag = "convert.alwaysConvertBalloon", Tooltip = "Empty the hive balloon on every trip to the hive, whatever it holds (needs Convert Hive Balloon)" })
-    convert:AddSwitch({ Text = "Convert At 6x Bubble Bloat", Flag = "convert.convert6xBubbleBloat", Tooltip = "Empty the hive balloon while Bubble Bloat is at x6, when the hive converts six times faster (needs Convert Hive Balloon)" })
+    convert:AddSwitch({ Text = "Empty Hive Balloon", Flag = "convert.convertHiveBalloon" })
+    convert:AddTextbox({ Text = "Empty Balloon From", Flag = "convert.convertHiveBalloonAt", Numeric = true, Min = 0 })
+    convert:AddSwitch({ Text = "Empty Balloon Every Trip", Flag = "convert.alwaysConvertBalloon", Tooltip = "Empty the hive balloon on every trip to the hive, whatever it holds (needs Empty Hive Balloon)" })
+    convert:AddSwitch({ Text = "Empty Balloon At 6x Bloat", Flag = "convert.convert6xBubbleBloat", Tooltip = "Empty the hive balloon while Bubble Bloat is at x6, when the hive converts six times faster (needs Empty Hive Balloon)" })
     convert:AddHeading("Converting in the field")
     convert:AddSwitch({ Text = "Instant Converter", Flag = "convert.instantToggle" })
     convert:AddDropdown({ Text = "Converter", Flag = "convert.instantType", Options = Data.InstantConverters })
-    convert:AddSwitch({ Text = "Convert In Field", Flag = "convert.convertField", Tooltip = "Use the instant converter from where you stand in the field. Off: walk to the converter first (needs Instant Converter)" })
-    convert:AddSwitch({ Text = "Use Coconuts", Flag = "convert.coconut", Tooltip = "At Coconut At, use a Coconut item and catch the falling coconut: it turns pollen into honey tokens" })
-    convert:AddSlider({ Text = "Coconut At", Flag = "convert.coconutAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
+    convert:AddSwitch({ Text = "Convert Where I Stand", Flag = "convert.convertField", Tooltip = "Use the instant converter from where you stand in the field. Off: walk to the converter first (needs Instant Converter)" })
+    convert:AddSwitch({ Text = "Use Coconuts", Flag = "convert.coconut", Tooltip = "From Coconut From on, use a Coconut item and catch the falling coconut: it turns pollen into honey tokens" })
+    convert:AddSlider({ Text = "Coconut From", Flag = "convert.coconutAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
     if Paused.Precise then
-        convert:AddCrossed("Switch", "Stand In Precise", Paused.Precise)
+        convert:AddCrossed("Switch", "Stand In Purple Target", Paused.Precise)
     else
         convert:AddSwitch({
-            Text = "Stand In Precise",
+            Text = "Stand In Purple Target",
             Flag = "convert.standInPrecise",
             Tooltip = "Once the bag reaches Precise At, stand on a purple Precise target until the bee shoots it, so the shot hits you",
         })
     end
     if Paused.Precise then
-        convert:AddCrossed("Slider", "Precise At", Paused.Precise)
+        convert:AddCrossed("Slider", "Purple Target From", Paused.Precise)
     else
-        convert:AddSlider({ Text = "Precise At", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
+        convert:AddSlider({ Text = "Purple Target From", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
     end
     convert:AddHeading("Mask")
-    convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
-    convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
+    convert:AddSwitch({ Text = "Wear Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
+    convert:AddDropdown({ Text = "Usual Mask", Flag = "convert.defaultMask", Options = Data.Masks })
     convert:AddButton({
         Text = "Convert Now",
         Callback = function()
@@ -258,14 +258,14 @@ return function(window)
     })
 
     -- Atlas autofarm.auto*star keys
-    local stars = tab:AddSection("Star Settings", false, true)
-    stars:AddSwitch({ Text = "Auto Guiding Star", Flag = "autofarm.autoguidingstar", Tooltip = "Farm the field a Guiding Star hangs over, yours or another player's" })
-    stars:AddSwitch({ Text = "Auto Gummy Star", Flag = "autofarm.autogummystar", Tooltip = "Drops Gumdrops while farming to call the Gummy Star (up to 75 for one star), then stays in the field while it runs. Needs the ability on a worn Star Amulet" })
-    stars:AddSwitch({ Text = "Auto Pop Star", Flag = "autofarm.autopopstar", Tooltip = "While the Pop Star runs: no trip to the hive, and bubbles are popped to make it grow" })
-    stars:AddSwitch({ Text = "Auto Scorching Star", Flag = "autofarm.autoscorchingstar", Tooltip = "While the Scorching Star runs: no trip to the hive, and the farmer goes to the flames to make it grow. It empties the bag when it ends" })
+    local stars = tab:AddSection("Stars", false, true)
+    stars:AddSwitch({ Text = "Guiding Star", Flag = "autofarm.autoguidingstar", Tooltip = "Farm the field a Guiding Star hangs over, yours or another player's" })
+    stars:AddSwitch({ Text = "Gummy Star", Flag = "autofarm.autogummystar", Tooltip = "Drops Gumdrops while farming to call the Gummy Star (up to 75 for one star), then stays in the field while it runs. Needs the ability on a worn Star Amulet" })
+    stars:AddSwitch({ Text = "Pop Star", Flag = "autofarm.autopopstar", Tooltip = "While the Pop Star runs: no trip to the hive, and bubbles are popped to make it grow" })
+    stars:AddSwitch({ Text = "Scorching Star", Flag = "autofarm.autoscorchingstar", Tooltip = "While the Scorching Star runs: no trip to the hive, and the farmer goes to the flames to make it grow. It empties the bag when it ends" })
 
     -- Atlas misc.custompatterns. ToT Hub's own patterns are JSON point lists.
-    local patterns = tab:AddSection("Custom Patterns", false, true)
+    local patterns = tab:AddSection("My Patterns", false, true)
     patterns:AddButton({
         Text = "Load Natro Patterns",
         Tooltip = "Reads the .ahk pattern files in the executor's workspace folder " .. NatroPatterns.FOLDER .. " and adds them to the Pattern list",
@@ -319,31 +319,31 @@ return function(window)
     })
 
     -- Atlas face.* keys
-    local face = tab:AddSection("Face Settings", false, true)
-    face:AddDropdown({ Text = "Face Method", Flag = "face.method", Options = Face.Methods, Tooltip = "Shift Lock turns the camera; BodyGyro turns the character" })
+    local face = tab:AddSection("Look Direction", false, true)
+    face:AddDropdown({ Text = "Turn With", Flag = "face.method", Options = Face.Methods, Tooltip = "Shift Lock turns the camera; BodyGyro turns the character" })
     face:AddSwitch({ Text = "Shift Lock", Flag = "face.shiftlock", Tooltip = "Shift lock on when Autofarm reaches the field" })
     face:AddDropdown({ Text = "Shift Lock Direction", Flag = "face.sldirection", Options = Face.Directions })
-    face:AddSwitch({ Text = "Face Center", Flag = "face.center", Tooltip = "Face the field centre when there is nothing else to face" })
-    face:AddSwitch({ Text = "Face Balloons", Flag = "face.balloons" })
-    face:AddSwitch({ Text = "Face Gifted Balloons", Flag = "face.gballoons" })
-    face:AddSwitch({ Text = "Face Bubbles", Flag = "face.bubbles" })
-    face:AddSwitch({ Text = "Face Gifted Bubbles", Flag = "face.gbubbles" })
-    face:AddSwitch({ Text = "Face Blooms", Flag = "face.blooms" })
-    face:AddSwitch({ Text = "Face Fires", Flag = "face.fires" })
-    face:AddSwitch({ Text = "Face Refresh", Flag = "face.refresh", Tooltip = "With Face Fires: face flames older than 3 s, and stop swinging near fresh ones" })
+    face:AddSwitch({ Text = "Look At Middle", Flag = "face.center", Tooltip = "Face the field centre when there is nothing else to face" })
+    face:AddSwitch({ Text = "Look At Balloons", Flag = "face.balloons" })
+    face:AddSwitch({ Text = "Look At Gifted Balloons", Flag = "face.gballoons" })
+    face:AddSwitch({ Text = "Look At Bubbles", Flag = "face.bubbles" })
+    face:AddSwitch({ Text = "Look At Gifted Bubbles", Flag = "face.gbubbles" })
+    face:AddSwitch({ Text = "Look At Blooms", Flag = "face.blooms" })
+    face:AddSwitch({ Text = "Look At Flames", Flag = "face.fires" })
+    face:AddSwitch({ Text = "Old Flames Only", Flag = "face.refresh", Tooltip = "With Look At Flames: look at flames older than 3 s, and stop swinging near fresh ones" })
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open, in this order
-    local sprouts = tab:AddSection("Sprout Settings", true, false)
+    local sprouts = tab:AddSection("Sprouts", true, false)
     sprouts:AddSwitch({ Text = "Farm Sprouts", Flag = "sprouts.enabled", Tooltip = "Farm the field a sprout is in until it is gone" })
-    sprouts:AddDropdown({ Text = "Allowed Fields", Flag = "sprouts.fields", Multi = true, Options = Fields.names, Tooltip = "Fields to farm sprouts in (none ticked = all)" })
+    sprouts:AddDropdown({ Text = "Sprout Fields", Flag = "sprouts.fields", Multi = true, Options = Fields.names, Tooltip = "Fields to farm sprouts in (none ticked = all)" })
     sprouts:AddDropdown({ Text = "Sprout Rarity", Flag = "sprouts.rarities", Multi = true, Options = Sprouts.Rarities, Tooltip = "Sprouts to farm (none ticked = all)" })
-    sprouts:AddSwitch({ Text = "Auto Plant Sprouts", Flag = "sprouts.plant", Tooltip = "Use Magic Beans in the main field while Amount Left is above 0" })
+    sprouts:AddSwitch({ Text = "Plant Sprouts", Flag = "sprouts.plant", Tooltip = "Use Magic Beans in the main field while Amount Left is above 0" })
     sprouts:AddSwitch({ Text = "Collect Tokens", Flag = "sprouts.collect", Tooltip = "Keep farming the field for 20 seconds after the sprout is gone" })
-    sprouts:AddSwitch({ Text = "Plant During Day Only", Flag = "sprouts.plantday" })
-    sprouts:AddSwitch({ Text = "Plant During Night Only", Flag = "sprouts.plantnight" })
+    sprouts:AddSwitch({ Text = "Plant Only By Day", Flag = "sprouts.plantday" })
+    sprouts:AddSwitch({ Text = "Plant Only At Night", Flag = "sprouts.plantnight" })
     sprouts:AddTextbox({
-        Text = "Amount To Plant",
+        Text = "How Many To Plant",
         Wide = true,
         Placeholder = "Amount...",
         Compute = {
@@ -381,10 +381,10 @@ return function(window)
     follow:AddSwitch({
         Text = "Follow Player",
         Flag = "follow.enabled",
-        Tooltip = "Walks or tweens after the chosen player (Config > Movement decides which)",
+        Tooltip = "Walks or tweens after the chosen player (Settings > Movement decides which)",
     })
     follow:AddDropdown({ Text = "Player", Flag = "follow.player", Options = FollowPlayer.playerNames })
-    follow:AddModal({ Text = "Field Blacklist", Flag = "follow.blacklist", Options = Fields.names })
+    follow:AddModal({ Text = "Not In These Fields", Flag = "follow.blacklist", Options = Fields.names })
     follow:AddSlider({ Text = "Keep Distance", Flag = "follow.distance", Min = 3, Max = 40, Suffix = " studs" })
     local followStatus = follow:AddLabel({ Text = FollowPlayer.status(), Sub = true })
     tab:Loop("ui.follow", 1, function()

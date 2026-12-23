@@ -60,11 +60,11 @@ end
 
 local function finish(message, good)
     if good then
-        Logger.success("Auto Mutations: " .. message)
+        Logger.success("Mutations: " .. message)
     else
-        Logger.warn("Auto Mutations: " .. message)
+        Logger.warn("Mutations: " .. message)
     end
-    Notify.show("Auto Mutations", message, 8)
+    Notify.show("Mutations", message, 8)
     Config.set("hive.mutate", false)
     return false
 end

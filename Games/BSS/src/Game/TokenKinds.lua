@@ -100,6 +100,24 @@ function TokenKinds.rareOptions()
     return list
 end
 
+-- The names of a set of item picture ids, and how many of the ids are no item (abilities: their
+-- pictures are only known to the game). For configs that keep ids.
+function TokenKinds.namesOf(ids)
+    local names, unknown = {}, 0
+    for id in pairs(ids) do
+        local name = nil
+        for _, entry in ipairs(ITEMS) do
+            name = entry[2] == tostring(id) and entry[1] or name
+        end
+        if name then
+            names[name] = true
+        else
+            unknown += 1
+        end
+    end
+    return names, unknown
+end
+
 local abilityIds = nil -- ability def name -> picture id, read from the game once
 
 local function loadAbilityIds()
@@ -117,7 +135,7 @@ local function loadAbilityIds()
         defs = okBuild and built or nil
     end
     if type(defs) ~= "table" or not collectibles or type(collectibles.GetVisuals) ~= "function" then
-        Logger.warn("Priority Tokens: could not read the ability pictures from the game; only item tokens can be prioritised")
+        Logger.warn("Pick Up First: could not read the ability pictures from the game; only item tokens can be prioritised")
         local empty = abilityIds
         abilityIds = nil -- try again on the next change of the setting
         return empty

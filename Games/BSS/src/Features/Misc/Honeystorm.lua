@@ -183,7 +183,7 @@ local function update()
         module.Spawn = spawn
     elseif not warned then
         warned = true
-        Logger.warn("Anti Lag: honey tokens cannot be taken away here (the game's token code was not found)")
+        Logger.warn("Less Lag: honey tokens cannot be taken away here (the game's token code was not found)")
     end
 end
 

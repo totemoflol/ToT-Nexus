@@ -22,7 +22,7 @@ return function(window)
     lite:AddLabel({ Text = "Lowest graphics, no shadows, fog, post effects or grass", Sub = true })
     lite:AddLabel({ Text = "Particles, the game's effects and pollen pop-ups off", Sub = true })
     lite:AddLabel({ Text = "No animated background, moving logo or turning border here", Sub = true })
-    lite:AddLabel({ Text = "Fully reversible. Hide Flowers / Bees etc. (Debug > Anti Lag) are not part of it: they cannot be undone", Sub = true })
+    lite:AddLabel({ Text = "Fully reversible. Hide Flowers / Bees etc. (Tools > Less Lag) are not part of it: they cannot be undone", Sub = true })
 
     local appearance = tab:AddSection("Appearance", true)
     appearance:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names(), Wide = true })

@@ -287,7 +287,7 @@ function Convert.run(job)
 
         local hivePosition = Player.hivePosition()
         if not hivePosition or not Hive.owned() then
-            Logger.warnEvery(120, "No hive to convert at (enable Hive > Auto Claim Hive)")
+            Logger.warnEvery(120, "No hive to convert at (enable Extras > Hive > Claim A Hive)")
             Runner.setStatus("The bag is full, but you have no hive")
             task.wait(5)
             return

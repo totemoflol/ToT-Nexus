@@ -49,7 +49,7 @@ local function putBack()
         local name = usual
         usual = nil
         Remotes.equip(name, "Collector")
-        Logger.info("Use Old Tool: back to " .. name)
+        Logger.info("Quest collector: back to " .. name)
     end
 end
 
@@ -64,7 +64,7 @@ local function step()
         nextTry = os.clock() + 15
         usual = usual or worn
         Remotes.equip(wanted, "Collector")
-        Logger.info("Use Old Tool: " .. wanted .. " for the quest")
+        Logger.info("Quest collector: " .. wanted .. " for the quest")
     end
 end
 

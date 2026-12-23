@@ -289,7 +289,7 @@ end
 -- Why no Magic Bean is planted now (or nil when it should be).
 function Sprouts.plantProblem()
     if not Config.get("sprouts.plant") then
-        return "Auto Plant Sprouts is off"
+        return "Plant Sprouts is off"
     end
     local left = tonumber(Config.get("sprouts.left")) or 0
     if (tonumber(Config.get("sprouts.amount")) or 0) <= 0 or left <= 0 then

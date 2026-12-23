@@ -109,7 +109,7 @@ local function unneededReason(name)
         return nil
     end
     if name == "Free Robo Pass Dispenser" then
-        return not (Config.get("rbc.enabled") and Config.get("rbc.autostart")) and "Robo Bear Challenge > Auto Start is off" or nil
+        return not (Config.get("rbc.enabled") and Config.get("rbc.autostart")) and "Robo Bear > Start By Itself is off" or nil
     elseif name == "Free Ant Pass Dispenser" then
         return Config.get("ant.enabled") ~= true and "the Ant Challenge is off" or nil
     end

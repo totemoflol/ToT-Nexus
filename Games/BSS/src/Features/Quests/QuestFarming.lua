@@ -313,7 +313,7 @@ function QuestFarming.dropStep()
     if gumdropCount() <= 0 then
         if warnedEmpty ~= current.label then
             warnedEmpty = current.label
-            Logger.warn("Goo Method is Gumdrops but you have none: farming " .. current.label .. " passively")
+            Logger.warn("Goo Comes From is Gumdrops but you have none: farming " .. current.label .. " passively")
         end
         return false
     end

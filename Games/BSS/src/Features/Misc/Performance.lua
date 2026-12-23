@@ -183,10 +183,10 @@ local FOLDER_WIPES = {
         -- Farm Leaves finds its flowers here
         return not Config.get("autofarm.farmleaves")
     end },
-    { "antilag.hidedecorations", "Destroy Decorations", "Decorations", function(child)
+    { "antilag.hidedecorations", "Remove Decorations", "Decorations", function(child)
         return child.Name ~= "Diamond Mask Hall" and child.Name ~= "30BeeZone" -- Safe Triggers' parts
     end },
-    { "antilag.hideballoons", "Destroy Balloons", "Balloons", function(child)
+    { "antilag.hideballoons", "Remove Balloons", "Balloons", function(child)
         return child.Name ~= "HiveBalloons" and child.Name ~= "FieldBalloons" -- hive balloon conversion / Farm Balloons
     end },
 }
@@ -501,7 +501,7 @@ function Performance.init()
             end
         end)
     end
-    permanent("antilag.textures", "Destroy Textures", wipeTextures)
+    permanent("antilag.textures", "Remove Textures", wipeTextures)
     permanent("antilag.hidebees", "Hide Bees", function()
         local bees = inFolder("Bees")
         if bees then

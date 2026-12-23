@@ -45,10 +45,10 @@ Amulets.StarStats = {
 }
 
 local KINDS = {
-    { flag = "amulet.moon", stats = "amulet.moonstats", need = "amulet.moonneed", title = "Auto Moon Amulet", amulet = function()
+    { flag = "amulet.moon", stats = "amulet.moonstats", need = "amulet.moonneed", title = "Moon Amulet rolls", amulet = function()
         return "Moon Amulet"
     end },
-    { flag = "amulet.star", stats = "amulet.starstats", need = "amulet.starneed", title = "Auto Star Amulet", amulet = function()
+    { flag = "amulet.star", stats = "amulet.starstats", need = "amulet.starneed", title = "Star Amulet rolls", amulet = function()
         return tostring(Config.get("amulet.startier")) .. " Star Amulet"
     end },
 }

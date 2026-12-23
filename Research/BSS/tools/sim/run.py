@@ -103,7 +103,7 @@ def whole_round():
     jobs = [('start', '', False), ('start', '', True), ('controls', '', False), ('controls', '', True),
             ('unload', '', False), ('unload', '', True), ('configs', '', False),
             ('start', 'BETA = true', True), ('unload', 'BETA = true', True), ('controls', 'BETA = true', False),
-            ('beta', 'BETA = true', True)]
+            ('beta', 'BETA = true', True), ('atlas', '', False), ('atlas', '', True)]
     jobs += [('cloneobby', 'STYLE = "%s"' % style, False) for style in ('Tween', 'Walk')]
     jobs += [('switches', 'PART, PARTS = %d, 4' % part, False) for part in range(4)]
     farm = 'autofarm.enabled=true;autofarm.field1=Sunflower Field'
