@@ -139,6 +139,20 @@ SIM.check("speed", Config.get("vars.dynamicwalkspeed") and Config.get("vars.dyna
 SIM.check("the route", #Config.get("progression.route") == 1)
 SIM.check("nothing that deletes or gets you kicked", not Config.get("hive.bqdelete") and not Config.get("toys.autodelete") and not Config.get("detected.fastshowertween"))
 
+-- a file in which a value has another type than the setting: what is set is saved all the same (seen live:
+-- Stay A Bit Longer came back on after every start, an old version had saved it as a number)
+FILESYS["AtlasX/configs/Old One.json"] = [==[{"convert":{"waitBeforeConverting":6,"timeToWait":6},"combat":{"wlstingers":false},"autofarm":{"enabled":false}}]==]
+Config.load("Old One")
+SIM.check("the number is read as a switch and its seconds", Config.get("convert.waitBeforeConverting") == true and Config.get("convert.timeToWait") == 6)
+Config.set("convert.waitBeforeConverting", false)
+Config.set("combat.wlstingers", { ["King Beetle"] = true })
+SIM.run(4)
+Config.load("Preset 1")
+Config.load("Old One")
+SIM.check("switched off, it stays off", Config.get("convert.waitBeforeConverting") == false)
+SIM.check("a list over Atlas's false", Config.isMember("combat.wlstingers", "King Beetle") and not Config.isMember("combat.wlstingers", "Vicious Bee"))
+SIM.settings("autofarm.enabled=false")
+
 -- pasted
 SIM.check("an Atlas config is told by its text", Config.pastedAtlas(MINE) ~= nil)
 SIM.check("our own is not one", Config.pastedAtlas(Config.encode()) == nil and Config.pastedAtlas("{}") == nil and Config.pastedAtlas("hello") == nil)

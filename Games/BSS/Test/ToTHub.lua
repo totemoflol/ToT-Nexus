@@ -424,8 +424,10 @@ end
 -- Writes `value` at `path` unless Atlas already holds a value of another type there.
 local function putPath(root, path, value)
     local existing = getPath(root, path)
-    if existing ~= nil and value ~= nil and type(existing) ~= type(value) then
-        return false
+    -- The files are ToT Hub's own: a value of another type (Atlas's false for an empty list, a number
+    -- of an old version where a switch is now) is replaced, or the setting would never be saved.
+    if type(existing) == "table" and value ~= nil and type(value) ~= "table" then
+        return false -- a whole category is never replaced by one value
     end
     local parts = Util.splitPath(path)
     local node = root
