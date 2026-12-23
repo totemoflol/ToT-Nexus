@@ -152,6 +152,8 @@ is now only the toggle button. Offline and drawn preview only, not seen in Roblo
     once: on the very first start without an Atlas X config,
     `ConfigManager.sharedExtras` copies the `atlasx` block (settings only
     Atlas X has) from the config Atlas had loaded, read only.
+  - `AtlasImport.lua` converts Atlas's own configs (2026-12-23, see "Atlas
+    configs and names" at the end of Status). It only reads the `atlas/` folder.
   - `ConfigManager.lua` reads and writes Atlas X's own configs. Import
     Config (pasted text) accepts Atlas configs and Atlas X exports and saves
     them as a new preset in AtlasX/configs; Auto Progression accepts routes
@@ -1721,6 +1723,25 @@ honey tokens within 5 s in 3+ parts of the map. Offline scene `honeystorm`. Live
 through the game's own Spawn, standing at the hive: 22.7 and 21.8 FPS without, 40.8 with (idle 43); 800 tokens already there were taken away at once.
 NOT seen live: a real storm (the account lacks the 4 Legendary bee types it needs), so its fog and token rate are assumed; the log line
 "Honeystorm: ... fog from N studs" tells next time. BJDHC1 has Anti Honeystorm on.
+
+Atlas configs and names, 2026-12-23 (owner: players can use Atlas configs, after a popup that also lists what does not come along; rename
+features so it looks less like Atlas):
+- `Configuration/AtlasImport.lua` turns an Atlas config into ToT Hub settings on top of `AtlasFormat.lua`: one switch per mob, quest givers from two
+  places, toys, boosters, planters (fields 2 and 3, cycles), puffshrooms, sprouts, RBC, dynamic speed, token pictures -> names. It returns groups for
+  the popup: not in ToT Hub, left off on purpose (deleting, buying, rolling, fast tweens), paused (Precise), changed. Only what is switched on
+  is listed. A new feature that Atlas has too: map it there and take it off `MISSING`. Saved with a clean base (an Atlas `false` would block a list).
+- `UI/ConvertDialog.lua` (on `UI/Dialog.lua`): Convert And Use / Only Convert / Cancel. Opens from Settings > Import Config (pasted), Settings > Convert
+  Atlas Config (the executor's `atlas/` folder, shown only when there is one) and once per player at the start (`cache/atlas-offer.json`).
+  Atlas's files are only read; the webhook address is never taken over.
+- Only what the player sees was renamed. Flags, config keys, tab `Name`s (Toys, RBC, Config, Debug) and older notes here keep the old names; `Title` in
+  `Tabs/Order.lua` is what the sidebar shows. Tabs: Toys = Extras, RBC = Robo Bear, Config = Settings, Debug = Tools. Sections: Farm Settings = Field
+  Settings, Convert Settings = Converting, Face Settings = Look Direction, Star Settings = Stars, Custom Patterns = My Patterns, Combat = Gear In Fights,
+  Main / Repeatable Quest Toggles = Story / Repeating Quests, Quest Settings = Doing Quests, Miscellaneous = Map Machines, Detected Features = Risky,
+  Anti Lag = Less Lag (its switch: Lowest Graphics). Controls: "Farm X" = "X", "Face X" = "Look At X", Avoid Mobs = Fight Field Mobs, Destroy X =
+  Remove X, Dynamic Walk Speed = Scale Walk Speed, Tween Speed = Flight Speed, Anonymous Mode = Hide My Name. New names go into tooltips and log lines too.
+Offline: test `atlas` (both builds), full round clean, tabs looked at in the drawn preview. Live (BJDHC1, test build 06b2340): the popup came by itself with
+the account's real `atlas/Preset 1.json` and the right list, nothing cut off; Only Convert saved it, loading it gave its field, speed and mobs, Atlas's
+files unchanged; the test config was deleted again. NOT seen live: Convert And Use pressed, the picker, pasted text, a config with a webhook in it.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from

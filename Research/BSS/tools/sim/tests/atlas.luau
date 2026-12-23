@@ -40,6 +40,7 @@ local FULL = variant({ -- what else differs between the two
     ["rbc.upgrades"] = { Beta = true, Alpha = true }, ["vars.walkdynamic"] = true, ["vars.walkspeed2"] = 3, ["detected.fastshowertween"] = true,
     ["amulet.kb2"] = true, ["toys.route"] = { { Type = "Purchase", Data = { "Jar" } } }, ["toys.prog"] = true,
     ["beesmas.snowbear"] = true, ["beesmas.samovar"] = true,
+    webhook = { enabled = true, url = "https://example.com/SECRET", key = "SECRET" },
 })
 
 FOLDERS["atlas"] = true
@@ -120,6 +121,8 @@ if PICTURE then
     SIM.snap("long")
 end
 press("Only Convert")
+SIM.check("the webhook is listed, its address is not taken", shown["Discord webhook"] == "Item"
+    and not FILESYS["AtlasX/configs/Big One.json"]:find("SECRET", 1, true))
 SIM.check("the loaded one stays", Config.currentName() == "Preset 1")
 Config.load("Big One")
 SIM.settings("autofarm.enabled=false;planters.enabled=false;progression.enabled=false")
