@@ -245,7 +245,7 @@ local function run(alive)
     local window = math.clamp(roundTrip + 0.1, 0.2, 0.8)
     local sent = {} -- { time, potatoes, golden, spent beyond the sale }
     local pending = {} -- purchases the server's counts do not show yet: { time, action }
-    local priceSince, asking = nil, false
+    local priceSince, lastStep = nil, 0
     local genRate, goldenRate, income = nil, nil, 0
     local earned, runs, begun, lastPoints = 0, 0, os.clock(), 0
     local ending, lastTry, lastSay = false, 0, 0
@@ -279,7 +279,6 @@ local function run(alive)
         end
     end
 
-    local settle
     local function step()
         local now = os.clock()
         local seconds = now - started
@@ -383,24 +382,35 @@ local function run(alive)
         end
     end
 
-    -- Counts from the server: they include (or refused) everything sent long enough before.
-    function settle(message)
-        if message.Generators and message.ClickUpgrades then
-            readOwned(message)
-            local late, keep = os.clock() - window, {}
-            for _, p in ipairs(pending) do
-                if p[1] > late then keep[#keep + 1] = p end
+    -- The server answers every purchase with a message holding all counts. Each count
+    -- that moved confirms that many of the oldest orders; the rest were refused if
+    -- nothing came back in time.
+    local function confirm(name, before, after)
+        for id, count in pairs(after) do
+            local moved = count - (before[id] or 0)
+            local action = name or (moved > 0 and "PurchaseGenerator" or "DeleteGenerator")
+            local open = math.abs(moved)
+            local i = 1
+            while open > 0 and i <= #pending do
+                local a = pending[i][2]
+                if a[1] == action and a[2] == id then
+                    table.remove(pending, i)
+                    open = open - 1
+                else
+                    i = i + 1
+                end
             end
-            pending = keep
-        elseif pending[1] and not asking and os.clock() - pending[1][1] > 1.5 then
-            asking = true -- no counts for a while: ask for them
-            local run = started
-            task.spawn(function()
-                local ok, all = Tato.invoke("GetPlayerData")
-                if ok and type(all) == "table" and run == started then settle(all) end
-                asking = false
-            end)
         end
+    end
+    local function settle(message)
+        if message.Generators and message.ClickUpgrades then
+            local ownedBefore, levelsBefore = owned, levels
+            readOwned(message)
+            confirm(nil, ownedBefore, owned)
+            confirm("PurchaseClickUpgrade", levelsBefore, levels)
+        end
+        local late = os.clock() - window
+        while pending[1] and pending[1][1] < late do table.remove(pending, 1) end
     end
 
     connections[1] = remotes.DataUpdated.OnClientEvent:Connect(function(message)
@@ -423,8 +433,11 @@ local function run(alive)
         if message.Stats then
             settle(message)
             stats = message.Stats
-            local ok, err = pcall(step)
-            if not ok then warn("[ToT Hub] Smart Macro: " .. tostring(err)) end
+            if not message.Generators and os.clock() - lastStep >= 0.07 then
+                lastStep = os.clock()
+                local ok, err = pcall(step)
+                if not ok then warn("[ToT Hub] Smart Macro: " .. tostring(err)) end
+            end
         end
     end)
     connections[2] = remotes.PrestigeComplete.OnClientEvent:Connect(function(result)
@@ -504,4 +517,4 @@ Tab:CreateToggle({
     Callback = function(state) options.upgrades = state end,
 })
 
-print("Smart Macro Loaded V1.10")
+print("Smart Macro Loaded V1.20")
