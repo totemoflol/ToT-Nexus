@@ -3813,7 +3813,7 @@ local function hunt(job)
         if #threats > 0 then
             Dodge.step(state, threats, area)
         else
-            Input.jump() -- waiting for it to spawn
+            Dodge.jump() -- waiting for it to spawn
         end
         task.wait(0.05)
     end
@@ -19245,7 +19245,7 @@ BUNDLED_MODULES["Game/Dodge"] = function(...)
     jumping was still hit (seen on a Ladybug: about once a second), and walking
     to the middle of the field could walk into the mob. So, while a mob is near:
     step to the spot round the character that is farthest from every mob, stays
-    in the area and does not pass close to one. Jump all the while.
+    in the area and does not pass close to one. Jump once a second meanwhile.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -19258,7 +19258,8 @@ local Dodge = {}
 
 Dodge.NEAR = 26 -- a mob closer than this (flat) is moved away from...
 Dodge.CLEAR = 30 -- a spot this far from every mob is safe to fly to
-local STOP = 34 -- ...until every mob is this far
+Dodge.STOP = 34 -- ...until every mob is this far
+Dodge.JUMP_EVERY = 1 -- seconds: jumping on every landing kept the mobs from coming close and the bees from fighting (owner)
 local STEP = 16 -- studs to the spot chosen each tick
 local DIRECTIONS = 16
 local PASS = 10 -- a way that comes this close to a mob is not taken
@@ -19380,9 +19381,19 @@ function Dodge.circleArea(position, radius)
     }
 end
 
+local lastJump = -math.huge
+
+-- A jump, at most one every JUMP_EVERY seconds.
+function Dodge.jump()
+    if os.clock() - lastJump >= Dodge.JUMP_EVERY then
+        lastJump = os.clock()
+        Input.jump()
+    end
+end
+
 --[[
     One tick of a fight: steps away from the mobs at `positions` when one is
-    near, else stands; jumps either way. `state` is a table kept between ticks.
+    near, else stands; jumps every JUMP_EVERY either way. `state` is a table kept between ticks.
 ]]
 function Dodge.step(state, positions, area)
     local humanoid, root = Player.humanoid(), Player.root()
@@ -19395,7 +19406,7 @@ function Dodge.step(state, positions, area)
         table.insert(mobs, { x = position.X, z = position.Z })
         nearest = math.min(nearest, length(position.X - here.X, position.Z - here.Z))
     end
-    if nearest < Dodge.NEAR or (state.moving and nearest < STOP) then
+    if nearest < Dodge.NEAR or (state.moving and nearest < Dodge.STOP) then
         local x, z, dx, dz = Dodge.pick(here.X, here.Z, mobs, area, state.dx, state.dz)
         state.moving, state.dx, state.dz = true, dx, dz
         humanoid:MoveTo(Vector3.new(x, here.Y, z))
@@ -19403,7 +19414,7 @@ function Dodge.step(state, positions, area)
         state.moving, state.dx, state.dz = false, nil, nil
         humanoid:MoveTo(here) -- stop
     end
-    Input.jump() -- ignored in the air, so this jumps again on each landing
+    Dodge.jump()
 end
 
 -- Ends the walk order a dodge left behind.

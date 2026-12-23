@@ -329,7 +329,7 @@ local function hunt(job)
         if #threats > 0 then
             Dodge.step(state, threats, area)
         else
-            Input.jump() -- waiting for it to spawn
+            Dodge.jump() -- waiting for it to spawn
         end
         task.wait(0.05)
     end
