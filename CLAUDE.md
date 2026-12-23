@@ -1743,6 +1743,17 @@ Offline: test `atlas` (both builds), full round clean, tabs looked at in the dra
 the account's real `atlas/Preset 1.json` and the right list, nothing cut off; Only Convert saved it, loading it gave its field, speed and mobs, Atlas's
 files unchanged; the test config was deleted again. NOT seen live: Convert And Use pressed, the picker, pasted text, a config with a webhook in it.
 
+One goal at a time, 2026-12-23 (owner: stuck at the Blue Clay Planter while View Progress says Silver Soakers): the grinder had picked its own item,
+the first one a field gives something for (that planter also needs 95 Honeysuckle, which no field gives), while the purchases saved honey for
+another. Now `AutoProgression.goal()` / `task()` is the only choice: the farmer (`Grind.lua`), Next Goal, View Progress and the status line follow it.
+- An item that only needs honey comes first (as before) and is saved for in the route's own field. When only materials are missing,
+  `Materials.pick` (`Features/Progression/Materials.lua`: fields, dispensers, where things come from) takes the first item that needs nothing from
+  planters or quests (those count once `planters.enabled` is on, vials once the Nectar Condenser is).
+- The Blender leaves what items ahead still need (`Blender.reserve`): Moon Charms for the Beekeeper's Mask take Royal Jelly one at a time, the Elite
+  Blue Guard waits for 10 at once. Whether that had really happened was not seen; the account had 0 Royal Jelly and 4 fresh Moon Charms.
+Offline scene `goal` (the account's prices and items). Live (BJDHC1, test build ee80747): Next Goal shows Silver Soakers with its honey, nobody is
+sent to Sunflower Field. NOT seen live: a material goal, the Blender waiting for ten Royal Jelly, the guard being bought.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
