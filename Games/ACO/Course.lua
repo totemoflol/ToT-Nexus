@@ -1,0 +1,620 @@
+--[[
+    Games/ACO/Course.lua
+    AFK Clone Obby: finds a way through the course of a room and walks it.
+
+    Course.plan(room, body)  -> route, or nil and the reason
+    Course.walk(route, alive) -> true, or false and the reason
+    Course.approach(room, body, spot) -> a walk to a spot in the ready area that steps on no buy pad
+
+    The floor is read from the room's real parts, one column of 2 x 2 studs at a time. An A* search joins the
+    columns by steps and by jumps: a jump is only used when the character's own speed, jump height and gravity
+    carry it there and its body fits through the arc. Nothing is flown or skipped: the humanoid walks and jumps
+    like a player's, at the speed the game gives it.
+]]
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local Course = {}
+
+local CELL = 2 -- studs, one column of the floor map
+local STEP_UP = 1.3 -- studs a walking step may rise
+local STEP_DOWN = 2.6
+local DROP = 45 -- deepest fall that is planned
+local ROOT = 3 -- the root part's height above the floor
+local BODY = Vector3.new(2.6, 4.2, 2.6)
+local REACH = 0.86 -- share of the calculated jump length that is used
+local SLICE = 0.006 -- s of planning per frame
+local NODE_LIMIT = 26000
+
+-- The game's own names for its parts (tags) and attributes.
+local TAG = {
+    Start = "起点区域",
+    Finish = "终点区域",
+    Checkpoint = "终点检查点",
+    Barrier = "终点阻挡", -- opens at the checkpoint
+    Trap = "陷阱",
+    BuyPad = "场景购买按钮",
+}
+local START_HINT = "起点提示" -- faces the way a race leaves the start
+local WALLS = "围墙"
+local PASSABLE = { "房间克隆体", "特效", "客户端宝箱", "死亡回溯残影", "子弹目录", "奖励部件" }
+
+function Course.room(index)
+    for _, folder in ipairs(workspace:GetChildren()) do
+        if folder:IsA("Folder") then
+            for _, model in ipairs(folder:GetChildren()) do
+                if model:IsA("Model") and tostring(model:GetAttribute("RoomIndex")) == tostring(index) then
+                    return model
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function tagged(model, tag)
+    for _, part in ipairs(CollectionService:GetTagged(tag)) do
+        if part:IsDescendantOf(model) then
+            return part
+        end
+    end
+    return nil
+end
+
+local function inside(position, part, margin)
+    local at = part.CFrame:PointToObjectSpace(position)
+    local half = part.Size / 2 + Vector3.new(margin or 0, margin or 0, margin or 0)
+    return math.abs(at.X) <= half.X and math.abs(at.Y) <= half.Y and math.abs(at.Z) <= half.Z
+end
+
+-- What the body can do right now.
+function Course.body(humanoid)
+    local gravity = workspace.Gravity
+    local height = humanoid.UseJumpPower and humanoid.JumpPower ^ 2 / (2 * gravity) or humanoid.JumpHeight
+    return { speed = humanoid.WalkSpeed, height = height, gravity = gravity, launch = math.sqrt(2 * gravity * height) }
+end
+
+-- Floor map ------------------------------------------------------------------------------------------
+
+local function newMap(model)
+    local start, finish = tagged(model, TAG.Start), tagged(model, TAG.Finish)
+    local checkpoint, barrier = tagged(model, TAG.Checkpoint), tagged(model, TAG.Barrier)
+    if not (start and finish and checkpoint) then
+        return nil, "the room is not loaded"
+    end
+    local hint = start.Parent:FindFirstChild(START_HINT)
+    if not hint then
+        return nil, "the start has no direction"
+    end
+
+    local ignored, traps, pads = { barrier }, {}, {}
+    for _, name in ipairs(PASSABLE) do
+        for _, object in ipairs(workspace:GetChildren()) do
+            if object.Name == name then
+                table.insert(ignored, object)
+            end
+        end
+    end
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Character then
+            table.insert(ignored, player.Character)
+        end
+    end
+    for _, trap in ipairs(CollectionService:GetTagged(TAG.Trap)) do
+        if trap:IsDescendantOf(model) then
+            table.insert(traps, trap)
+        end
+    end
+    for _, pad in ipairs(CollectionService:GetTagged(TAG.BuyPad)) do
+        if pad:IsDescendantOf(model) then
+            table.insert(pads, pad)
+        end
+    end
+
+    local cast = RaycastParams.new()
+    cast.FilterType = Enum.RaycastFilterType.Exclude
+    cast.FilterDescendantsInstances = ignored
+    cast.RespectCanCollide = true
+    cast.IgnoreWater = true
+    local solid = OverlapParams.new()
+    solid.FilterType = Enum.RaycastFilterType.Exclude
+    solid.FilterDescendantsInstances = ignored
+    solid.RespectCanCollide = true
+    solid.MaxParts = 1
+    local deadly = OverlapParams.new()
+    deadly.FilterType = Enum.RaycastFilterType.Include
+    deadly.FilterDescendantsInstances = traps
+    deadly.MaxParts = 1
+
+    local low, high = Vector3.new(math.huge, 0, math.huge), Vector3.new(-math.huge, 0, -math.huge)
+    local top = start.Position.Y + 60
+    local walls = model:FindFirstChild(WALLS)
+    for _, part in ipairs(walls and walls:GetChildren() or {}) do
+        if part:IsA("BasePart") then
+            low, high = low:Min(part.Position), high:Max(part.Position)
+        end
+    end
+    if low.X >= high.X then
+        return nil, "the room has no walls"
+    end
+
+    return {
+        model = model, start = start, finish = finish, checkpoint = checkpoint,
+        forward = hint.CFrame.LookVector, traps = traps, pads = pads,
+        cast = cast, solid = solid, deadly = deadly,
+        low = low, high = high, top = top, columns = {}, count = 0,
+    }
+end
+
+local function isTrap(map, part)
+    for _, trap in ipairs(map.traps) do
+        if part:IsDescendantOf(trap) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Room for a body whose feet are at `feet`.
+local function fits(map, feet)
+    local place = CFrame.new(feet + Vector3.new(0, 0.7 + BODY.Y / 2, 0))
+    return #workspace:GetPartBoundsInBox(place, BODY, map.solid) == 0
+        and #workspace:GetPartBoundsInBox(place, BODY, map.deadly) == 0
+end
+
+local function centre(ix, iz)
+    return (ix + 0.5) * CELL, (iz + 0.5) * CELL
+end
+
+-- The floors of one column, highest first: { { y, node }, ... }
+local function column(map, ix, iz)
+    local key = ix * 65536 + iz
+    local floors = map.columns[key]
+    if floors then
+        return floors
+    end
+    floors = {}
+    map.columns[key] = floors
+    local x, z = centre(ix, iz)
+    if x <= map.low.X + 1 or x >= map.high.X - 1 or z <= map.low.Z + 1 or z >= map.high.Z - 1 then
+        return floors
+    end
+    local from = map.top
+    for _ = 1, 6 do
+        local hit = workspace:Raycast(Vector3.new(x, from, z), Vector3.new(0, -150, 0), map.cast)
+        if not hit then
+            break
+        end
+        if isTrap(map, hit.Instance) then
+            break
+        end
+        if hit.Normal.Y > 0.6 and fits(map, hit.Position) then
+            map.count += 1
+            local spot = Vector3.new(x, hit.Position.Y, z)
+            local pad = false
+            for _, part in ipairs(map.pads) do
+                if inside(spot + Vector3.new(0, 1, 0), part, 1.7) then
+                    pad = true
+                    break
+                end
+            end
+            table.insert(floors, { id = map.count, ix = ix, iz = iz, at = spot, pad = pad })
+        end
+        from = hit.Position.Y - 0.5
+        -- what is inside this part is no floor: go on below it
+        local bottom = hit.Instance.Position.Y - hit.Instance.Size.Y / 2
+        if hit.Instance.Orientation.X == 0 and hit.Instance.Orientation.Z == 0 and bottom < from then
+            from = bottom - 0.05
+        end
+    end
+    return floors
+end
+
+-- The floor of a column that a step from height `y` leads to.
+local function stepTo(map, ix, iz, y)
+    for _, floor in ipairs(column(map, ix, iz)) do
+        local rise = floor.at.Y - y
+        if rise <= STEP_UP and rise >= -STEP_DOWN then
+            return floor
+        end
+    end
+    return nil
+end
+
+local AROUND = {}
+for dx = -1, 1 do
+    for dz = -1, 1 do
+        if dx ~= 0 or dz ~= 0 then
+            table.insert(AROUND, { dx, dz, math.sqrt(dx * dx + dz * dz) * CELL })
+        end
+    end
+end
+
+-- Seconds in the air until the feet are `rise` studs above the take-off, on the way down.
+local function airTime(body, rise)
+    local rest = body.launch ^ 2 - 2 * body.gravity * rise
+    return rest > 0 and (body.launch + math.sqrt(rest)) / body.gravity or nil
+end
+
+local function arcIsFree(map, body, from, to, seconds)
+    local flat = to - from
+    -- the character flies at full speed and then drops onto the spot
+    local length = Vector3.new(flat.X, 0, flat.Z).Magnitude
+    local arrival = math.min(length / body.speed, seconds)
+    for share = 0.12, 0.95, 0.14 do
+        local t = seconds * share
+        local along = math.min(t / arrival, 1)
+        local y = from.Y + body.launch * t - body.gravity * t * t / 2
+        if not fits(map, Vector3.new(from.X + flat.X * along, math.max(y, math.min(from.Y, to.Y)), from.Z + flat.Z * along)) then
+            return false
+        end
+    end
+    return true
+end
+
+-- Search ---------------------------------------------------------------------------------------------
+
+local function push(heap, item)
+    local index = #heap + 1
+    heap[index] = item
+    while index > 1 do
+        local up = index // 2
+        if heap[up].f <= item.f then
+            break
+        end
+        heap[index], heap[up] = heap[up], item
+        index = up
+    end
+end
+
+local function pop(heap)
+    local first, last = heap[1], heap[#heap]
+    heap[#heap] = nil
+    if #heap > 0 then
+        local index = 1
+        heap[1] = last
+        while true do
+            local child = index * 2
+            if child > #heap then
+                break
+            end
+            if child < #heap and heap[child + 1].f < heap[child].f then
+                child += 1
+            end
+            if heap[child].f >= last.f then
+                break
+            end
+            heap[index], heap[child] = heap[child], last
+            index = child
+        end
+    end
+    return first
+end
+
+--[[ options: sources (floors), done(floor), aim (Vector3), allowed(position), pads (true: may step on buy pads) ]]
+local function search(map, body, options)
+    local best, from, jumped, closed, heap = {}, {}, {}, {}, {}
+    local clock, opened = os.clock(), 0
+    local function reach(floor, cost, parent, jump)
+        if best[floor.id] and best[floor.id] <= cost then
+            return
+        end
+        best[floor.id], from[floor.id], jumped[floor.id] = cost, parent, jump
+        push(heap, { f = cost + (floor.at - options.aim).Magnitude / body.speed, floor = floor, cost = cost })
+    end
+    local function usable(floor)
+        return floor and (options.pads or not floor.pad) and (not options.allowed or options.allowed(floor.at))
+    end
+    for _, floor in ipairs(options.sources) do
+        reach(floor, 0, nil, false)
+    end
+
+    local farthest = airTime(body, -DROP) * body.speed * REACH
+    while #heap > 0 do
+        local item = pop(heap)
+        local floor = item.floor
+        if not closed[floor.id] and item.cost <= best[floor.id] then
+            closed[floor.id] = true
+            opened += 1
+            if options.done(floor) then
+                local path = {}
+                local node = floor
+                while node do
+                    table.insert(path, 1, { at = node.at, jump = jumped[node.id] or false, floor = node })
+                    node = from[node.id]
+                end
+                return path, item.cost
+            end
+            if opened > NODE_LIMIT then
+                return nil, "the course is too large"
+            end
+
+            local open = {}
+            local gaps = 0
+            for _, side in ipairs(AROUND) do
+                local next = stepTo(map, floor.ix + side[1], floor.iz + side[2], floor.at.Y)
+                -- a diagonal step needs both corners
+                if next and side[1] ~= 0 and side[2] ~= 0 then
+                    if not (stepTo(map, floor.ix + side[1], floor.iz, floor.at.Y) and stepTo(map, floor.ix, floor.iz + side[2], floor.at.Y)) then
+                        next = nil
+                    end
+                end
+                if next then
+                    open[side[1] * 3 + side[2]] = true
+                else
+                    gaps += 1
+                end
+            end
+            for _, side in ipairs(AROUND) do
+                if open[side[1] * 3 + side[2]] then
+                    local next = stepTo(map, floor.ix + side[1], floor.iz + side[2], floor.at.Y)
+                    if usable(next) and not closed[next.id] then
+                        reach(next, item.cost + side[3] / body.speed + gaps * 0.012, floor, false)
+                    end
+                end
+            end
+
+            if gaps > 0 then
+                local cells = math.ceil(farthest / CELL)
+                for dx = -cells, cells do
+                    for dz = -cells, cells do
+                        local length = math.sqrt(dx * dx + dz * dz) * CELL
+                        local heading = math.sign(math.round(dx / math.max(math.abs(dx), math.abs(dz), 1))) * 3
+                            + math.sign(math.round(dz / math.max(math.abs(dx), math.abs(dz), 1)))
+                        if length > 0 and length <= farthest and not open[heading] then
+                            for _, next in ipairs(column(map, floor.ix + dx, floor.iz + dz)) do
+                                local rise = next.at.Y - floor.at.Y
+                                if rise <= body.height - 0.8 and rise >= -DROP and usable(next) and not closed[next.id] then
+                                    local seconds = airTime(body, rise)
+                                    if seconds and length <= seconds * body.speed * REACH then
+                                        local cost = item.cost + math.max(seconds, length / body.speed) + 0.12
+                                        if (not best[next.id] or cost < best[next.id]) and arcIsFree(map, body, floor.at, next.at, seconds) then
+                                            reach(next, cost, floor, true)
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    if os.clock() - clock > SLICE then
+                        RunService.Heartbeat:Wait()
+                        clock = os.clock()
+                    end
+                end
+            end
+            if os.clock() - clock > SLICE then
+                RunService.Heartbeat:Wait()
+                clock = os.clock()
+            end
+        end
+    end
+    return nil, "no way through (" .. opened .. " spots seen)"
+end
+
+-- Can the character walk straight from a to b? Every stud must have floor at the right height.
+local function straight(map, a, b, pads)
+    local flat = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+    local steps = math.ceil(flat.Magnitude)
+    if steps == 0 then
+        return true
+    end
+    local side = flat.Unit:Cross(Vector3.yAxis) * 1.1
+    for _, offset in ipairs({ Vector3.zero, side, -side }) do
+        local y = a.Y
+        for index = 1, steps do
+            local at = a + flat * (index / steps) + offset
+            local floor = stepTo(map, math.floor(at.X / CELL), math.floor(at.Z / CELL), y)
+            if not floor or (floor.pad and not pads) then
+                return false
+            end
+            y = floor.at.Y
+        end
+        if math.abs(y - b.Y) > STEP_UP then
+            return false
+        end
+    end
+    return true
+end
+
+-- Joins cells in a row to one leg.
+local function shorten(map, path, pads)
+    local out = { path[1] }
+    local index = 1
+    while index < #path do
+        local last = index + 1
+        if not path[last].jump then
+            while path[last + 1] and not path[last + 1].jump and last - index < 40
+                and straight(map, path[index].at, path[last + 1].at, pads) do
+                last += 1
+            end
+        end
+        table.insert(out, path[last])
+        index = last
+    end
+    return out
+end
+
+local function floorAt(map, position)
+    local best, bestGap = nil, math.huge
+    local ix, iz = math.floor(position.X / CELL), math.floor(position.Z / CELL)
+    for dx = -2, 2 do
+        for dz = -2, 2 do
+            for _, floor in ipairs(column(map, ix + dx, iz + dz)) do
+                local gap = (floor.at - position).Magnitude
+                if gap < bestGap then
+                    best, bestGap = floor, gap
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- How far a position is past the front of the start (negative: still in the ready area).
+local function past(map, position)
+    local half = math.abs(map.start.CFrame:VectorToObjectSpace(map.forward):Dot(map.start.Size)) / 2
+    return (position - map.start.Position):Dot(map.forward) - half
+end
+
+function Course.plan(index, body)
+    local model = Course.room(index)
+    local map, why = nil, "the room is not loaded"
+    if model then
+        map, why = newMap(model)
+    end
+    if not map then
+        return nil, why
+    end
+
+    local sources = {}
+    local across = map.forward:Cross(Vector3.yAxis)
+    local width = math.abs(map.start.CFrame:VectorToObjectSpace(across):Dot(map.start.Size)) / 2
+    for offset = -width, width, CELL do
+        for ahead = 1, 4, 1.5 do
+            local at = map.start.Position + across * offset + map.forward * (ahead + map.start.Size:Dot(map.start.CFrame:VectorToObjectSpace(map.forward):Abs()) / 2)
+            for _, floor in ipairs(column(map, math.floor(at.X / CELL), math.floor(at.Z / CELL))) do
+                if past(map, floor.at) > 0.3 and inside(floor.at + Vector3.new(0, ROOT, 0) - map.forward * (past(map, floor.at) + 0.2), map.start) then
+                    table.insert(sources, floor)
+                end
+            end
+        end
+    end
+    if #sources == 0 then
+        return nil, "no floor behind the start"
+    end
+
+    local root = Vector3.new(0, ROOT, 0)
+    local path, cost = search(map, body, {
+        sources = sources,
+        aim = map.checkpoint.Position - root,
+        allowed = function(at)
+            return past(map, at) > 0
+        end,
+        done = function(floor)
+            return inside(floor.at + root, map.checkpoint, -0.1)
+        end,
+    })
+    if not path then
+        return nil, cost
+    end
+    local last, more = search(map, body, {
+        sources = { path[#path].floor },
+        aim = map.finish.Position - root,
+        pads = true,
+        done = function(floor)
+            return inside(floor.at + root, map.finish, -0.5)
+        end,
+    })
+    if not last then
+        return nil, "the finish cannot be reached: " .. tostring(more)
+    end
+
+    local route = shorten(map, path)
+    for number, step in ipairs(shorten(map, last, true)) do
+        if number > 1 then
+            table.insert(route, step)
+        end
+    end
+    return {
+        steps = route,
+        seconds = cost + more,
+        entry = route[1].at - map.forward * (past(map, route[1].at) + map.start.Size:Dot(map.start.CFrame:VectorToObjectSpace(map.forward):Abs()) + 2.5),
+        columns = map.count,
+    }
+end
+
+-- A walk inside the ready area.
+function Course.approach(index, body, from, to, pads)
+    local model = Course.room(index)
+    local map = model and newMap(model)
+    if not map then
+        return nil, "the room is not loaded"
+    end
+    local a, b = floorAt(map, from), floorAt(map, to)
+    if not (a and b) then
+        return nil, "no floor there"
+    end
+    local path, why = search(map, body, {
+        sources = { a },
+        aim = b.at,
+        pads = pads,
+        done = function(floor)
+            return floor == b
+        end,
+    })
+    if not path then
+        return nil, why
+    end
+    return { steps = shorten(map, path, pads) }
+end
+
+-- Walking --------------------------------------------------------------------------------------------
+
+local function flat(vector)
+    return Vector3.new(vector.X, 0, vector.Z)
+end
+
+-- alive(): false calls the walk off.
+function Course.walk(route, alive)
+    local character = Players.LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = humanoid and humanoid.RootPart
+    if not root then
+        return false, "no character"
+    end
+    local function going()
+        return humanoid.Parent and root.Parent and humanoid.Health > 0 and (not alive or alive())
+    end
+
+    for number, step in ipairs(route.steps) do
+        local before = route.steps[number - 1]
+        local start = root.Position
+        local target = step.at
+        local distance = flat(target - start).Magnitude
+        local limit = os.clock() + distance / math.max(humanoid.WalkSpeed, 1) * 1.8 + 1.2
+        if step.jump and before then
+            humanoid.Jump = true
+            local wait = os.clock() + 0.3
+            while going() and humanoid.FloorMaterial ~= Enum.Material.Air and os.clock() < wait do
+                humanoid.Jump = true
+                humanoid:MoveTo(target)
+                RunService.Heartbeat:Wait()
+            end
+        end
+        local direction = distance > 0.1 and flat(target - start).Unit or Vector3.zero
+        local close = step.jump and 1.4 or 0.9
+        local nudged = false
+        while true do
+            if not going() then
+                humanoid:MoveTo(root.Position)
+                return false, "called off"
+            end
+            local left = flat(target - root.Position)
+            local grounded = humanoid.FloorMaterial ~= Enum.Material.Air
+            if (left.Magnitude < close or left:Dot(direction) <= 0) and (grounded or not step.jump) then
+                if math.abs(root.Position.Y - ROOT - target.Y) < 3 then
+                    break
+                end
+            end
+            if root.Position.Y - ROOT < target.Y - 6 and (not before or root.Position.Y - ROOT < before.at.Y - 6) then
+                return false, "fell"
+            end
+            if os.clock() > limit then
+                if nudged then
+                    return false, "stuck"
+                end
+                nudged = true
+                humanoid.Jump = true
+                limit = os.clock() + 1.2
+            end
+            humanoid:MoveTo(target)
+            RunService.Heartbeat:Wait()
+        end
+    end
+    humanoid:MoveTo(root.Position)
+    return true
+end
+
+return Course
