@@ -103,7 +103,7 @@ window with a stand-in font and picture. NOT run in Roblox.
   messages), because Roblox redraws a whole ScreenGui when anything in it
   moves. `src/Tabs/*.lua` holds one file per tab; `Tabs/Order.lua` sets
   their order.
-  - Atlas features Atlas X lacks are drawn in Atlas's place with
+  - A feature Atlas X lacks (none now) is drawn in Atlas's place with
     `Section:AddMissing(kind, name)`, shown dimmed with " !".
   - A folder where every control is missing uses `{ Missing = true }`.
   - When a feature is implemented, replace its `AddMissing` with the real
@@ -1498,6 +1498,29 @@ a field no longer fill the log. Offline scene `standoff` (fails on the old code)
 kills, one hit (health 85), one full conversion, a clean log. The new rule was NOT seen live against a Werewolf. The window was measured, not looked at on screen; not tested: the owner's main account, a phone, the hub.
 Superbia: one call may take 60 s at most; keep a recorder in `getgenv()` and read it in short calls.
 
+Changed 2026-12-23 (owner: "is there ! on any of the features? if yes then fix it"): all " !" placeholders became real
+features. The game's side (remotes, costs, rules, GUI names) was read from its decompiled client scripts on BJDHC1.
+Everything that spends or deletes is off by default and does nothing until something is ticked.
+- `Game/Boosts.lua`: field boosts (`stats.Modifiers.PollenBonus[..].Mods`, Src "<Field> Boost"), nectar time left
+  (`Gui/TileDisplay/BuffTile.GetBuffTile`), star aura tiles, passives on worn amulets. `Features/Trip.lua`: one job trip.
+- Farming > Star Settings (`Farming/Stars.lua`): no hive trip and bubbles / flames first while a star runs (setNoConvert,
+  `FarmState.starKinds`); Gummy Star drops Gumdrops (only with the passive); Guiding Star = part of that name in
+  workspace.Particles. Custom Patterns: `NatroPatterns.lua` reads .ahk files from `AtlasX/patterns/natro`.
+- Toys: Farm Boosted Field + blacklist (`BoostedField.lua`), Nectar Condenser (12 h of a nectar -> vial), Amulets (rolls
+  until enough ticked stats, leaves the match ON SCREEN for the player, Max Rolls; Roll Double answers a question seen by
+  nobody here), `DapperShop.lua` (planters, and Auto BQ Buy for beequips), Sticker Stacker with stickers and Auto Delete
+  Stickers (`Game/StickerNames.lua`: no vouchers, skins, star signs), Mutations (same cell as the Bee Roller), Beequips
+  (delete), Show Blender Messages.
+- Combat: Commando Method Tween (platform (530,68,160)), Help Others, Back Off From Shell; `StickBug.lua` (free entry only,
+  never the 50-ticket one; needs the player to have met Stick Bug; platform 20 studs above the field).
+- Planter Cycles (up to 3 planter / field steps per slot), Quests > Use Old Tool + Quest Collector (`QuestTool.lua`), RBC
+  Preset (own mask and collector per colour) and Track Mobs (`LocalFlyingEntity`: entity names are a guess), Debug > Run
+  Without Autofarm (`detected.alone`). Removed: Copy Discord (another product's link), Show Missing Features.
+Bugs found on the way: both challenge panels in the game count as Visible (off screen) while no challenge runs, so Auto RBC
+thought one was running (now `stats.RoboChallenges.ActiveChallenge`); the game's dialog box is `ScreenGui.NPC`, not
+`Dialog`, so Robo Bear's dialog was never clicked through; own platforms were obstacles for the route planner.
+Offline: 15 new scenes (`tests/scenes.luau`) with stand-ins for the game's side, full round clean. LIVE_NOTE
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
@@ -1520,15 +1543,8 @@ Details of the f9b166d features:
   (`UI/Logo.lua`, honeycomb hexagon from three rotated frames) on the
   toggle button and title bar.
 
-Still " !" (33 on 2026-12-22, `grep -rn AddMissing src/Tabs`, not counting the hidden
-Webhook tab): Show Blender Messages, Copy Discord and Load Natro Patterns (other
-services); Auto Delete Stickers / Stickers To Delete, Auto BQ Delete / Buy, Auto
-Mutations and Roll Double (destroy or spend); Auto Nectar Condenser, Moon / Star
-Amulets; RBC Preset / Red Mask; Guiding / Gummy / Pop / Scorching Star (endgame items,
-cannot be tested on the owner's accounts); Commando Method, Help Others, Use Shell,
-Collect Loot, Track Mobs, Use Old Tool, Auto Stick Bug, Stickers To Stack, Auto Dapper
-Bear Shop, Booster Field Blacklist (needs "farm the boosted field", which Atlas X does
-not have), Planter Cycles, Run without autofarm.
+No " !" is left in the shown tabs since 2026-12-23 (only the hidden Webhook tab has two). `Section:AddMissing` stays
+for the next one.
 Possible tween extras: fly high over mob areas; labels for hive, toy and
 planter trips.
 

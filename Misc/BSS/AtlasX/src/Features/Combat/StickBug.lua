@@ -118,7 +118,7 @@ local function loot(job, field)
     local stop = os.clock() + LOOT_SECONDS
     Runner.setStatus("Stick Bug: collecting loot in " .. field)
     while os.clock() < stop and Runner.shouldContinue(job) and Fields.contains(field, Player.position(), 20) do
-        if not Autofarm.collectTargets(job, field, 60) then
+        if not Autofarm.collectTargets(job, field, 60, nil, stop) then
             break
         end
         task.wait(0.2)

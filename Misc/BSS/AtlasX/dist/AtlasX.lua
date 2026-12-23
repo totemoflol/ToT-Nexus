@@ -5271,7 +5271,7 @@ local function loot(job, field)
     local stop = os.clock() + LOOT_SECONDS
     Runner.setStatus("Stick Bug: collecting loot in " .. field)
     while os.clock() < stop and Runner.shouldContinue(job) and Fields.contains(field, Player.position(), 20) do
-        if not Autofarm.collectTargets(job, field, 60) then
+        if not Autofarm.collectTargets(job, field, 60, nil, stop) then
             break
         end
         task.wait(0.2)
@@ -5687,7 +5687,8 @@ local function pointKey(point)
     return ("%d,%d"):format(point.X // 3, point.Z // 3)
 end
 
-local function collectTargets(job, field, radiusOverride, origin)
+-- stopAt: an os.clock() after which no further target is started on (returns true).
+local function collectTargets(job, field, radiusOverride, origin, stopAt)
     local kinds = targetKinds()
     local radius = radiusOverride or math.huge
     local own = radiusOverride == nil or origin ~= nil -- Autofarm's own farming
@@ -5700,6 +5701,9 @@ local function collectTargets(job, field, radiusOverride, origin)
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
             return false
+        end
+        if stopAt and os.clock() >= stopAt then
+            return true
         end
         -- a bug in the field comes first (Avoid Mobs)
         if own and MobAvoidance.threat(field) then
