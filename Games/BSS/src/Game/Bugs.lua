@@ -74,7 +74,7 @@ function Bugs.isReady(spawner)
 end
 
 -- Status of a bug type for a hive of `bees` bees: how many of its reachable spawners are
--- ready ("✅ 2/4"), else the shortest time left, or "15 bees" when none can be reached.
+-- ready ("Ready 2/4"), else the shortest time left, or "15 bees" when none can be reached.
 -- Returns text, seconds (0 = ready, nil = unknown or locked).
 function Bugs.status(typeName, bees)
     local soonest, needed = nil, nil

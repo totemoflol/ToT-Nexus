@@ -2,7 +2,7 @@
     UI/Widgets.lua
     Read-only displays for a card (Home uses them all):
 
-        local now = Widgets.headline(section)               -- a state dot, a bold line, a dim note
+        local now = Widgets.headline(section)               -- a bold line (coloured when something is wrong), a dim note
         now:Set("Farming Rose Field", "Good", "note")
         local tiles = Widgets.tiles(section, { { "Honey / hour", "Honey" }, { "Uptime" } })
         tiles:Set("Honey", "5M")
@@ -51,20 +51,11 @@ end
 
 function Widgets.headline(section)
     local widget = { Frame = block(section, "Headline", 20) }
-    local dot = Create("Frame", {
-        Name = "Dot",
-        BorderSizePixel = 0,
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 1, 0.5, 0),
-        Size = UDim2.fromOffset(8, 8),
-        Parent = widget.Frame,
-    }, { Create.corner(4) })
     local label = Create.text({
         Name = "Text",
         Font = Theme.Fonts.Bold,
         TextSize = 14,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(17, 0),
         Parent = widget.Frame,
     })
     local note = Create.text({
@@ -85,11 +76,12 @@ function Widgets.headline(section)
             note.Text = noteText
             note.Size = UDim2.new(0, width, 1, 0)
             label.Text = text
-            label.Size = UDim2.new(1, -17 - (width > 0 and width + 8 or 0), 1, 0)
+            label.Size = UDim2.new(1, width > 0 and -width - 8 or 0, 1, 0)
         end
         if color ~= state then
             state = color
-            Theme.bind(dot, "BackgroundColor3", color)
+            -- all is well: plain text; only what needs a look gets a colour
+            Theme.bind(label, "TextColor3", color == "Good" and "Text" or color == "Disabled" and "SubText" or color)
         end
     end
     widget:Set("", "Disabled")
@@ -342,6 +334,7 @@ function Widgets.lines(section, count, room)
     -- list: { { name, value, palette key of the value's colour or nil }, ... }
     function widget:Set(list)
         local used = math.clamp(#list, 1, count)
+        widget.Frame.Visible = #list > 0 -- no gap in the card
         if used ~= shown then
             shown = used
             widget.Frame.Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, used * HEIGHT)

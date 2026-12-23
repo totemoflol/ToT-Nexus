@@ -1,6 +1,6 @@
 --[[
     Game/Bosses.lua
-    Boss respawn timers (Combat > Boss Timers, Atlas's "Commando Chick: ✅"
+    Boss respawn timers (Combat > Boss Timers, "Commando Chick: Ready"
     lines). Each boss spawner in workspace.MonsterSpawners carries a
     TimerGui with a TimerLabel:
 
@@ -19,7 +19,7 @@
 
 local Bosses = {}
 
-Bosses.READY = utf8.char(9989) -- ✅, as Atlas shows
+Bosses.READY = "Ready"
 
 -- Flag: the Combat switch that fights it; Field: where it spawns (else the
 -- spawner's own position is used). Method: "Tween" (on an invisible platform) or "Walk".

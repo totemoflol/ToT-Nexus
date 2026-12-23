@@ -3,7 +3,7 @@
     The bar at the top of the window; dragging it moves the window.
       Classic  [Atlas shot] 26 px, blue, "ToT Hub", the running task dimmed on the right, a small
                cross that hides the window and a white triangle that collapses it
-      Modern   40 px on top of the scene: name, version, the running task with a coloured dot, a
+      Modern   40 px on top of the scene: name, version, the running task (yellow while paused), a
                chevron that collapses the window and a cross that hides it
 
         local bar = TitleBar.build(window)
@@ -24,7 +24,11 @@ local Theme = require("UI/Theme")
 local TitleBar = {}
 TitleBar.__index = TitleBar
 
-TitleBar.DOTS = { run = "Good", pause = "Caution", load = "Accent2", idle = "Disabled" }
+-- The palette colour of the running task's text.
+local function statusColor(kind)
+    return kind == "pause" and "Caution" or kind == "idle" and "Hint" or "SubText"
+end
+
 local MAX_STATUS = 276 -- px, what the smallest window has room for beside the title
 
 -- A small square button with a drawing in it (Modern).
@@ -96,15 +100,17 @@ function TitleBar.build(window)
                 Parent = bar,
             })
         end
-        Logo.create({
-            Size = modern and 24 or 22,
-            Animated = false,
-            ZIndex = 2,
-            AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.new(0, modern and 12 or 7, 0.5, 0),
-            Parent = bar,
-        })
-        local left = modern and 44 or 35
+        if not modern then
+            Logo.create({
+                Size = 22,
+                Animated = false,
+                ZIndex = 2,
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, 7, 0.5, 0),
+                Parent = bar,
+            })
+        end
+        local left = modern and 18 or 35
         local titleWidth = Create.textWidth(window.Title, sizes.TitleTextSize, Theme.Fonts.Bold)
         Create.text({
             Name = "Title",
@@ -123,52 +129,24 @@ function TitleBar.build(window)
             if window.Version ~= "" then
                 Create.text({
                     Name = "Version",
-                    BackgroundColor3 = "@Text",
-                    BackgroundTransparency = 0.9,
-                    AnchorPoint = Vector2.new(0, 0.5),
-                    Position = UDim2.new(0, left + titleWidth + 8, 0.5, 0),
-                    Size = UDim2.fromOffset(Create.textWidth(window.Version, 10, Theme.Fonts.Bold) + 10, 15),
+                    Position = UDim2.fromOffset(left + titleWidth + 8, 1),
+                    Size = UDim2.new(0, Create.textWidth(window.Version, sizes.SmallTextSize, Theme.Fonts.Regular) + 4, 1, 0),
                     Text = window.Version,
-                    Font = Theme.Fonts.Bold,
-                    TextSize = 10,
+                    TextSize = sizes.SmallTextSize,
                     TextColor3 = "@Hint",
-                    TextXAlignment = Enum.TextXAlignment.Center,
                     ZIndex = 2,
                     Parent = bar,
-                }, { Create.corner(5) })
+                })
             end
-            local row = Create("Frame", {
-                Name = "StatusRow",
-                BackgroundTransparency = 1,
-                AnchorPoint = Vector2.new(1, 0),
-                Position = UDim2.new(1, -76, 0, 0),
-                Size = UDim2.new(1, -76 - 190, 1, 0),
-                ZIndex = 2,
-                Parent = bar,
-            }, {
-                Create("UIListLayout", {
-                    FillDirection = Enum.FillDirection.Horizontal,
-                    HorizontalAlignment = Enum.HorizontalAlignment.Right,
-                    VerticalAlignment = Enum.VerticalAlignment.Center,
-                    SortOrder = Enum.SortOrder.LayoutOrder,
-                    Padding = UDim.new(0, 7),
-                }),
-            })
-            self.Dot = Create("Frame", {
-                Name = "Dot",
-                BorderSizePixel = 0,
-                Size = UDim2.fromOffset(7, 7),
-                LayoutOrder = 1,
-                ZIndex = 2,
-                Parent = row,
-            }, { Create.corner(4) })
             self.Label = Create.text({
                 Name = "Status",
                 TextColor3 = "@SubText",
                 TextSize = sizes.SmallTextSize,
-                LayoutOrder = 2,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, -76, 0, 0),
                 ZIndex = 2,
-                Parent = row,
+                Parent = bar,
             })
             local arrow
             iconButton(bar, "Minimize", -54, function(button)
@@ -187,7 +165,6 @@ function TitleBar.build(window)
                 window:HideByUser()
             end)
         else
-            self.Dot = nil
             self.Label = Create.text({
                 Name = "Status",
                 TextTransparency = 0.35,
@@ -261,12 +238,11 @@ end
 function TitleBar:_showStatus()
     local label = self.Label
     label.Text = self.Text
-    if self.Dot then
+    if Theme.Style == "Modern" then
         local width = Create.textWidth(self.Text, label.TextSize, label.Font)
         label.Size = UDim2.new(0, math.min(width, MAX_STATUS), 1, 0)
         label.TextTruncate = width > MAX_STATUS and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None
-        Theme.bind(self.Dot, "BackgroundColor3", TitleBar.DOTS[self.Kind] or "Disabled")
-        self.Dot.Visible = self.Text ~= ""
+        Theme.bind(label, "TextColor3", statusColor(self.Kind))
     end
 end
 

@@ -120,6 +120,12 @@ downloads it once to `ToTHub/badge-1.png` and shows it with getcustomasset; a ne
 fallback and the icon "Crying ToT". New theme "Neon" (its green): default in Clone Obby, a choice in Bee Swarm, whose default stays "ToT".
 Tested live: the picture loads on Delta (0.12 s). NOT seen live: the button with it.
 
+Changed 2026-12-23 (owner: the emoji at the top and the colour buttons look like AI slop): no picture, version pill or status dots any more
+in the title bar (Modern), Home and Mini Status: the text itself turns yellow while paused. `Bosses.READY` is the word "Ready" (was a green
+tick emoji). `AddChoice` is one bar with a sliding fill; `Fills` gives an option its own colour (Hive Colour), everything else is grey. The
+"ToT" theme lost its orange and blue glows. Keep it that way: no emoji, no decorative dots, colour only where it means something. The badge
+is now only the toggle button. Offline and drawn preview only, not seen in Roblox.
+
 ## Atlas X layout (`Games/BSS/`)
 
 - `Main.lua` is the loader: `Source = "remote"` fetches `src/` files.

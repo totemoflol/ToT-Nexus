@@ -226,7 +226,7 @@ local function modern(spec, backdrop, glass)
 end
 
 Theme.Themes = {
-    -- The default: graphite with the badge's yellow; one glow of its tear blue behind the window.
+    -- The default: plain graphite, yellow only on what is on or important.
     ["ToT"] = modern({
         window = rgb(17, 17, 20), sidebar = rgb(25, 25, 29), section = rgb(29, 29, 34),
         header = rgb(40, 40, 46), control = rgb(54, 54, 62),
@@ -235,7 +235,7 @@ Theme.Themes = {
         Kind = "ambient",
         Gradient = { rgb(30, 30, 35), rgb(15, 15, 18) },
         Rotation = 120,
-        Orbs = { rgb(214, 158, 36), rgb(52, 140, 214) },
+        Orbs = { rgb(58, 58, 66), rgb(46, 46, 54) },
     }),
 
     -- Black and the green of the ToT Hub picture.

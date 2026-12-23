@@ -19749,7 +19749,7 @@ end
 BUNDLED_MODULES["Game/Bosses"] = function(...)
 --[[
     Game/Bosses.lua
-    Boss respawn timers (Combat > Boss Timers, Atlas's "Commando Chick: ✅"
+    Boss respawn timers (Combat > Boss Timers, "Commando Chick: Ready"
     lines). Each boss spawner in workspace.MonsterSpawners carries a
     TimerGui with a TimerLabel:
 
@@ -19768,7 +19768,7 @@ BUNDLED_MODULES["Game/Bosses"] = function(...)
 
 local Bosses = {}
 
-Bosses.READY = utf8.char(9989) -- ✅, as Atlas shows
+Bosses.READY = "Ready"
 
 -- Flag: the Combat switch that fights it; Field: where it spawns (else the
 -- spawner's own position is used). Method: "Tween" (on an invisible platform) or "Walk".
@@ -20009,7 +20009,7 @@ function Bugs.isReady(spawner)
 end
 
 -- Status of a bug type for a hive of `bees` bees: how many of its reachable spawners are
--- ready ("✅ 2/4"), else the shortest time left, or "15 bees" when none can be reached.
+-- ready ("Ready 2/4"), else the shortest time left, or "15 bees" when none can be reached.
 -- Returns text, seconds (0 = ready, nil = unknown or locked).
 function Bugs.status(typeName, bees)
     local soonest, needed = nil, nil
@@ -30268,11 +30268,10 @@ local ITEM_NOTES = {
     skipped = { "skipped", "Caution" },
     better = { "have better", "Hint" },
 }
-local DOTS = {
-    Blue = Color3.fromRGB(84, 150, 255),
-    Red = Color3.fromRGB(240, 88, 88),
-    White = Color3.fromRGB(236, 236, 240),
-    Any = Color3.fromRGB(235, 196, 46),
+local HIVE_COLORS = { -- Any stays grey
+    Blue = Color3.fromRGB(52, 104, 196),
+    Red = Color3.fromRGB(186, 54, 54),
+    White = Color3.fromRGB(226, 226, 230),
 }
 local HINTS = {
     Purchase = "Bought from top to bottom. Tick more under Choose Items",
@@ -30395,7 +30394,7 @@ return function(window)
     main:AddChoice({
         Text = "Hive Colour",
         Options = RoutePresets.COLORS,
-        Dots = DOTS,
+        Fills = HIVE_COLORS,
         Tooltip = "Writes the whole route for this colour: its fields, gear and hives. Any = gear of every colour, and no hive is built",
         Compute = {
             Flags = { PRESET },
@@ -33910,12 +33909,13 @@ end
 BUNDLED_MODULES["UI/Controls/Choice"] = function(...)
 --[[
     UI/Controls/Choice.lua
-    A few options side by side, one of them chosen (for more than five use a Dropdown).
+    A few options in one bar, one of them chosen (for more than five use a Dropdown). The chosen
+    part is filled and slides to where you press.
 
         section:AddChoice({
-            Text = "Hive Colour",                       -- small line above the buttons (optional)
+            Text = "Hive Colour",                       -- small line above the bar (optional)
             Options = { "Blue", "Red" },
-            Dots = { Blue = Color3.new(...), ... },     -- a coloured dot before the name (optional)
+            Fills = { Blue = Color3.new(...), ... },    -- the fill of an option (optional, else a plain grey)
             Flag = "...",                               -- or Compute = { Flags, Get, Set }
             Callback = function(option) end,
         })
@@ -33925,22 +33925,22 @@ BUNDLED_MODULES["UI/Controls/Choice"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Animate = require("UI/Animate")
 local Binding = require("UI/Binding")
 local Create = require("UI/Create")
 local Info = require("UI/Controls/Info")
 local Style = require("UI/Style")
 local Theme = require("UI/Theme")
 
-local GAP = 4
 local CAPTION = 18
-local DOT = 8
+local INSET = 2 -- px between the bar's edge and the fill
 
 return function(section, options)
     local control = { Section = section }
     local names = options.Options
     local caption = options.Text ~= nil
     local value
-    local buttons = {}
+    local fill, labels = nil, {}
 
     local frame = Create("Frame", {
         Name = "Choice",
@@ -33950,19 +33950,43 @@ return function(section, options)
     })
     control.Frame = frame
 
+    local function colorOf(name)
+        return options.Fills and options.Fills[name] or Theme.mix(Theme.Colors.Control, Theme.Colors.Text, 0.12)
+    end
+    -- A value that is no option (a route of the player's own) leaves the bar without a fill.
+    local function paint(animate)
+        local index = table.find(names, value)
+        if index then
+            local goal = {
+                Position = UDim2.new((index - 1) / #names, INSET, 0, INSET),
+                BackgroundColor3 = colorOf(value),
+            }
+            if animate and fill.Visible then
+                Animate.tween(fill, goal, 0.16)
+            else
+                fill.Position, fill.BackgroundColor3 = goal.Position, goal.BackgroundColor3
+            end
+        end
+        fill.Visible = index ~= nil
+        for _, label in pairs(labels) do
+            Theme.restyle(label)
+        end
+    end
     local function apply(newValue)
+        local changed = newValue ~= value
         value = newValue
-        for _, button in pairs(buttons) do
-            Theme.restyle(button)
+        if fill and changed then
+            paint(true)
         end
     end
     value = Binding.attach(control, options, apply)
 
     Theme.layout(frame, function(_, sizes)
         frame:ClearAllChildren()
-        table.clear(buttons)
+        table.clear(labels)
         local top = caption and CAPTION or 0
-        frame.Size = UDim2.new(1, 0, 0, top + sizes.ControlHeight + 2)
+        local height = sizes.ControlHeight + 4
+        frame.Size = UDim2.new(1, 0, 0, top + height)
         if caption then
             Create.text({
                 Name = "Label",
@@ -33976,58 +34000,69 @@ return function(section, options)
         if Info.has(options) then
             Info.attach(section, frame, options)
         end
+        local bar = Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            Position = UDim2.fromOffset(0, top),
+            Size = UDim2.new(1, 0, 0, height),
+            Parent = frame,
+        }, { Create.corner(sizes.Corner) })
+        Theme.style(bar, function(_, _, colors)
+            bar.BackgroundColor3 = Theme.mix(colors.Section, colors.Window, 0.55)
+        end)
+        fill = Create("Frame", {
+            Name = "Fill",
+            BorderSizePixel = 0,
+            Size = UDim2.new(1 / #names, -2 * INSET, 1, -2 * INSET),
+            Parent = bar,
+        }, { Create.corner(sizes.Corner - INSET) })
         for index, name in ipairs(names) do
             local button = Create("TextButton", {
                 Name = "Choice_" .. name,
+                BackgroundTransparency = 1,
                 Text = "",
                 AutoButtonColor = false,
-                BorderSizePixel = 0,
-                Position = UDim2.new((index - 1) / #names, (index - 1) * GAP / #names, 0, top),
-                Size = UDim2.new(1 / #names, -GAP * (#names - 1) / #names, 0, sizes.ControlHeight + 2),
-                Parent = frame,
-            }, { Create.corner(sizes.Corner) })
-            buttons[name] = button
-            local color = options.Dots and options.Dots[name]
+                Position = UDim2.fromScale((index - 1) / #names, 0),
+                Size = UDim2.fromScale(1 / #names, 1),
+                ZIndex = 2,
+                Parent = bar,
+            })
             local label = Create.text({
                 Name = "Label",
                 Text = name,
-                Font = Theme.Fonts.Bold,
+                Font = Theme.Fonts.Medium,
                 TextSize = sizes.TextSize,
                 TextXAlignment = Enum.TextXAlignment.Center,
                 TextTruncate = Enum.TextTruncate.AtEnd,
-                Position = UDim2.fromOffset(color and DOT + 4 or 0, 0),
-                Size = UDim2.new(1, color and -DOT - 4 or 0, 1, 0),
+                Size = UDim2.fromScale(1, 1),
                 ZIndex = 2,
                 Parent = button,
             })
-            if color then
-                Create("Frame", {
-                    Name = "Dot",
-                    BackgroundColor3 = color,
-                    BorderSizePixel = 0,
-                    AnchorPoint = Vector2.new(0, 0.5),
-                    Position = UDim2.new(0, 9, 0.5, 0),
-                    Size = UDim2.fromOffset(DOT, DOT),
-                    ZIndex = 2,
-                    Parent = button,
-                }, { Create.corner(DOT / 2) })
-            end
+            labels[name] = label
             local over = false
-            Theme.style(button, function(_, style, colors)
-                local chosen = value == name
-                button.BackgroundColor3 = colors[chosen and "Accent" or "Control"]
-                button.BackgroundTransparency = chosen and 0.68 or over and 0.1 or 0.4
-                Style.paintEdge(button, style, colors[chosen and "Accent" or "Text"], chosen and 0.2 or 0.9)
-                label.TextColor3 = colors[chosen and "Text" or "SubText"]
+            Theme.style(label, function(_, _, colors)
+                if value == name then
+                    local color = colorOf(name)
+                    label.TextColor3 = Style.onAccent({ Accent = color, Text = colors.Text, Window = colors.Window })
+                else
+                    label.TextColor3 = colors[over and "Text" or "SubText"]
+                end
             end)
             Style.hover(button, function(on)
                 over = on
-                Theme.restyle(button)
+                Theme.restyle(label)
             end)
             button.MouseButton1Click:Connect(function()
                 control:Set(name)
             end)
         end
+        Theme.style(fill, function()
+            local index = table.find(names, value)
+            if index then
+                fill.BackgroundColor3 = colorOf(value)
+            end
+        end)
+        paint(false)
     end)
     section:_register(frame, (options.Text or "") .. " " .. table.concat(names, " "), options.Tooltip)
 
@@ -39231,7 +39266,7 @@ BUNDLED_MODULES["UI/StatusPill"] = function(...)
 --[[
     UI/StatusPill.lua
     What ToT Hub is doing, beside the toggle button while the window is hidden: the running task
-    with its coloured dot and a line of numbers. It hangs on the button, so it moves with it; on the
+    and a line of numbers. It hangs on the button, so it moves with it; on the
     right half of the screen it stands on the button's left. Pressing it opens the window.
 
         local pill = StatusPill.build(window, toggleButton)
@@ -39247,13 +39282,12 @@ local Create = require("UI/Create")
 local Style = require("UI/Style")
 local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
-local TitleBar = require("UI/TitleBar")
 
 local StatusPill = {}
 StatusPill.__index = StatusPill
 
 local HEIGHT, GAP = 36, 8
-local LEFT, RIGHT = 24, 12 -- px around the text
+local LEFT, RIGHT = 15, 15 -- px around the text
 local MIN_TEXT, MAX_TEXT = 70, 210
 local REFRESH = 2 -- s
 
@@ -39272,14 +39306,6 @@ function StatusPill.build(window, anchor)
     }, { Create.corner(HEIGHT / 2) })
     Style.edge(frame, 0.86)
     self.Frame = frame
-    self.Dot = Create("Frame", {
-        Name = "Dot",
-        BorderSizePixel = 0,
-        Position = UDim2.fromOffset(12, 10),
-        Size = UDim2.fromOffset(6, 6),
-        ZIndex = 4,
-        Parent = frame,
-    }, { Create.corner(3) })
     local function line(name, y, height, properties)
         properties.Name = name
         properties.Text = ""
@@ -39314,7 +39340,7 @@ function StatusPill:_show()
     setText(self.Numbers, numbers)
     if self.Shown ~= self.Kind then
         self.Shown = self.Kind
-        Theme.bind(self.Dot, "BackgroundColor3", TitleBar.DOTS[self.Kind] or "Disabled")
+        Theme.bind(self.Title, "TextColor3", self.Kind == "pause" and "Caution" or "Text")
     end
     local wide = math.max(Create.textWidth(self.Text, 12, Theme.Fonts.Bold), Create.textWidth(numbers, 11, Theme.Fonts.Regular))
     local width = math.clamp(math.ceil(wide * 1.04) + 2, MIN_TEXT, MAX_TEXT) + LEFT + RIGHT
@@ -40014,7 +40040,7 @@ local function modern(spec, backdrop, glass)
 end
 
 Theme.Themes = {
-    -- The default: graphite with the badge's yellow; one glow of its tear blue behind the window.
+    -- The default: plain graphite, yellow only on what is on or important.
     ["ToT"] = modern({
         window = rgb(17, 17, 20), sidebar = rgb(25, 25, 29), section = rgb(29, 29, 34),
         header = rgb(40, 40, 46), control = rgb(54, 54, 62),
@@ -40023,7 +40049,7 @@ Theme.Themes = {
         Kind = "ambient",
         Gradient = { rgb(30, 30, 35), rgb(15, 15, 18) },
         Rotation = 120,
-        Orbs = { rgb(214, 158, 36), rgb(52, 140, 214) },
+        Orbs = { rgb(58, 58, 66), rgb(46, 46, 54) },
     }),
 
     -- Black and the green of the ToT Hub picture.
@@ -40357,7 +40383,7 @@ BUNDLED_MODULES["UI/TitleBar"] = function(...)
     The bar at the top of the window; dragging it moves the window.
       Classic  [Atlas shot] 26 px, blue, "ToT Hub", the running task dimmed on the right, a small
                cross that hides the window and a white triangle that collapses it
-      Modern   40 px on top of the scene: name, version, the running task with a coloured dot, a
+      Modern   40 px on top of the scene: name, version, the running task (yellow while paused), a
                chevron that collapses the window and a cross that hides it
 
         local bar = TitleBar.build(window)
@@ -40378,7 +40404,11 @@ local Theme = require("UI/Theme")
 local TitleBar = {}
 TitleBar.__index = TitleBar
 
-TitleBar.DOTS = { run = "Good", pause = "Caution", load = "Accent2", idle = "Disabled" }
+-- The palette colour of the running task's text.
+local function statusColor(kind)
+    return kind == "pause" and "Caution" or kind == "idle" and "Hint" or "SubText"
+end
+
 local MAX_STATUS = 276 -- px, what the smallest window has room for beside the title
 
 -- A small square button with a drawing in it (Modern).
@@ -40450,15 +40480,17 @@ function TitleBar.build(window)
                 Parent = bar,
             })
         end
-        Logo.create({
-            Size = modern and 24 or 22,
-            Animated = false,
-            ZIndex = 2,
-            AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.new(0, modern and 12 or 7, 0.5, 0),
-            Parent = bar,
-        })
-        local left = modern and 44 or 35
+        if not modern then
+            Logo.create({
+                Size = 22,
+                Animated = false,
+                ZIndex = 2,
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, 7, 0.5, 0),
+                Parent = bar,
+            })
+        end
+        local left = modern and 18 or 35
         local titleWidth = Create.textWidth(window.Title, sizes.TitleTextSize, Theme.Fonts.Bold)
         Create.text({
             Name = "Title",
@@ -40477,52 +40509,24 @@ function TitleBar.build(window)
             if window.Version ~= "" then
                 Create.text({
                     Name = "Version",
-                    BackgroundColor3 = "@Text",
-                    BackgroundTransparency = 0.9,
-                    AnchorPoint = Vector2.new(0, 0.5),
-                    Position = UDim2.new(0, left + titleWidth + 8, 0.5, 0),
-                    Size = UDim2.fromOffset(Create.textWidth(window.Version, 10, Theme.Fonts.Bold) + 10, 15),
+                    Position = UDim2.fromOffset(left + titleWidth + 8, 1),
+                    Size = UDim2.new(0, Create.textWidth(window.Version, sizes.SmallTextSize, Theme.Fonts.Regular) + 4, 1, 0),
                     Text = window.Version,
-                    Font = Theme.Fonts.Bold,
-                    TextSize = 10,
+                    TextSize = sizes.SmallTextSize,
                     TextColor3 = "@Hint",
-                    TextXAlignment = Enum.TextXAlignment.Center,
                     ZIndex = 2,
                     Parent = bar,
-                }, { Create.corner(5) })
+                })
             end
-            local row = Create("Frame", {
-                Name = "StatusRow",
-                BackgroundTransparency = 1,
-                AnchorPoint = Vector2.new(1, 0),
-                Position = UDim2.new(1, -76, 0, 0),
-                Size = UDim2.new(1, -76 - 190, 1, 0),
-                ZIndex = 2,
-                Parent = bar,
-            }, {
-                Create("UIListLayout", {
-                    FillDirection = Enum.FillDirection.Horizontal,
-                    HorizontalAlignment = Enum.HorizontalAlignment.Right,
-                    VerticalAlignment = Enum.VerticalAlignment.Center,
-                    SortOrder = Enum.SortOrder.LayoutOrder,
-                    Padding = UDim.new(0, 7),
-                }),
-            })
-            self.Dot = Create("Frame", {
-                Name = "Dot",
-                BorderSizePixel = 0,
-                Size = UDim2.fromOffset(7, 7),
-                LayoutOrder = 1,
-                ZIndex = 2,
-                Parent = row,
-            }, { Create.corner(4) })
             self.Label = Create.text({
                 Name = "Status",
                 TextColor3 = "@SubText",
                 TextSize = sizes.SmallTextSize,
-                LayoutOrder = 2,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, -76, 0, 0),
                 ZIndex = 2,
-                Parent = row,
+                Parent = bar,
             })
             local arrow
             iconButton(bar, "Minimize", -54, function(button)
@@ -40541,7 +40545,6 @@ function TitleBar.build(window)
                 window:HideByUser()
             end)
         else
-            self.Dot = nil
             self.Label = Create.text({
                 Name = "Status",
                 TextTransparency = 0.35,
@@ -40615,12 +40618,11 @@ end
 function TitleBar:_showStatus()
     local label = self.Label
     label.Text = self.Text
-    if self.Dot then
+    if Theme.Style == "Modern" then
         local width = Create.textWidth(self.Text, label.TextSize, label.Font)
         label.Size = UDim2.new(0, math.min(width, MAX_STATUS), 1, 0)
         label.TextTruncate = width > MAX_STATUS and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None
-        Theme.bind(self.Dot, "BackgroundColor3", TitleBar.DOTS[self.Kind] or "Disabled")
-        self.Dot.Visible = self.Text ~= ""
+        Theme.bind(label, "TextColor3", statusColor(self.Kind))
     end
 end
 
@@ -40996,7 +40998,7 @@ BUNDLED_MODULES["UI/Widgets"] = function(...)
     UI/Widgets.lua
     Read-only displays for a card (Home uses them all):
 
-        local now = Widgets.headline(section)               -- a state dot, a bold line, a dim note
+        local now = Widgets.headline(section)               -- a bold line (coloured when something is wrong), a dim note
         now:Set("Farming Rose Field", "Good", "note")
         local tiles = Widgets.tiles(section, { { "Honey / hour", "Honey" }, { "Uptime" } })
         tiles:Set("Honey", "5M")
@@ -41045,20 +41047,11 @@ end
 
 function Widgets.headline(section)
     local widget = { Frame = block(section, "Headline", 20) }
-    local dot = Create("Frame", {
-        Name = "Dot",
-        BorderSizePixel = 0,
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 1, 0.5, 0),
-        Size = UDim2.fromOffset(8, 8),
-        Parent = widget.Frame,
-    }, { Create.corner(4) })
     local label = Create.text({
         Name = "Text",
         Font = Theme.Fonts.Bold,
         TextSize = 14,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        Position = UDim2.fromOffset(17, 0),
         Parent = widget.Frame,
     })
     local note = Create.text({
@@ -41079,11 +41072,12 @@ function Widgets.headline(section)
             note.Text = noteText
             note.Size = UDim2.new(0, width, 1, 0)
             label.Text = text
-            label.Size = UDim2.new(1, -17 - (width > 0 and width + 8 or 0), 1, 0)
+            label.Size = UDim2.new(1, width > 0 and -width - 8 or 0, 1, 0)
         end
         if color ~= state then
             state = color
-            Theme.bind(dot, "BackgroundColor3", color)
+            -- all is well: plain text; only what needs a look gets a colour
+            Theme.bind(label, "TextColor3", color == "Good" and "Text" or color == "Disabled" and "SubText" or color)
         end
     end
     widget:Set("", "Disabled")
@@ -41336,6 +41330,7 @@ function Widgets.lines(section, count, room)
     -- list: { { name, value, palette key of the value's colour or nil }, ... }
     function widget:Set(list)
         local used = math.clamp(#list, 1, count)
+        widget.Frame.Visible = #list > 0 -- no gap in the card
         if used ~= shown then
             shown = used
             widget.Frame.Size = UDim2.new(1, -Theme.Sizes.SliderInset, 0, used * HEIGHT)

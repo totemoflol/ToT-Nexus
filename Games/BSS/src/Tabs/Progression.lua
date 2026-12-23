@@ -43,11 +43,10 @@ local ITEM_NOTES = {
     skipped = { "skipped", "Caution" },
     better = { "have better", "Hint" },
 }
-local DOTS = {
-    Blue = Color3.fromRGB(84, 150, 255),
-    Red = Color3.fromRGB(240, 88, 88),
-    White = Color3.fromRGB(236, 236, 240),
-    Any = Color3.fromRGB(235, 196, 46),
+local HIVE_COLORS = { -- Any stays grey
+    Blue = Color3.fromRGB(52, 104, 196),
+    Red = Color3.fromRGB(186, 54, 54),
+    White = Color3.fromRGB(226, 226, 230),
 }
 local HINTS = {
     Purchase = "Bought from top to bottom. Tick more under Choose Items",
@@ -170,7 +169,7 @@ return function(window)
     main:AddChoice({
         Text = "Hive Colour",
         Options = RoutePresets.COLORS,
-        Dots = DOTS,
+        Fills = HIVE_COLORS,
         Tooltip = "Writes the whole route for this colour: its fields, gear and hives. Any = gear of every colour, and no hive is built",
         Compute = {
             Flags = { PRESET },
