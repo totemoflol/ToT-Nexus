@@ -46,6 +46,7 @@ local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
+local Player = require("Game/Player")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local Movement = require("Game/Movement")
@@ -64,6 +65,8 @@ local FAIL_BACKOFF = 120 -- seconds before a badge that did not collect is tried
 local QUICK_MINUTES = 15 -- a badge "along the way" takes at most this long...
 local QUICK_STAY = 30 -- ...and is left when it turns out to need longer than this
 local STUMP_BEES = 25 -- its snail is too much for a smaller hive
+local STALL_SECONDS = 60 -- this long in the field without the count moving...
+local STALL_REST = 1800 -- ...and the badge is left alone for so long
 local PACE_KEEP = 0.7 -- how much of the measured pace is carried over to the next scan
 
 local current = nil -- { name, field, remaining } while a field badge is being farmed
@@ -71,6 +74,8 @@ local statusText = "Farm Badges is off"
 local collecting = false
 local retryAt = {} -- badge name -> os.clock() after which it may be collected again
 local pace, lastSeen, lastAt = nil, {}, nil -- pollen per second, from the badges' own counts
+local watched = nil -- { name, remaining, idle = seconds in the field without progress }
+local stalled = {} -- badge name -> os.clock() until which it is left alone
 local state = nil -- what the last scan found: { tiers, need (nil once the gate is open), left }
 
 local function tierOf(playerStats, name)
@@ -167,7 +172,7 @@ local function pickField(list)
         local ready = info and info.bees <= bees and (zone ~= "Stump Field" or bees >= STUMP_BEES)
         if ready and not entry.data.Collectible and Fields.farmable(zone) and not Safety.avoided(zone) then
             local remaining = (entry.data.GoalAmount or 0) - (entry.data.CurrentAmount or 0)
-            if remaining > 0 and not Movement.isBlocked(Fields.center(zone)) then
+            if remaining > 0 and os.clock() >= (stalled[entry.name] or 0) and not Movement.isBlocked(Fields.center(zone)) then
                 local pick = { name = entry.name, field = zone, remaining = remaining }
                 if current and current.name == entry.name then
                     return pick
@@ -178,6 +183,30 @@ local function pickField(list)
         end
     end
     return best
+end
+
+-- Notes a badge whose field gives nothing (seen live: the Stump Field with its floor gone). True when
+-- `pick`, the one being farmed, has to be dropped.
+local function stalls(pick)
+    if not (current and pick and current.name == pick.name) then
+        watched = nil
+        return false
+    end
+    if not watched or watched.name ~= pick.name or pick.remaining < watched.remaining then
+        watched = { name = pick.name, remaining = pick.remaining, idle = 0 }
+        return false
+    end
+    local position = Player.position()
+    if position and Fields.at(position) == pick.field then
+        watched.idle += UPDATE_INTERVAL
+    end
+    if watched.idle < STALL_SECONDS then
+        return false
+    end
+    stalled[pick.name] = os.clock() + STALL_REST
+    watched = nil
+    Logger.warn(("Badges: %s gives nothing towards its badge; leaving it for %d minutes"):format(pick.field, STALL_REST // 60))
+    return true
 end
 
 local gateNeeds = nil
@@ -250,6 +279,9 @@ function Badges.update()
         end
         local need = gateNeed()
         local pick = pickField(list)
+        if stalls(pick) then
+            pick = pickField(list)
+        end
         if pick and not wanted(pick, need) then
             pick = nil
         end

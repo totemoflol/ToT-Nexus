@@ -76,11 +76,30 @@ function Safety.note(field, now)
     return true
 end
 
+-- The Mondo Chick stands on the Mountain Top Field for a quarter of an hour every hour and kills whoever
+-- farms there; not waited for two deaths (and two bags), unless the player hunts it.
+local MONDO_FIELD = "Mountain Top Field"
+local mondoAt, mondoUp = -math.huge, false
+local function mondoChick()
+    if os.clock() - mondoAt >= 2 then
+        local up = #Monsters.find("Mondo Chick") > 0
+        if up and not mondoUp and beeCount() >= Data.FieldInfo[MONDO_FIELD].bees then
+            Logger.info("The Mondo Chick is up: staying off the Mountain Top Field")
+        end
+        mondoAt, mondoUp = os.clock(), up
+    end
+    return mondoUp and Config.get("combat.killmondochick") ~= true
+end
+
+local function occupied(field)
+    return field == MONDO_FIELD and mondoChick()
+end
+
 function Safety.avoided(field)
     if not Config.get("autofarm.leavedanger") then
         return false
     end
-    return (avoidUntil[field] or 0) > os.clock() or fledFrom(field)
+    return (avoidUntil[field] or 0) > os.clock() or fledFrom(field) or occupied(field)
 end
 
 -- Not worth fleeing into: fields whose monsters kill a small hive just as fast.
@@ -104,11 +123,11 @@ function Safety.bestField(color, bees)
     local weak = false
     for _, list in ipairs({ avoidUntil, fled }) do
         for name in pairs(list) do
-            weak = weak or Safety.avoided(name)
+            weak = weak or (Safety.avoided(name) and not occupied(name))
         end
     end
     if not weak then
-        return Data.bestField(color, bees) or Data.bestField(nil, bees)
+        return Data.bestField(color, bees, Safety.avoided) or Data.bestField(nil, bees, Safety.avoided)
     end
     return Data.bestField(color, bees, risky) or Data.bestField(nil, bees, risky)
         or Data.bestField(nil, bees, Safety.avoided)

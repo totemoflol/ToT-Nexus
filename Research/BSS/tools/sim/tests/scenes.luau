@@ -898,6 +898,49 @@ function SCENES.events()
     SIM.check("Red looks for the Crimson Bee", nextBee():find("Crimson", 1, true) ~= nil)
 end
 
+-- the Mondo Chick on the Mountain Top Field, a badge that does not count, and the stump nobody may delete
+function SCENES.mondo()
+    local Autofarm = SIM.require("Features/Farming/Autofarm")
+    local Badges = SIM.require("Features/Farming/Badges")
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    local config = SIM.settings("autofarm.field1=Mountain Top Field;autofarm.leavedanger=true;combat.avoidmobs=false")
+    table.clear(world.badges)
+    world.noMonsters = true
+    play(6)
+    SIM.check("farming the Mountain Top", Autofarm.currentField() == "Mountain Top Field")
+    local field = world.fields["Mountain Top Field"]
+    world.monster("Mondo Chick (Lvl 8)", Vector3.new(field[1] + 20, field[2] + 3, field[3]), { hp = 900000, speed = 0, hit = 0 })
+    play(6)
+    SIM.check("the chick is up: the next best field at once", Autofarm.currentField() == "Cactus Field" and world.deaths == 0)
+    SIM.check("hunting it: it stays", config.set("combat.killmondochick", true) == nil and Autofarm.currentField() == "Mountain Top Field")
+    config.set("combat.killmondochick", false)
+    for _, model in ipairs(workspace.Monsters:GetChildren()) do
+        model:Destroy()
+    end
+    table.clear(world.monsters)
+    play(6)
+    SIM.check("gone: back again", Autofarm.currentField() == "Mountain Top Field")
+
+    -- a badge whose count stands still
+    world.stats.Badges = { Old = 20 }
+    world.badges.Clover = { "Clover Field", 0, { 1000 } }
+    SIM.settings("autofarm.farmbadges=true")
+    play(15)
+    SIM.check("its field is farmed", (FarmState.override()) == "Clover Field")
+    play(170)
+    SIM.check("nothing counted: dropped", FarmState.override() == nil and SIM.logged("gives nothing towards its badge") ~= nil)
+
+    -- Remove Decorations
+    local decorations = workspace.Decorations
+    local stump = world.mk("Model", { Name = "Stump" }, decorations)
+    local floor = world.mk("Part", { Name = "Top", Anchored = true, CanCollide = true }, stump)
+    local fern = world.mk("Part", { Name = "Fern", Anchored = true, CanCollide = false }, decorations)
+    SIM.settings("antilag.hidedecorations=true")
+    play(5)
+    SIM.check("the fern is gone, the stump is only invisible", fern.Parent == nil and floor.Parent == stump and stump.Parent == decorations
+        and floor.LocalTransparencyModifier == 1)
+end
+
 -- Memory Match on a board built like the game's: slots in a second GuiGrid, an empty tile around each
 -- real one, a button that listens to Activated, no input while a pair is compared (played live 2026-12-23)
 function SCENES.memory()

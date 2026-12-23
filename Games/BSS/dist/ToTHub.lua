@@ -6882,6 +6882,7 @@ local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
+local Player = require("Game/Player")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local Movement = require("Game/Movement")
@@ -6900,6 +6901,8 @@ local FAIL_BACKOFF = 120 -- seconds before a badge that did not collect is tried
 local QUICK_MINUTES = 15 -- a badge "along the way" takes at most this long...
 local QUICK_STAY = 30 -- ...and is left when it turns out to need longer than this
 local STUMP_BEES = 25 -- its snail is too much for a smaller hive
+local STALL_SECONDS = 60 -- this long in the field without the count moving...
+local STALL_REST = 1800 -- ...and the badge is left alone for so long
 local PACE_KEEP = 0.7 -- how much of the measured pace is carried over to the next scan
 
 local current = nil -- { name, field, remaining } while a field badge is being farmed
@@ -6907,6 +6910,8 @@ local statusText = "Farm Badges is off"
 local collecting = false
 local retryAt = {} -- badge name -> os.clock() after which it may be collected again
 local pace, lastSeen, lastAt = nil, {}, nil -- pollen per second, from the badges' own counts
+local watched = nil -- { name, remaining, idle = seconds in the field without progress }
+local stalled = {} -- badge name -> os.clock() until which it is left alone
 local state = nil -- what the last scan found: { tiers, need (nil once the gate is open), left }
 
 local function tierOf(playerStats, name)
@@ -7003,7 +7008,7 @@ local function pickField(list)
         local ready = info and info.bees <= bees and (zone ~= "Stump Field" or bees >= STUMP_BEES)
         if ready and not entry.data.Collectible and Fields.farmable(zone) and not Safety.avoided(zone) then
             local remaining = (entry.data.GoalAmount or 0) - (entry.data.CurrentAmount or 0)
-            if remaining > 0 and not Movement.isBlocked(Fields.center(zone)) then
+            if remaining > 0 and os.clock() >= (stalled[entry.name] or 0) and not Movement.isBlocked(Fields.center(zone)) then
                 local pick = { name = entry.name, field = zone, remaining = remaining }
                 if current and current.name == entry.name then
                     return pick
@@ -7014,6 +7019,30 @@ local function pickField(list)
         end
     end
     return best
+end
+
+-- Notes a badge whose field gives nothing (seen live: the Stump Field with its floor gone). True when
+-- `pick`, the one being farmed, has to be dropped.
+local function stalls(pick)
+    if not (current and pick and current.name == pick.name) then
+        watched = nil
+        return false
+    end
+    if not watched or watched.name ~= pick.name or pick.remaining < watched.remaining then
+        watched = { name = pick.name, remaining = pick.remaining, idle = 0 }
+        return false
+    end
+    local position = Player.position()
+    if position and Fields.at(position) == pick.field then
+        watched.idle += UPDATE_INTERVAL
+    end
+    if watched.idle < STALL_SECONDS then
+        return false
+    end
+    stalled[pick.name] = os.clock() + STALL_REST
+    watched = nil
+    Logger.warn(("Badges: %s gives nothing towards its badge; leaving it for %d minutes"):format(pick.field, STALL_REST // 60))
+    return true
 end
 
 local gateNeeds = nil
@@ -7086,6 +7115,9 @@ function Badges.update()
         end
         local need = gateNeed()
         local pick = pickField(list)
+        if stalls(pick) then
+            pick = pickField(list)
+        end
         if pick and not wanted(pick, need) then
             pick = nil
         end
@@ -9092,11 +9124,30 @@ function Safety.note(field, now)
     return true
 end
 
+-- The Mondo Chick stands on the Mountain Top Field for a quarter of an hour every hour and kills whoever
+-- farms there; not waited for two deaths (and two bags), unless the player hunts it.
+local MONDO_FIELD = "Mountain Top Field"
+local mondoAt, mondoUp = -math.huge, false
+local function mondoChick()
+    if os.clock() - mondoAt >= 2 then
+        local up = #Monsters.find("Mondo Chick") > 0
+        if up and not mondoUp and beeCount() >= Data.FieldInfo[MONDO_FIELD].bees then
+            Logger.info("The Mondo Chick is up: staying off the Mountain Top Field")
+        end
+        mondoAt, mondoUp = os.clock(), up
+    end
+    return mondoUp and Config.get("combat.killmondochick") ~= true
+end
+
+local function occupied(field)
+    return field == MONDO_FIELD and mondoChick()
+end
+
 function Safety.avoided(field)
     if not Config.get("autofarm.leavedanger") then
         return false
     end
-    return (avoidUntil[field] or 0) > os.clock() or fledFrom(field)
+    return (avoidUntil[field] or 0) > os.clock() or fledFrom(field) or occupied(field)
 end
 
 -- Not worth fleeing into: fields whose monsters kill a small hive just as fast.
@@ -9120,11 +9171,11 @@ function Safety.bestField(color, bees)
     local weak = false
     for _, list in ipairs({ avoidUntil, fled }) do
         for name in pairs(list) do
-            weak = weak or Safety.avoided(name)
+            weak = weak or (Safety.avoided(name) and not occupied(name))
         end
     end
     if not weak then
-        return Data.bestField(color, bees) or Data.bestField(nil, bees)
+        return Data.bestField(color, bees, Safety.avoided) or Data.bestField(nil, bees, Safety.avoided)
     end
     return Data.bestField(color, bees, risky) or Data.bestField(nil, bees, risky)
         or Data.bestField(nil, bees, Safety.avoided)
@@ -13285,7 +13336,8 @@ BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
     scripts keep using the object (deleting those made the game throw
     "X is not a valid member of Y" errors hundreds of times a second, which
     froze it):
-      deleted (Instance:Destroy): Flowers, Balloons, Decorations, particle
+      deleted (Instance:Destroy): Flowers, Balloons, Decorations nobody can
+        stand on (the others are made invisible), particle
         emitters, textures and decals on the static map, mark towers (never
         built: the StationsListener Spawn hook, as in Atlas)
       hidden for good (drawn invisible, emitters off, kept so the game's
@@ -13415,6 +13467,32 @@ local function inFolder(name)
     return workspace:FindFirstChild(name)
 end
 
+-- Hidden for good: parts drawn invisible for you (LocalTransparencyModifier)
+-- and emitters off, nothing deleted, so the game's scripts keep working.
+local function hideLooks(instance)
+    if instance:IsA("BasePart") or instance:IsA("Decal") or instance:IsA("Texture") then
+        pcall(function()
+            instance.LocalTransparencyModifier = 1
+        end)
+    elseif instance:IsA("ParticleEmitter") or instance:IsA("Beam") or instance:IsA("Trail") then
+        pcall(function()
+            instance.Enabled = false
+        end)
+    end
+end
+
+local function solid(instance)
+    if instance:IsA("BasePart") and instance.CanCollide then
+        return true
+    end
+    for _, part in ipairs(instance:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            return true
+        end
+    end
+    return false
+end
+
 -- Folder wipes: { flag, label, folder, wanted(child) }
 local function ownsBalloon(balloon)
     local owner = balloon:FindFirstChild("PlayerName")
@@ -13427,7 +13505,18 @@ local FOLDER_WIPES = {
         return not Config.get("autofarm.farmleaves")
     end },
     { "antilag.hidedecorations", "Remove Decorations", "Decorations", function(child)
-        return child.Name ~= "Diamond Mask Hall" and child.Name ~= "30BeeZone" -- Safe Triggers' parts
+        if child.Name == "Diamond Mask Hall" or child.Name == "30BeeZone" then -- Safe Triggers' parts
+            return false
+        elseif solid(child) then
+            -- something to stand on or run into is only made invisible: the Stump Field had no floor
+            -- any more while its snail lifts it, and the farmer collected nothing under it
+            hideLooks(child)
+            for _, part in ipairs(child:GetDescendants()) do
+                hideLooks(part)
+            end
+            return false
+        end
+        return true
     end },
     { "antilag.hideballoons", "Remove Balloons", "Balloons", function(child)
         return child.Name ~= "HiveBalloons" and child.Name ~= "FieldBalloons" -- hive balloon conversion / Farm Balloons
@@ -13441,20 +13530,6 @@ local function wipeFieldBalloons()
         -- your own balloons stay while Farm Balloons needs them
         wipeChildren("antilag.fieldballoons", field, function(balloon)
             return not (Config.get("autofarm.farmballoons2") and ownsBalloon(balloon))
-        end)
-    end
-end
-
--- Hidden for good: parts drawn invisible for you (LocalTransparencyModifier)
--- and emitters off, nothing deleted, so the game's scripts keep working.
-local function hideLooks(instance)
-    if instance:IsA("BasePart") or instance:IsA("Decal") or instance:IsA("Texture") then
-        pcall(function()
-            instance.LocalTransparencyModifier = 1
-        end)
-    elseif instance:IsA("ParticleEmitter") or instance:IsA("Beam") or instance:IsA("Trail") then
-        pcall(function()
-            instance.Enabled = false
         end)
     end
 end

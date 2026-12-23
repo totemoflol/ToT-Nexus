@@ -42,7 +42,8 @@
     scripts keep using the object (deleting those made the game throw
     "X is not a valid member of Y" errors hundreds of times a second, which
     froze it):
-      deleted (Instance:Destroy): Flowers, Balloons, Decorations, particle
+      deleted (Instance:Destroy): Flowers, Balloons, Decorations nobody can
+        stand on (the others are made invisible), particle
         emitters, textures and decals on the static map, mark towers (never
         built: the StationsListener Spawn hook, as in Atlas)
       hidden for good (drawn invisible, emitters off, kept so the game's
@@ -172,6 +173,32 @@ local function inFolder(name)
     return workspace:FindFirstChild(name)
 end
 
+-- Hidden for good: parts drawn invisible for you (LocalTransparencyModifier)
+-- and emitters off, nothing deleted, so the game's scripts keep working.
+local function hideLooks(instance)
+    if instance:IsA("BasePart") or instance:IsA("Decal") or instance:IsA("Texture") then
+        pcall(function()
+            instance.LocalTransparencyModifier = 1
+        end)
+    elseif instance:IsA("ParticleEmitter") or instance:IsA("Beam") or instance:IsA("Trail") then
+        pcall(function()
+            instance.Enabled = false
+        end)
+    end
+end
+
+local function solid(instance)
+    if instance:IsA("BasePart") and instance.CanCollide then
+        return true
+    end
+    for _, part in ipairs(instance:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            return true
+        end
+    end
+    return false
+end
+
 -- Folder wipes: { flag, label, folder, wanted(child) }
 local function ownsBalloon(balloon)
     local owner = balloon:FindFirstChild("PlayerName")
@@ -184,7 +211,18 @@ local FOLDER_WIPES = {
         return not Config.get("autofarm.farmleaves")
     end },
     { "antilag.hidedecorations", "Remove Decorations", "Decorations", function(child)
-        return child.Name ~= "Diamond Mask Hall" and child.Name ~= "30BeeZone" -- Safe Triggers' parts
+        if child.Name == "Diamond Mask Hall" or child.Name == "30BeeZone" then -- Safe Triggers' parts
+            return false
+        elseif solid(child) then
+            -- something to stand on or run into is only made invisible: the Stump Field had no floor
+            -- any more while its snail lifts it, and the farmer collected nothing under it
+            hideLooks(child)
+            for _, part in ipairs(child:GetDescendants()) do
+                hideLooks(part)
+            end
+            return false
+        end
+        return true
     end },
     { "antilag.hideballoons", "Remove Balloons", "Balloons", function(child)
         return child.Name ~= "HiveBalloons" and child.Name ~= "FieldBalloons" -- hive balloon conversion / Farm Balloons
@@ -198,20 +236,6 @@ local function wipeFieldBalloons()
         -- your own balloons stay while Farm Balloons needs them
         wipeChildren("antilag.fieldballoons", field, function(balloon)
             return not (Config.get("autofarm.farmballoons2") and ownsBalloon(balloon))
-        end)
-    end
-end
-
--- Hidden for good: parts drawn invisible for you (LocalTransparencyModifier)
--- and emitters off, nothing deleted, so the game's scripts keep working.
-local function hideLooks(instance)
-    if instance:IsA("BasePart") or instance:IsA("Decal") or instance:IsA("Texture") then
-        pcall(function()
-            instance.LocalTransparencyModifier = 1
-        end)
-    elseif instance:IsA("ParticleEmitter") or instance:IsA("Beam") or instance:IsA("Trail") then
-        pcall(function()
-            instance.Enabled = false
         end)
     end
 end
