@@ -1,6 +1,4 @@
 -- lib.lua | ToT Hub shared helpers (loaded before all tabs)
-local Players = game:GetService("Players")
-
 local Tato = {}
 getgenv().Tato = Tato
 
@@ -133,26 +131,6 @@ function Tato.loop(fn)
             end
         end)
     end
-end
-
-local WHITELIST_URL = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/IPG/WhitelistedTaters.lua"
-
--- Premium check. SECURITY: uses the whitelist table cached by MainScript at
--- load (already fetched in parallel); falls back to a direct fetch only if
--- the cache is missing, so spoofing getgenv() has no effect either way.
-function Tato.isWhitelisted()
-    local cached = Tato.whitelist
-    if type(cached) == "table" and type(cached.ids) == "table" then
-        return cached.ids[Players.LocalPlayer.UserId] == true
-    end
-
-    local ok, wl = pcall(function()
-        return loadstring(game:HttpGet(WHITELIST_URL))()
-    end)
-    if not ok or type(wl) ~= "table" or type(wl.ids) ~= "table" then
-        return false
-    end
-    return wl.ids[Players.LocalPlayer.UserId] == true
 end
 
 -- Standard section header label

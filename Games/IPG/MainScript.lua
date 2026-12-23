@@ -1,5 +1,5 @@
 -- MainScript.lua | ToT Hub - Idle Potato Game entry point
-print("ToT Hub V3.10")
+print("ToT Hub V3.20")
 
 local CoreGui = game:GetService("CoreGui")
 local old = CoreGui:FindFirstChild("Rayfield")
@@ -78,11 +78,11 @@ end
 
 -- Remote reference data (ids for smart buyer / potions)
 -- All modules are prefetched in parallel (network), then executed in order
--- (execution order matters: lib first, whitelist before gated tabs).
+-- (execution order matters: lib first).
 do
     local Modules = {
-        "lib", "WhitelistedTaters", "SellTab", "AutoTab",
-        "RebirthTab", "MiscTab", "ShopTab", "BoostsTab", "SmartMacro", "MacroTab", "Premium",
+        "lib", "SellTab", "AutoTab",
+        "RebirthTab", "MiscTab", "ShopTab", "BoostsTab", "SmartMacro", "MacroTab",
     }
 
     local src = {}
@@ -117,9 +117,6 @@ do
             local ok, res = pcall(loadstring(body))
             if not ok then
                 warn("[ToT Hub] " .. m .. " error: " .. tostring(res))
-            elseif m == "WhitelistedTaters" and type(res) == "table" then
-                -- cache for Tato.isWhitelisted (Premium loads with 0 network)
-                getgenv().Tato.whitelist = res
             end
         else
             warn("[ToT Hub] failed to fetch " .. m)

@@ -1,17 +1,18 @@
--- ShopTab.lua | Potion auto-buyers
+-- ShopTab.lua | Shop auto-buyers
 local Tato = getgenv().Tato
 
 local ShopTab = Window:CreateTab("Shop", "cake-slice")
 
 -- {toggle name, shop item id, config flag}
-local Potions = {
+local ShopItems = {
     { "Production AutoBuy", "potion_production", "ProductionAutoBuy" },
     { "Luck AutoBuy",       "potion_luck",       "LuckAutoBuy" },
     { "GoldenAutoBuy",      "potion_golden",     "GoldenAutoBuy" },
     { "Click AutoBuy",      "potion_click",      "ClickAutoBuy" },
+    { "Emoji Mystery Potato AutoBuy", "emoji_mystery_potato", "EmojiBuy" },
 }
 
-for _, p in ipairs(Potions) do
+for _, p in ipairs(ShopItems) do
     local name, id, flag = p[1], p[2], p[3]
     ShopTab:CreateToggle({
         Name = name,
@@ -87,4 +88,4 @@ for _, s in ipairs(SmartBuyers) do
     })
 end
 
-print("Shop Tab Loaded V1.10")
+print("Shop Tab Loaded V1.20")

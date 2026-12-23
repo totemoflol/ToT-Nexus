@@ -74,6 +74,10 @@ Generator Farm V1 210 in 32.6 s (one run, about 385 a minute). Rules checked off
 Potions, Buy Prestige Upgrades), a new account with few points, the 'next bracket' waiting.
 Also new: `Tato.stats()` (exact numbers instead of the rounded labels), loops retry after an error and end when the script is started again.
 
+Changed 2026-12-23 (owner): everything is open to everybody. `Premium.lua` (with its Discord webhook) and `WhitelistedTaters.lua` are
+gone; Emoji Mystery Potato AutoBuy is in the Shop tab (same saved flag `EmojiBuy`). `Loader/Whitelist.lua` stays: it only
+guards the admin panel and the import tool.
+
 ## Atlas X layout (`Games/BSS/`)
 
 - `Main.lua` is the loader: `Source = "remote"` fetches `src/` files.
