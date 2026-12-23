@@ -19284,11 +19284,12 @@ local Dodge = {}
 Dodge.NEAR = 26 -- a mob closer than this (flat) is moved away from...
 Dodge.CLEAR = 30 -- a spot this far from every mob is safe to fly to
 Dodge.STOP = 34 -- ...until every mob is this far
-Dodge.CENTRE_RADIUS = 22 -- a fight in a field stays this close to its middle: a mob despawns once the player leaves the field
+Dodge.CENTRE_RADIUS = 22 -- (18 and less leave no room to dodge: hit every second in simulation) a fight in a field stays this close to its middle: a mob despawns once the player leaves the field
 Dodge.JUMP_EVERY = 1 -- seconds: jumping on every landing kept the mobs from coming close and the bees from fighting (owner)
 local STEP = 16 -- studs to the spot chosen each tick
 local DIRECTIONS = 16
 local OUTSIDE = 6 -- score lost per stud outside the area
+local BACK_PASS = 14 -- studs from a mob the way back to the middle may pass
 local HOME = 4 -- this close to the middle is in the middle
 local PASS = 10 -- a way that comes this close to a mob is not taken
 local FAR_ENOUGH = 40 -- farther than this from every mob is no better
@@ -19451,7 +19452,7 @@ function Dodge.step(state, positions, area)
     else
         state.dx, state.dz = nil, nil
         local middle = Vector3.new(area.x, here.Y, area.z)
-        if length(area.x - here.X, area.z - here.Z) > HOME and not Dodge.crosses(here, middle, positions, Dodge.NEAR) then
+        if length(area.x - here.X, area.z - here.Z) > HOME and not Dodge.crosses(here, middle, positions, BACK_PASS) then
             state.moving = true
             humanoid:MoveTo(middle) -- back to the middle
         elseif state.moving then

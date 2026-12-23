@@ -669,7 +669,7 @@ function SCENES.centre()
     end
     SIM.print(("from the middle: mean %.0f, most %.0f; from the mob: mean %.0f, within 6 studs %.1f%%; %d hits, %.0f studs/s"):format(
         sum / count, worst, gap / count, close / count * 100, hits, moved / 40))
-    SIM.check("stays round the middle", worst <= 30)
+    SIM.check("stays round the middle", worst <= 24)
     SIM.check("rarely hit", hits <= 2)
 end
 
