@@ -10,8 +10,9 @@
 
     The floor is read from the room's real parts, one column of 2 x 2 studs at a time. An A* search joins the
     columns by steps and by jumps: a jump is only used when the character's own speed, jump height and gravity
-    carry it there and its body fits through the arc. Walking uses the humanoid like a player does. Flying follows
-    exactly the arcs that were checked; Course.stride() is a body with longer jumps for courses a walk cannot do.
+    carry it there and its body fits through the arc. Walking uses the humanoid like a player does. Flying
+    glides in straight lines from point to point (no jumps, owner's wish) and lifts only where such a line would
+    touch a trap; Course.stride() is a body with longer jumps for courses a walk cannot do.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -598,6 +599,19 @@ function Course.plan(index, body, from)
         end
         table.insert(route, { at = Vector3.new(into.X, from.Y, into.Z), leap = true })
     end
+    -- where a straight glide across a gap would touch a trap, the arc that was checked is flown instead
+    for _, step in ipairs(route) do
+        if step.jump then
+            local way = step.at - step.jump
+            for along = 0, 1, 1 / math.max(math.ceil(way.Magnitude / 1.5), 1) do
+                local place = CFrame.new(step.jump + way * along + Vector3.new(0, 0.7 + BODY.Y / 2, 0))
+                if #workspace:GetPartBoundsInBox(place, BODY, map.deadly) > 0 then
+                    step.over = true
+                    break
+                end
+            end
+        end
+    end
     route[#route].finish, route[#route].checkpoint = map.finish, map.checkpoint
     return {
         steps = route,
@@ -742,7 +756,9 @@ local function trace(route, from, stand)
     local points = { from }
     for _, step in ipairs(route.steps) do
         local arc = step.arc
-        if step.jump and arc then
+        if step.jump and not step.over then
+            table.insert(points, step.jump + lift)
+        elseif step.jump and arc then
             local way = flat(step.at - step.jump)
             local length = math.max(way.Magnitude, 0.01)
             table.insert(points, step.jump + lift)
@@ -785,6 +801,18 @@ function Course.fly(route, speed, atLeast, alive)
     end
     local turn = humanoid.AutoRotate
     humanoid.AutoRotate = false
+    -- a straight line may cut the corner of a ledge: nothing solid holds the character meanwhile
+    local solid = {}
+    for _, part in ipairs(character:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            table.insert(solid, part)
+        end
+    end
+    local ghost = RunService.Stepped:Connect(function()
+        for _, part in ipairs(solid) do
+            part.CanCollide = false
+        end
+    end)
     local index, place, facing = 2, points[1], flat(root.CFrame.LookVector)
     local done, why = true, nil
     while index <= #points do
@@ -831,6 +859,10 @@ function Course.fly(route, speed, atLeast, alive)
         while os.clock() < limit and inside(root.Position, finish) and (not alive or alive()) do
             RunService.Heartbeat:Wait()
         end
+    end
+    ghost:Disconnect()
+    for _, part in ipairs(solid) do
+        part.CanCollide = true
     end
     if humanoid.Parent then
         humanoid.AutoRotate = turn

@@ -95,10 +95,10 @@ Chinese-made; all names in the game (modules, tags, remotes, tables) are Chinese
 - Source in `Games/ACO/src/`, built with `python3 Research/ACO/build.py` into the one file `Games/ACO/Main.lua`. A module is taken from there or,
   when it is not there, from `Games/BSS/src/`: the window is the Bee Swarm one, so a change in BSS `UI/` or `Core/` needs both build scripts.
 - `Game/Course.lua`: floor map from raycasts (2 studs), A* with steps, walked-off edges and jumps worked out from walk speed, jump height and
-  gravity. Walk = the humanoid does it (MoveTo stops up to a stud short: aim past the end). Tween = `Course.fly`, moved along the same checked
-  arcs at 20 to 80 studs/s (default 40); for courses a walk cannot do it plans with longer jumps (`Course.stride`).
-- Owner's rule for Tween: never faster than the global times. Floor = 1.25 x the room's world record (6 s when it is not known). No teleport to
-  the finish, no made-up times. TO DO: use the leaderboard's list (`房间.同步房间排行榜`, its format was not read yet), not only the record.
+  gravity. Walk = the humanoid does it (MoveTo stops up to a stud short: aim past the end). Tween = `Course.fly`, a glide in straight
+  lines from point to point at 20 to 80 studs/s (default 40), no jump arcs (owner), lifted only where the line would touch a trap; for courses a walk cannot do it plans with longer jumps (`Course.stride`).
+- Owner's rule for Tween: never faster than the global times. Floor = 1.1 x the slowest time on the room's global board (100 entries of
+  `最佳时间`; 1.0 to 3.4 s on 2026-12-23, all of them cheated) and 1.25 x the world record. No teleport to the finish, no made-up times.
 - `Game/Brain.lua`: income as the game computes it (run = base reward; each clone = base x multiplier x size per lap of your best run), shortest
   payback first, cheaper things only when they bring the goal closer. Upgrades (`玩家科技.升级`) are only sold in the room you are in, from
   anywhere in it. A chest costs 60 / 120 / 300 / 600 s of clone income, so Open Chests is off by default. It calls game modules in its own
