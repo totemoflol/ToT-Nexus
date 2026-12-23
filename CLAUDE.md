@@ -1698,6 +1698,13 @@ placed; Dandelion Field farmed for its badge; the test build copied the config a
 most 1.1 px off the cells, real mouse presses on cells, bees, Undo, Save and Done, farming went on afterwards, no errors. NOT seen: how it
 looks on the screen, a finger on a real phone, the preview from close by, a badge finished by farming, a saved hive being built.
 
+Changed 2026-12-23 (owner: in a fight the character must not move; tween to the centre, stand still and jump): the stepping away from mobs
+(`Dodge.pick` / `Dodge.step`) is gone. `Dodge.stand`: the character stays where the flight to the middle ended and jumps every 2 s; it walks
+back only when pushed 7+ studs off. It lands beside the middle only when a mob is within 8 studs of it (was 30). Fleeing at 40% health and
+the hive trip hold are unchanged. Do not bring the dodging back. Live (BJDHC1, test build 6c35eb6, 5.5 min): 7 kills (4 Rhino Beetles, 3
+Ladybugs, level 1 to 5) in 6-14 s each, a level 4 Mantis close by for 6 s, no hit, hardly a step. NOT seen live: Scorpion, Spider, Werewolf. Offline scene
+`centre`; in the offline game a mob that hits for 25 every second does win against a character that stands still.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
