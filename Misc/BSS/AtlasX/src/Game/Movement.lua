@@ -1055,8 +1055,8 @@ local function report(result, options)
     if result.noted or (not options.label and result.distance < REPORT_DISTANCE) then
         return
     end
-    if options.quiet and result.ok then
-        return -- many short flights (Fast Tween): only failures are worth a line
+    if result.ok and (options.quiet or (options.avoid == false and not options.label)) then
+        return -- hops inside a field: only failures are worth a line
     end
     local name = options.label or formatPosition(result.target)
     if result.ok then

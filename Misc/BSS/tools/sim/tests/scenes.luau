@@ -166,6 +166,37 @@ function SCENES.builder()
     SIM.check("farming goes on", (shares.Autofarm or 0) > 0.4)
 end
 
+-- a Werewolf that stops at the edge of its area, 28 studs from the middle, its Target going on and off (seen live)
+function SCENES.standoff()
+    local field = world.fields["Sunflower Field"]
+    SIM.run(20) -- until the farmer is there
+    local wolf = world.monster("Werewolf (Lvl 7)", Vector3.new(field[1] + 28, field[2] + 3, field[3]), { hp = 9000, still = true })
+    local worldStep = SIM.world
+    SIM.world = function(dt)
+        worldStep(dt)
+        if NOW % 2 < 1 then
+            wolf.target.p.Value = nil
+        end
+    end
+    local flights, digRate = 0, world.digRate
+    world.digRate = 0 -- a full bag may not be what ends the fight
+    world.stats.Pollen = 0
+    SIM.settings("combat.avoidmobs=true")
+    play(30)
+    world.digRate = digRate
+    SIM.check("the fight is given up", SIM.logged("cannot reach you") ~= nil)
+    local bag = SIM.require("Game/Player").pollen()
+    local Movement = SIM.require("Game/Movement")
+    local to = Movement.to
+    Movement.to = function(target, options)
+        flights += options and options.mode == "Tween" and 1 or 0
+        return to(target, options)
+    end
+    play(20)
+    SIM.check(("%d flights to the middle, at most 4"):format(flights), flights <= 4)
+    SIM.check("pollen is collected again", SIM.require("Game/Player").pollen() > bag)
+end
+
 SIM.boot()
 SIM.run(3)
 SIM.settings("autofarm.enabled=true;autofarm.field1=Sunflower Field")

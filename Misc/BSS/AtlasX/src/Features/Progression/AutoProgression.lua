@@ -67,7 +67,8 @@ local PROBE_CATEGORIES = { "Accessory", "Collector", "Sprinkler", "Parachute", "
 local progress = { skipped = {}, attempts = {}, codes = {} }
 local statusText = "Off"
 local currentIndex = nil
-local lastLogged = nil
+local LOG_AGAIN = 600 -- seconds before the same line (whatever its numbers) is logged again
+local lastLogged = {} -- the text without its numbers -> os.clock()
 local warnedTypes = {}
 
 -- Route helpers ----------------------------------------------------------
@@ -147,7 +148,7 @@ end
 function AutoProgression.resetProgress()
     progress = { skipped = {}, attempts = {}, codes = {} }
     saveProgress()
-    lastLogged = nil
+    table.clear(lastLogged)
     Logger.info("Auto Progression: progress reset")
 end
 
@@ -229,10 +230,13 @@ local function setStatus(text)
     statusText = text
 end
 
--- Logs `text` once until something else is logged.
+-- Logs `text`, unless the same line with other numbers was logged in the last LOG_AGAIN seconds
+-- (a route waits for several things at once, and all of them are looked at in every cycle).
 local function logOnce(text)
-    if lastLogged ~= text then
-        lastLogged = text
+    local key = text:gsub("%d[%d%.,]*%a?", "#")
+    local now = os.clock()
+    if now - (lastLogged[key] or -math.huge) >= LOG_AGAIN then
+        lastLogged[key] = now
         Logger.info(text)
     end
 end
@@ -843,7 +847,7 @@ function AutoProgression.init()
     Config.onChanged("progression.bestfield", updateField)
     Config.onChanged("progression.fieldcolor", updateField)
     Config.onChanged("progression.route", function()
-        lastLogged = nil
+        table.clear(lastLogged)
         currentIndex = nil
         neededAt = -math.huge
     end)

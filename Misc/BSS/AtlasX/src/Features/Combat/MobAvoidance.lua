@@ -36,10 +36,12 @@ local FIELD_MARGIN = 10 -- studs round the field that still count as in it
 local CHASE_RADIUS = 60 -- a chasing bug farther off than this is not waited for
 local GIVE_UP = 60 -- seconds of one fight (too high a level to hit, or stuck somewhere)
 local FLEE_HEALTH = 0.4 -- of full health: below this a chasing bug has won
--- A bug that survived GIVE_UP without chasing is stuck or out of reach: every bug of the same
--- name (type and level) is left alone this long, or until the hive has more bees. A chasing
--- one is never ignored.
+-- A bug out of reach (it stops at the edge of its own area, its Target going on and off: seen on a
+-- Werewolf 28 studs from the middle of Pumpkin Patch): every bug of the same name (type and level)
+-- is left alone this long, until the hive has more bees, or until it does come into REACH.
 local TOO_STRONG_SECONDS = 600
+local REACH = 22 -- a bug this close (flat) can get at the player; one that stays farther off cannot
+local STALLED = 15 -- seconds with no bug in REACH and none losing health: nothing comes of this fight
 local CHECK_EVERY = 0.2
 local OVER = 25 -- studs up for a flight that would otherwise go through a mob
 local TOUCH = 14 -- a flight passing this close to a mob (on the ground plane) goes through it
@@ -56,12 +58,17 @@ local function isFieldBug(monster)
     return false
 end
 
-local function leftAlone(monster)
+local function flatDistance(a, b)
+    return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude
+end
+
+local function leftAlone(monster, at, position)
     local entry = tooStrong[monster.Name]
     if not entry then
         return false
     end
-    if os.clock() >= entry.untilTime or Hive.beeCount() > entry.bees then
+    local reaches = Monsters.isTargetingPlayer(monster) and flatDistance(at, position) <= REACH
+    if reaches or os.clock() >= entry.untilTime or Hive.beeCount() > entry.bees then
         tooStrong[monster.Name] = nil
         return false
     end
@@ -78,8 +85,9 @@ function MobAvoidance.threats(field, ignoredToo)
     for _, monster in ipairs(Monsters.all()) do
         if isFieldBug(monster) then
             local at = Monsters.position(monster)
-            if at and ((Monsters.isTargetingPlayer(monster) and (at - position).Magnitude <= CHASE_RADIUS)
-                or ((ignoredToo or not leftAlone(monster)) and Fields.contains(field, at, FIELD_MARGIN))) then
+            if at and (ignoredToo or not leftAlone(monster, at, position))
+                and ((Monsters.isTargetingPlayer(monster) and (at - position).Magnitude <= CHASE_RADIUS)
+                or Fields.contains(field, at, FIELD_MARGIN)) then
                 table.insert(found, monster)
             end
         end
@@ -117,6 +125,27 @@ local function positions(threats)
         end
     end
     return list
+end
+
+-- True when a bug is close enough to get at the player.
+local function inReach(threats)
+    local position = Player.position()
+    for _, at in ipairs(position and positions(threats) or {}) do
+        if flatDistance(at, position) <= REACH then
+            return true
+        end
+    end
+    return false
+end
+
+-- Health of all of them together.
+local function healthOf(threats)
+    local total = 0
+    for _, monster in ipairs(threats) do
+        local humanoid = monster:FindFirstChildOfClass("Humanoid")
+        total += humanoid and humanoid.Health or 0
+    end
+    return total
 end
 
 --[[
@@ -189,25 +218,27 @@ function MobAvoidance.fight(field, continue)
     end
     local threats = MobAvoidance.threats(field)
     local lastLook = os.clock()
+    local lastReach, lastProgress = os.clock(), os.clock()
+    local health, count = healthOf(threats), #threats
     local cornered = false -- nowhere safer to go: keep dodging
     local last = threats[1] and threats[1].Name or "the bug"
     while #threats > 0 and continue() and Config.get("combat.avoidmobs") and Player.alive() do
         last = threats[1].Name
         local chaser = chasing(threats)
         local tooLong = os.clock() - started > GIVE_UP
-        if chaser and not cornered and (tooLong or Player.healthShare() < FLEE_HEALTH) then
+        if chaser and not cornered and ((tooLong and os.clock() - lastReach <= STALLED) or Player.healthShare() < FLEE_HEALTH) then
             Dodge.stop(state)
             if escape(field, chaser.Name, continue) then
                 lastCheck = -math.huge
                 return
             end
             cornered = true
-        elseif not chaser and tooLong then
+        elseif os.clock() - lastReach > STALLED and (tooLong or os.clock() - lastProgress > STALLED) then
             for _, monster in ipairs(threats) do
                 tooStrong[monster.Name] = { untilTime = os.clock() + TOO_STRONG_SECONDS, bees = Hive.beeCount() }
             end
-            Logger.warn(("Avoid Mobs: %s survived %d s out of reach: ignored for %d minutes"):format(
-                last, GIVE_UP, TOO_STRONG_SECONDS // 60))
+            Logger.info(("Avoid Mobs: %s cannot reach you: farming on, ignored for %d minutes unless it comes close"):format(
+                last, TOO_STRONG_SECONDS // 60))
             break
         end
         Dodge.step(state, positions(threats), area)
@@ -215,6 +246,14 @@ function MobAvoidance.fight(field, continue)
         if os.clock() - lastLook >= CHECK_EVERY then
             lastLook = os.clock()
             threats = MobAvoidance.threats(field)
+            if inReach(threats) then
+                lastReach = lastLook
+            end
+            local now = healthOf(threats)
+            if now < health or #threats ~= count then
+                lastProgress = lastLook
+            end
+            health, count = now, #threats
         end
     end
     Dodge.stop(state)

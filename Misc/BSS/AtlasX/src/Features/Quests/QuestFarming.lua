@@ -259,7 +259,11 @@ local function apply(plan)
     else
         FarmState.clearOverride("quest")
     end
-    local changed = (plan and plan.label) ~= (current and current.label)
+    -- The label ends in the task's percentage: that alone is no news.
+    local function name(of)
+        return of and (of.label:gsub("%s*%(%d+%%%)", ""))
+    end
+    local changed = name(plan) ~= name(current)
     current = plan
     if changed and plan then
         Logger.info("Quest farming: " .. plan.label .. (plan.field and (" -> " .. plan.field) or ""))
