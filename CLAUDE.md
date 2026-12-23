@@ -1535,6 +1535,15 @@ hit, so the distances stay. Found there: when a mob despawned mid-fight (the pla
 the empty spawner for up to 300 s. Now it steps onto the spawner after each 5 s without a mob, and after 3 times leaves it
 for 90 s. Offline scenes `mobs` and `noshow`.
 
+Changed 2026-12-23 (owner: a mob does not despawn as long as the player is in the field, and he must be in the centre):
+fights (Avoid Mobs, Kill <mob>) are held round the middle of the field (`Dodge.centreArea`, 22 studs) and the character
+walks back to the middle whenever no mob is near or between. Trips to the hive wait until the fight is over
+(`FarmState.setNoConvert`): a full bag used to break it off. Do not make the circle smaller: at 18 studs and less the
+simulated chaser hit every second. Live (BJDHC1, build 94b2382, 9 mobs): never outside the field, 3-16 studs from the
+middle on average (13-24 before the last step), all killed in 3-7 s; 7 hits, 6 of them in one fight with two Rhino Beetles
+in Bamboo Field. Build 78c00f8 before it also killed a level 6 Scorpion (15 s) and a level 4 Mantis (14 s), neither
+despawned. A full bag in the middle of a fight: offline only (scene `centre`).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
