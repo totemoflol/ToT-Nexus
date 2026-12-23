@@ -358,8 +358,8 @@ local function search(map, body, options)
                 end
                 return path, item.cost
             end
-            if opened > NODE_LIMIT then
-                return nil, "the course is too large"
+            if opened > (options.limit or NODE_LIMIT) then
+                return nil, "the course is too large", closest
             end
 
             local open = {}
@@ -547,20 +547,32 @@ function Course.plan(index, body)
         sources = { path[#path].floor },
         aim = map.finish.Position - root,
         pads = true,
+        limit = 600,
         done = function(floor)
             return inside(floor.at + root, map.finish, -0.5)
         end,
     })
-    if not last then
-        return nil, "the finish cannot be reached: " .. tostring(more)
-    end
 
     local route = shorten(map, path)
-    for number, step in ipairs(shorten(map, last, true)) do
-        if number > 1 then
-            table.insert(route, step)
+    if last then
+        for number, step in ipairs(shorten(map, last, true)) do
+            if number > 1 then
+                table.insert(route, step)
+            end
         end
+    else
+        -- the finish hangs in the air behind the last platform: leap into it
+        local from = route[#route].at
+        local at = map.finish.CFrame:PointToObjectSpace(from + root)
+        local half = map.finish.Size / 2 - Vector3.new(2, 2, 2)
+        local into = map.finish.CFrame * at:Max(-half):Min(half)
+        more = (into - from).Magnitude / body.speed
+        if more > 1.6 then
+            return nil, "the finish cannot be reached"
+        end
+        table.insert(route, { at = Vector3.new(into.X, from.Y, into.Z), leap = true })
     end
+    route[#route].finish = map.finish
     return {
         steps = route,
         seconds = cost + more,
@@ -618,6 +630,22 @@ function Course.walk(route, alive)
         local target = step.at
         local distance = flat(target - start).Magnitude
         local limit = os.clock() + distance / math.max(humanoid.WalkSpeed, 1) * 1.8 + 1.2
+        if step.leap then
+            -- run on and jump at the end of the floor
+            local ahead = flat(target - start).Magnitude > 0.1 and flat(target - start).Unit or Vector3.zero
+            local cast = RaycastParams.new()
+            cast.FilterDescendantsInstances = { character }
+            cast.RespectCanCollide = true
+            while going() and os.clock() < limit do
+                humanoid:MoveTo(target + ahead * 6)
+                if not workspace:Raycast(root.Position + ahead * 1.2, Vector3.new(0, -5, 0), cast) then
+                    humanoid.Jump = true
+                    break
+                end
+                RunService.Heartbeat:Wait()
+            end
+            target += ahead * 6
+        end
         if step.jump and before then
             humanoid.Jump = true
             local wait = os.clock() + 0.3
@@ -630,11 +658,16 @@ function Course.walk(route, alive)
         local direction = distance > 0.1 and flat(target - start).Unit or Vector3.zero
         local close = step.jump and 1.4 or step.edge and 0.35 or 0.9
         local nudged = false
+        local last = root.Position
         while true do
             if not going() then
                 humanoid:MoveTo(root.Position)
                 return false, "called off"
             end
+            if step.finish and (inside(root.Position, step.finish) or flat(root.Position - last).Magnitude > 12) then
+                return true
+            end
+            last = root.Position
             local left = flat(target - root.Position)
             local grounded = humanoid.FloorMaterial ~= Enum.Material.Air
             if (left.Magnitude < close or left:Dot(direction) <= 0) and (grounded or not step.jump) then
