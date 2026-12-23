@@ -1484,6 +1484,20 @@ build gives the same settings in the new one and the other way round, a bundle t
 the previous build, the hub's 15 scenarios. First things to look at in the game: the window on the owner's screen,
 `[Tween OK]` / `[Tween FAIL]` lines, `Avoid Mobs: ...` lines, one hive conversion.
 
+Tested live 2026-12-23 (BJDHC1, 18 bees, Delta at 60 FPS; build ac6a0f0 for 8 min, then 4bf3c83): the 2026-12-22 update
+starts in 1.5 s from the bundle without the fallback (longest frame 0.13 s); 12 tabs without cut-off text at 890x500;
+unload leaves no window, handle or movers. 8 min of farming: 59.6 FPS, longest frame 0.073 s, no stall over 0.12 s, no
+script errors. 12 Ladybugs / Rhino Beetles killed, health 100 the whole time, 0 deaths. Trips of 100-550 studs all
+`[Tween OK]`. One conversion (Convert Now): flew 546 studs to the pad, emptied the bag, flew back. Quest turned in and
+the next one taken, egg hatched, Royal Jelly on a Basic Bee. `PREVIOUS_BUILD` is now ac6a0f0.
+Found and fixed (4bf3c83): a Werewolf stops at the edge of its area, 28 studs from the middle of Pumpkin Patch, and its
+`Target` goes on and off every second. Avoid Mobs stood there for 60 s, "ignored" it and then flew back to the middle 5
+times in 5 s. Now: 15 s with no mob within 22 studs and none losing health ends the fight, and an ignored mob counts
+again only when it chases within 22 studs. The same waiting lines of Auto Progression, quest percentages and hops inside
+a field no longer fill the log. Offline scene `standoff` (fails on the old code). 4bf3c83 then ran 2.7 min: 4 more
+kills, one hit (health 85), one full conversion, a clean log. The new rule was NOT seen live against a Werewolf. The window was measured, not looked at on screen; not tested: the owner's main account, a phone, the hub.
+Superbia: one call may take 60 s at most; keep a recorder in `getgenv()` and read it in short calls.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
