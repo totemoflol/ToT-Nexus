@@ -1220,7 +1220,8 @@ MODULES["Game/Brain"] = function(...)
         brain.info   what the window shows. Plain numbers and texts only: calling the game's modules from a
                      thread that draws takes away its rights to draw
 
-    A Tween run is never faster than the global times: the room's world record plus a margin is the floor.
+    A Tween run is never faster than the global times: it stays behind every time on the room's global board (the
+    best 100) and behind the world record.
 
     How the game pays (its client-side modules, room manager and tech table):
         a finished run        base reward of the room
@@ -1243,7 +1244,8 @@ local OVERHEAD = 3.5 -- s between two runs
 local GUESS = 18 -- s, a run through a room that is not known yet
 local LOBBY = "0"
 local RECORD_MARGIN = 1.25 -- a Tween run takes at least this many times the world record
-local RECORD_GUESS = 6 -- s, the floor of a room whose record is not known
+local BOARD_MARGIN = 1.1 -- and this many times the slowest time on its global board
+local RECORD_GUESS = 6 -- s, the floor of a room whose record and board are not known
 
 -- The game's names.
 local BASE, SUPER, MULTIPLIER = "基础奖励", "超级基础奖励", "克隆体奖励倍数"
@@ -1389,19 +1391,32 @@ return function(settings)
         return settings.style == "Tween"
     end
     -- The least seconds a Tween run may take in a room.
+    local boards = {} -- room -> the slowest time on its global board
+    table.insert(connections, References.getRemoteEvent("房间", "同步房间排行榜").OnClientEvent:Connect(function(room, kind, list)
+        if kind == "全局" and type(list) == "table" then
+            local slowest = 0
+            for _, entry in ipairs(list) do
+                slowest = math.max(slowest, tonumber(entry["最佳时间"]) or 0)
+            end
+            boards[tostring(room)] = slowest
+        end
+    end))
     local asked = {}
     local function floorOf(room)
-        local track = Rooms.getWorldBestTrack(room)
-        if not track and not asked[room] then
+        if not asked[room] then
             asked[room] = true
             Rooms.requestWorldRecordSync(room)
-            local limit = os.clock() + 2
-            while not track and os.clock() < limit do
+            fire("房间", "请求同步房间排行榜", room, "全局")
+            local limit = os.clock() + 3
+            while (not boards[room] or not Rooms.getWorldBestTrack(room)) and os.clock() < limit do
                 task.wait(0.1)
-                track = Rooms.getWorldBestTrack(room)
             end
         end
-        return track and Tracks.getTrackDuration(track) * RECORD_MARGIN or RECORD_GUESS
+        local track = Rooms.getWorldBestTrack(room)
+        if not track and not boards[room] then
+            return RECORD_GUESS
+        end
+        return math.max(track and Tracks.getTrackDuration(track) * RECORD_MARGIN or 0, (boards[room] or 0) * BOARD_MARGIN)
     end
 
     -- The route through a room, planned again when the body or the course changed.
@@ -1542,6 +1557,10 @@ return function(settings)
             return Rooms.getCurrentRoomIndex() == room
         end, 5)
         task.wait(0.8)
+        waitFor(function() -- the game drops the character in from above
+            local _, humanoid = body()
+            return humanoid ~= nil and humanoid.FloorMaterial ~= Enum.Material.Air
+        end, 3)
         return there
     end
 
@@ -1754,17 +1773,15 @@ return function(settings)
             else
                 route = routeOf(room)
                 local way = route and Course.approach(room, able, ground(humanoid), route.entry)
-                if not way then
-                    why = "cannot reach the start"
-                    break
-                end
-                done, why = follow(way)
-                if not done then
-                    break
+                done, why = false, "cannot reach the start"
+                if way then
+                    done, why = follow(way)
                 end
             end
-            info.status = "Running " .. title(room) .. (try > 1 and " (again)" or "")
-            done, why = follow(route, room)
+            if onCourse or done then
+                info.status = "Running " .. title(room) .. (try > 1 and " (again)" or "")
+                done, why = follow(route, room)
+            end
             if done or not running or not settings.run or not mine() then
                 break
             end
@@ -1793,11 +1810,12 @@ return function(settings)
             return false
         end
         local data = Rooms.getLastFinishData()
+        local record = lapTimes[room]
         lapTimes[room] = tonumber(data["当前用时"])
         trouble[room] = nil
         info.runs += 1
         info.lap = lapTimes[room]
-        if data["是否破纪录"] then
+        if data["是否破纪录"] and (not record or lapTimes[room] < record - 0.1) then
             note(("New best in %s: %.1f s"):format(title(room), lapTimes[room]))
         end
         return true
@@ -2915,7 +2933,7 @@ return function(window)
         Max = 80,
         Step = 5,
         Suffix = " studs/s",
-        Tooltip = "A faster run makes every clone of the room faster too. However high this is, a run never beats the room's world record: it takes at least a quarter longer",
+        Tooltip = "A faster run makes every clone of the room faster too. However high this is, a run stays slower than every time on the room's global board",
     })
     run:AddDropdown({
         Text = "Room",
@@ -2937,7 +2955,7 @@ return function(window)
     local gear = tab:AddSection("Chests And Gear", true)
     gear:AddSwitch({ Text = "Wear Best Gear", Flag = "auto.gear", Tooltip = "Puts on the rarest piece of each kind" })
     gear:AddSwitch({ Text = "Open Chests", Flag = "auto.chests", Tooltip = "Pays coins for the chest you carry. A chest costs 1 to 10 minutes of what your clones earn" })
-    gear:AddSlider({ Text = "Chest May Cost", Flag = "auto.chestshare", Min = 5, Max = 50, Step = 5, Suffix = "% of coins" })
+    gear:AddSlider({ Text = "Chest May Cost", Flag = "auto.chestshare", Min = 5, Max = 50, Step = 5, Suffix = "%", Tooltip = "Share of your coins a chest may cost at most" })
 
     local rest = tab:AddSection("Other")
     rest:AddSwitch({ Text = "Claim Rewards", Flag = "auto.claims", Tooltip = "Daily and offline rewards" })
@@ -2977,7 +2995,7 @@ return function(window, brain)
     quick:AddSwitch({ Text = "Unlock Rooms", Flag = "auto.unlock", Tooltip = "Saves up for the next room when that is worth it. Needs Auto Upgrade" })
 
     local rooms = tab:AddSection("Rooms", true)
-    local lines = Widgets.lines(rooms, 8)
+    local lines = Widgets.lines(rooms, 8, 210)
 
     tab:Loop("ui.home", 0.5, function()
         now:Set(info.status, info.kind == "run" and "Good" or info.kind == "pause" and "Caution" or "Disabled")
@@ -10974,8 +10992,9 @@ function Widgets.columns(section, options)
     return widget
 end
 
--- `count` lines with a name on the left and a value on the right.
-function Widgets.lines(section, count)
+-- `count` lines with a name on the left and a value on the right (`room` px wide, 96 when not given).
+function Widgets.lines(section, count, room)
+    room = room or 96
     local HEIGHT = 19
     local widget = { Frame = block(section, "Lines", HEIGHT) }
     local rows = {}
@@ -10988,7 +11007,7 @@ function Widgets.lines(section, count)
                 TextColor3 = "@SubText",
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 Position = position,
-                Size = UDim2.new(1, -100, 0, HEIGHT),
+                Size = UDim2.new(1, -room - 4, 0, HEIGHT),
                 Parent = widget.Frame,
             }),
             Value = Create.text({
@@ -10998,7 +11017,7 @@ function Widgets.lines(section, count)
                 TextXAlignment = Enum.TextXAlignment.Right,
                 AnchorPoint = Vector2.new(1, 0),
                 Position = UDim2.new(1, 0, 0, position.Y.Offset),
-                Size = UDim2.fromOffset(96, HEIGHT),
+                Size = UDim2.fromOffset(room, HEIGHT),
                 Parent = widget.Frame,
             }),
         }

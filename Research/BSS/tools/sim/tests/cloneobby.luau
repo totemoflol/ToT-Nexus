@@ -123,6 +123,11 @@ remotes["玩家科技.升级"] = function(key)
         end
     end
 end
+local answers = {}
+remotes["房间.请求同步房间排行榜"] = function(room, kind)
+    task.wait(0.2)
+    answers["同步房间排行榜"](room, kind, { { ["最佳时间"] = 4 }, { ["最佳时间"] = 5.5 } }, false)
+end
 local worn = {}
 remotes["玩家装备.请求穿戴"] = function(id)
     worn[id] = true
@@ -164,7 +169,13 @@ local References = {
     getModuleScript = function(name) return modules[name] end,
     getData = function(name) return name == "房间表" and RoomTable or TechTable end,
     getRemoteEvent = function(folder, name)
-        return { FireServer = function(_, ...) task.spawn(remotes[folder .. "." .. name] or function() end, ...) end }
+        return {
+            FireServer = function(_, ...) task.spawn(remotes[folder .. "." .. name] or function() end, ...) end,
+            OnClientEvent = { Connect = function(_, fn)
+                answers[name] = fn
+                return { Disconnect = function() end }
+            end },
+        }
     end,
     getPlayerValueObjectValue = function(folder, name)
         return name == "金币" and wallet or values[folder .. "." .. name] or folder == "通行证" and false or 0
@@ -260,10 +271,10 @@ SIM.check("upgrades are bought", levels["102-1"] > 1 and (clones["1002"] or 0) >
 SIM.check("the best piece is worn", worn.rare and not worn.plain)
 if STYLE == "Tween" then
     local quick = math.min(best["1001"] or 99, best["1002"] or 99)
-    SIM.check("no run beats the world record", quick >= 4)
+    SIM.check("no run beats a time on the global board", quick > 5.5)
     config.set("auto.speed", 80)
     SIM.run(15, 1 / 30)
-    SIM.check("not at the highest speed either", math.min(best["1001"] or 99, best["1002"] or 99) >= 4)
+    SIM.check("not at the highest speed either", math.min(best["1001"] or 99, best["1002"] or 99) > 5.5)
     local ran, failed = info.runs, info.failed
     SIM.run(30, 1 / 10)
     SIM.check("10 frames a second are enough", info.runs > ran and info.failed == failed)

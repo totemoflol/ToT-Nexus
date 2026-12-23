@@ -303,8 +303,9 @@ function Widgets.columns(section, options)
     return widget
 end
 
--- `count` lines with a name on the left and a value on the right.
-function Widgets.lines(section, count)
+-- `count` lines with a name on the left and a value on the right (`room` px wide, 96 when not given).
+function Widgets.lines(section, count, room)
+    room = room or 96
     local HEIGHT = 19
     local widget = { Frame = block(section, "Lines", HEIGHT) }
     local rows = {}
@@ -317,7 +318,7 @@ function Widgets.lines(section, count)
                 TextColor3 = "@SubText",
                 TextTruncate = Enum.TextTruncate.AtEnd,
                 Position = position,
-                Size = UDim2.new(1, -100, 0, HEIGHT),
+                Size = UDim2.new(1, -room - 4, 0, HEIGHT),
                 Parent = widget.Frame,
             }),
             Value = Create.text({
@@ -327,7 +328,7 @@ function Widgets.lines(section, count)
                 TextXAlignment = Enum.TextXAlignment.Right,
                 AnchorPoint = Vector2.new(1, 0),
                 Position = UDim2.new(1, 0, 0, position.Y.Offset),
-                Size = UDim2.fromOffset(96, HEIGHT),
+                Size = UDim2.fromOffset(room, HEIGHT),
                 Parent = widget.Frame,
             }),
         }

@@ -20,7 +20,7 @@ return function(window)
         Max = 80,
         Step = 5,
         Suffix = " studs/s",
-        Tooltip = "A faster run makes every clone of the room faster too. However high this is, a run never beats the room's world record: it takes at least a quarter longer",
+        Tooltip = "A faster run makes every clone of the room faster too. However high this is, a run stays slower than every time on the room's global board",
     })
     run:AddDropdown({
         Text = "Room",
@@ -42,7 +42,7 @@ return function(window)
     local gear = tab:AddSection("Chests And Gear", true)
     gear:AddSwitch({ Text = "Wear Best Gear", Flag = "auto.gear", Tooltip = "Puts on the rarest piece of each kind" })
     gear:AddSwitch({ Text = "Open Chests", Flag = "auto.chests", Tooltip = "Pays coins for the chest you carry. A chest costs 1 to 10 minutes of what your clones earn" })
-    gear:AddSlider({ Text = "Chest May Cost", Flag = "auto.chestshare", Min = 5, Max = 50, Step = 5, Suffix = "% of coins" })
+    gear:AddSlider({ Text = "Chest May Cost", Flag = "auto.chestshare", Min = 5, Max = 50, Step = 5, Suffix = "%", Tooltip = "Share of your coins a chest may cost at most" })
 
     local rest = tab:AddSection("Other")
     rest:AddSwitch({ Text = "Claim Rewards", Flag = "auto.claims", Tooltip = "Daily and offline rewards" })

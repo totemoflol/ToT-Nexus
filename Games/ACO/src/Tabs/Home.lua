@@ -30,7 +30,7 @@ return function(window, brain)
     quick:AddSwitch({ Text = "Unlock Rooms", Flag = "auto.unlock", Tooltip = "Saves up for the next room when that is worth it. Needs Auto Upgrade" })
 
     local rooms = tab:AddSection("Rooms", true)
-    local lines = Widgets.lines(rooms, 8)
+    local lines = Widgets.lines(rooms, 8, 210)
 
     tab:Loop("ui.home", 0.5, function()
         now:Set(info.status, info.kind == "run" and "Good" or info.kind == "pause" and "Caution" or "Disabled")
