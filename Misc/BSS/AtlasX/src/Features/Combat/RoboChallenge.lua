@@ -6,8 +6,8 @@
     Upgrades / Auto Use Materials", gold cogmower killer):
       * challenge mobs: Gold Cogmower, Cogmower, Cogturret, Mechsquito,
         Mega Mechsquito, each with its own switch;
-      * the challenge is running while the round label (a TextLabel named
-        "RoundLabel" in PlayerGui) is on screen;
+      * the challenge is running while stats.RoboChallenges.ActiveChallenge is
+        there (without stats: while a TextLabel "RoundLabel" is shown);
       * optional mask and collector for the challenge ("Auto RBC Mask",
         "Auto RBC Tool"), put back afterwards;
       * upgrades and materials picked from the game's buttons by name
@@ -82,9 +82,19 @@ function RoboChallenge.inChallenge()
     if os.clock() - stateTime < 0.5 then
         return stateCache
     end
-    local label = roundLabel()
-    roundText = label and label.Text or nil
-    stateCache, stateTime = label ~= nil, os.clock()
+    -- The game's own state first. Its round label stands "visible" outside the screen while no
+    -- challenge runs, so the label only counts when the stats cannot be read.
+    local stats = GameModules.stats()
+    if stats then
+        local active = type(stats.RoboChallenges) == "table" and stats.RoboChallenges.ActiveChallenge
+        roundText = active and ("Round " .. tostring(active.Round)) or nil
+        stateCache = active ~= nil and active ~= false
+    else
+        local label = roundLabel()
+        roundText = label and label.Text or nil
+        stateCache = label ~= nil
+    end
+    stateTime = os.clock()
     return stateCache
 end
 

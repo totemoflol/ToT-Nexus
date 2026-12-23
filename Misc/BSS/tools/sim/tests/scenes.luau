@@ -464,7 +464,7 @@ function SCENES.dapper()
     local shops = world.mk("Folder", { Name = "Shops" }, workspace)
     for index, name in ipairs({ "DapperItemShop", "DapperPlanterShop" }) do
         local shop = world.mk("Folder", { Name = name }, shops)
-        world.mk("Part", { Name = "Terrain", Position = Vector3.new(60 + index * 10, 4, 260), Size = Vector3.new(4, 1, 4), Anchored = true }, shop)
+        world.mk("Part", { Name = "Terrain", Position = Vector3.new(60 + index * 10, 14, 260), Size = Vector3.new(20, 26, 20), Anchored = true, CanCollide = false }, shop)
     end
     local function offer(kind, potential, tickets)
         return {
@@ -507,12 +507,12 @@ end
 function SCENES.stickbug()
     local platform = world.mk("Part", { Name = "Platform", Position = Vector3.new(60, 4, 260), Size = Vector3.new(8, 1, 8), Anchored = true },
         world.NPCs:FindFirstChild("Stick Bug") or world.mk("Model", { Name = "Stick Bug" }, world.NPCs))
-    local info = world.mk("Frame", { Name = "SBChallengeInfo", Visible = false }, world.mk("Frame", { Name = "ChallengeInfo" }, screenGui()))
-    local target = world.mk("TextLabel", { Name = "TargetValue", Text = "" }, info)
+    local info = world.mk("Frame", { Name = "SBChallengeInfo", Position = UDim2.new(1, 0, 0, 0) }, world.mk("Frame", { Name = "ChallengeInfo" }, screenGui()))
+    local target = world.mk("TextLabel", { Name = "TargetValue", Text = "(At the Pinapple Patch)" }, info)
     local answers = {}
     remote("SelectNPCOption", function(tag)
         table.insert(answers, tag)
-        info.Visible, target.Text = true, "Lvl 1 at Dandelion Field"
+        info.Position, target.Text = UDim2.new(0, 0, 0, 0), "Lvl 1 at Dandelion Field"
     end)
     world.stats.Flags, world.stats.SystemTimes = {}, {}
     world.capacity.p.Value = 100000 -- a full bag may not end the fight
@@ -629,7 +629,7 @@ function SCENES.robo()
     SIM.settings("rbc.preset=Red;rbc.redmask=Demon Mask")
     mask, tool = Robo.gear()
     SIM.check("the preset's mask, the general collector", mask == "Demon Mask" and tool == "Vacuum")
-    local label = world.mk("TextLabel", { Name = "RoundLabel", Text = "ROUND 2", Size = UDim2.fromOffset(50, 20) }, screenGui())
+    world.mk("TextLabel", { Name = "RoundLabel", Text = "ROUND:1", Size = UDim2.fromOffset(50, 20) }, screenGui()) -- always there
     local field = world.fields["Sunflower Field"]
     local part = world.mk("Part", { Name = "FlyingEntity", Position = Vector3.new(field[1] + 25, field[2] + 3, field[3] + 10), Anchored = true, CanCollide = false }, workspace)
     world.module("LocalFlyingEntity", {
@@ -639,8 +639,11 @@ function SCENES.robo()
     })
     SIM.settings("rbc.enabled=true;rbc.trackmobs=true")
     play(12)
+    SIM.check("nothing while no challenge runs", runs["Robo Bear Challenge"] == nil)
+    world.stats.RoboChallenges = { ActiveChallenge = { Round = 2 } }
+    play(8)
     local at = world.charPos()
-    SIM.check("goes after the Cogmower", (at - part.Position).Magnitude < 10 and label ~= nil)
+    SIM.check("goes after the Cogmower", (at - part.Position).Magnitude < 10)
 end
 
 SIM.boot()

@@ -3,7 +3,7 @@
     Combat > Stick Bug Challenge.
 
     The challenge: ten minutes, the Stick Bug hops from field to field, damage is score. The
-    game shows it in ScreenGui.ChallengeInfo.SBChallengeInfo while it runs; TargetValue reads
+    game slides ScreenGui.ChallengeInfo.SBChallengeInfo in while it runs; TargetValue reads
     "Lvl 3 at Rose Field".
 
       Starting   only the FREE entry (one every 36 hours, stats.SystemTimes.StickBugFreeEntry),
@@ -50,7 +50,8 @@ local function info()
     local screen = gui and gui:FindFirstChild("ScreenGui")
     local box = screen and screen:FindFirstChild("ChallengeInfo")
     local frame = box and box:FindFirstChild("SBChallengeInfo")
-    return frame and frame.Visible and frame or nil
+    -- until the first challenge it stands "visible" outside the screen (x scale 1), with sample text
+    return frame and frame.Visible and frame.Position.X.Scale < 1 and frame or nil
 end
 
 function StickBug.running()

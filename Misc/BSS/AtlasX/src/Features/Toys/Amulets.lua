@@ -163,7 +163,7 @@ local function work(job, kind)
     end
     local blocked = Toys.blockedReason(generator)
     if blocked then
-        return finish(kind, blocked)
+        return finish(kind, blocked == "Have Items" and "not enough honey or Moon Charms for a roll" or blocked)
     end
     local position = Toys.platformPosition(generator)
     if not position then

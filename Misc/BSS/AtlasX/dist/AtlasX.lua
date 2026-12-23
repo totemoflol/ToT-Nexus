@@ -4709,8 +4709,8 @@ BUNDLED_MODULES["Features/Combat/RoboChallenge"] = function(...)
     Upgrades / Auto Use Materials", gold cogmower killer):
       * challenge mobs: Gold Cogmower, Cogmower, Cogturret, Mechsquito,
         Mega Mechsquito, each with its own switch;
-      * the challenge is running while the round label (a TextLabel named
-        "RoundLabel" in PlayerGui) is on screen;
+      * the challenge is running while stats.RoboChallenges.ActiveChallenge is
+        there (without stats: while a TextLabel "RoundLabel" is shown);
       * optional mask and collector for the challenge ("Auto RBC Mask",
         "Auto RBC Tool"), put back afterwards;
       * upgrades and materials picked from the game's buttons by name
@@ -4785,9 +4785,19 @@ function RoboChallenge.inChallenge()
     if os.clock() - stateTime < 0.5 then
         return stateCache
     end
-    local label = roundLabel()
-    roundText = label and label.Text or nil
-    stateCache, stateTime = label ~= nil, os.clock()
+    -- The game's own state first. Its round label stands "visible" outside the screen while no
+    -- challenge runs, so the label only counts when the stats cannot be read.
+    local stats = GameModules.stats()
+    if stats then
+        local active = type(stats.RoboChallenges) == "table" and stats.RoboChallenges.ActiveChallenge
+        roundText = active and ("Round " .. tostring(active.Round)) or nil
+        stateCache = active ~= nil and active ~= false
+    else
+        local label = roundLabel()
+        roundText = label and label.Text or nil
+        stateCache = label ~= nil
+    end
+    stateTime = os.clock()
     return stateCache
 end
 
@@ -5146,7 +5156,7 @@ BUNDLED_MODULES["Features/Combat/StickBug"] = function(...)
     Combat > Stick Bug Challenge.
 
     The challenge: ten minutes, the Stick Bug hops from field to field, damage is score. The
-    game shows it in ScreenGui.ChallengeInfo.SBChallengeInfo while it runs; TargetValue reads
+    game slides ScreenGui.ChallengeInfo.SBChallengeInfo in while it runs; TargetValue reads
     "Lvl 3 at Rose Field".
 
       Starting   only the FREE entry (one every 36 hours, stats.SystemTimes.StickBugFreeEntry),
@@ -5193,7 +5203,8 @@ local function info()
     local screen = gui and gui:FindFirstChild("ScreenGui")
     local box = screen and screen:FindFirstChild("ChallengeInfo")
     local frame = box and box:FindFirstChild("SBChallengeInfo")
-    return frame and frame.Visible and frame or nil
+    -- until the first challenge it stands "visible" outside the screen (x scale 1), with sample text
+    return frame and frame.Visible and frame.Position.X.Scale < 1 and frame or nil
 end
 
 function StickBug.running()
@@ -16372,7 +16383,7 @@ local function work(job, kind)
     end
     local blocked = Toys.blockedReason(generator)
     if blocked then
-        return finish(kind, blocked)
+        return finish(kind, blocked == "Have Items" and "not enough honey or Moon Charms for a roll" or blocked)
     end
     local position = Toys.platformPosition(generator)
     if not position then
@@ -16592,7 +16603,15 @@ local function shopPosition(name)
     local shops = workspace:FindFirstChild("Shops")
     local shop = shops and shops:FindFirstChild(name)
     local part = shop and shop:FindFirstChildWhichIsA("BasePart", true)
-    return part and part.Position + Vector3.new(0, part.Size.Y / 2 + 3, 0)
+    if not part then
+        return nil
+    end
+    -- "Terrain" is an invisible box round the whole room: stand on the floor under its middle
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { part }
+    local floor = workspace:Raycast(part.Position, Vector3.new(0, -60, 0), params)
+    return (floor and floor.Position or part.Position) + Vector3.new(0, 3, 0)
 end
 
 local function ready()

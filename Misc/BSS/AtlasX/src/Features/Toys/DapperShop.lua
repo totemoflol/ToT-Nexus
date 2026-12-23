@@ -119,7 +119,15 @@ local function shopPosition(name)
     local shops = workspace:FindFirstChild("Shops")
     local shop = shops and shops:FindFirstChild(name)
     local part = shop and shop:FindFirstChildWhichIsA("BasePart", true)
-    return part and part.Position + Vector3.new(0, part.Size.Y / 2 + 3, 0)
+    if not part then
+        return nil
+    end
+    -- "Terrain" is an invisible box round the whole room: stand on the floor under its middle
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { part }
+    local floor = workspace:Raycast(part.Position, Vector3.new(0, -60, 0), params)
+    return (floor and floor.Position or part.Position) + Vector3.new(0, 3, 0)
 end
 
 local function ready()
