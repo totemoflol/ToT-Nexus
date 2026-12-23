@@ -21,6 +21,7 @@ Games/
     Main.lua, src/        its source
     Hive Monitor/
   IPG/                  Idle Potato Game (MainScript.lua is what the hub runs)
+  RB/                   RAGDOLL BEASTS (Fly.lua, run on its own; not in the hub)
 Research/             nothing in here is loaded by a player
   BSS/atlas/            recovered script and notes
   BSS/tools/            build script, offline tests (sim/), route recorder
