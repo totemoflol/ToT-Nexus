@@ -621,7 +621,7 @@ function SCENES.alone()
     SIM.check("flies there", math.abs(world.charPos().X - field[1] - 20) < 4)
 end
 
--- one jump a second in a fight; a spawner whose mob is gone does not hold the farmer
+-- one jump every two seconds in a fight; a spawner whose mob is gone does not hold the farmer
 function SCENES.mobs()
     world.monster("Ladybug (Lvl 1)", Vector3.new(world.fields["Sunflower Field"][1], world.fields["Sunflower Field"][2] + 3, world.fields["Sunflower Field"][3]), { hp = 9000, still = true })
     local Input = SIM.require("Game/Input")
@@ -633,7 +633,7 @@ function SCENES.mobs()
     play(5)
     jumps = 0
     play(10)
-    SIM.check(("%d jumps in 10 s"):format(jumps), jumps >= 7 and jumps <= 11)
+    SIM.check(("%d jumps in 10 s"):format(jumps), jumps >= 4 and jumps <= 6)
     Input.jump = jump
 end
 

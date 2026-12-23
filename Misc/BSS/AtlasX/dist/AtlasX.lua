@@ -19270,7 +19270,7 @@ BUNDLED_MODULES["Game/Dodge"] = function(...)
     jumping was still hit (seen on a Ladybug: about once a second), and walking
     to the middle of the field could walk into the mob. So, while a mob is near:
     step to the spot round the character that is farthest from every mob, stays
-    in the area and does not pass close to one. Jump once a second meanwhile.
+    in the area and does not pass close to one. Jump every JUMP_EVERY seconds meanwhile.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -19285,7 +19285,7 @@ Dodge.NEAR = 26 -- a mob closer than this (flat) is moved away from...
 Dodge.CLEAR = 30 -- a spot this far from every mob is safe to fly to
 Dodge.STOP = 34 -- ...until every mob is this far
 Dodge.CENTRE_RADIUS = 22 -- (18 and less leave no room to dodge: hit every second in simulation) a fight in a field stays this close to its middle: a mob despawns once the player leaves the field
-Dodge.JUMP_EVERY = 1 -- seconds: jumping on every landing kept the mobs from coming close and the bees from fighting (owner)
+Dodge.JUMP_EVERY = 2 -- seconds: jumping on every landing kept the mobs from coming close and the bees from fighting (owner)
 local STEP = 16 -- studs to the spot chosen each tick
 local DIRECTIONS = 16
 local OUTSIDE = 6 -- score lost per stud outside the area

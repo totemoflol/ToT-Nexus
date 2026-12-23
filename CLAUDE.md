@@ -1527,7 +1527,7 @@ something: a roll, a purchase, a deletion, a vial, a mutation, the sticker boost
 boosted field, an RBC round, planter cycles, a collector swap, a real Natro file.
 
 Changed 2026-12-23 (owner: mob avoidance must not spam jump, about once a second, else the mobs cannot come close and the
-bees do not attack): `Dodge.jump()`, one jump per `Dodge.JUMP_EVERY` (1 s), for Avoid Mobs and Kill <mob>. Live (BJDHC1, 19
+bees do not attack): `Dodge.jump()`, one jump per `Dodge.JUMP_EVERY` (1 s; 2 s since later that day, owner, not tested), for Avoid Mobs and Kill <mob>. Live (BJDHC1, 19
 bees, build 0d6f3e1): 63 jumps in a 68 s fight with a level 7 Werewolf, killed without a hit; Rhino Beetles and Ladybugs
 too. Measured: the bees do damage to mobs 24-36 studs from the player, hardly any beyond. Letting them closer (NEAR / STOP
 14 / 20 instead of 26 / 34, switched every 6 s on two Scorpions) was no faster (7-9 against 10-11 hp/s) and got the player
