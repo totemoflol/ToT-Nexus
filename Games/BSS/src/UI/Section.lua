@@ -30,6 +30,7 @@ local Controls = {
     Textbox = require("UI/Controls/Textbox"),
     Dropdown = require("UI/Controls/Dropdown"),
     Modal = require("UI/Controls/Modal"),
+    Choice = require("UI/Controls/Choice"),
     Keybind = require("UI/Controls/Keybind"),
     Row = require("UI/Controls/Row"),
     Missing = require("UI/Controls/Missing"),
@@ -244,7 +245,7 @@ function Section:_register(frame, text, tooltip)
 end
 
 -- One method per control. Each counts as one step of the paced start-up (Loading/Pacer).
-for _, kind in ipairs({ "Button", "Switch", "Slider", "Textbox", "Dropdown", "Modal", "Keybind", "Row" }) do
+for _, kind in ipairs({ "Button", "Switch", "Slider", "Textbox", "Dropdown", "Modal", "Choice", "Keybind", "Row" }) do
     local build = Controls[kind]
     Section["Add" .. kind] = function(self, options)
         Pacer.step()

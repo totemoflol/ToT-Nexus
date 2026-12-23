@@ -74,7 +74,14 @@ local LOG_AGAIN = 600 -- seconds before the same line (whatever its numbers) is 
 local lastLogged = {} -- the text without its numbers -> os.clock()
 local warnedTypes = {}
 local UNDO_STEPS = 20
-local undo = {} -- the routes before the last edits
+local undo = {} -- { route, name } before the last edits
+
+local function remember()
+    table.insert(undo, { route = Util.deepCopy(Config.get("progression.route") or {}), name = Config.get("progression.preset") })
+    if #undo > UNDO_STEPS then
+        table.remove(undo, 1)
+    end
+end
 
 -- Route helpers ----------------------------------------------------------
 
@@ -108,7 +115,8 @@ function AutoProgression.importRoute(text)
     if problem then
         return false, "Invalid route data (" .. problem .. ")"
     end
-    table.insert(undo, Util.deepCopy(Config.get("progression.route") or {}))
+    remember()
+    Config.set("progression.preset", "Imported")
     Config.set("progression.route", route)
     AutoProgression.resetProgress() -- Atlas: cache.time = nil
     Logger.info("Auto Progression: route imported (" .. #route .. " steps)")
@@ -129,15 +137,11 @@ end
 
 -- `change(route)` edits a copy of the route in use; returning false drops the edit.
 function AutoProgression.editRoute(change)
-    local before = Util.deepCopy(Config.get("progression.route") or {})
     local route = Util.deepCopy(AutoProgression.route())
     if change(route) == false or #route == 0 then
         return false
     end
-    table.insert(undo, before)
-    if #undo > UNDO_STEPS then
-        table.remove(undo, 1)
-    end
+    remember()
     Config.set("progression.route", route)
     return true
 end
@@ -147,19 +151,26 @@ function AutoProgression.undoEdit()
     if not before then
         return false
     end
-    Config.set("progression.route", before)
+    Config.set("progression.preset", before.name)
+    Config.set("progression.route", before.route)
     return true
 end
 
--- The presets and the player's own routes, by name.
-function AutoProgression.presetNames()
-    local names = RoutePresets.names()
+-- A route to build from nothing: only a bee goal.
+function AutoProgression.newRoute()
+    remember()
+    Config.set("progression.preset", "My Route")
+    Config.set("progression.route", { Route.newStep("Bees") })
+end
+
+-- The player's own routes, by name.
+function AutoProgression.savedNames()
     local own = {}
     for name in pairs(Config.get("progression.saved") or {}) do
         table.insert(own, name)
     end
     table.sort(own)
-    return table.move(own, 1, #own, #names + 1, names)
+    return own
 end
 
 local function presetRoute(name)
@@ -185,7 +196,7 @@ function AutoProgression.loadPreset(name)
     if not route then
         return nil
     end
-    table.insert(undo, Util.deepCopy(Config.get("progression.route") or {}))
+    remember()
     Config.set("progression.preset", name)
     Config.set("progression.route", route)
     if #route > 0 and not (Config.get("progression.saved") or {})[name] then
@@ -671,9 +682,21 @@ function AutoProgression.stepState(step)
         end
         return ("%d/%d"):format(used, #data), used == #data
     elseif step.Type == "Event Bee" then
-        return tostring(#data), false
+        return "", false
     end
     return "not run", false
+end
+
+-- Items of the whole route that need nothing more, and all of them.
+function AutoProgression.itemProgress()
+    local done, total = 0, 0
+    for _, step in ipairs(AutoProgression.route()) do
+        for _, item in ipairs(step.Type == "Purchase" and Route.dataList(step.Data) or {}) do
+            total += 1
+            done += AutoProgression.itemState(item) ~= "open" and 1 or 0
+        end
+    end
+    return done, total
 end
 
 function AutoProgression.currentStep()
@@ -1046,7 +1069,7 @@ function AutoProgression.status()
     end
     local route = AutoProgression.route()
     local step = currentIndex and route[currentIndex]
-    local position = step and ("Step %d/%d: %s"):format(currentIndex, #route, Route.label(step)) or "Route complete"
+    local position = step and ("Step %d of %d: %s"):format(currentIndex, #route, Route.label(step)) or "Route complete"
     local blender = Blender.busy() and ("\nBlender: " .. Blender.status()) or ""
     return position .. "\n" .. statusText .. blender
 end

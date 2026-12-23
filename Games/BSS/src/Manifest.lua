@@ -147,6 +147,7 @@ return {
     "UI/CompList",
     "UI/Console",
     "UI/Controls/Button",
+    "UI/Controls/Choice",
     "UI/Controls/Dropdown",
     "UI/Controls/Field",
     "UI/Controls/Heading",

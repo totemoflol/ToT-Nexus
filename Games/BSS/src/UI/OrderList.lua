@@ -1,7 +1,7 @@
 --[[
     UI/OrderList.lua
     A list whose order matters (the steps of a route, the items of a step): press a row to choose
-    it, then Up / Down / Remove under the list.
+    it, then Up / Down / Remove under the list (only with Move and Remove).
 
         local list = OrderList.new(section, {
             Rows = 8,                               -- rows shown before it scrolls
@@ -114,9 +114,13 @@ function OrderList.new(section, options)
         list:Resize()
     end)
 
-    local buttons = section:AddRow()
-    list.Buttons = buttons.Frame
+    -- without Move the list is only for choosing: no buttons
+    local buttons = options.Move and section:AddRow() or nil
+    list.Buttons = buttons and buttons.Frame or nil
     local function act(name, fn)
+        if not buttons then
+            return
+        end
         buttons:AddButton({
             Text = name,
             Kind = name == "Remove" and "danger" or nil,

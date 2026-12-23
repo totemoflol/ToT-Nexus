@@ -1,15 +1,17 @@
 --[[
     Game/RoutePresets.lua
-    Ready-made Auto Progression routes (Progression tab > Preset), in the format of
-    Features/Progression/Route.lua.
+    Writes an Auto Progression route from a hive colour and a goal (Progression tab), in the format of
+    Features/Progression/Route.lua. "Blue - Tide Popper" is the route's name in the settings.
 
-    Blue ends at the Tide Popper, Red at the Dark Scythe. The order follows the shop prices and the
-    materials read from the game (ItemPackages.GetCost, 2026-12-23):
+    The order follows the shop prices and the materials read from the game (ItemPackages.GetCost,
+    2026-12-23), for example
         Tide Popper  2.5T honey, 1500 Blue Extract, 150 Stinger, 150 Tropical Drink, 75 Swirled Wax,
                      50 Super Smoothie, 3 Comforting Vial
         Dark Scythe  2.5T honey, 1500 Red Extract, 150 Stinger, 100 Hard Wax, 50 Caustic Wax,
                      50 Super Smoothie, 3 Invigorating Vial
-    The hive stages are comps of Game/HiveComps.lua by name.
+        Gummyballer  10T honey, 1500 Glue, 2000 Gumdrops, 50 Caustic Wax, 50 Super Smoothie,
+                     5 Turpentine, 3 Satisfying Vial
+    The hives are comps of Game/HiveComps.lua by name.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -18,7 +20,10 @@ local Data = require("Game/Data")
 
 local RoutePresets = {}
 
-RoutePresets.BUILT_IN = "Balanced"
+RoutePresets.BUILT_IN = "Balanced" -- any hive: the route used when nothing was chosen
+RoutePresets.ANY = "Any"
+RoutePresets.EVERYTHING = "Everything"
+RoutePresets.COLORS = { "Blue", "Red", "White", RoutePresets.ANY }
 
 -- cheap gear every hive wants, in price order
 local EARLY = {
@@ -27,95 +32,125 @@ local EARLY = {
     "Honey Dipper", "Hiking Boots", "Propeller Hat", "Glider",
 }
 
-local function codes()
-    return { Type = "Codes", Data = table.clone(Data.DefaultRoute[1].Data) }
-end
+--[[
+    fields   from the first bee to the best
+    events   event bees of that colour
+    hives    { bees, comp }
+    mid      up to the Golden Gushers, in price order; late: up to the last collector; after: beyond it
+    top      the last collector
+]]
+local PLANS = {
+    Blue = {
+        fields = { "Blue Flower Field", "Bamboo Field", "Pine Tree Forest" },
+        events = { "Cobalt", "Tabby", "Festive" },
+        hives = { { 15, "Blue - Starter" }, { 30, "Blue - Mid Game" }, { 45, "Blue - Endgame, 24 Buoyant" } },
+        mid = {
+            "Bubble Wand", "Elite Blue Guard", "CandyPlanter", "Blue ClayPlanter", "Mondo Belt Bag", "Blue Port-O-Hive",
+            "Beekeeper's Boots", "Beekeeper's Mask", "Silver Soakers", "TackyPlanter", "Honeycomb Belt", "Bubble Mask",
+            "Porcelain Dipper", "Cobalt Guard", "Porcelain Port-O-Hive", "Golden Gushers",
+        },
+        late = {
+            "PesticidePlanter", "Diamond Drenchers", "Diamond Mask", "Coconut Clogs", "Petal Belt", "Coconut Canister",
+            "The Supreme Saturator",
+        },
+        top = "Tide Popper",
+        after = { "Gummy Boots", "HydroponicPlanter", "PetalPlanter", "Coconut Belt", "PlentyPlanter" },
+    },
+    Red = {
+        fields = { "Mushroom Field", "Strawberry Field", "Rose Field", "Pepper Patch" },
+        events = { "Crimson", "Tabby", "Festive" },
+        hives = { { 15, "Red - Starter" }, { 30, "Red - Mid Game" }, { 45, "Red - Mythic Starter" } },
+        mid = {
+            "Scythe", "Elite Red Guard", "CandyPlanter", "Red ClayPlanter", "Mondo Belt Bag", "Red Port-O-Hive",
+            "Beekeeper's Boots", "Beekeeper's Mask", "Silver Soakers", "TackyPlanter", "Spark Staff", "Honeycomb Belt",
+            "Fire Mask", "Porcelain Dipper", "Crimson Guard", "Porcelain Port-O-Hive", "Golden Gushers",
+        },
+        late = {
+            "PesticidePlanter", "Diamond Drenchers", "Demon Mask", "Coconut Clogs", "Petal Belt", "Coconut Canister",
+            "The Supreme Saturator",
+        },
+        top = "Dark Scythe",
+        after = { "Gummy Boots", "Heat-TreatedPlanter", "PetalPlanter", "Coconut Belt", "PlentyPlanter" },
+    },
+    White = {
+        fields = { "Sunflower Field", "Pineapple Patch", "Pumpkin Patch", "Coconut Field" },
+        events = { "Tabby", "Photon", "Festive" },
+        hives = { { 15, "White - Starter" }, { 30, "White - Mid Game" }, { 45, "White - Vector Core" } },
+        mid = {
+            "Bubble Wand", "CandyPlanter", "Mondo Belt Bag", "Beekeeper's Boots", "Beekeeper's Mask", "Silver Soakers",
+            "TackyPlanter", "Spark Staff", "Honeycomb Belt", "Porcelain Dipper", "Porcelain Port-O-Hive", "Golden Gushers",
+        },
+        late = {
+            "PesticidePlanter", "Diamond Drenchers", "Gummy Mask", "Coconut Clogs", "Petal Belt", "Coconut Canister",
+            "The Supreme Saturator", "Gummy Boots",
+        },
+        top = "Gummyballer",
+        after = { "PetalPlanter", "Coconut Belt", "PlentyPlanter" },
+    },
+}
 
 local function buy(items)
     -- Continue: what lacks materials does not hold up the steps after it
     return { Type = "Purchase", Data = items, Craft = true, Continue = true }
 end
 
-local function stage(comp, bees)
-    return { Type = "Hive", Data = comp, Bees = bees }
+-- The goals of a colour, the usual one first.
+function RoutePresets.goals(color)
+    local plan = PLANS[color]
+    return plan and { plan.top, "Porcelain Dipper", RoutePresets.EVERYTHING } or { RoutePresets.EVERYTHING }
 end
 
-RoutePresets.list = {
-    {
-        name = "Blue - Tide Popper",
-        note = "Blue hive, blue fields and blue gear up to the Tide Popper",
-        build = function()
-            return {
-                codes(),
-                { Type = "Field", Data = { "Blue Flower Field", "Bamboo Field", "Pine Tree Forest" } },
-                { Type = "Bees", Data = 50 },
-                { Type = "Event Bee", Data = { "Cobalt", "Tabby", "Festive" } },
-                stage("Blue - Starter", 15),
-                stage("Blue - Mid Game", 30),
-                stage("Blue - Endgame, 24 Buoyant", 45),
-                buy(table.clone(EARLY)),
-                buy({
-                    "Bubble Wand", "Elite Blue Guard", "CandyPlanter", "Blue ClayPlanter", "Mondo Belt Bag", "Blue Port-O-Hive",
-                    "Beekeeper's Boots", "Beekeeper's Mask", "Silver Soakers", "TackyPlanter", "Honeycomb Belt", "Bubble Mask",
-                    "Porcelain Dipper", "Cobalt Guard", "Porcelain Port-O-Hive", "Golden Gushers",
-                }),
-                buy({
-                    "PesticidePlanter", "Diamond Drenchers", "Diamond Mask", "Coconut Clogs", "Petal Belt", "Coconut Canister",
-                    "The Supreme Saturator",
-                }),
-                buy({ "Tide Popper" }),
-                buy({ "Gummy Boots", "HydroponicPlanter", "PetalPlanter", "Coconut Belt", "PlentyPlanter" }),
-            }
-        end,
-    },
-    {
-        name = "Red - Dark Scythe",
-        note = "Red hive, red fields and red gear up to the Dark Scythe",
-        build = function()
-            return {
-                codes(),
-                { Type = "Field", Data = { "Mushroom Field", "Strawberry Field", "Rose Field", "Pepper Patch" } },
-                { Type = "Bees", Data = 50 },
-                { Type = "Event Bee", Data = { "Crimson", "Tabby", "Festive" } },
-                stage("Red - Starter", 15),
-                stage("Red - Mid Game", 30),
-                stage("Red - Mythic Starter", 45),
-                buy(table.clone(EARLY)),
-                buy({
-                    "Scythe", "Elite Red Guard", "CandyPlanter", "Red ClayPlanter", "Mondo Belt Bag", "Red Port-O-Hive",
-                    "Beekeeper's Boots", "Beekeeper's Mask", "Silver Soakers", "TackyPlanter", "Spark Staff", "Honeycomb Belt",
-                    "Fire Mask", "Porcelain Dipper", "Crimson Guard", "Porcelain Port-O-Hive", "Golden Gushers",
-                }),
-                buy({
-                    "PesticidePlanter", "Diamond Drenchers", "Demon Mask", "Coconut Clogs", "Petal Belt", "Coconut Canister",
-                    "The Supreme Saturator",
-                }),
-                buy({ "Dark Scythe" }),
-                buy({ "Gummy Boots", "Heat-TreatedPlanter", "PetalPlanter", "Coconut Belt", "PlentyPlanter" }),
-            }
-        end,
-    },
-}
-
-function RoutePresets.names()
-    local names = { RoutePresets.BUILT_IN }
-    for _, preset in ipairs(RoutePresets.list) do
-        table.insert(names, preset.name)
-    end
-    return names
+function RoutePresets.nameOf(color, goal)
+    return PLANS[color] and color .. " - " .. goal or RoutePresets.BUILT_IN
 end
 
--- The route and note of a preset. The built-in one is {} (an empty route means Data.DefaultRoute).
-function RoutePresets.get(name)
+-- The colour and goal of a route's name, or nil for one the player saved.
+function RoutePresets.parse(name)
     if name == RoutePresets.BUILT_IN then
-        return {}, "The usual route: gear of every colour, any hive"
+        return RoutePresets.ANY, RoutePresets.EVERYTHING
     end
-    for _, preset in ipairs(RoutePresets.list) do
-        if preset.name == name then
-            return preset.build(), preset.note
+    for color in pairs(PLANS) do
+        for _, goal in ipairs(RoutePresets.goals(color)) do
+            if name == RoutePresets.nameOf(color, goal) then
+                return color, goal
+            end
         end
     end
     return nil
+end
+
+-- The route of that name and a note, or nil. The built-in one is {} (an empty route means
+-- Data.DefaultRoute).
+function RoutePresets.get(name)
+    local color, goal = RoutePresets.parse(name)
+    local plan = PLANS[color]
+    if not color then
+        return nil
+    elseif not plan then
+        return {}, "Gear of every colour, any hive"
+    end
+    local route = {
+        { Type = "Codes", Data = table.clone(Data.DefaultRoute[1].Data) },
+        { Type = "Field", Data = table.clone(plan.fields) },
+        { Type = "Bees", Data = 50 },
+        { Type = "Event Bee", Data = table.clone(plan.events) },
+    }
+    for _, stage in ipairs(plan.hives) do
+        table.insert(route, { Type = "Hive", Data = stage[2], Bees = stage[1] })
+    end
+    table.insert(route, buy(table.clone(EARLY)))
+    local stop = table.find(plan.mid, goal)
+    if stop then
+        table.insert(route, buy(table.move(plan.mid, 1, stop, 1, {})))
+        return route, ("%s fields, gear and hive up to the %s"):format(color, goal)
+    end
+    table.insert(route, buy(table.clone(plan.mid)))
+    table.insert(route, buy(table.clone(plan.late)))
+    table.insert(route, buy({ plan.top }))
+    if goal == RoutePresets.EVERYTHING then
+        table.insert(route, buy(table.clone(plan.after)))
+    end
+    return route, ("%s fields, gear and hive up to the %s"):format(color, goal == plan.top and goal or "last item")
 end
 
 return RoutePresets

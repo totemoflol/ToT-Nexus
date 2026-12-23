@@ -210,7 +210,7 @@ return {
         interval = 20, -- seconds between purchase checks
         preset = "Balanced", -- the preset or saved route loaded last (its name only)
         saved = {}, -- the player's own routes: name -> route
-        editstep = 1, -- the step open in the route editor
+        openstep = 0, -- the step open in the route editor (0 = the overview)
         buildhive = true, -- the Hive builder follows the route's hive stages (within hive.rjbudget)
         grind = false, -- farm the fields and dispensers that give what the next item is short of
         blendermessages = false, -- show a message when the Blender takes, finishes or refuses an order

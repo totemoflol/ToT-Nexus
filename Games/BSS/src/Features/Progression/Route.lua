@@ -146,12 +146,12 @@ end
 
 -- What the route editor calls each kind of step, in the order of its list.
 Route.KINDS = {
-    { Type = "Purchase", Name = "Buy Items" },
-    { Type = "Hive", Name = "Hive Stage" },
-    { Type = "Field", Name = "Farm Fields" },
-    { Type = "Bees", Name = "Bee Goal" },
+    { Type = "Purchase", Name = "Items To Buy" },
+    { Type = "Hive", Name = "Hive To Build" },
+    { Type = "Field", Name = "Fields To Farm" },
+    { Type = "Bees", Name = "Bees To Reach" },
     { Type = "Event Bee", Name = "Event Bees" },
-    { Type = "Codes", Name = "Codes" },
+    { Type = "Codes", Name = "Codes To Redeem" },
 }
 
 function Route.kindName(kind)
@@ -188,28 +188,37 @@ function Route.stageFor(route, bees)
     return best, bestIndex
 end
 
+local function names(data, limit)
+    local shown = {}
+    for index = 1, math.min(#data, limit) do
+        shown[index] = Data.itemLabel(tostring(data[index]))
+    end
+    return table.concat(shown, ", ")
+end
+
+-- A step in plain words.
 function Route.label(step)
     if type(step) ~= "table" then
         return "?"
     end
     local data = Route.dataList(step.Data)
     if step.Type == "Hive" then
-        return ("Hive: %s"):format(tostring(step.Data))
-    elseif #data == 0 then
-        return Route.kindName(step.Type) .. ": empty"
+        local from = tonumber(step.Bees) or 0
+        return from > 0 and ("Hive from %d bees: %s"):format(from, tostring(step.Data)) or "Hive: " .. tostring(step.Data)
     elseif step.Type == "Bees" then
-        return ("Bees to %s"):format(tostring(step.Data))
-    elseif step.Type == "Purchase" or step.Type == "Field" or step.Type == "Codes" then
-        local name = step.Type == "Purchase" and "Buy" or step.Type
-        local shown = {}
-        for index = 1, math.min(#data, 3) do
-            shown[index] = Data.itemLabel(tostring(data[index]))
-        end
-        local text = table.concat(shown, ", ")
-        if #data > 3 then
-            text ..= (", +%d"):format(#data - 3)
-        end
-        return ("%s: %s"):format(name, text)
+        return ("Grow to %s bees"):format(tostring(step.Data))
+    elseif step.Type == "Present" then
+        return "Beesmas presents (not run)"
+    elseif #data == 0 then
+        return Route.kindName(step.Type) .. ": tap to fill in"
+    elseif step.Type == "Purchase" then
+        return #data <= 2 and "Buy " .. names(data, 2) or ("Buy %d items: %s ..."):format(#data, names(data, 2))
+    elseif step.Type == "Field" then
+        return #data == 1 and "Farm " .. names(data, 1) or ("Farm the best of %d fields"):format(#data)
+    elseif step.Type == "Codes" then
+        return ("Redeem %d codes"):format(#data)
+    elseif step.Type == "Event Bee" then
+        return "Get event bees: " .. names(data, 4)
     end
     return tostring(step.Type)
 end

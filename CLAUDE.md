@@ -1608,6 +1608,13 @@ Offline scenes `route` and `routeui`. Live (BJDHC1, 22 bees, build 5cacdfe, spen
 Field (92 -> 95 in 55 s) for the Candy Planter; no trip to the hive without an egg. NOT seen live: a stage rolling with Royal Jelly, a
 purchase from the presets, crafting (the Blender needs 15 badges there), Red, the look on screen. `PREVIOUS_BUILD` is 5cacdfe.
 
+Changed 2026-12-23 (owner: simpler, easier for players to use and build): the Progression tab has two views now. Overview: the
+switch, Hive Colour (Blue / Red / White / Any) and Goal, which write the whole route (`RoutePresets.get("Blue - Tide Popper")`; Any =
+the built-in route "Balanced"), Your Route in plain words (`Route.label`), Next Goal, Bees; the rest is closed under More Options and
+Save And Share. Pressing a step opens it (`progression.openstep`, local, 0 = overview): only that step's controls, and for a hive step
+its grid on the right. New control `Section:AddChoice` (`UI/Controls/Choice.lua`). Undo also brings the colour back. White goes for
+the Gummyballer (10T honey, read live); its Starter and Mid Game hives are our own mix. Offline: scenes `route`, `routeui`.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

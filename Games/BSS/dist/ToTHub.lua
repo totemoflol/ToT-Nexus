@@ -1593,7 +1593,7 @@ return {
         interval = 20, -- seconds between purchase checks
         preset = "Balanced", -- the preset or saved route loaded last (its name only)
         saved = {}, -- the player's own routes: name -> route
-        editstep = 1, -- the step open in the route editor
+        openstep = 0, -- the step open in the route editor (0 = the overview)
         buildhive = true, -- the Hive builder follows the route's hive stages (within hive.rjbudget)
         grind = false, -- farm the fields and dispensers that give what the next item is short of
         blendermessages = false, -- show a message when the Blender takes, finishes or refuses an order
@@ -13595,7 +13595,14 @@ local LOG_AGAIN = 600 -- seconds before the same line (whatever its numbers) is 
 local lastLogged = {} -- the text without its numbers -> os.clock()
 local warnedTypes = {}
 local UNDO_STEPS = 20
-local undo = {} -- the routes before the last edits
+local undo = {} -- { route, name } before the last edits
+
+local function remember()
+    table.insert(undo, { route = Util.deepCopy(Config.get("progression.route") or {}), name = Config.get("progression.preset") })
+    if #undo > UNDO_STEPS then
+        table.remove(undo, 1)
+    end
+end
 
 -- Route helpers ----------------------------------------------------------
 
@@ -13629,7 +13636,8 @@ function AutoProgression.importRoute(text)
     if problem then
         return false, "Invalid route data (" .. problem .. ")"
     end
-    table.insert(undo, Util.deepCopy(Config.get("progression.route") or {}))
+    remember()
+    Config.set("progression.preset", "Imported")
     Config.set("progression.route", route)
     AutoProgression.resetProgress() -- Atlas: cache.time = nil
     Logger.info("Auto Progression: route imported (" .. #route .. " steps)")
@@ -13650,15 +13658,11 @@ end
 
 -- `change(route)` edits a copy of the route in use; returning false drops the edit.
 function AutoProgression.editRoute(change)
-    local before = Util.deepCopy(Config.get("progression.route") or {})
     local route = Util.deepCopy(AutoProgression.route())
     if change(route) == false or #route == 0 then
         return false
     end
-    table.insert(undo, before)
-    if #undo > UNDO_STEPS then
-        table.remove(undo, 1)
-    end
+    remember()
     Config.set("progression.route", route)
     return true
 end
@@ -13668,19 +13672,26 @@ function AutoProgression.undoEdit()
     if not before then
         return false
     end
-    Config.set("progression.route", before)
+    Config.set("progression.preset", before.name)
+    Config.set("progression.route", before.route)
     return true
 end
 
--- The presets and the player's own routes, by name.
-function AutoProgression.presetNames()
-    local names = RoutePresets.names()
+-- A route to build from nothing: only a bee goal.
+function AutoProgression.newRoute()
+    remember()
+    Config.set("progression.preset", "My Route")
+    Config.set("progression.route", { Route.newStep("Bees") })
+end
+
+-- The player's own routes, by name.
+function AutoProgression.savedNames()
     local own = {}
     for name in pairs(Config.get("progression.saved") or {}) do
         table.insert(own, name)
     end
     table.sort(own)
-    return table.move(own, 1, #own, #names + 1, names)
+    return own
 end
 
 local function presetRoute(name)
@@ -13706,7 +13717,7 @@ function AutoProgression.loadPreset(name)
     if not route then
         return nil
     end
-    table.insert(undo, Util.deepCopy(Config.get("progression.route") or {}))
+    remember()
     Config.set("progression.preset", name)
     Config.set("progression.route", route)
     if #route > 0 and not (Config.get("progression.saved") or {})[name] then
@@ -14192,9 +14203,21 @@ function AutoProgression.stepState(step)
         end
         return ("%d/%d"):format(used, #data), used == #data
     elseif step.Type == "Event Bee" then
-        return tostring(#data), false
+        return "", false
     end
     return "not run", false
+end
+
+-- Items of the whole route that need nothing more, and all of them.
+function AutoProgression.itemProgress()
+    local done, total = 0, 0
+    for _, step in ipairs(AutoProgression.route()) do
+        for _, item in ipairs(step.Type == "Purchase" and Route.dataList(step.Data) or {}) do
+            total += 1
+            done += AutoProgression.itemState(item) ~= "open" and 1 or 0
+        end
+    end
+    return done, total
 end
 
 function AutoProgression.currentStep()
@@ -14567,7 +14590,7 @@ function AutoProgression.status()
     end
     local route = AutoProgression.route()
     local step = currentIndex and route[currentIndex]
-    local position = step and ("Step %d/%d: %s"):format(currentIndex, #route, Route.label(step)) or "Route complete"
+    local position = step and ("Step %d of %d: %s"):format(currentIndex, #route, Route.label(step)) or "Route complete"
     local blender = Blender.busy() and ("\nBlender: " .. Blender.status()) or ""
     return position .. "\n" .. statusText .. blender
 end
@@ -15239,12 +15262,12 @@ end
 
 -- What the route editor calls each kind of step, in the order of its list.
 Route.KINDS = {
-    { Type = "Purchase", Name = "Buy Items" },
-    { Type = "Hive", Name = "Hive Stage" },
-    { Type = "Field", Name = "Farm Fields" },
-    { Type = "Bees", Name = "Bee Goal" },
+    { Type = "Purchase", Name = "Items To Buy" },
+    { Type = "Hive", Name = "Hive To Build" },
+    { Type = "Field", Name = "Fields To Farm" },
+    { Type = "Bees", Name = "Bees To Reach" },
     { Type = "Event Bee", Name = "Event Bees" },
-    { Type = "Codes", Name = "Codes" },
+    { Type = "Codes", Name = "Codes To Redeem" },
 }
 
 function Route.kindName(kind)
@@ -15281,28 +15304,37 @@ function Route.stageFor(route, bees)
     return best, bestIndex
 end
 
+local function names(data, limit)
+    local shown = {}
+    for index = 1, math.min(#data, limit) do
+        shown[index] = Data.itemLabel(tostring(data[index]))
+    end
+    return table.concat(shown, ", ")
+end
+
+-- A step in plain words.
 function Route.label(step)
     if type(step) ~= "table" then
         return "?"
     end
     local data = Route.dataList(step.Data)
     if step.Type == "Hive" then
-        return ("Hive: %s"):format(tostring(step.Data))
-    elseif #data == 0 then
-        return Route.kindName(step.Type) .. ": empty"
+        local from = tonumber(step.Bees) or 0
+        return from > 0 and ("Hive from %d bees: %s"):format(from, tostring(step.Data)) or "Hive: " .. tostring(step.Data)
     elseif step.Type == "Bees" then
-        return ("Bees to %s"):format(tostring(step.Data))
-    elseif step.Type == "Purchase" or step.Type == "Field" or step.Type == "Codes" then
-        local name = step.Type == "Purchase" and "Buy" or step.Type
-        local shown = {}
-        for index = 1, math.min(#data, 3) do
-            shown[index] = Data.itemLabel(tostring(data[index]))
-        end
-        local text = table.concat(shown, ", ")
-        if #data > 3 then
-            text ..= (", +%d"):format(#data - 3)
-        end
-        return ("%s: %s"):format(name, text)
+        return ("Grow to %s bees"):format(tostring(step.Data))
+    elseif step.Type == "Present" then
+        return "Beesmas presents (not run)"
+    elseif #data == 0 then
+        return Route.kindName(step.Type) .. ": tap to fill in"
+    elseif step.Type == "Purchase" then
+        return #data <= 2 and "Buy " .. names(data, 2) or ("Buy %d items: %s ..."):format(#data, names(data, 2))
+    elseif step.Type == "Field" then
+        return #data == 1 and "Farm " .. names(data, 1) or ("Farm the best of %d fields"):format(#data)
+    elseif step.Type == "Codes" then
+        return ("Redeem %d codes"):format(#data)
+    elseif step.Type == "Event Bee" then
+        return "Get event bees: " .. names(data, 4)
     end
     return tostring(step.Type)
 end
@@ -21520,6 +21552,24 @@ HiveComps.list = {
         source = "bee colours read from the game (BeeTypes)",
     },
     {
+        name = "White - Mid Game",
+        color = "White",
+        stage = "Mid",
+        basis = "own mix",
+        bees = { HoneyBee = 6, ShockedBee = 6, CommanderBee = 5, MusicBee = 4, CarpenterBee = 4, BabyBee = 3, HastyBee = 2 },
+        note = "Colourless Epics (Honey, Shocked, Commander) and Legendaries (Music, Carpenter, Baby) that lead up to the Vector hives. The split of these 30 bees is ToT Hub's own.",
+        source = "bee colours read from the game (BeeTypes)",
+    },
+    {
+        name = "White - Starter",
+        color = "White",
+        stage = "Early",
+        basis = "own mix",
+        bees = { HastyBee = 3, LookerBee = 3, HoneyBee = 3, ShockedBee = 3, CommanderBee = 3 },
+        note = "Colourless Rare and Epic bees, three of each: every one of them comes out of plain Royal Jelly. The split is ToT Hub's own.",
+        source = "bee colours read from the game (BeeTypes)",
+    },
+    {
         name = "White - Vector Core",
         color = "White",
         stage = "Endgame",
@@ -25310,16 +25360,18 @@ end
 BUNDLED_MODULES["Game/RoutePresets"] = function(...)
 --[[
     Game/RoutePresets.lua
-    Ready-made Auto Progression routes (Progression tab > Preset), in the format of
-    Features/Progression/Route.lua.
+    Writes an Auto Progression route from a hive colour and a goal (Progression tab), in the format of
+    Features/Progression/Route.lua. "Blue - Tide Popper" is the route's name in the settings.
 
-    Blue ends at the Tide Popper, Red at the Dark Scythe. The order follows the shop prices and the
-    materials read from the game (ItemPackages.GetCost, 2026-12-23):
+    The order follows the shop prices and the materials read from the game (ItemPackages.GetCost,
+    2026-12-23), for example
         Tide Popper  2.5T honey, 1500 Blue Extract, 150 Stinger, 150 Tropical Drink, 75 Swirled Wax,
                      50 Super Smoothie, 3 Comforting Vial
         Dark Scythe  2.5T honey, 1500 Red Extract, 150 Stinger, 100 Hard Wax, 50 Caustic Wax,
                      50 Super Smoothie, 3 Invigorating Vial
-    The hive stages are comps of Game/HiveComps.lua by name.
+        Gummyballer  10T honey, 1500 Glue, 2000 Gumdrops, 50 Caustic Wax, 50 Super Smoothie,
+                     5 Turpentine, 3 Satisfying Vial
+    The hives are comps of Game/HiveComps.lua by name.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -25328,7 +25380,10 @@ local Data = require("Game/Data")
 
 local RoutePresets = {}
 
-RoutePresets.BUILT_IN = "Balanced"
+RoutePresets.BUILT_IN = "Balanced" -- any hive: the route used when nothing was chosen
+RoutePresets.ANY = "Any"
+RoutePresets.EVERYTHING = "Everything"
+RoutePresets.COLORS = { "Blue", "Red", "White", RoutePresets.ANY }
 
 -- cheap gear every hive wants, in price order
 local EARLY = {
@@ -25337,95 +25392,125 @@ local EARLY = {
     "Honey Dipper", "Hiking Boots", "Propeller Hat", "Glider",
 }
 
-local function codes()
-    return { Type = "Codes", Data = table.clone(Data.DefaultRoute[1].Data) }
-end
+--[[
+    fields   from the first bee to the best
+    events   event bees of that colour
+    hives    { bees, comp }
+    mid      up to the Golden Gushers, in price order; late: up to the last collector; after: beyond it
+    top      the last collector
+]]
+local PLANS = {
+    Blue = {
+        fields = { "Blue Flower Field", "Bamboo Field", "Pine Tree Forest" },
+        events = { "Cobalt", "Tabby", "Festive" },
+        hives = { { 15, "Blue - Starter" }, { 30, "Blue - Mid Game" }, { 45, "Blue - Endgame, 24 Buoyant" } },
+        mid = {
+            "Bubble Wand", "Elite Blue Guard", "CandyPlanter", "Blue ClayPlanter", "Mondo Belt Bag", "Blue Port-O-Hive",
+            "Beekeeper's Boots", "Beekeeper's Mask", "Silver Soakers", "TackyPlanter", "Honeycomb Belt", "Bubble Mask",
+            "Porcelain Dipper", "Cobalt Guard", "Porcelain Port-O-Hive", "Golden Gushers",
+        },
+        late = {
+            "PesticidePlanter", "Diamond Drenchers", "Diamond Mask", "Coconut Clogs", "Petal Belt", "Coconut Canister",
+            "The Supreme Saturator",
+        },
+        top = "Tide Popper",
+        after = { "Gummy Boots", "HydroponicPlanter", "PetalPlanter", "Coconut Belt", "PlentyPlanter" },
+    },
+    Red = {
+        fields = { "Mushroom Field", "Strawberry Field", "Rose Field", "Pepper Patch" },
+        events = { "Crimson", "Tabby", "Festive" },
+        hives = { { 15, "Red - Starter" }, { 30, "Red - Mid Game" }, { 45, "Red - Mythic Starter" } },
+        mid = {
+            "Scythe", "Elite Red Guard", "CandyPlanter", "Red ClayPlanter", "Mondo Belt Bag", "Red Port-O-Hive",
+            "Beekeeper's Boots", "Beekeeper's Mask", "Silver Soakers", "TackyPlanter", "Spark Staff", "Honeycomb Belt",
+            "Fire Mask", "Porcelain Dipper", "Crimson Guard", "Porcelain Port-O-Hive", "Golden Gushers",
+        },
+        late = {
+            "PesticidePlanter", "Diamond Drenchers", "Demon Mask", "Coconut Clogs", "Petal Belt", "Coconut Canister",
+            "The Supreme Saturator",
+        },
+        top = "Dark Scythe",
+        after = { "Gummy Boots", "Heat-TreatedPlanter", "PetalPlanter", "Coconut Belt", "PlentyPlanter" },
+    },
+    White = {
+        fields = { "Sunflower Field", "Pineapple Patch", "Pumpkin Patch", "Coconut Field" },
+        events = { "Tabby", "Photon", "Festive" },
+        hives = { { 15, "White - Starter" }, { 30, "White - Mid Game" }, { 45, "White - Vector Core" } },
+        mid = {
+            "Bubble Wand", "CandyPlanter", "Mondo Belt Bag", "Beekeeper's Boots", "Beekeeper's Mask", "Silver Soakers",
+            "TackyPlanter", "Spark Staff", "Honeycomb Belt", "Porcelain Dipper", "Porcelain Port-O-Hive", "Golden Gushers",
+        },
+        late = {
+            "PesticidePlanter", "Diamond Drenchers", "Gummy Mask", "Coconut Clogs", "Petal Belt", "Coconut Canister",
+            "The Supreme Saturator", "Gummy Boots",
+        },
+        top = "Gummyballer",
+        after = { "PetalPlanter", "Coconut Belt", "PlentyPlanter" },
+    },
+}
 
 local function buy(items)
     -- Continue: what lacks materials does not hold up the steps after it
     return { Type = "Purchase", Data = items, Craft = true, Continue = true }
 end
 
-local function stage(comp, bees)
-    return { Type = "Hive", Data = comp, Bees = bees }
+-- The goals of a colour, the usual one first.
+function RoutePresets.goals(color)
+    local plan = PLANS[color]
+    return plan and { plan.top, "Porcelain Dipper", RoutePresets.EVERYTHING } or { RoutePresets.EVERYTHING }
 end
 
-RoutePresets.list = {
-    {
-        name = "Blue - Tide Popper",
-        note = "Blue hive, blue fields and blue gear up to the Tide Popper",
-        build = function()
-            return {
-                codes(),
-                { Type = "Field", Data = { "Blue Flower Field", "Bamboo Field", "Pine Tree Forest" } },
-                { Type = "Bees", Data = 50 },
-                { Type = "Event Bee", Data = { "Cobalt", "Tabby", "Festive" } },
-                stage("Blue - Starter", 15),
-                stage("Blue - Mid Game", 30),
-                stage("Blue - Endgame, 24 Buoyant", 45),
-                buy(table.clone(EARLY)),
-                buy({
-                    "Bubble Wand", "Elite Blue Guard", "CandyPlanter", "Blue ClayPlanter", "Mondo Belt Bag", "Blue Port-O-Hive",
-                    "Beekeeper's Boots", "Beekeeper's Mask", "Silver Soakers", "TackyPlanter", "Honeycomb Belt", "Bubble Mask",
-                    "Porcelain Dipper", "Cobalt Guard", "Porcelain Port-O-Hive", "Golden Gushers",
-                }),
-                buy({
-                    "PesticidePlanter", "Diamond Drenchers", "Diamond Mask", "Coconut Clogs", "Petal Belt", "Coconut Canister",
-                    "The Supreme Saturator",
-                }),
-                buy({ "Tide Popper" }),
-                buy({ "Gummy Boots", "HydroponicPlanter", "PetalPlanter", "Coconut Belt", "PlentyPlanter" }),
-            }
-        end,
-    },
-    {
-        name = "Red - Dark Scythe",
-        note = "Red hive, red fields and red gear up to the Dark Scythe",
-        build = function()
-            return {
-                codes(),
-                { Type = "Field", Data = { "Mushroom Field", "Strawberry Field", "Rose Field", "Pepper Patch" } },
-                { Type = "Bees", Data = 50 },
-                { Type = "Event Bee", Data = { "Crimson", "Tabby", "Festive" } },
-                stage("Red - Starter", 15),
-                stage("Red - Mid Game", 30),
-                stage("Red - Mythic Starter", 45),
-                buy(table.clone(EARLY)),
-                buy({
-                    "Scythe", "Elite Red Guard", "CandyPlanter", "Red ClayPlanter", "Mondo Belt Bag", "Red Port-O-Hive",
-                    "Beekeeper's Boots", "Beekeeper's Mask", "Silver Soakers", "TackyPlanter", "Spark Staff", "Honeycomb Belt",
-                    "Fire Mask", "Porcelain Dipper", "Crimson Guard", "Porcelain Port-O-Hive", "Golden Gushers",
-                }),
-                buy({
-                    "PesticidePlanter", "Diamond Drenchers", "Demon Mask", "Coconut Clogs", "Petal Belt", "Coconut Canister",
-                    "The Supreme Saturator",
-                }),
-                buy({ "Dark Scythe" }),
-                buy({ "Gummy Boots", "Heat-TreatedPlanter", "PetalPlanter", "Coconut Belt", "PlentyPlanter" }),
-            }
-        end,
-    },
-}
-
-function RoutePresets.names()
-    local names = { RoutePresets.BUILT_IN }
-    for _, preset in ipairs(RoutePresets.list) do
-        table.insert(names, preset.name)
-    end
-    return names
+function RoutePresets.nameOf(color, goal)
+    return PLANS[color] and color .. " - " .. goal or RoutePresets.BUILT_IN
 end
 
--- The route and note of a preset. The built-in one is {} (an empty route means Data.DefaultRoute).
-function RoutePresets.get(name)
+-- The colour and goal of a route's name, or nil for one the player saved.
+function RoutePresets.parse(name)
     if name == RoutePresets.BUILT_IN then
-        return {}, "The usual route: gear of every colour, any hive"
+        return RoutePresets.ANY, RoutePresets.EVERYTHING
     end
-    for _, preset in ipairs(RoutePresets.list) do
-        if preset.name == name then
-            return preset.build(), preset.note
+    for color in pairs(PLANS) do
+        for _, goal in ipairs(RoutePresets.goals(color)) do
+            if name == RoutePresets.nameOf(color, goal) then
+                return color, goal
+            end
         end
     end
     return nil
+end
+
+-- The route of that name and a note, or nil. The built-in one is {} (an empty route means
+-- Data.DefaultRoute).
+function RoutePresets.get(name)
+    local color, goal = RoutePresets.parse(name)
+    local plan = PLANS[color]
+    if not color then
+        return nil
+    elseif not plan then
+        return {}, "Gear of every colour, any hive"
+    end
+    local route = {
+        { Type = "Codes", Data = table.clone(Data.DefaultRoute[1].Data) },
+        { Type = "Field", Data = table.clone(plan.fields) },
+        { Type = "Bees", Data = 50 },
+        { Type = "Event Bee", Data = table.clone(plan.events) },
+    }
+    for _, stage in ipairs(plan.hives) do
+        table.insert(route, { Type = "Hive", Data = stage[2], Bees = stage[1] })
+    end
+    table.insert(route, buy(table.clone(EARLY)))
+    local stop = table.find(plan.mid, goal)
+    if stop then
+        table.insert(route, buy(table.move(plan.mid, 1, stop, 1, {})))
+        return route, ("%s fields, gear and hive up to the %s"):format(color, goal)
+    end
+    table.insert(route, buy(table.clone(plan.mid)))
+    table.insert(route, buy(table.clone(plan.late)))
+    table.insert(route, buy({ plan.top }))
+    if goal == RoutePresets.EVERYTHING then
+        table.insert(route, buy(table.clone(plan.after)))
+    end
+    return route, ("%s fields, gear and hive up to the %s"):format(color, goal == plan.top and goal or "last item")
 end
 
 return RoutePresets
@@ -29377,14 +29462,15 @@ end
 BUNDLED_MODULES["Tabs/Progression"] = function(...)
 --[[
     Tabs/Progression.lua
-    Auto Progression (Features/Progression/): choose a route, change it, and see how far it is.
+    Auto Progression (Features/Progression/) in two views.
 
-    Auto Progression  the switch, the preset (Blue, Red, Balanced or the player's own) and its options
-    Route             the steps in order; press one to edit it in the card below
-    Edit Step         the controls that fit the chosen step
-    Hive Stages       the hive the route builds from a bee count on: the same grid as the Hive tab,
-                      one per stage. The builder, budget and protection are the Hive tab's own.
-    Materials         what the next item still needs, and Farm Missing Materials (Grind.lua)
+    Overview   Auto Progression  the switch, Hive Colour and Goal: the route writes itself
+               Your Route        the steps in plain words; press one to open it
+               Next Goal         what is being collected, and Farm Missing Materials
+               Bees              the hive being built and the Royal Jelly it may use
+               More Options, Save And Share (closed)
+    A step     Back / Earlier / Later / Delete and only the controls that fit this step; a hive step shows
+               its hive on the right, the same grid as in the Hive tab
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -29396,6 +29482,7 @@ local Data = require("Game/Data")
 local Hive = require("Game/Hive")
 local HiveComps = require("Game/HiveComps")
 local HivePlan = require("Game/HivePlan")
+local RoutePresets = require("Game/RoutePresets")
 local BeePicker = require("UI/BeePicker")
 local HiveGrid = require("UI/HiveGrid")
 local OrderList = require("UI/OrderList")
@@ -29405,7 +29492,8 @@ local AutoProgression = require("Features/Progression/AutoProgression")
 local Grind = require("Features/Progression/Grind")
 local Route = require("Features/Progression/Route")
 
-local ROUTE, STEP = "progression.route", "progression.editstep"
+local ROUTE, STEP, PRESET = "progression.route", "progression.openstep", "progression.preset"
+local MATERIALS = 6 -- lines under Next Goal
 local EVENT_BEES = { "Bear", "Cobalt", "Crimson", "Digital", "Festive", "Gummy", "Photon", "Puppy", "Tabby", "Vicious", "Windy" }
 local GROUPS = { "tools", "accessories", "sprinklers", "planters", "gliders" }
 local NOT_SOLD = { ["Rage Guard"] = true, ["Bubble Guard"] = true, ["Fire Guard"] = true } -- no price in the game
@@ -29413,6 +29501,21 @@ local ITEM_NOTES = {
     owned = { "owned", "Good" },
     skipped = { "skipped", "Caution" },
     better = { "have better", "Hint" },
+}
+local DOTS = {
+    Blue = Color3.fromRGB(84, 150, 255),
+    Red = Color3.fromRGB(240, 88, 88),
+    White = Color3.fromRGB(236, 236, 240),
+    Any = Color3.fromRGB(235, 196, 46),
+}
+local HINTS = {
+    Purchase = "Bought from top to bottom. Tick more under Choose Items",
+    Hive = "The bees to build. Start from a ready-made hive, then tap a cell on the right to change it",
+    Field = "Autofarm works in the ticked field that needs the most bees you have",
+    Bees = "Buys hive slots and hatches eggs until the hive has this many bees",
+    Codes = "Separate the codes with commas. Each is redeemed once",
+    ["Event Bee"] = "Claimed for free, or bought while the event shop sells them",
+    Present = "Kept for Beesmas. ToT Hub does not open presents",
 }
 
 local function itemOptions()
@@ -29461,151 +29564,343 @@ return function(window)
         window:Notify("Auto Progression", message, seconds)
     end
 
-    -- the step being edited: route, step, index
-    local function editing()
+    -- The step that is open: step, index, route; nil in the overview.
+    local function opened()
         local route = AutoProgression.route()
-        local index = math.clamp(tonumber(Config.get(STEP)) or 1, 1, #route)
-        return route, route[index], index
+        local index = tonumber(Config.get(STEP)) or 0
+        return route[index], index, route
     end
-    local function choose(index)
+    local function open(index)
         Config.setLocal(STEP, index)
+        for _, column in ipairs({ tab.Left, tab.Right }) do
+            column.CanvasPosition = Vector2.zero
+        end
     end
-    -- changes the step being edited, or the one at `at`
-    local function edit(change, at)
-        local _, _, index = editing()
+    local function edit(change)
+        local _, index = opened()
         AutoProgression.editRoute(function(route)
-            return change(route[at or index], route)
+            if not route[index] then
+                return false
+            end
+            return change(route[index], route)
         end)
     end
-    -- a value of the edited step that follows the route and the choice
-    local function bound(get, set)
+    -- A value of the open step when it is of `kind` (else `empty`); it follows the route and the choice.
+    local function bound(kind, empty, get, set)
         return {
             Flags = { ROUTE, STEP },
             Get = function()
-                local _, step = editing()
-                return get(step)
+                local step = opened()
+                if step and (kind == nil or step.Type == kind) then
+                    return get(step)
+                end
+                return empty
             end,
             Set = function(value)
                 edit(function(step)
+                    if kind and step.Type ~= kind then
+                        return false
+                    end
                     return set(step, value)
                 end)
             end,
         }
     end
 
-    -- Left column ------------------------------------------------------------
+    -- Overview, left ---------------------------------------------------------
     local main = tab:AddSection("Auto Progression")
     main:AddSwitch({
         Text = "Auto Progression",
         Flag = "progression.enabled",
-        Tooltip = "Works through the route below: buys items, hatches and rolls bees, picks fields, redeems codes",
+        Tooltip = "Follows Your Route by itself: buys the items, grows and builds the hive, picks fields, redeems codes",
     })
     local status = main:AddLabel({ Text = AutoProgression.status(), Sub = true })
-    main:AddDropdown({
-        Text = "Preset",
-        Wide = true,
-        Options = AutoProgression.presetNames,
-        Tooltip = "Blue goes for the Tide Popper, Red for the Dark Scythe, each with its own fields, gear and hive. Balanced fits any hive. Blue and Red also switch Farm Missing Materials on. Loading one replaces the route (Undo brings it back)",
+    local meter = Widgets.meter(main, "Items")
+
+    -- loads the route of a colour and goal, or one the player saved
+    local function load(name)
+        local note = AutoProgression.loadPreset(name)
+        if note then
+            notify(note .. ". Undo brings your old route back", 5)
+        end
+    end
+    local function shownColor()
+        return (RoutePresets.parse(Config.get(PRESET)))
+    end
+    main:AddChoice({
+        Text = "Hive Colour",
+        Options = RoutePresets.COLORS,
+        Dots = DOTS,
+        Tooltip = "Writes the whole route for this colour: its fields, gear and hives. Any = gear of every colour, and no hive is built",
         Compute = {
-            Flags = { "progression.preset", ROUTE },
-            Get = AutoProgression.presetLabel,
-            Set = function(name)
-                local note = AutoProgression.loadPreset(name)
-                if note then
-                    choose(1)
-                    notify(("Loaded %s. %s"):format(name, note), 5)
-                end
+            Flags = { PRESET },
+            Get = shownColor,
+            Set = function(color)
+                load(RoutePresets.nameOf(color, RoutePresets.goals(color)[1]))
             end,
         },
     })
-    main:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
-    main:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0", Tooltip = "Auto Progression never spends below this much honey" })
-
-    -- Route
-    local routeCard = tab:AddSection("Route")
-    local list = OrderList.new(routeCard, {
-        Rows = 9,
-        Select = choose,
-        Move = function(from, to)
-            AutoProgression.editRoute(function(route)
-                table.insert(route, to, table.remove(route, from))
-            end)
-            choose(to)
+    local goalBox = main:AddDropdown({
+        Text = "Goal",
+        Wide = true,
+        Options = function()
+            return RoutePresets.goals(shownColor())
         end,
-        Remove = function(index)
-            local removed = AutoProgression.editRoute(function(route)
-                if #route < 2 then
-                    return false
-                end
-                table.remove(route, index)
-            end)
-            if not removed then
-                notify("A route needs at least one step", 3)
-            end
-        end,
+        Tooltip = "How far the route goes",
+        Compute = {
+            Flags = { PRESET },
+            Get = function()
+                local _, goal = RoutePresets.parse(Config.get(PRESET))
+                return goal
+            end,
+            Set = function(goal)
+                load(RoutePresets.nameOf(shownColor(), goal))
+            end,
+        },
     })
+    local savedBox = main:AddDropdown({
+        Text = "My Routes",
+        Wide = true,
+        Options = AutoProgression.savedNames,
+        Tooltip = "The routes you saved under Save And Share",
+        Compute = {
+            Flags = { PRESET },
+            Get = function()
+                return shownColor() == nil and tostring(Config.get(PRESET)) or "Choose"
+            end,
+            Set = load,
+        },
+    })
+
+    local routeCard = tab:AddSection("Your Route")
+    local routeNote = routeCard:AddLabel({ Text = "Tap a step to change it", Sub = true })
+    local list = OrderList.new(routeCard, { Rows = 14, Select = open })
     local kinds = {}
     for index, entry in ipairs(Route.KINDS) do
         kinds[index] = entry.Name
     end
     routeCard:AddDropdown({
-        Text = "Add Step",
+        Text = "Add A Step",
         Action = true,
         Wide = true,
         Options = kinds,
-        Tooltip = "Adds a step under the chosen one. Hive stages, bee goals and fields run alongside the rest; items are bought in order",
+        Tooltip = "Opens the new step so you can fill it in. It goes to the end; move it with Earlier",
         Callback = function(name)
-            local _, _, index = editing()
             for _, entry in ipairs(Route.KINDS) do
                 if entry.Name == name then
                     AutoProgression.editRoute(function(route)
-                        table.insert(route, index + 1, Route.newStep(entry.Type, Hive.beeCount()))
+                        table.insert(route, Route.newStep(entry.Type, Hive.beeCount()))
                     end)
+                    open(#AutoProgression.route())
                 end
             end
-            choose(index + 1)
-            list:Show(index + 1)
         end,
     })
-    routeCard:AddButton({
+    local routeButtons = routeCard:AddRow()
+    routeButtons:AddButton({
         Text = "Undo",
-        Tooltip = "Takes back the last change to the route (up to 20, until you close the script)",
         Callback = function()
             if not AutoProgression.undoEdit() then
                 notify("Nothing to undo", 2)
             end
         end,
     })
+    routeButtons:AddButton({
+        Text = "Start Empty",
+        Tooltip = "A new route with just a bee goal, to build your own from",
+        Callback = function()
+            AutoProgression.newRoute()
+            notify("Empty route. Use Add A Step, then save it under Save And Share", 5)
+        end,
+    })
 
-    -- Edit Step: every kind has its controls here, only those of the chosen step are shown
-    local card = tab:AddSection("Edit Step")
-    local title = card:AddLabel({ Text = "Step 1" })
-    local shownFor = {} -- { frame, kind -> true }
-    local function only(kindsOf, ...)
-        for _, frame in ipairs({ ... }) do
-            table.insert(shownFor, { frame, kindsOf })
+    -- Overview, right --------------------------------------------------------
+    local goalCard = tab:AddSection("Next Goal", true)
+    local goal = Widgets.headline(goalCard)
+    local lines = Widgets.lines(goalCard, MATERIALS)
+    goalCard:AddSwitch({
+        Text = "Farm Missing Materials",
+        Flag = "progression.grind",
+        Tooltip = "Farms the fields that drop what the next item needs and claims the dispensers that give it. Quests go first",
+    })
+
+    local bees = tab:AddSection("Bees", true)
+    local hiveStatus = bees:AddLabel({ Text = "-", Sub = true })
+    bees:AddSwitch({
+        Text = "Build The Hive",
+        Flag = "progression.buildhive",
+        Tooltip = "Works towards the hive steps of your route. A plan you are building in the Hive tab goes first",
+    })
+    bees:AddTextbox({
+        Text = "Royal Jelly Budget",
+        Flag = "hive.rjbudget",
+        Numeric = true,
+        Min = 0,
+        Max = 100000,
+        Tooltip = "How many Royal Jelly may be used on bees in total. 0 = none, it only hatches eggs. Crafting needs Royal Jelly too, so leave some",
+    })
+    bees:AddDropdown({
+        Text = "Never Replace",
+        Flag = "hive.protect",
+        Options = HivePlan.PROTECT_OPTIONS,
+        Wide = true,
+        Tooltip = "Bees of this rarity or higher stay, and gifted ones always do. With Epic, a wrong Epic stays for good: choose Legendary to keep rolling over it",
+    })
+    bees:AddSwitch({ Text = "Buy Royal Jelly", Flag = "hive.buyrj", Tooltip = "Buys Royal Jelly for honey when you run out, within the budget" })
+    bees:AddSwitch({ Text = "No Basic Bees", Flag = "progression.nobasic", Tooltip = "A Royal Jelly on every plain Basic Bee, bought when the honey is there (250k each). Not part of the budget. Gifted Basic Bees are left alone" })
+
+    local more = tab:AddSection("More Options", true, true)
+    more:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0", Tooltip = "Auto Progression never spends below this much honey" })
+    more:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
+    more:AddSwitch({ Text = "Skip Worse Gear", Flag = "progression.skipworse", Tooltip = "Does not buy gear that is no better than what you wear" })
+    more:AddSwitch({
+        Text = "Farm Best Field",
+        Flag = "progression.bestfield",
+        Tooltip = "Autofarm goes to the best field your bee count allows instead of the route's fields (quest farming comes first)",
+    })
+    more:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
+    more:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
+    more:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
+    more:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
+    more:AddSwitch({ Text = "Show Blender Messages", Flag = "progression.blendermessages", Tooltip = "A message on screen when the Blender takes, finishes or refuses an order" })
+    more:AddButton({
+        Text = "Try Skipped Items Again",
+        Tooltip = "Forgets which items and codes were given up or used",
+        Callback = function()
+            AutoProgression.resetProgress()
+            notify("Everything is tried again", 3)
+        end,
+    })
+
+    local share = tab:AddSection("Save And Share", true, true)
+    local nameBox
+    nameBox = share:AddTextbox({
+        Text = "Save As",
+        Wide = true,
+        Placeholder = "Name, then Enter",
+        Tooltip = "Saves your route under My Routes. The same name again replaces it",
+        Callback = function(text)
+            if Util.trim(text or "") == "" then
+                return
+            end
+            local ok, message = AutoProgression.savePreset(text)
+            notify(message, 3)
+            if ok then
+                nameBox:Set("")
+            end
+        end,
+    })
+    local shareBox
+    shareBox = share:AddTextbox({
+        Wide = true,
+        Placeholder = "Paste a route here, then Enter",
+        Tooltip = "Uses a route a friend copied for you",
+        Callback = function(text)
+            if type(text) ~= "string" or text == "" then
+                return
+            end
+            local _, message = AutoProgression.importRoute(text)
+            notify(message)
+            shareBox:Set("")
+        end,
+    })
+    share:AddButton({
+        Text = "Copy My Route",
+        Tooltip = "Copies the route as text for a friend",
+        Callback = function()
+            local json = AutoProgression.exportRoute()
+            if Env.setclipboard and json then
+                Env.setclipboard(json)
+                notify("Route copied")
+            else
+                notify("Clipboard is not available in this executor")
+            end
+        end,
+    })
+    local deleteButton = share:AddButton({
+        Text = "Delete Saved Route",
+        Kind = "danger",
+        Confirm = "Press again",
+        Tooltip = "Deletes the one chosen under My Routes",
+        Callback = function()
+            local name = Config.get(PRESET)
+            if AutoProgression.deletePreset(name) then
+                notify("Deleted " .. name, 3)
+            end
+        end,
+    })
+
+    -- One step, left ---------------------------------------------------------
+    local card = tab:AddSection("Step")
+    local navigation = card:AddRow()
+    navigation:AddButton({
+        Text = "Back",
+        Kind = "primary",
+        Callback = function()
+            open(0)
+        end,
+    })
+    local function move(by)
+        local _, from, route = opened()
+        local to = from + by
+        if route[to] then
+            AutoProgression.editRoute(function(copy)
+                table.insert(copy, to, table.remove(copy, from))
+            end)
+            open(to)
         end
     end
-    local BUY, FIELD, BEES = { Purchase = true }, { Field = true }, { Bees = true }
-
-    local options = itemOptions()
-    only(BUY, card:AddModal({
-        Text = "Items",
-        Options = options,
-        Tooltip = "Tick what to buy. New items go to the end of the list below",
-        Compute = bound(function(step)
-            return step.Type == "Purchase" and toSet(Route.dataList(step.Data)) or {}
-        end, function(step, set)
-            if step.Type ~= "Purchase" then
-                return false
+    navigation:AddButton({
+        Text = "Earlier",
+        Callback = function()
+            move(-1)
+        end,
+    })
+    navigation:AddButton({
+        Text = "Later",
+        Callback = function()
+            move(1)
+        end,
+    })
+    navigation:AddButton({
+        Text = "Delete",
+        Kind = "danger",
+        Callback = function()
+            local _, index, route = opened()
+            if #route < 2 then
+                notify("A route needs at least one step", 3)
+                return
             end
+            AutoProgression.editRoute(function(copy)
+                table.remove(copy, index)
+            end)
+            open(0)
+        end,
+    })
+    local title = card:AddLabel({ Text = "Step" })
+    local hint = card:AddLabel({ Text = "-", Sub = true })
+
+    local shownFor = {} -- { frame, kind }: every kind has its controls, only the open step's are shown
+    local function only(kind, control)
+        table.insert(shownFor, { control.Frame, kind })
+        return control
+    end
+
+    -- items
+    local options = itemOptions()
+    only("Purchase", card:AddModal({
+        Text = "Choose Items",
+        Options = options,
+        Compute = bound("Purchase", {}, function(step)
+            return toSet(Route.dataList(step.Data))
+        end, function(step, set)
             step.Data = mergeSet(Route.dataList(step.Data), set, options, function(name)
                 return Data.planterId(name) or name
             end)
         end),
-    }).Frame)
+    }))
     local chosenItem = 1
-    local items = OrderList.new(card, {
+    local items = only("Purchase", OrderList.new(card, {
         Rows = 6,
         Select = function(index)
             chosenItem = index
@@ -29624,208 +29919,28 @@ return function(window)
                 table.remove(step.Data, index)
             end)
         end,
-    })
-    only(BUY, items.Frame, items.Buttons)
-    only(BUY, card:AddSwitch({
-        Text = "Craft At The Blender",
-        Tooltip = "Makes missing materials at the Blender when you have the ingredients. It uses up Royal Jelly too (10 for each extract)",
-        Compute = bound(function(step)
+    }))
+    only("Purchase", { Frame = items.Buttons })
+    only("Purchase", card:AddSwitch({
+        Text = "Craft What Is Missing",
+        Tooltip = "Makes missing materials at the Blender when you have the ingredients. It uses Royal Jelly too (10 for each extract)",
+        Compute = bound("Purchase", false, function(step)
             return step.Craft == true
         end, function(step, on)
             step.Craft = on
         end),
-    }).Frame)
-    only(BUY, card:AddSwitch({
-        Text = "Go On Without Materials",
-        Tooltip = "On: when the items left here only lack materials, the next steps go on. Off: the route waits here",
-        Compute = bound(function(step)
-            return step.Continue == true
+    }))
+    only("Purchase", card:AddSwitch({
+        Text = "Wait Until All Are Bought",
+        Tooltip = "Off: when the items left here only lack materials, the next steps go on meanwhile",
+        Compute = bound("Purchase", false, function(step)
+            return step.Continue ~= true
         end, function(step, on)
-            step.Continue = on or nil
+            step.Continue = not on or nil
         end),
-    }).Frame)
-    only({ Purchase = true, Hive = true, Codes = true }, card:AddSlider({
-        Text = "From Bees",
-        Min = 0,
-        Max = 50,
-        Step = 1,
-        Tooltip = "The step starts once the hive has this many bees",
-        Compute = bound(function(step)
-            return tonumber(step.Bees) or 0
-        end, function(step, value)
-            step.Bees = value > 0 and value or nil
-        end),
-    }).Frame)
-    local fields = {}
-    for field in pairs(Data.FieldInfo) do
-        table.insert(fields, field)
-    end
-    local function byBees(a, b)
-        local first, second = Data.FieldInfo[a], Data.FieldInfo[b]
-        if first and second and first.bees ~= second.bees then
-            return first.bees < second.bees
-        end
-        return a < b
-    end
-    table.sort(fields, byBees)
-    only(FIELD, card:AddModal({
-        Text = "Fields",
-        Options = fields,
-        Tooltip = "Autofarm works in the ticked field that needs the most bees you have",
-        Compute = bound(function(step)
-            return step.Type == "Field" and toSet(Route.dataList(step.Data)) or {}
-        end, function(step, set)
-            if step.Type ~= "Field" then
-                return false
-            end
-            step.Data = mergeSet({}, set, fields)
-        end),
-    }).Frame)
-    only(BEES, card:AddSlider({
-        Text = "Bees",
-        Min = 1,
-        Max = 50,
-        Step = 1,
-        Tooltip = "Buys hive slots and hatches eggs until the hive has this many bees",
-        Compute = bound(function(step)
-            return step.Type == "Bees" and tonumber(step.Data) or 50
-        end, function(step, value)
-            if step.Type ~= "Bees" then
-                return false
-            end
-            step.Data = value
-        end),
-    }).Frame)
-    only({ ["Event Bee"] = true }, card:AddModal({
-        Text = "Event Bees",
-        Options = EVENT_BEES,
-        Tooltip = "Claimed, or bought in the event shop when it sells them",
-        Compute = bound(function(step)
-            return step.Type == "Event Bee" and toSet(Route.dataList(step.Data)) or {}
-        end, function(step, set)
-            if step.Type ~= "Event Bee" then
-                return false
-            end
-            step.Data = mergeSet(Route.dataList(step.Data), set, EVENT_BEES)
-        end),
-    }).Frame)
-    only({ Codes = true }, card:AddTextbox({
-        Text = "Codes",
-        Wide = true,
-        Placeholder = "Code1, Code2",
-        Compute = bound(function(step)
-            return step.Type == "Codes" and table.concat(Route.dataList(step.Data), ", ") or ""
-        end, function(step, text)
-            if step.Type ~= "Codes" then
-                return false
-            end
-            step.Data = {}
-            for code in string.gmatch(tostring(text), "[^,%s]+") do
-                table.insert(step.Data, code)
-            end
-        end),
-    }).Frame)
-    only({ Hive = true }, card:AddLabel({ Text = "Its bees are set under Hive Stages, on the right", Sub = true }).Frame)
+    }))
 
-    -- Save and share
-    local share = tab:AddSection("Save And Share", false, true)
-    local nameBox
-    nameBox = share:AddTextbox({
-        Text = "Save Route As",
-        Wide = true,
-        Placeholder = "My route",
-        Tooltip = "Type a name and press Enter: the route joins the Preset list. The same name again replaces it",
-        Callback = function(text)
-            if Util.trim(text or "") == "" then
-                return
-            end
-            local ok, message = AutoProgression.savePreset(text)
-            notify(message, 3)
-            if ok then
-                nameBox:Set("")
-            end
-        end,
-    })
-    share:AddButton({
-        Text = "Delete Saved Route",
-        Kind = "danger",
-        Confirm = "Press again",
-        Tooltip = "Deletes the saved route shown under Preset. The built-in ones stay, and so does the route in use",
-        Callback = function()
-            local name = Config.get("progression.preset")
-            notify(AutoProgression.deletePreset(name) and ("Deleted " .. name) or (name .. " is built in"), 3)
-        end,
-    })
-    local routeBox
-    routeBox = share:AddTextbox({
-        Placeholder = "Import Route",
-        Tooltip = "Paste a route (JSON) and press Enter",
-        Callback = function(text)
-            if type(text) ~= "string" or text == "" then
-                return
-            end
-            local _, message = AutoProgression.importRoute(text)
-            notify(message)
-            routeBox:Set("")
-        end,
-    })
-    local buttons = share:AddRow()
-    buttons:AddButton({
-        Text = "Export Route",
-        Callback = function()
-            local json = AutoProgression.exportRoute()
-            if Env.setclipboard and json then
-                Env.setclipboard(json)
-                notify("Exported route to clipboard")
-            else
-                notify("Clipboard is not available in this executor")
-            end
-        end,
-    })
-    buttons:AddButton({
-        Text = "Reset Progress",
-        Tooltip = "Tries skipped items and used codes again",
-        Callback = function()
-            AutoProgression.resetProgress()
-            notify("Route progress reset")
-        end,
-    })
-
-    -- Right column -----------------------------------------------------------
-    local hive = tab:AddSection("Hive Stages", true)
-    -- the stage shown: the chosen step when it is one, else the one being built, else the first
-    local pickedStage = nil
-    local function stages()
-        local found = {}
-        for index, step in ipairs(AutoProgression.route()) do
-            if step.Type == "Hive" then
-                table.insert(found, { index = index, step = step })
-            end
-        end
-        return found
-    end
-    local function stageName(entry)
-        return ("From %d bees: %s"):format(tonumber(entry.step.Bees) or 0, tostring(entry.step.Data))
-    end
-    local function shownStage()
-        local _, chosen, chosenIndex = editing()
-        if chosen.Type == "Hive" then
-            pickedStage = chosenIndex
-        end
-        local found = stages()
-        for _, entry in ipairs(found) do
-            if entry.index == pickedStage then
-                return entry
-            end
-        end
-        local _, reached = Route.stageFor(AutoProgression.route(), Hive.beeCount())
-        for _, entry in ipairs(found) do
-            if entry.index == reached then
-                return entry
-            end
-        end
-        return found[1]
-    end
+    -- hive: its cells are on the right
     local function stageCells(step)
         if type(step.Cells) == "table" then
             return step.Cells
@@ -29833,179 +29948,201 @@ return function(window)
         local comp = HiveComps.get(step.Data)
         return comp and HivePlan.layout(comp.bees, Hive.owned() and Hive.cells() or {}) or {}
     end
-    -- changes the stage shown; a route without one gets its first
-    local function editStage(change)
-        local entry = shownStage()
-        if entry then
-            return edit(change, entry.index)
-        end
-        AutoProgression.editRoute(function(route)
-            local step = Route.newStep("Hive")
-            change(step)
-            table.insert(route, 1, step)
-        end)
-        choose(1)
-    end
-
-    hive:AddSwitch({
-        Text = "Build Hive Stages",
-        Flag = "progression.buildhive",
-        Tooltip = "Hatches and rolls bees towards the stage your bee count has reached. The Hive tab's own plan goes first while it is building",
-    })
-    local hiveStatus = hive:AddLabel({ Text = "-", Sub = true })
-    local stageBox = hive:AddDropdown({
-        Text = "Stage",
-        Wide = true,
-        Options = function()
-            local names = {}
-            for _, entry in ipairs(stages()) do
-                table.insert(names, stageName(entry))
-            end
-            return names
-        end,
-        Compute = {
-            Flags = { ROUTE, STEP },
-            Get = function()
-                local entry = shownStage()
-                return entry and stageName(entry) or "None"
-            end,
-            Set = function(name)
-                for _, entry in ipairs(stages()) do
-                    if stageName(entry) == name then
-                        choose(entry.index)
-                    end
-                end
-            end,
-        },
-    })
-    local grid = HiveGrid.new(hive, {
-        OnSelect = function(x, y)
-            local entry = shownStage()
-            if not entry then
-                return
-            end
-            local key = HivePlan.key(x, y)
-            BeePicker.open(window, {
-                Title = "Cell " .. key,
-                Note = stageName(entry),
-                Selected = stageCells(entry.step)[key],
-                Pick = function(beeType)
-                    editStage(function(step)
-                        step.Cells = table.clone(stageCells(step))
-                        step.Cells[key] = beeType
-                    end)
-                end,
-            })
-        end,
-    })
-    hive:AddDropdown({
-        Text = "Fill From Comp",
-        Action = true,
+    only("Hive", card:AddDropdown({
+        Text = "Ready-Made Hive",
         Wide = true,
         Options = HiveComps.names(),
-        Tooltip = "Sets this stage to a ready-made hive (a route without a stage gets one). Tap cells to change it",
-        Callback = function(name)
-            editStage(function(step)
-                step.Data, step.Cells = name, nil
-            end)
-        end,
-    })
-    hive:AddButton({
+        Tooltip = "Fills the hive. Then tap single cells to change them",
+        Compute = bound("Hive", "", function(step)
+            return step.Cells and "Your own" or tostring(step.Data)
+        end, function(step, name)
+            step.Data, step.Cells = name, nil
+        end),
+    }))
+    only("Hive", card:AddButton({
         Text = "Use My Hive Tab Plan",
-        Tooltip = "Copies the plan drawn in the Hive tab into this stage",
         Callback = function()
             local plan = Config.get("hive.plancells") or {}
             if next(plan) == nil then
                 notify("The Hive tab has no plan yet", 3)
                 return
             end
-            editStage(function(step)
+            edit(function(step)
                 step.Data, step.Cells = "My Hive", table.clone(plan)
             end)
         end,
-    })
-    hive:AddTextbox({
-        Text = "Royal Jelly Budget",
-        Flag = "hive.rjbudget",
-        Numeric = true,
-        Min = 0,
-        Max = 100000,
-        Tooltip = "The most Royal Jelly the builder may use in total (same setting as in the Hive tab). 0 = it only hatches eggs. Crafting needs Royal Jelly too, so leave some",
-    })
-    hive:AddDropdown({
-        Text = "Protect Bees From",
-        Flag = "hive.protect",
-        Options = HivePlan.PROTECT_OPTIONS,
+    }))
+    -- fields, bees, event bees, codes
+    local fields = {}
+    for field in pairs(Data.FieldInfo) do
+        table.insert(fields, field)
+    end
+    table.sort(fields, function(a, b)
+        local first, second = Data.FieldInfo[a].bees, Data.FieldInfo[b].bees
+        if first ~= second then
+            return first < second
+        end
+        return a < b
+    end)
+    only("Field", card:AddModal({
+        Text = "Choose Fields",
+        Options = fields,
+        Compute = bound("Field", {}, function(step)
+            return toSet(Route.dataList(step.Data))
+        end, function(step, set)
+            step.Data = mergeSet({}, set, fields)
+        end),
+    }))
+    only("Bees", card:AddSlider({
+        Text = "Bees",
+        Min = 1,
+        Max = 50,
+        Step = 1,
+        Compute = bound("Bees", 50, function(step)
+            return tonumber(step.Data) or 50
+        end, function(step, value)
+            step.Data = value
+        end),
+    }))
+    only("Event Bee", card:AddModal({
+        Text = "Choose Bees",
+        Options = EVENT_BEES,
+        Compute = bound("Event Bee", {}, function(step)
+            return toSet(Route.dataList(step.Data))
+        end, function(step, set)
+            step.Data = mergeSet(Route.dataList(step.Data), set, EVENT_BEES)
+        end),
+    }))
+    only("Codes", card:AddTextbox({
+        Text = "Codes",
         Wide = true,
-        Tooltip = "Bees of this rarity or higher are never replaced, gifted ones never are (same setting as in the Hive tab). With Epic, a wrong Epic stays for good: choose Legendary to keep rolling over it",
+        Placeholder = "Code1, Code2",
+        Compute = bound("Codes", "", function(step)
+            return table.concat(Route.dataList(step.Data), ", ")
+        end, function(step, text)
+            step.Data = {}
+            for code in string.gmatch(tostring(text), "[^,%s]+") do
+                table.insert(step.Data, code)
+            end
+        end),
+    }))
+    for _, kind in ipairs({ "Hive", "Purchase" }) do
+        only(kind, card:AddSlider({
+            Text = kind == "Hive" and "Build It From This Many Bees" or "Start At This Many Bees",
+            Min = 0,
+            Max = 50,
+            Step = 1,
+            Compute = bound(kind, 0, function(step)
+                return tonumber(step.Bees) or 0
+            end, function(step, value)
+                step.Bees = value > 0 and value or nil
+            end),
+        }))
+    end
+
+    -- One step, right: the hive of a hive step
+    local hive = tab:AddSection("Hive Of This Step", true)
+    hive:AddLabel({ Text = "Tap a cell to choose its bee. Green: you have it. Red: missing", Sub = true })
+    local grid = HiveGrid.new(hive, {
+        OnSelect = function(x, y)
+            local step = opened()
+            if not step or step.Type ~= "Hive" then
+                return
+            end
+            local key = HivePlan.key(x, y)
+            BeePicker.open(window, {
+                Title = "Cell " .. key,
+                Note = Route.label(step),
+                Selected = stageCells(step)[key],
+                Pick = function(beeType)
+                    edit(function(copy)
+                        copy.Cells = table.clone(stageCells(copy))
+                        copy.Cells[key] = beeType
+                    end)
+                end,
+            })
+        end,
     })
-    hive:AddSwitch({ Text = "Buy Royal Jelly", Flag = "hive.buyrj", Tooltip = "Buys Royal Jelly for honey when you run out, within the budget (same setting as in the Hive tab)" })
-
-    local materials = tab:AddSection("Materials", true)
-    materials:AddSwitch({
-        Text = "Farm Missing Materials",
-        Flag = "progression.grind",
-        Tooltip = "Farms the field that drops what the next item still needs and claims the dispensers that give it. Quests go first",
-    })
-    local goal = materials:AddLabel({ Text = "-", Sub = true })
-    local lines = Widgets.lines(materials, 7)
-
-    local field = tab:AddSection("Field", true, true)
-    field:AddSwitch({
-        Text = "Farm Best Field",
-        Flag = "progression.bestfield",
-        Tooltip = "Send Autofarm to the best field your bee count allows instead of the route's fields (quest farming comes first)",
-    })
-    field:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
-
-    local bees = tab:AddSection("Basic Bees", true, true)
-    bees:AddSwitch({ Text = "No Basic Bees", Flag = "progression.nobasic", Tooltip = "A Royal Jelly on every plain Basic Bee, bought when the honey is there (250k each). Gifted Basic Bees are left alone" })
-    bees:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
-    bees:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
-
-    local more = tab:AddSection("More", true, true)
-    more:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
-    more:AddSwitch({ Text = "Skip Worse Gear", Flag = "progression.skipworse", Tooltip = "Does not buy gear that is no better than what you wear" })
-    more:AddSwitch({ Text = "Show Blender Messages", Flag = "progression.blendermessages", Tooltip = "A message on screen when the Blender takes, finishes or refuses an order" })
 
     -- refresh ------------------------------------------------------------------------------------
+    local function show(section, shown)
+        section:SetShown(section.Frame, shown)
+    end
     -- `live`: also what is read from the game (only from the loop, never while the tabs are built)
     local function draw(live)
-        local route, step, index = editing()
-        local running = AutoProgression.currentStep()
-        local rows = {}
-        for position, entry in ipairs(route) do
-            local note, done
-            if live then
-                note, done = AutoProgression.stepState(entry)
+        local step, index, route = opened()
+        for _, section in ipairs({ main, routeCard }) do
+            show(section, step == nil)
+        end
+        show(card, step ~= nil)
+        local isHive = step ~= nil and step.Type == "Hive"
+        show(hive, isHive)
+        for _, section in ipairs({ goalCard, bees, more, share }) do
+            show(section, not isHive)
+        end
+
+        if not step then
+            local running = AutoProgression.currentStep()
+            local rows = {}
+            for position, entry in ipairs(route) do
+                local note, done
+                if live then
+                    note, done = AutoProgression.stepState(entry)
+                end
+                rows[position] = {
+                    Text = Route.label(entry),
+                    Note = done and "done" or note,
+                    Color = done and "Good" or position == running and "Accent" or nil,
+                }
             end
-            rows[position] = {
-                Text = Route.label(entry),
-                Note = note,
-                Color = done and "Good" or position == running and "Accent" or nil,
-            }
+            list:Set(rows, nil)
+            local color = shownColor()
+            main:SetShown(goalBox.Frame, color ~= nil and #RoutePresets.goals(color) > 1)
+            main:SetShown(savedBox.Frame, #AutoProgression.savedNames() > 0)
+            share:SetShown(deleteButton.Frame, table.find(AutoProgression.savedNames(), Config.get(PRESET)) ~= nil)
+            routeNote:Set(string.find(AutoProgression.presetLabel(), "(changed)", 1, true) and "Changed by you. Save it under Save And Share"
+                or "Tap a step to change it")
+            return
         end
-        list:Set(rows, index)
-        title:Set(("Step %d: %s"):format(index, Route.kindName(step.Type)))
+
+        title:Set(("Step %d of %d: %s"):format(index, #route, Route.kindName(step.Type)))
+        hint:Set(HINTS[step.Type] or "")
         for _, entry in ipairs(shownFor) do
-            card:SetShown(entry[1], entry[2][step.Type] == true)
+            card:SetShown(entry[1], entry[2] == step.Type)
         end
-        local itemRows = {}
         if step.Type == "Purchase" then
+            local rows = {}
             for position, item in ipairs(Route.dataList(step.Data)) do
                 local note = live and ITEM_NOTES[AutoProgression.itemState(item)] or {}
-                itemRows[position] = { Text = Data.itemLabel(item), Note = note[1], Color = note[2] }
+                rows[position] = { Text = Data.itemLabel(item), Note = note[1], Color = note[2] }
+            end
+            chosenItem = math.clamp(chosenItem, 1, math.max(#rows, 1))
+            items:Set(rows, chosenItem)
+            for _, frame in ipairs({ items.Frame, items.Buttons }) do
+                card:SetShown(frame, #rows > 0)
+            end
+        elseif isHive then
+            local cells = live and Hive.owned() and Hive.cells() or {}
+            local plan = stageCells(step)
+            grid:Update(cells, HivePlan.evaluate(cells, HivePlan.MODE_PATTERN, plan, HivePlan.counts(plan)).status, plan, {})
+        end
+    end
+
+    local function hiveText()
+        local stage = AutoProgression.hiveStage()
+        if Config.get("hive.autobuild") == true then
+            return "Building the plan of the Hive tab first"
+        elseif stage then
+            return ("%s: %s"):format(tostring(stage.Data), HiveBuilder.status())
+        end
+        for _, step in ipairs(AutoProgression.route()) do
+            if step.Type == "Hive" then
+                return Config.get("progression.enabled") and Config.get("progression.buildhive")
+                        and ("The first hive starts at %d bees"):format(tonumber(step.Bees) or 0)
+                    or "Not building"
             end
         end
-        chosenItem = math.clamp(chosenItem, 1, math.max(#itemRows, 1))
-        items:Set(itemRows, chosenItem)
-
-        local entry = shownStage()
-        hive:SetShown(stageBox.Frame, entry ~= nil)
-        hive:SetShown(grid.Frame, entry ~= nil)
-        local cells = live and Hive.owned() and Hive.cells() or {}
-        local plan = entry and stageCells(entry.step) or {}
-        grid:Update(cells, HivePlan.evaluate(cells, HivePlan.MODE_PATTERN, plan, HivePlan.counts(plan)).status, plan, {})
+        return "Your route has no hive. Pick a Hive Colour, or Add A Step > Hive To Build"
     end
 
     refresh = function()
@@ -30013,21 +30150,15 @@ return function(window)
     end
     local function loop()
         refresh()
-        status:Set(AutoProgression.status())
-        if #stages() == 0 then
-            hiveStatus:Set("This route has no hive stage yet. Fill one from a comp below")
-        elseif Config.get("hive.autobuild") == true then
-            hiveStatus:Set("The Hive tab's plan is being built first")
-        elseif AutoProgression.hiveStage() then
-            hiveStatus:Set(("Building %s: %s"):format(tostring(AutoProgression.hiveStage().Data), HiveBuilder.status()))
-        else
-            hiveStatus:Set(Config.get("progression.enabled") and "No stage reached yet, or building is off" or "Starts with Auto Progression")
-        end
+        status:Set(Config.get("progression.enabled") and AutoProgression.status() or "Pick a colour and a goal, then switch it on")
+        local done, total = AutoProgression.itemProgress()
+        meter:Set(total > 0 and done / total or 0, ("%d of %d"):format(done, total))
+        hiveStatus:Set(hiveText())
         local result = Grind.look()
-        goal:Set(result and ("Next that needs materials: " .. Data.itemLabel(result.item)) or "Nothing in the route lacks materials")
+        goal:Set(result and Data.itemLabel(result.item) or "No materials needed", result and "Accent" or "Good", "")
         local shown = {}
         for position, row in ipairs(result and result.rows or {}) do
-            if position <= 7 then
+            if position <= MATERIALS then
                 shown[position] = {
                     ("%s - %s"):format(row.material:gsub("(%l)(%u)", "%1 %2"), row.where),
                     ("%s / %s"):format(Util.formatNumber(row.have), Util.formatNumber(row.need)),
@@ -30039,7 +30170,7 @@ return function(window)
     end
 
     draw(false)
-    for _, flag in ipairs({ ROUTE, STEP }) do
+    for _, flag in ipairs({ ROUTE, STEP, PRESET, "progression.saved" }) do
         window.Maid:Give(Config.onChanged(flag, function()
             refresh()
         end))
@@ -32948,6 +33079,142 @@ return function(section, options, row)
         if not armed then
             showText(text)
         end
+    end
+
+    return control
+end
+end
+BUNDLED_MODULES["UI/Controls/Choice"] = function(...)
+--[[
+    UI/Controls/Choice.lua
+    A few options side by side, one of them chosen (for more than five use a Dropdown).
+
+        section:AddChoice({
+            Text = "Hive Colour",                       -- small line above the buttons (optional)
+            Options = { "Blue", "Red" },
+            Dots = { Blue = Color3.new(...), ... },     -- a coloured dot before the name (optional)
+            Flag = "...",                               -- or Compute = { Flags, Get, Set }
+            Callback = function(option) end,
+        })
+
+    Returns { Set(value), Get(), Frame }.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Binding = require("UI/Binding")
+local Create = require("UI/Create")
+local Info = require("UI/Controls/Info")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local GAP = 4
+local CAPTION = 18
+local DOT = 8
+
+return function(section, options)
+    local control = { Section = section }
+    local names = options.Options
+    local caption = options.Text ~= nil
+    local value
+    local buttons = {}
+
+    local frame = Create("Frame", {
+        Name = "Choice",
+        BackgroundTransparency = 1,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    })
+    control.Frame = frame
+
+    local function apply(newValue)
+        value = newValue
+        for _, button in pairs(buttons) do
+            Theme.restyle(button)
+        end
+    end
+    value = Binding.attach(control, options, apply)
+
+    Theme.layout(frame, function(_, sizes)
+        frame:ClearAllChildren()
+        table.clear(buttons)
+        local top = caption and CAPTION or 0
+        frame.Size = UDim2.new(1, 0, 0, top + sizes.ControlHeight + 2)
+        if caption then
+            Create.text({
+                Name = "Label",
+                Text = options.Text,
+                TextSize = sizes.SmallTextSize,
+                TextColor3 = "@Hint",
+                Size = UDim2.new(1, 0, 0, CAPTION - 2),
+                Parent = frame,
+            })
+        end
+        if Info.has(options) then
+            Info.attach(section, frame, options)
+        end
+        for index, name in ipairs(names) do
+            local button = Create("TextButton", {
+                Name = "Choice_" .. name,
+                Text = "",
+                AutoButtonColor = false,
+                BorderSizePixel = 0,
+                Position = UDim2.new((index - 1) / #names, (index - 1) * GAP / #names, 0, top),
+                Size = UDim2.new(1 / #names, -GAP * (#names - 1) / #names, 0, sizes.ControlHeight + 2),
+                Parent = frame,
+            }, { Create.corner(sizes.Corner) })
+            buttons[name] = button
+            local color = options.Dots and options.Dots[name]
+            local label = Create.text({
+                Name = "Label",
+                Text = name,
+                Font = Theme.Fonts.Bold,
+                TextSize = sizes.TextSize,
+                TextXAlignment = Enum.TextXAlignment.Center,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                Position = UDim2.fromOffset(color and DOT + 4 or 0, 0),
+                Size = UDim2.new(1, color and -DOT - 4 or 0, 1, 0),
+                ZIndex = 2,
+                Parent = button,
+            })
+            if color then
+                Create("Frame", {
+                    Name = "Dot",
+                    BackgroundColor3 = color,
+                    BorderSizePixel = 0,
+                    AnchorPoint = Vector2.new(0, 0.5),
+                    Position = UDim2.new(0, 9, 0.5, 0),
+                    Size = UDim2.fromOffset(DOT, DOT),
+                    ZIndex = 2,
+                    Parent = button,
+                }, { Create.corner(DOT / 2) })
+            end
+            local over = false
+            Theme.style(button, function(_, style, colors)
+                local chosen = value == name
+                button.BackgroundColor3 = colors[chosen and "Accent" or "Control"]
+                button.BackgroundTransparency = chosen and 0.68 or over and 0.1 or 0.4
+                Style.paintEdge(button, style, colors[chosen and "Accent" or "Text"], chosen and 0.2 or 0.9)
+                label.TextColor3 = colors[chosen and "Text" or "SubText"]
+            end)
+            Style.hover(button, function(on)
+                over = on
+                Theme.restyle(button)
+            end)
+            button.MouseButton1Click:Connect(function()
+                control:Set(name)
+            end)
+        end
+    end)
+    section:_register(frame, (options.Text or "") .. " " .. table.concat(names, " "), options.Tooltip)
+
+    function control:Set(newValue)
+        apply(newValue)
+        Binding.write(control, options, newValue)
+    end
+
+    function control:Get()
+        return value
     end
 
     return control
@@ -36583,7 +36850,7 @@ BUNDLED_MODULES["UI/OrderList"] = function(...)
 --[[
     UI/OrderList.lua
     A list whose order matters (the steps of a route, the items of a step): press a row to choose
-    it, then Up / Down / Remove under the list.
+    it, then Up / Down / Remove under the list (only with Move and Remove).
 
         local list = OrderList.new(section, {
             Rows = 8,                               -- rows shown before it scrolls
@@ -36696,9 +36963,13 @@ function OrderList.new(section, options)
         list:Resize()
     end)
 
-    local buttons = section:AddRow()
-    list.Buttons = buttons.Frame
+    -- without Move the list is only for choosing: no buttons
+    local buttons = options.Move and section:AddRow() or nil
+    list.Buttons = buttons and buttons.Frame or nil
     local function act(name, fn)
+        if not buttons then
+            return
+        end
         buttons:AddButton({
             Text = name,
             Kind = name == "Remove" and "danger" or nil,
@@ -37042,6 +37313,7 @@ local Controls = {
     Textbox = require("UI/Controls/Textbox"),
     Dropdown = require("UI/Controls/Dropdown"),
     Modal = require("UI/Controls/Modal"),
+    Choice = require("UI/Controls/Choice"),
     Keybind = require("UI/Controls/Keybind"),
     Row = require("UI/Controls/Row"),
     Missing = require("UI/Controls/Missing"),
@@ -37256,7 +37528,7 @@ function Section:_register(frame, text, tooltip)
 end
 
 -- One method per control. Each counts as one step of the paced start-up (Loading/Pacer).
-for _, kind in ipairs({ "Button", "Switch", "Slider", "Textbox", "Dropdown", "Modal", "Keybind", "Row" }) do
+for _, kind in ipairs({ "Button", "Switch", "Slider", "Textbox", "Dropdown", "Modal", "Choice", "Keybind", "Row" }) do
     local build = Controls[kind]
     Section["Add" .. kind] = function(self, options)
         Pacer.step()

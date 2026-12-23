@@ -715,9 +715,18 @@ function SCENES.route()
     local FarmState = SIM.require("Features/Farming/FarmState")
     local Builder = SIM.require("Features/Hive/HiveBuilder")
     local config = SIM.settings("hive.rjbudget=0")
-    for _, preset in ipairs(RoutePresets.list) do
-        local route = RoutePresets.get(preset.name)
-        SIM.check(preset.name .. " is valid", Route.validate(route) == nil)
+    local names = {}
+    for _, color in ipairs({ "Blue", "Red", "White" }) do
+        for _, goal in ipairs(RoutePresets.goals(color)) do
+            table.insert(names, RoutePresets.nameOf(color, goal))
+        end
+    end
+    for _, name in ipairs(names) do
+        local route = RoutePresets.get(name)
+        SIM.check(name .. " is valid", Route.validate(route) == nil)
+        local goal = select(2, RoutePresets.parse(name))
+        local last = route[#route].Data
+        SIM.check(name .. " ends at its goal", goal == "Everything" or last[#last] == goal)
         for _, step in ipairs(route) do
             if step.Type == "Hive" then
                 SIM.check(step.Data .. " exists", HiveComps.get(step.Data) ~= nil)
@@ -756,7 +765,8 @@ function SCENES.route()
     SIM.check("the saved route comes back", #AP.route() == count and AP.presetLabel() == "Mine")
     local text = AP.exportRoute()
     SIM.check("export and import", (AP.importRoute(text)) == true and #AP.route() == count)
-    SIM.check("deleted", AP.deletePreset("Mine") and not table.find(AP.presetNames(), "Mine"))
+    AP.loadPreset("Mine")
+    SIM.check("deleted", AP.deletePreset("Mine") and not table.find(AP.savedNames(), "Mine"))
 
     -- materials: what a step lacks does not hold up the next, and the field that drops it is farmed
     local honey = function(n)
@@ -836,17 +846,6 @@ function SCENES.routeui()
         SIM.press(button)
         SIM.run(0.5)
     end
-    AP.loadPreset("Blue - Tide Popper")
-    config.setLocal("progression.editstep", 8)
-    SIM.run(4)
-    local shown = {}
-    for _, entry in ipairs(SIM.window().Controls) do
-        if entry.Section.Name == "Edit Step" and entry.Frame.Visible then
-            table.insert(shown, entry.Text)
-        end
-    end
-    SIM.print("shown: " .. table.concat(shown, ", "))
-    SIM.check("the controls of a purchase", table.find(shown, "items") ~= nil and table.find(shown, "codes") == nil)
     local function find(root, name, text)
         for _, child in ipairs(root:GetDescendants()) do
             if child.Name == name then
@@ -859,8 +858,39 @@ function SCENES.routeui()
         end
         return nil
     end
+    local function cards()
+        local list = {}
+        for _, section in ipairs(tab.Sections) do
+            if section.Frame.Visible then
+                table.insert(list, section.Name)
+            end
+        end
+        return table.concat(list, ", ")
+    end
     local page = tab.Frame
-    local before = AP.route()[8].Data
+    local function openStep()
+        return config.get("progression.openstep")
+    end
+
+    SIM.check("the overview first", cards() == "Auto Progression, Your Route, Next Goal, Bees, More Options, Save And Share")
+    press(find(page, "Choice_Blue", "Blue"))
+    SIM.check("Blue writes the route", config.get("progression.preset") == "Blue - Tide Popper" and #AP.route() == 11)
+    press(find(page, "Choice_Any", "Any"))
+    SIM.check("Any is the built-in route", #config.get("progression.route") == 0)
+    press(find(page, "Press", "Undo"))
+    SIM.check("undo brings route and colour back", config.get("progression.preset") == "Blue - Tide Popper" and #AP.route() == 11)
+
+    press(find(page, "Row", "Buy 20 items: Backpack, Magnet ..."))
+    SIM.print("cards: " .. cards())
+    SIM.check("the step is open, the overview is gone", openStep() == 8 and cards():find("Your Route") == nil and cards():find("Step") ~= nil)
+    local shown = {}
+    for _, entry in ipairs(SIM.window().Controls) do
+        if entry.Section.Name == "Step" and entry.Frame.Visible then
+            table.insert(shown, entry.Text)
+        end
+    end
+    SIM.print("shown: " .. table.concat(shown, ", "))
+    SIM.check("only what fits an item step", table.find(shown, "choose items") ~= nil and table.find(shown, "codes") == nil and table.find(shown, "bees") == nil)
     press(find(page, "Row", "Vacuum"))
     local ups = {}
     for _, child in ipairs(page:GetDescendants()) do
@@ -868,13 +898,49 @@ function SCENES.routeui()
             table.insert(ups, child.Parent)
         end
     end
-    press(ups[2])
-    SIM.check("Vacuum moved up", before[3] == "Vacuum" and AP.route()[8].Data[2] == "Vacuum")
     press(ups[1])
-    SIM.check("the step moved up", AP.route()[7].Type == "Purchase" and config.get("progression.editstep") == 7)
+    SIM.check("Vacuum moved up", AP.route()[8].Data[2] == "Vacuum")
+    press(find(page, "Press", "Earlier"))
+    SIM.check("the step moved up and stays open", AP.route()[7].Type == "Purchase" and openStep() == 7)
+    press(find(page, "Press", "Back"))
+    SIM.check("back to the overview", openStep() == 0 and cards():find("Your Route") ~= nil)
+
+    press(find(page, "Row", "Hive from 15 bees: Blue - Starter"))
+    SIM.check("a hive step shows its hive", cards() == "Step, Hive Of This Step")
+    press(find(page, "Cell_1,1", nil) or page:FindFirstChild("Cell_1,1", true))
+    SIM.run(1)
+    local choice = nil
+    for _, gui in ipairs(SIM.window().Main:GetDescendants()) do
+        if gui.Name == "Choice" and gui:IsA("TextButton") and gui.Label.Text == "Rage" then
+            choice = gui
+        end
+    end
+    SIM.check("the bee picker opens", choice ~= nil)
+    press(choice)
+    local step = AP.route()[openStep()]
+    SIM.check("the cell is this step's own", step.Cells ~= nil and step.Cells["1,1"] == "RageBee")
+    press(find(page, "Press", "Delete"))
+    SIM.check("removed, and back", openStep() == 0 and #AP.route() == 10)
+
+    press(find(page, "Press", "Start Empty"))
+    SIM.check("an empty route", #AP.route() == 1 and AP.route()[1].Type == "Bees")
+    local add = nil
+    for _, child in ipairs(page:GetDescendants()) do
+        if child.Name == "Dropdown" and find(child.Parent, "Dropdown", "Add A Step") == child then
+            add = child
+        end
+    end
+    press(add:FindFirstChildWhichIsA("TextButton", true))
+    for _, child in ipairs(add:GetDescendants()) do
+        if child.Name == "Option" and child.Text == "Items To Buy" then
+            press(child)
+            break
+        end
+    end
+    SIM.check("a new step opens at once", #AP.route() == 2 and openStep() == 2 and AP.route()[2].Type == "Purchase")
     AP.undoEdit()
-    AP.undoEdit()
-    SIM.check("both undone", AP.route()[8].Data[3] == "Vacuum")
+    SIM.run(1)
+    SIM.check("undone while open: the overview", cards():find("Your Route") ~= nil)
 end
 
 SIM.boot()
