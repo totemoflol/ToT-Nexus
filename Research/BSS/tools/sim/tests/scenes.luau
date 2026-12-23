@@ -824,6 +824,67 @@ function SCENES.route()
     SIM.check("the Hive tab's plan is untouched", config.get("hive.plancells")["5,1"] == "TadpoleBee")
 end
 
+-- event bees: no step, got alongside any route, and never in its way
+function SCENES.events()
+    local AP = SIM.require("Features/Progression/AutoProgression")
+    local config = SIM.settings("hive.rjbudget=0")
+    for _, name in ipairs({ "Tabby", "Cobalt", "Festive" }) do
+        world.prices.Eggs[name .. "Bee"] = { Type = "Ticket", Category = "Eggs", Amount = name == "Cobalt" and 250 or 500 }
+    end
+    world.prices.Eggs.PlasticPlanter = 10
+    local hatch = SIM.invoke.ConstructHiveCellFromEgg
+    SIM.invoke.ConstructHiveCellFromEgg = function(x, y, egg)
+        return (world.stats.Eggs[egg] or 0) > 0 and hatch(x, y, egg) or nil
+    end
+    local bought, refuse = {}, true
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        if action == "Purchase" then
+            table.insert(bought, package.Type)
+            if package.Type == "CobaltBee" and not refuse then
+                world.stats.Eggs.Ticket -= 250
+                world.stats.Eggs.CobaltBee = 1
+                world.stats.Purchases.Eggs.CobaltBee = 1
+            end
+        end
+        return true
+    end
+    world.stats.Eggs.Ticket = 144
+    config.set("progression.route", {
+        { Type = "Event Bee", Data = { "Photon" } },
+        { Type = "Purchase", Data = { "PlasticPlanter" } },
+    })
+    SIM.check("an old event step is left out", #AP.route() == 1 and AP.route()[1].Type == "Purchase")
+    SIM.settings("progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.enabled=true")
+    local Runner = SIM.require("Features/Runner")
+    local visited = false
+    for _ = 1, 50 do
+        SIM.run(0.5)
+        local job = Runner.current()
+        if job and job.Name == "Event Bee" and (world.charPos() - Vector3.new(-150, 7, 250)).Magnitude < 12 then
+            visited = true -- the server gives the egg on the claimer's platform
+            world.stats.Eggs.TabbyBee = 1
+            world.stats.Purchases.Eggs.TabbyBee = 1
+        end
+    end
+    SIM.check("the claimer is visited as a job of its own", visited)
+    SIM.check("too few tickets: nothing tried, the route goes on", not table.find(bought, "CobaltBee") and table.find(bought, "PlasticPlanter") ~= nil)
+    SIM.print(AP.eventStatus())
+    SIM.check("the tab says what is next", AP.eventStatus():find("Cobalt (144 / 250 tickets)", 1, true) ~= nil)
+    world.stats.Eggs.Ticket = 300
+    play(40)
+    local tries = 0
+    for _, name in ipairs(bought) do
+        tries += name == "CobaltBee" and 1 or 0
+    end
+    SIM.check("a refused purchase is not tried in every pass", tries == 1)
+    refuse = false
+    play(50)
+    SIM.check("bought and hatched later", world.stats.Purchases.Eggs.CobaltBee == 1 and SIM.logged("hatched the Cobalt Bee") ~= nil)
+    SIM.check("counted", AP.eventStatus():find("2 of 3", 1, true) ~= nil)
+    AP.loadPreset("Red - Dark Scythe")
+    SIM.check("Red looks for the Crimson Bee", AP.eventStatus():find("Crimson", 1, true) ~= nil)
+end
+
 -- the same through the controls of the tab
 function SCENES.routeui()
     local AP = SIM.require("Features/Progression/AutoProgression")
@@ -875,15 +936,15 @@ function SCENES.routeui()
 
     SIM.check("the overview first", cards() == "Auto Progression, Your Route, Next Goal, Bees, More Options, Save And Share")
     press(find(page, "Choice_Blue", "Blue"))
-    SIM.check("Blue writes the route", config.get("progression.preset") == "Blue - Tide Popper" and #AP.route() == 11)
+    SIM.check("Blue writes the route", config.get("progression.preset") == "Blue - Tide Popper" and #AP.route() == 10)
     press(find(page, "Choice_Any", "Any"))
     SIM.check("Any is the built-in route", #config.get("progression.route") == 0)
     press(find(page, "Press", "Undo"))
-    SIM.check("undo brings route and colour back", config.get("progression.preset") == "Blue - Tide Popper" and #AP.route() == 11)
+    SIM.check("undo brings route and colour back", config.get("progression.preset") == "Blue - Tide Popper" and #AP.route() == 10)
 
     press(find(page, "Row", "Buy 20 items: Backpack, Magnet ..."))
     SIM.print("cards: " .. cards())
-    SIM.check("the step is open, the overview is gone", openStep() == 8 and cards():find("Your Route") == nil and cards():find("Step") ~= nil)
+    SIM.check("the step is open, the overview is gone", openStep() == 7 and cards():find("Your Route") == nil and cards():find("Step") ~= nil)
     local shown = {}
     for _, entry in ipairs(SIM.window().Controls) do
         if entry.Section.Name == "Step" and entry.Frame.Visible then
@@ -900,9 +961,9 @@ function SCENES.routeui()
         end
     end
     press(ups[1])
-    SIM.check("Vacuum moved up", AP.route()[8].Data[2] == "Vacuum")
+    SIM.check("Vacuum moved up", AP.route()[7].Data[2] == "Vacuum")
     press(find(page, "Press", "Earlier"))
-    SIM.check("the step moved up and stays open", AP.route()[7].Type == "Purchase" and openStep() == 7)
+    SIM.check("the step moved up and stays open", AP.route()[6].Type == "Purchase" and openStep() == 6)
     press(find(page, "Press", "Back"))
     SIM.check("back to the overview", openStep() == 0 and cards():find("Your Route") ~= nil)
 
@@ -921,7 +982,7 @@ function SCENES.routeui()
     local step = AP.route()[openStep()]
     SIM.check("the cell is this step's own", step.Cells ~= nil and step.Cells["1,1"] == "RageBee")
     press(find(page, "Press", "Delete"))
-    SIM.check("removed, and back", openStep() == 0 and #AP.route() == 10)
+    SIM.check("removed, and back", openStep() == 0 and #AP.route() == 9)
 
     press(find(page, "Press", "Start Empty"))
     SIM.check("an empty route", #AP.route() == 1 and AP.route()[1].Type == "Bees")

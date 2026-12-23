@@ -352,7 +352,6 @@ Data.DefaultRoute = {
     },
     { Type = "Present", Data = { "Black Bear", "Robo Bear", "Bucko Bee", "Science Bear", "Spirit Bear" } },
     { Type = "Field", Data = { "Dandelion Field", "Bamboo Field", "Pineapple Patch", "Pine Tree Forest" } },
-    { Type = "Event Bee", Data = { "Tabby", "Cobalt", "Festive" } },
     { Type = "Bees", Data = 50 },
     {
         Type = "Purchase",

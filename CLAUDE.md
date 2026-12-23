@@ -1617,6 +1617,14 @@ the Gummyballer (10T honey, read live); its Starter and Mid Game hives are our o
 (BJDHC1, build 3576de3): loads in 2.7 s, White and Red chosen by their buttons, a hive step opened and closed, Undo back to the
 owner's own 7 steps, no errors; the look on screen was only seen in the drawn preview.
 
+Changed 2026-12-23 (owner: event bees passive and always on, not a step): "Event Bee" steps are gone from the editor, the presets and
+`Data.DefaultRoute`; `Route.normalize` leaves them out of old and imported routes (their own bee list is dropped). While Auto Progression
+is on, `AutoProgression.eventBees` looks before every pass for the colour's bees (`RoutePresets.eventBees`; any other route: Tabby,
+Cobalt, Festive) and never holds the route up: hatch a held egg (waits for an empty cell), buy with tickets, or go to a claimer as Runner
+job "Event Bee" (81). A failure waits 1 to 30 min and is no longer given up for ever. The Bees card shows what is next. Read live: Cobalt and
+Crimson 250 tickets, Tabby, Festive, Photon, Gummy, Puppy 500; the only claimers standing are Vicious and Gummy (not looked for: they
+cost 250 Stingers / 2500 Gumdrops). Offline: scene `events`. NOT seen live: a purchase or a claim (144 tickets there).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

@@ -32,7 +32,6 @@ local Route = require("Features/Progression/Route")
 
 local ROUTE, STEP, PRESET = "progression.route", "progression.openstep", "progression.preset"
 local MATERIALS = 6 -- lines under Next Goal
-local EVENT_BEES = { "Bear", "Cobalt", "Crimson", "Digital", "Festive", "Gummy", "Photon", "Puppy", "Tabby", "Vicious", "Windy" }
 local GROUPS = { "tools", "accessories", "sprinklers", "planters", "gliders" }
 local NOT_SOLD = { ["Rage Guard"] = true, ["Bubble Guard"] = true, ["Fire Guard"] = true } -- no price in the game
 local ITEM_NOTES = {
@@ -52,7 +51,6 @@ local HINTS = {
     Field = "Autofarm works in the ticked field that needs the most bees you have",
     Bees = "Buys hive slots and hatches eggs until the hive has this many bees",
     Codes = "Separate the codes with commas. Each is redeemed once",
-    ["Event Bee"] = "Claimed for free, or bought while the event shop sells them",
     Present = "Kept for Beesmas. ToT Hub does not open presents",
 }
 
@@ -264,6 +262,7 @@ return function(window)
 
     local bees = tab:AddSection("Bees", true)
     local hiveStatus = bees:AddLabel({ Text = "-", Sub = true })
+    local eventStatus = bees:AddLabel({ Text = "-", Sub = true })
     bees:AddSwitch({
         Text = "Build The Hive",
         Flag = "progression.buildhive",
@@ -510,7 +509,7 @@ return function(window)
             end)
         end,
     }))
-    -- fields, bees, event bees, codes
+    -- fields, bees, codes
     local fields = {}
     for field in pairs(Data.FieldInfo) do
         table.insert(fields, field)
@@ -540,15 +539,6 @@ return function(window)
             return tonumber(step.Data) or 50
         end, function(step, value)
             step.Data = value
-        end),
-    }))
-    only("Event Bee", card:AddModal({
-        Text = "Choose Bees",
-        Options = EVENT_BEES,
-        Compute = bound("Event Bee", {}, function(step)
-            return toSet(Route.dataList(step.Data))
-        end, function(step, set)
-            step.Data = mergeSet(Route.dataList(step.Data), set, EVENT_BEES)
         end),
     }))
     only("Codes", card:AddTextbox({
@@ -692,6 +682,7 @@ return function(window)
         local done, total = AutoProgression.itemProgress()
         meter:Set(total > 0 and done / total or 0, ("%d of %d"):format(done, total))
         hiveStatus:Set(hiveText())
+        eventStatus:Set(AutoProgression.eventStatus())
         local result = Grind.look()
         goal:Set(result and Data.itemLabel(result.item) or "No materials needed", result and "Accent" or "Good", "")
         local shown = {}

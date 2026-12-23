@@ -13553,9 +13553,8 @@ BUNDLED_MODULES["Features/Progression/AutoProgression"] = function(...)
       * Field: the last field in the list the bee count allows becomes
         autofarm.field1;
       * Codes: PromoCodeEvent, in the main Bee Swarm place only.
-    Not included: Atlas's blender crafting for missing materials, event bee
-    quests and Beesmas present delivery ("Event Bee" and "Present" steps are
-    kept in the route and passed over).
+      * Event bees: not a step, looked after in every pass (eventBees).
+    Not included: Beesmas present delivery ("Present" steps are kept in the route and passed over).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -13564,9 +13563,11 @@ local Config = require("Configuration/ConfigManager")
 local Info = require("Configuration/Info")
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
+local Backoff = require("Core/Backoff")
 local FileSystem = require("Core/FileSystem")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
+local Runner = require("Features/Runner")
 local Route = require("Features/Progression/Route")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
@@ -13610,8 +13611,9 @@ end
 -- the built-in route when it is empty.
 function AutoProgression.route()
     local custom = Config.get("progression.route")
-    if type(custom) == "table" and #custom > 0 then
-        return Route.normalize(custom)
+    local route = Route.normalize(custom)
+    if #route > 0 then
+        return route
     end
     return Data.DefaultRoute
 end
@@ -13709,7 +13711,7 @@ end
 function AutoProgression.presetLabel()
     local name = tostring(Config.get("progression.preset"))
     local route = presetRoute(name)
-    local same = route and Util.valuesEqual(route, Config.get("progression.route") or {})
+    local same = route and Util.valuesEqual(route, Route.normalize(Config.get("progression.route")))
     return same and name or name .. " (changed)"
 end
 
@@ -14207,8 +14209,6 @@ function AutoProgression.stepState(step)
             used += progress.codes[tostring(code)] and 1 or 0
         end
         return ("%d/%d"):format(used, #data), used == #data
-    elseif step.Type == "Event Bee" then
-        return "", false
     end
     return "not run", false
 end
@@ -14355,12 +14355,17 @@ function AutoProgression.fieldFor(step, bees)
     return nil
 end
 
--- Event Bee ----------------------------------------------------------------------
--- [Atlas handler 91] for each bee name in the step: a held event egg is
--- hatched; a bee not yet received is claimed at its "<name> Bee Claimer" toy
--- or its egg is bought in the event shop, then hatched.
+-- Event bees ---------------------------------------------------------------------
+-- Not a step of the route: always looked after while Auto Progression is on, before the route in
+-- every pass, and never holding it up. [Atlas handler 91] a held event egg is hatched; a bee not
+-- yet received is claimed at its "<name> Bee Claimer" toy or its egg is bought (tickets).
 
-local EVENT_ATTEMPTS = 3
+local eventTries = Backoff.new(60, 1800) -- bee name -> what was tried last did not work
+local claimable = nil -- the bee whose claimer is to be visited (the "Event Bee" job, so no other job moves the character)
+
+local function heldEventEgg(stats, name)
+    return (tonumber(type(stats.Eggs) == "table" and stats.Eggs[name .. "Bee"]) or 0) > 0
+end
 
 local function receivedBee(stats, name)
     local egg = name .. "Bee"
@@ -14369,13 +14374,17 @@ local function receivedBee(stats, name)
     return (purchases and purchases[egg] ~= nil) or (received and received[egg] ~= nil) or false
 end
 
-local function hatchEventEgg(name, stats)
-    local cells = Hive.emptyCells()
-    if #cells == 0 then
-        return false, "no empty hive cell"
+local function gotEventBee(name)
+    local stats = GameModules.stats()
+    return stats ~= nil and (heldEventEgg(stats, name) or receivedBee(stats, name))
+end
+
+local function hatchEventEgg(name)
+    local cell = Hive.emptyCells()[1]
+    if not cell then
+        return nil -- the egg waits for an empty cell
     end
     local before = Hive.beeCount()
-    local cell = cells[1]
     for _, eggName in ipairs({ name, name .. "Bee" }) do
         Remotes.event("ConstructHiveCellFromEgg", cell.x, cell.y, eggName, 1, false)
         task.wait(1.5)
@@ -14384,65 +14393,89 @@ local function hatchEventEgg(name, stats)
             return true
         end
     end
-    return false, "the egg was not accepted"
+    return false
 end
 
-local function eventBeeStep(step)
+-- true: a step further, false: it failed, nil: nothing to do now.
+local function getEventBee(name, stats)
+    if heldEventEgg(stats, name) then
+        return hatchEventEgg(name)
+    elseif receivedBee(stats, name) then
+        return nil
+    end
+    local claimer = name .. " Bee Claimer"
+    if Toys.exists(claimer) then
+        if not claimable and not Toys.blockedReason(claimer) then
+            claimable = name
+        end
+        return nil
+    elseif buyItem(name .. "Bee", "Eggs") ~= "busy" then
+        return nil -- not sold now, or the tickets are not there yet
+    end
+    -- told by the stats, so what the server refuses is not tried again in every pass
+    task.wait(1)
+    return gotEventBee(name)
+end
+
+local function eventResult(name, result)
+    if result then
+        eventTries:Clear(name)
+    elseif result == false then
+        local wait = eventTries:Fail(name)
+        Logger.warn(("Auto Progression: the %s Bee did not work out, next try in %s"):format(name, Util.formatDuration(wait)))
+    end
+end
+
+local function claimEventBee(job)
+    local name = claimable
+    if not name then
+        return
+    end
+    Runner.setStatus("Claiming the " .. name .. " Bee")
+    local ok, reason = Toys.activate(name .. " Bee Claimer", function()
+        return Runner.shouldContinue(job)
+    end)
+    if not ok and reason == "cancelled" then
+        return -- a job that comes first; this one runs again after it
+    end
+    task.wait(1)
+    eventResult(name, gotEventBee(name))
+    claimable = nil
+end
+
+local function eventBees()
+    for _, name in ipairs(RoutePresets.eventBees(Config.get("progression.preset"))) do
+        local stats = GameModules.stats()
+        if stats and not eventTries:Waiting(name) then
+            eventResult(name, getEventBee(name, stats))
+        end
+    end
+end
+
+-- "Event bees: 1 of 3. Next: Cobalt (144 / 250 tickets)", for the Progression tab's loop.
+function AutoProgression.eventStatus()
+    local names = RoutePresets.eventBees(Config.get("progression.preset"))
     local stats = GameModules.stats()
     if not stats then
-        return "done"
+        return "Event bees: -"
     end
-    for _, name in ipairs(Route.dataList(step.Data)) do
-        name = tostring(name)
-        local key = "event:" .. name
-        if not progress.skipped[key] then
-            local eggs = type(stats.Eggs) == "table" and stats.Eggs or {}
-            local fail
-            if (tonumber(eggs[name .. "Bee"]) or 0) > 0 then
-                local ok, reason = hatchEventEgg(name, stats)
-                if ok then
-                    return "busy"
-                end
-                fail = reason
-            elseif not receivedBee(stats, name) then
-                local claimer = name .. " Bee Claimer"
-                if Toys.exists(claimer) then
-                    setStatus("Claiming the " .. name .. " Bee")
-                    local ok, reason = Toys.activate(claimer, function()
-                        return Config.get("progression.enabled")
-                    end)
-                    if ok then
-                        task.wait(1)
-                        return "busy"
-                    end
-                    fail = reason
-                elseif GameModules.price(name .. "Bee", "Eggs") then
-                    local result = buyItem(name .. "Bee", "Eggs")
-                    if result == "busy" then
-                        return "busy"
-                    end
-                    -- [Atlas] an event bee that cannot be paid for yet (honey or tickets) is tried again
-                    -- later and holds up nothing
-                    if result ~= "wait" and result ~= "missing" then
-                        fail = result
-                    end
-                else
-                    progress.skipped[key] = true -- not obtainable in this server (event is over)
-                    saveProgress()
-                end
-            end
-            if fail then
-                local attempts = (progress.attempts[key] or 0) + 1
-                progress.attempts[key] = attempts
-                if attempts >= EVENT_ATTEMPTS then
-                    progress.skipped[key] = true
-                    Logger.warn(("Auto Progression: skipped the %s Bee (%s)"):format(name, tostring(fail)))
-                end
-                saveProgress()
+    local done, nextText = 0, nil
+    for _, name in ipairs(names) do
+        if heldEventEgg(stats, name) then
+            nextText = nextText or name .. " (egg waits for an empty cell)"
+        elseif receivedBee(stats, name) then
+            done += 1
+        elseif not nextText then
+            local price = GameModules.price(name .. "Bee", "Eggs")
+            local ticket = price and price.materials[1]
+            nextText = name
+            if ticket and ticket.Type == "Ticket" then
+                local have = tonumber(type(stats.Eggs) == "table" and stats.Eggs.Ticket) or 0
+                nextText = ("%s (%s / %s tickets)"):format(name, Util.formatNumber(have), Util.formatNumber(ticket.Amount))
             end
         end
     end
-    return "done"
+    return ("Event bees, always on: %d of %d%s"):format(done, #names, nextText and ". Next: " .. nextText or "")
 end
 
 local BSS_GROUP = 3982592 -- the Bee Swarm Simulator group (Atlas's check for "Group" codes)
@@ -14511,6 +14544,7 @@ function AutoProgression.cycle()
     local beesIndex, beesStatus = nil, nil -- the bee goal still being worked on
     local laterIndex, laterStatus = nil, nil -- the first "Continue" step that lacks materials
     craftRequested = false
+    eventBees()
     for index, step in ipairs(route) do
         currentIndex = index
         local result
@@ -14535,8 +14569,6 @@ function AutoProgression.cycle()
             result = "done"
         elseif step.Type == "Codes" then
             result = codesStep(step)
-        elseif step.Type == "Event Bee" then
-            result = eventBeeStep(step)
         elseif step.Type == "Hive" then
             result = "done" -- the Hive builder does it (AutoProgression.hiveStage)
         else
@@ -14602,6 +14634,16 @@ end
 
 function AutoProgression.init()
     loadProgress()
+    Runner.register({
+        Name = "Event Bee",
+        Priority = 81, -- a short trip, above the planters (80)
+        StuckWatch = true,
+        TripPauseMax = 0, -- eventTries waits
+        Ready = function()
+            return claimable ~= nil and Config.get("progression.enabled") == true
+        end,
+        Run = claimEventBee,
+    })
     Binder.toggle("progression.enabled", function()
         Logger.info("Auto Progression started")
         setStatus("Starting")
@@ -14613,6 +14655,7 @@ function AutoProgression.init()
         end)
     end, function()
         TaskManager:Cancel("progression")
+        claimable = nil
         FarmState.clearOverride("progression")
         setStatus("Off")
     end)
@@ -15137,9 +15180,10 @@ BUNDLED_MODULES["Features/Progression/Route"] = function(...)
         { "Type": "Codes", "Data": ["code1", "code2"] }
             redeem promo codes once; with "Bees", only from that many bees; with "Group": true, only
             for members of the game's group
-        { "Type": "Event Bee", "Data": [...] } and { "Type": "Present", "Data": [...] }
-            Atlas event steps (event bees, Beesmas presents). ToT Hub keeps
-            them in the route but does not run them.
+        { "Type": "Present", "Data": [...] }
+            Beesmas presents: kept in the route but not run
+        { "Type": "Event Bee", "Data": [...] }
+            left out when a route is read: AutoProgression gets the event bees by itself, always
 
     ToT Hub's own:
         { "Type": "Hive", "Data": "Blue - Mid Game", "Bees": 25 }
@@ -15168,7 +15212,6 @@ Route.KNOWN_TYPES = {
     Bees = true,
     Field = true,
     Codes = true,
-    ["Event Bee"] = true,
     Present = true,
     Hive = true,
 }
@@ -15211,7 +15254,7 @@ function Route.normalize(route)
                 pending = pending or {}
                 table.insert(pending, step.Type)
             end
-        elseif type(step) == "table" then
+        elseif type(step) == "table" and step.Type ~= "Event Bee" then
             flush()
             local copy = {}
             for key, value in pairs(step) do
@@ -15271,7 +15314,6 @@ Route.KINDS = {
     { Type = "Hive", Name = "Hive To Build" },
     { Type = "Field", Name = "Fields To Farm" },
     { Type = "Bees", Name = "Bees To Reach" },
-    { Type = "Event Bee", Name = "Event Bees" },
     { Type = "Codes", Name = "Codes To Redeem" },
 }
 
@@ -15338,8 +15380,6 @@ function Route.label(step)
         return #data == 1 and "Farm " .. names(data, 1) or ("Farm the best of %d fields"):format(#data)
     elseif step.Type == "Codes" then
         return ("Redeem %d codes"):format(#data)
-    elseif step.Type == "Event Bee" then
-        return "Get event bees: " .. names(data, 4)
     end
     return tostring(step.Type)
 end
@@ -19779,7 +19819,6 @@ Data.DefaultRoute = {
     },
     { Type = "Present", Data = { "Black Bear", "Robo Bear", "Bucko Bee", "Science Bear", "Spirit Bear" } },
     { Type = "Field", Data = { "Dandelion Field", "Bamboo Field", "Pineapple Patch", "Pine Tree Forest" } },
-    { Type = "Event Bee", Data = { "Tabby", "Cobalt", "Festive" } },
     { Type = "Bees", Data = 50 },
     {
         Type = "Purchase",
@@ -25399,7 +25438,7 @@ local EARLY = {
 
 --[[
     fields   from the first bee to the best
-    events   event bees of that colour
+    events   event bees of that colour (not steps: RoutePresets.eventBees)
     hives    { bees, comp }
     mid      up to the Golden Gushers, in price order; late: up to the last collector; after: beyond it
     top      the last collector
@@ -25454,6 +25493,8 @@ local PLANS = {
     },
 }
 
+local ANY_EVENTS = { "Tabby", "Cobalt", "Festive" } -- any other route
+
 local function buy(items)
     -- Continue: what lacks materials does not hold up the steps after it
     return { Type = "Purchase", Data = items, Craft = true, Continue = true }
@@ -25484,6 +25525,12 @@ function RoutePresets.parse(name)
     return nil
 end
 
+-- The event bees Auto Progression gets alongside the route of that name.
+function RoutePresets.eventBees(name)
+    local plan = PLANS[RoutePresets.parse(name)]
+    return plan and plan.events or ANY_EVENTS
+end
+
 -- The route of that name and a note, or nil. The built-in one is {} (an empty route means
 -- Data.DefaultRoute).
 function RoutePresets.get(name)
@@ -25498,7 +25545,6 @@ function RoutePresets.get(name)
         { Type = "Codes", Data = table.clone(Data.DefaultRoute[1].Data) },
         { Type = "Field", Data = table.clone(plan.fields) },
         { Type = "Bees", Data = 50 },
-        { Type = "Event Bee", Data = table.clone(plan.events) },
     }
     for _, stage in ipairs(plan.hives) do
         table.insert(route, { Type = "Hive", Data = stage[2], Bees = stage[1] })
@@ -29499,7 +29545,6 @@ local Route = require("Features/Progression/Route")
 
 local ROUTE, STEP, PRESET = "progression.route", "progression.openstep", "progression.preset"
 local MATERIALS = 6 -- lines under Next Goal
-local EVENT_BEES = { "Bear", "Cobalt", "Crimson", "Digital", "Festive", "Gummy", "Photon", "Puppy", "Tabby", "Vicious", "Windy" }
 local GROUPS = { "tools", "accessories", "sprinklers", "planters", "gliders" }
 local NOT_SOLD = { ["Rage Guard"] = true, ["Bubble Guard"] = true, ["Fire Guard"] = true } -- no price in the game
 local ITEM_NOTES = {
@@ -29519,7 +29564,6 @@ local HINTS = {
     Field = "Autofarm works in the ticked field that needs the most bees you have",
     Bees = "Buys hive slots and hatches eggs until the hive has this many bees",
     Codes = "Separate the codes with commas. Each is redeemed once",
-    ["Event Bee"] = "Claimed for free, or bought while the event shop sells them",
     Present = "Kept for Beesmas. ToT Hub does not open presents",
 }
 
@@ -29731,6 +29775,7 @@ return function(window)
 
     local bees = tab:AddSection("Bees", true)
     local hiveStatus = bees:AddLabel({ Text = "-", Sub = true })
+    local eventStatus = bees:AddLabel({ Text = "-", Sub = true })
     bees:AddSwitch({
         Text = "Build The Hive",
         Flag = "progression.buildhive",
@@ -29977,7 +30022,7 @@ return function(window)
             end)
         end,
     }))
-    -- fields, bees, event bees, codes
+    -- fields, bees, codes
     local fields = {}
     for field in pairs(Data.FieldInfo) do
         table.insert(fields, field)
@@ -30007,15 +30052,6 @@ return function(window)
             return tonumber(step.Data) or 50
         end, function(step, value)
             step.Data = value
-        end),
-    }))
-    only("Event Bee", card:AddModal({
-        Text = "Choose Bees",
-        Options = EVENT_BEES,
-        Compute = bound("Event Bee", {}, function(step)
-            return toSet(Route.dataList(step.Data))
-        end, function(step, set)
-            step.Data = mergeSet(Route.dataList(step.Data), set, EVENT_BEES)
         end),
     }))
     only("Codes", card:AddTextbox({
@@ -30159,6 +30195,7 @@ return function(window)
         local done, total = AutoProgression.itemProgress()
         meter:Set(total > 0 and done / total or 0, ("%d of %d"):format(done, total))
         hiveStatus:Set(hiveText())
+        eventStatus:Set(AutoProgression.eventStatus())
         local result = Grind.look()
         goal:Set(result and Data.itemLabel(result.item) or "No materials needed", result and "Accent" or "Good", "")
         local shown = {}

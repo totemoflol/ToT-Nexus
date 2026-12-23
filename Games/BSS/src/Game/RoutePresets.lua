@@ -34,7 +34,7 @@ local EARLY = {
 
 --[[
     fields   from the first bee to the best
-    events   event bees of that colour
+    events   event bees of that colour (not steps: RoutePresets.eventBees)
     hives    { bees, comp }
     mid      up to the Golden Gushers, in price order; late: up to the last collector; after: beyond it
     top      the last collector
@@ -89,6 +89,8 @@ local PLANS = {
     },
 }
 
+local ANY_EVENTS = { "Tabby", "Cobalt", "Festive" } -- any other route
+
 local function buy(items)
     -- Continue: what lacks materials does not hold up the steps after it
     return { Type = "Purchase", Data = items, Craft = true, Continue = true }
@@ -119,6 +121,12 @@ function RoutePresets.parse(name)
     return nil
 end
 
+-- The event bees Auto Progression gets alongside the route of that name.
+function RoutePresets.eventBees(name)
+    local plan = PLANS[RoutePresets.parse(name)]
+    return plan and plan.events or ANY_EVENTS
+end
+
 -- The route of that name and a note, or nil. The built-in one is {} (an empty route means
 -- Data.DefaultRoute).
 function RoutePresets.get(name)
@@ -133,7 +141,6 @@ function RoutePresets.get(name)
         { Type = "Codes", Data = table.clone(Data.DefaultRoute[1].Data) },
         { Type = "Field", Data = table.clone(plan.fields) },
         { Type = "Bees", Data = 50 },
-        { Type = "Event Bee", Data = table.clone(plan.events) },
     }
     for _, stage in ipairs(plan.hives) do
         table.insert(route, { Type = "Hive", Data = stage[2], Bees = stage[1] })

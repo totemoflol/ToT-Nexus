@@ -16,9 +16,10 @@
         { "Type": "Codes", "Data": ["code1", "code2"] }
             redeem promo codes once; with "Bees", only from that many bees; with "Group": true, only
             for members of the game's group
-        { "Type": "Event Bee", "Data": [...] } and { "Type": "Present", "Data": [...] }
-            Atlas event steps (event bees, Beesmas presents). ToT Hub keeps
-            them in the route but does not run them.
+        { "Type": "Present", "Data": [...] }
+            Beesmas presents: kept in the route but not run
+        { "Type": "Event Bee", "Data": [...] }
+            left out when a route is read: AutoProgression gets the event bees by itself, always
 
     ToT Hub's own:
         { "Type": "Hive", "Data": "Blue - Mid Game", "Bees": 25 }
@@ -47,7 +48,6 @@ Route.KNOWN_TYPES = {
     Bees = true,
     Field = true,
     Codes = true,
-    ["Event Bee"] = true,
     Present = true,
     Hive = true,
 }
@@ -90,7 +90,7 @@ function Route.normalize(route)
                 pending = pending or {}
                 table.insert(pending, step.Type)
             end
-        elseif type(step) == "table" then
+        elseif type(step) == "table" and step.Type ~= "Event Bee" then
             flush()
             local copy = {}
             for key, value in pairs(step) do
@@ -150,7 +150,6 @@ Route.KINDS = {
     { Type = "Hive", Name = "Hive To Build" },
     { Type = "Field", Name = "Fields To Farm" },
     { Type = "Bees", Name = "Bees To Reach" },
-    { Type = "Event Bee", Name = "Event Bees" },
     { Type = "Codes", Name = "Codes To Redeem" },
 }
 
@@ -217,8 +216,6 @@ function Route.label(step)
         return #data == 1 and "Farm " .. names(data, 1) or ("Farm the best of %d fields"):format(#data)
     elseif step.Type == "Codes" then
         return ("Redeem %d codes"):format(#data)
-    elseif step.Type == "Event Bee" then
-        return "Get event bees: " .. names(data, 4)
     end
     return tostring(step.Type)
 end
