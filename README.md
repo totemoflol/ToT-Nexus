@@ -21,6 +21,7 @@ Games/
     Main.lua, src/        its source
     Hive Monitor/
   IPG/                  Idle Potato Game (MainScript.lua is what the hub runs)
+  ACO/                  AFK Clone Obby (Main.lua: panel; Brain.lua: what to run and buy; Course.lua: finds and walks the courses)
   RB/                   RAGDOLL BEASTS (Fly.lua, run on its own; not in the hub)
 Research/             nothing in here is loaded by a player
   BSS/atlas/            recovered script and notes

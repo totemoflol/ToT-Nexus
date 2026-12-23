@@ -29,4 +29,12 @@ return {
         Accent = Color3.fromRGB(226, 150, 98),
         Preload = { TatoNexusRayfieldSrc = "https://sirius.menu/rayfield" },
     },
+    {
+        Name = "AFK Clone Obby",
+        About = "Runs the courses, upgrades and rooms",
+        Path = "Games/ACO/Main.lua",
+        PlaceIds = { 122834286334543 },
+        UniverseId = 10748155432,
+        Accent = Color3.fromRGB(120, 200, 255),
+    },
 }

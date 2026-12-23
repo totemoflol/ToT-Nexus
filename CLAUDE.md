@@ -89,6 +89,22 @@ Tested live (Borxtzz, Delta, 9af3644): camera 40 studs a second forward and up, 
 three High Jumps of 4 s each reached 4.1, 4.1 and 7.7 studs (plain: under 3); closing gives the game its own input back. Real mouse and key
 presses; NOT tested: a finger, the switch-off when a match starts or somebody joins.
 
+## AFK Clone Obby (`Games/ACO/`, place 122834286334543), 2026-12-23
+
+Chinese-made; all names in the game (modules, tags, remotes, tables) are Chinese and all 267 client modules decompile. In the hub's catalog.
+- `Course.lua`: floor map from raycasts (2 studs), A* with steps, walked-off edges and jumps worked out from walk speed, jump height and
+  gravity, then the humanoid walks it (MoveTo + Jump). No flying, no teleport, no made-up times: there are leaderboards of real players.
+  Two things that cost time: MoveTo stops up to a stud short (aim past the end of a leg), and a body against a wall rises first (2nd arc).
+- `Brain.lua`: income as the game computes it (run = base reward; each clone = base x multiplier x size per lap of your best run), shortest
+  payback first, cheaper things only when they bring the goal closer. Upgrades (`玩家科技.升级`) are only sold in the room you are in, from
+  anywhere in it. A chest costs 60 / 120 / 300 / 600 s of clone income, so Open Chests is off by default.
+- `Main.lua`: panel; settings in `ToTHub/clone-obby.json`. `ToTCloneObbyBase` (getgenv) loads the files of another commit.
+Tested live (Borxtzz, Delta, 113f26d): Room 1 in 14.3 s and Room 2 in 18.3 s, both on the first full run and accepted by the server; the
+autopilot for 47 s: 2 runs, 0 failed, income 250 -> 1672 a second, travel between rooms, 20+ purchases. Then the bridge moved to another client.
+Routes are planned (not run) for Rooms 3, 4 and 8. Rooms 5, 6, 7 have no route yet (spinning bars, springs, conveyors, moving platforms).
+NOT seen live: unlocking Room 3 by itself, a fall and the retry, checkpoints, Wear Best Gear and the rewards through the panel (the gear
+remote itself works), Open Chests through the panel, the panel's look, the start through the hub.
+
 ## Atlas X layout (`Games/BSS/`)
 
 - `Main.lua` is the loader: `Source = "remote"` fetches `src/` files.

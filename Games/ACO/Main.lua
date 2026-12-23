@@ -151,7 +151,7 @@ local list = make("Frame", { Name = "Options", BackgroundTransparency = 1, Size 
     make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }),
 })
 local hint = text({
-    Name = "Hint", Text = "Tap a name to read what it does", TextColor3 = SOFT, TextSize = 11, TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
+    Name = "Hint", Text = "What a switch does is written here when you press it", TextColor3 = SOFT, TextSize = 11, TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
     TextYAlignment = Enum.TextYAlignment.Top, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = 5, Parent = panel,
 })
 local switches = {}
@@ -170,12 +170,8 @@ for place, option in ipairs(OPTIONS) do
     local track = make("Frame", { Name = "Track", BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(36, 20), Parent = row }, { corner(10) })
     local knob = make("Frame", { Name = "Knob", BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Size = UDim2.fromOffset(16, 16), Parent = track }, { corner(8) })
     switches[name] = { track = track, knob = knob }
-    row.Activated:Connect(function(input)
+    row.Activated:Connect(function()
         hint.Text = about
-        -- the left part only explains, the right part switches
-        if input and input.Position.X > 0 and input.Position.X < row.AbsolutePosition.X + row.AbsoluteSize.X * 0.55 and input.UserInputType ~= Enum.UserInputType.Gamepad1 then
-            return
-        end
         settings[name] = not settings[name]
         paint(name)
         save()
