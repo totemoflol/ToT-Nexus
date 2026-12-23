@@ -3,7 +3,7 @@
     The Config tab: Movement and the window's own settings on the left, configs on the right.
     Configs are saved in Atlas X's own folder (AtlasX/configs) in the same file format Atlas uses
     (Configuration/AtlasFormat.lua), so a config can be imported from there or exported to there.
-    The text boxes act when you press Enter. " !" marks features that are not available yet.
+    The text boxes act when you press Enter.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -45,7 +45,6 @@ return function(window, app)
     movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
     movement:AddLabel("Speeds above 70 and 8 are not recommended")
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
-    movement:AddMissing("Button", "Copy Discord", { Note = "Not available." })
     -- Atlas X
     movement:AddSwitch({ Text = "Glide Downhill", Flag = "vars.walkglide", Tooltip = "When the way goes downhill, Walk opens the equipped glider and glides down instead of walking round (needs a glider; only used when it saves a few seconds)" })
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })

@@ -40,6 +40,7 @@ local SLOT_COUNT = 3
 local SLOT_OFFSETS = { { 0, 0 }, { 9, 0 }, { -9, 0 } }
 local RETRY_SECONDS = 120
 
+local steps = {} -- slot index -> the cycle step it is on (Planter Cycles)
 local state = {} -- slot index -> { planted, plantedAt, field, planter, x, y, z }
 local retryAt = {} -- slot index -> os.clock() until which it waits after a failed use of the planter
 local trips = Backoff.new(30, 900) -- slots whose spot could not be reached
@@ -49,7 +50,14 @@ local function cachePath()
 end
 
 local function saveState()
-    local json = Util.jsonEncode(state)
+    local saved = {} -- text keys: "1" = the planter of slot 1, "step1" = its cycle step
+    for index, entry in pairs(state) do
+        saved[tostring(index)] = entry
+    end
+    for index, step in pairs(steps) do
+        saved["step" .. index] = step
+    end
+    local json = Util.jsonEncode(saved)
     if json then
         FileSystem.write(cachePath(), json, false)
     end
@@ -62,15 +70,34 @@ local function loadState()
     if type(decoded) == "table" then
         for key, entry in pairs(decoded) do
             local index = tonumber(key)
+            local slot = tonumber(string.match(tostring(key), "^step(%d)$"))
             if index and type(entry) == "table" then
                 state[index] = entry
+            elseif slot and type(entry) == "number" then
+                steps[slot] = entry
             end
         end
     end
 end
 
+local function cycles()
+    return math.clamp(math.floor(tonumber(Config.get("planters.cycles")) or 1), 1, 3)
+end
+
+-- The slot's settings for its cycle step: step 2 and 3 have their own planter and field
+-- ("Same" = the slot's first).
 local function slotConfig(index)
-    return Config.get("planters.slot" .. index) or {}
+    local slot = Config.get("planters.slot" .. index) or {}
+    local step = math.min(steps[index] or 1, cycles())
+    if step == 1 then
+        return slot
+    end
+    local own = table.clone(slot)
+    for _, key in ipairs({ "planter", "field" }) do
+        local value = slot[key .. step]
+        own[key] = value and value ~= "Same" and value or slot[key]
+    end
+    return own
 end
 
 local function slotAction(index)
@@ -313,6 +340,7 @@ local function harvest(job, index)
     end
     if collected then
         Logger.info("Harvested " .. tostring(entry.planter))
+        steps[index] = (steps[index] or 1) % cycles() + 1
         state[index] = nil
         saveState()
         task.wait(1)
@@ -337,6 +365,7 @@ end
 -- Forget a slot's timer (Planters tab "Reset timers").
 function AutoPlanters.resetTimers()
     state = {}
+    table.clear(steps)
     table.clear(retryAt)
     trips:Reset()
     saveState()
@@ -376,6 +405,9 @@ function AutoPlanters.describe()
             )
         else
             text = "not planted"
+        end
+        if slot.enabled and cycles() > 1 then
+            text ..= (" (cycle %d of %d)"):format(math.min(steps[index] or 1, cycles()), cycles())
         end
         table.insert(lines, ("Planter %d: %s"):format(index, text))
     end

@@ -63,7 +63,7 @@ local LEG_REACHED = 7 -- studs from a waypoint that count as there
 local FLY_TIMEOUT = 45
 local CACHE_SECONDS = 600
 local CACHE_LIMIT = 40
-local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
+local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons", "AtlasXPlatform" }
 
 local ELLIPSE_ANGLES = { 90, -90, 60, -60, 120, -120, 30, -30, 150, -150, 0, 180 }
 

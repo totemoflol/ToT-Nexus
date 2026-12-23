@@ -35,7 +35,7 @@ local FightItems = {}
 -- The fights Atlas X knows, as the two whitelists list them (Atlas uses the same names).
 FightItems.FIGHTS = {
     "Vicious Bee", "Windy Bee", "Coconut Crab", "King Beetle", "Tunnel Bear",
-    "Stump Snail", "Commando Chick", "Robo Party", "Mondo Chick", "Ant Challenge",
+    "Stump Snail", "Commando Chick", "Robo Party", "Mondo Chick", "Ant Challenge", "Stick Bug",
 }
 
 local COOLDOWN = 30 -- seconds between Stingers (the buff lasts 30 s; Atlas waits 29 s)

@@ -121,9 +121,11 @@ local function targetKinds()
         and Player.pollenPercent() >= (tonumber(Config.get("convert.coconutAt")) or 85) then
         table.insert(kinds, "coconuts")
     end
-    for kind in pairs(FarmState.questKinds) do
-        if not table.find(kinds, kind) then
-            table.insert(kinds, kind)
+    for _, extra in ipairs({ FarmState.questKinds, FarmState.starKinds }) do
+        for kind in pairs(extra) do
+            if not table.find(kinds, kind) then
+                table.insert(kinds, kind)
+            end
         end
     end
     -- what Fast Tween covers is left out of the walking targets

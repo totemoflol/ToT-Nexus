@@ -32,6 +32,7 @@ local Runner = require("Features/Runner")
 local GameModules = require("Game/GameModules")
 local Movement = require("Game/Movement")
 local Toys = require("Game/Toys")
+local Notify = require("UI/Notify")
 
 local Blender = {}
 
@@ -236,6 +237,13 @@ local function goToBlender(job)
     return true
 end
 
+-- Show Blender Messages: orders placed, claimed and refused also show as a message.
+local function tell()
+    if Config.get("progression.blendermessages") == true then
+        Notify.show("Blender", lastText, 6)
+    end
+end
+
 local function run(job)
     local state, left = Blender.order()
     local claiming = state ~= nil and left <= 0
@@ -261,6 +269,7 @@ local function run(job)
         setState(nil)
         lastText = ("Claimed %d %s from the Blender"):format(tonumber(state.Count) or 0, tostring(state.Recipe))
         Logger.success("Blender: " .. lastText)
+        tell()
         task.wait(1)
         if not ok then
             Logger.warn("Blender: StopOrder failed")
@@ -274,10 +283,12 @@ local function run(job)
         setState(result)
         lastText = ("Crafting x%d %s"):format(order.amount, order.material)
         Logger.info("Blender: " .. lastText)
+        tell()
     else
         rejected[order.material] = os.clock() + REJECT_SECONDS
         lastText = ("The Blender refused %s"):format(order.material)
         Logger.warn("Blender: " .. lastText .. " (requirements or ingredients?)")
+        tell()
     end
     task.wait(1)
 end

@@ -64,7 +64,7 @@ local SIDE_WHEN_CLIMB_OVER = 6 -- a step aside is tried where going over needs t
 local ARC_WHEN_LONGER = 1.12 -- an outline this much longer than the straight line is compared with the arcs
 
 -- Folders whose contents move or are only effects.
-local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
+local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons", "AtlasXPlatform" }
 
 local cache = {} -- key -> { time, waypoints, info }
 local cacheCount = 0

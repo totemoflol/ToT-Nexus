@@ -59,6 +59,11 @@ return {
         farmshowers = true,
         farmmeteorshowers = false,
         farmdupedtokens = false, -- tokens a Digital Bee duplicates: stand on each until it is charged
+        -- Star Settings (Features/Farming/Stars.lua)
+        autoguidingstar = false, -- farm the field a Guiding Star hangs over
+        autogummystar = false, -- drop Gumdrops to call the Gummy Star, stay in the field while it runs
+        autopopstar = false, -- stay and pop bubbles while the Pop Star runs
+        autoscorchingstar = false, -- stay by the flames while the Scorching Star runs
         -- Stand and Face (Features/Farming/Stand.lua), Atlas X only
         stand = false, -- hold one spot and facing instead of walking the pattern
         standfacing = "Auto", -- "Auto" (the saved way, else along the field) or a compass direction
@@ -123,6 +128,9 @@ return {
         -- timed bosses (Features/Combat/BossKiller.lua)
         snail = false, -- Stump Snail (Atlas combat.snail)
         killcommando = false, -- Commando Chick (Atlas combat.killcommando)
+        commandomethod = "Walk", -- "Tween": on an invisible platform (never tried in the game yet)
+        commandohelp = false, -- also fight a Commando Chick another player started
+        commandoshell = false, -- stand aside while it hides in its shell
         killcrab = false, -- Coconut Crab
         crabmethod = "Tween", -- Atlas X: how the crab is fought: Tween (on an invisible platform above the field, the crab cannot hurt) or Walk (on the field)
         killtunnelbear = false, -- Tunnel Bear
@@ -141,6 +149,23 @@ return {
     ant = {
         enabled = false, -- play the Ant Challenge when an Ant Pass is owned
         antpass = false, -- buy an Ant Pass (Tickets) at the Ant Pass Dispenser when there is none
+    },
+
+    stickbug = {
+        enabled = false, -- Stick Bug Challenge with the free entry; never pays tickets
+        loot = true,
+    },
+
+    amulet = { -- every roll costs Moon Charms or honey: off, nothing ticked
+        moon = false,
+        moonstats = {},
+        moonneed = 1, -- ticked stats an amulet must have
+        star = false,
+        startier = "Bronze",
+        starstats = {},
+        starneed = 1,
+        rolldouble = false, -- Supreme, with over 500 billion honey: answer the game's question with Yes
+        maxrolls = 3, -- per start
     },
 
     autoquest = {
@@ -166,6 +191,8 @@ return {
         ragetokens = false,
         blooms = false,
         windshrine = false,
+        oldtool = false, -- wear questtool while a quest's field is farmed
+        questtool = "None",
         dupedtokens = false, -- "Duped Ability" tasks: farm duped tokens (needs a Digital Bee)
     },
 
@@ -181,6 +208,7 @@ return {
         bestfield = false, -- farm the best field the bee count allows
         fieldcolor = "Any", -- colour preference for bestfield
         interval = 20, -- seconds between purchase checks
+        blendermessages = false, -- show a message when the Blender takes, finishes or refuses an order
     },
 
     puffshrooms = {
@@ -217,6 +245,14 @@ return {
         mask = "Demon Mask",
         usetool = false,
         tool = "",
+        trackmobs = false, -- go after challenge mobs the game keeps as flying entities
+        preset = "None", -- "Red" / "Blue" / "White": that colour's mask and collector below
+        redmask = "None",
+        redtool = "",
+        bluemask = "None",
+        bluetool = "",
+        whitemask = "None",
+        whitetool = "",
         upgradesenabled = false,
         upgrades = "", -- names, comma separated, in priority order
         materialsenabled = false,
@@ -228,9 +264,10 @@ return {
         method = "Manual", -- "Manual": each slot's field. "Nectar": the nectar running out
         nectars = {}, -- nectars to keep up with "Nectar" (none chosen = all)
         quests = false, -- plant where a quest task asks first
-        slot1 = { enabled = true, planter = "Paper Planter", field = "Sunflower Field", hours = 1 },
-        slot2 = { enabled = false, planter = "Plastic Planter", field = "Dandelion Field", hours = 1 },
-        slot3 = { enabled = false, planter = "Candy Planter", field = "Strawberry Field", hours = 1 },
+        cycles = 1, -- after each harvest a slot goes on to its next planter and field (1 = always the same)
+        slot1 = { enabled = true, planter = "Paper Planter", field = "Sunflower Field", hours = 1, planter2 = "Same", field2 = "Same", planter3 = "Same", field3 = "Same" },
+        slot2 = { enabled = false, planter = "Plastic Planter", field = "Dandelion Field", hours = 1, planter2 = "Same", field2 = "Same", planter3 = "Same", field3 = "Same" },
+        slot3 = { enabled = false, planter = "Candy Planter", field = "Strawberry Field", hours = 1, planter2 = "Same", field2 = "Same", planter3 = "Same", field3 = "Same" },
     },
 
     toys = {
@@ -244,8 +281,18 @@ return {
             ["Field Booster"] = true,
         },
         stickerstacker = false,
-        stackselect = "Tickets",
+        stackselect = "Tickets", -- or "Stickers"
+        stackstickers = {}, -- the stickers that may be used up on the stack
         stackinterval = 30, -- minutes
+        autodelete = false, -- delete the stickers of deletestickers, for good
+        deletestickers = {},
+        deletekeep = 1, -- of each kind
+        farmboosted = false, -- farm a field while it has a boost of yours
+        boosterblacklist = {}, -- fields where a boost is ignored
+        nectarcondenser = false, -- 12 h of a nectar buff -> a vial
+        nectars = {}, -- the nectars it may take
+        dappershop = false, -- buy the ticked planters in Dapper Bear's shop
+        dapperitems = {},
         windshrine = false,
         windshrineitem = "Cloud Vial",
         windshrineamount = 1,
@@ -270,6 +317,15 @@ return {
         targets = { ["Any Legendary"] = true, ["Any Mythic"] = true },
         requiregifted = false,
         maxuses = 25,
+        mutate = false, -- feed the bee in cellx, celly until it has a mutation of `mutations`
+        mutatefood = "Bitterberry",
+        mutations = {},
+        bqdelete = false, -- delete stored beequips of bqdeletetypes below bqdeletebelow % potential, for good
+        bqdeletetypes = {},
+        bqdeletebelow = 40,
+        bqbuy = false, -- buy beequips of bqbuytypes in Dapper Bear's shop
+        bqbuytypes = {},
+        bqbuyquality = 60, -- ...from this potential (%)
         -- Hive tab: the plan and Auto Build Hive (Atlas X)
         planmode = "Cell Pattern", -- "Cell Pattern" or "Bee Counts"
         plancells = {}, -- { ["x,y"] = "PreciseBee" }: the bee wanted in a cell
@@ -371,6 +427,7 @@ return {
     -- Debug > Detected Features (Features/Farming/FastTween.lua): flights at 300 studs/s.
     -- Atlas calls these detected: they can get the player kicked.
     detected = {
+        alone = false, -- fly to them with Autofarm off too, in the field you stand in
         fastshowertween = false,
         fastcoconuttween = false,
         fastraretween = false,

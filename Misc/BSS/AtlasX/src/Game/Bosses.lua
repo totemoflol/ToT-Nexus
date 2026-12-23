@@ -22,9 +22,13 @@ local Bosses = {}
 Bosses.READY = utf8.char(9989) -- ✅, as Atlas shows
 
 -- Flag: the Combat switch that fights it; Field: where it spawns (else the
--- spawner's own position is used).
+-- spawner's own position is used). Method: "Tween" (on an invisible platform) or "Walk".
+-- Platform: where that platform is, for a boss without a field. Help: the switch for fighting
+-- one another player started. Shell: the switch for standing aside (by Aside) while it hides.
 Bosses.List = {
-    { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment", Flag = "combat.killcommando" },
+    { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment", Flag = "combat.killcommando", Method = "combat.commandomethod",
+        Help = "combat.commandohelp", Shell = "combat.commandoshell", Aside = Vector3.new(-75, 0, 0),
+        Platform = { Position = Vector3.new(530, 68, 160), Size = Vector3.new(200, 1, 85) } },
     { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment", Flag = "combat.killcrab", Field = "Coconut Field", Method = "combat.crabmethod", Territory = "CoconutTerritory" },
     { Name = "Tunnel Bear", Spawner = "TunnelBear", Attachment = "TimerAttachment", Flag = "combat.killtunnelbear" },
     { Name = "King Beetle", Spawner = "King Beetle Cave", Attachment = "Attachment", Flag = "combat.killkingbeetle" },

@@ -3,7 +3,6 @@
     Atlas's Combat tab. Folder order and the open folders (Combat, Boss
     Timers) are from screenshots of Atlas v1.0; closed folders are filled
     from Atlas's combat.* / ant.* / stickbug.* config keys and handlers.
-    " !" marks Atlas features Atlas X does not have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -13,6 +12,7 @@ local Bosses = require("Game/Bosses")
 local Config = require("Configuration/ConfigManager")
 local Hive = require("Game/Hive")
 local FightItems = require("Features/Combat/FightItems")
+local StickBug = require("Features/Combat/StickBug")
 
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Split = true })
@@ -109,13 +109,17 @@ return function(window)
 
     local commando = tab:AddSection("Commando Chick", true, true)
     commando:AddSwitch({ Text = "Kill Commando Chick", Flag = "combat.killcommando" })
-    commando:AddMissing("Dropdown", "Commando Method")
-    commando:AddMissing("Switch", "Help Others")
-    commando:AddMissing("Switch", "Use Shell")
+    commando:AddDropdown({ Text = "Commando Method", Flag = "combat.commandomethod", Options = { "Walk", "Tween" }, Tooltip = "Tween: stand on an invisible platform in its den while the bees fight. Walk: fight on foot" })
+    commando:AddSwitch({ Text = "Help Others", Flag = "combat.commandohelp", Tooltip = "Also fight a Commando Chick another player started, while your own timer still counts" })
+    commando:AddSwitch({ Text = "Back Off From Shell", Flag = "combat.commandoshell", Tooltip = "Stand aside while it hides in its shell, and come back when it is out" })
 
-    local stickbug = tab:AddSection("Stick Bug Challenge", true, true, { Missing = true })
-    stickbug:AddMissing("Switch", "Auto Stick Bug")
-    stickbug:AddMissing("Switch", "Collect Loot")
+    local stickbug = tab:AddSection("Stick Bug Challenge", true, true)
+    stickbug:AddSwitch({ Text = "Auto Stick Bug", Flag = "stickbug.enabled", Tooltip = "Starts the challenge with the free entry (every 36 hours, never the one for tickets) and fights above the bug. A challenge that is already running is joined" })
+    stickbug:AddSwitch({ Text = "Collect Loot", Flag = "stickbug.loot", Tooltip = "Pick up tokens for a few seconds before following the bug to its next field" })
+    local stickbugStatus = stickbug:AddLabel({ Text = "Status: -", Sub = true })
+    tab:Loop("ui.stickbug", 2, function()
+        stickbugStatus:Set("Status: " .. StickBug.status())
+    end)
 
     return tab
 end

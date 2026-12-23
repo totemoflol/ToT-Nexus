@@ -1,9 +1,7 @@
 --[[
     Tabs/Debug.lua
     Atlas's Debug tab (from screenshots of Atlas v1.0): Debug and Detected
-    Features on the left, Anti Lag on the right, in Atlas's order. " !"
-    marks Atlas features Atlas X does not have yet; "Show Missing Features"
-    hides them.
+    Features on the left, Anti Lag on the right, in Atlas's order.
 
     Show Console opens the floating console (UI/Console.lua).
 ]]
@@ -31,11 +29,6 @@ return function(window)
     debug:AddSwitch({ Text = "Show Console", Flag = "ui.console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
     -- Atlas X
-    debug:AddSwitch({
-        Text = "Show Missing Features",
-        Flag = "ui.showmissing",
-        Tooltip = "Shows the features that are not available yet, marked with !",
-    })
     debug:AddSwitch({ Text = "Debug Log", Flag = "ui.debuglog", Tooltip = "Also log debug lines in the console" })
     debug:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
     debug:AddSwitch({
@@ -47,7 +40,11 @@ return function(window)
     -- [Atlas shot] Atlas's detected features (Atlas warns they can get you reset)
     local detected = tab:AddSection("Detected Features")
     detected:AddLabel("Use this at your own risk")
-    detected:AddMissing("Switch", "Run without autofarm")
+    detected:AddSwitch({
+        Text = "Run Without Autofarm",
+        Flag = "detected.alone",
+        Tooltip = "The fast tweens below also work with Autofarm off, in the field you stand in",
+    })
     local FAST = "While Autofarm farms, flies at 300 studs/s "
     local RISK = ". Detected: moving this fast can get you kicked"
     detected:AddSwitch({

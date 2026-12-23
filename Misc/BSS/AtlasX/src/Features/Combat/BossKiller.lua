@@ -26,6 +26,7 @@ local Input = require("Game/Input")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
+local Monsters = require("Game/Monsters")
 local TaskManager = require("Core/TaskManager")
 local FightItems = require("Features/Combat/FightItems")
 
@@ -60,6 +61,30 @@ local retryAt = {}
 local deaths = {} -- boss name -> deaths since the last win
 local trips = Backoff.new(60, 1800) -- boss name -> its place could not be reached
 
+-- The boss itself while it is there.
+local function monsterOf(boss)
+    return Monsters.find(boss.Name)[1]
+end
+
+-- Another player's fight: the monster stands there although the own timer still counts.
+local function helping(boss)
+    return boss.Help ~= nil and Config.get(boss.Help) == true and monsterOf(boss) ~= nil
+end
+
+local function fightable(boss)
+    return (Config.get(boss.Flag) == true and Bosses.isUp(boss)) or helping(boss)
+end
+
+-- True while the boss sits in its shell (it takes hardly any damage) and Back Off From Shell is on.
+local function hiding(boss)
+    if not (boss.Shell and Config.get(boss.Shell) == true) then
+        return false
+    end
+    local monster = monsterOf(boss)
+    local emote = monster and monster:FindFirstChild("Emote")
+    return emote ~= nil and emote.Value == "Hide"
+end
+
 -- The trip to `boss` failed: true when the fight is given up for now.
 local function tripFailed(boss, why)
     if why == "cancelled" then
@@ -93,7 +118,9 @@ local function fightOnPlatform(boss, center, continue)
     local top = center + Vector3.new(0, height, 0)
     local size = PLATFORM_SIZE
     local zone = boss.Field and Fields.zone(boss.Field)
-    if zone then
+    if boss.Platform then
+        top, size = boss.Platform.Position, boss.Platform.Size
+    elseif zone then
         size = Vector3.new(zone.Size.X, 1, zone.Size.Z) -- the field's own size, like Atlas
     end
     local platform = Instance.new("Part")
@@ -119,10 +146,11 @@ local function fightOnPlatform(boss, center, continue)
 
     local stand = onPlatform(top.X, top.Z) -- the middle of the platform
     local options = { mode = "Tween", tolerance = 3, label = boss.Name .. " platform", shouldContinue = continue }
-    local legs = {
-        Vector3.new(stand.X, center.Y + 3, stand.Z), -- on the field under the platform
-        stand, -- up onto it
-    }
+    local legs = { stand }
+    if not boss.Platform then
+        table.insert(legs, 1, Vector3.new(stand.X, center.Y + 3, stand.Z)) -- on the field under it, then up onto it
+    end
+    local aside = boss.Aside and onPlatform(stand.X + boss.Aside.X, stand.Z + boss.Aside.Z)
     for _, leg in ipairs(legs) do
         local arrived, why = Movement.to(leg, options)
         if not arrived then
@@ -144,6 +172,11 @@ local function fightOnPlatform(boss, center, continue)
             if root.Position.Y < top.Y - 8 or math.abs(root.Position.X - top.X) > size.X / 2 + 6 or math.abs(root.Position.Z - top.Z) > size.Z / 2 + 6 then
                 -- fell off or was thrown off: back up
                 Movement.to(stand, { mode = "Tween", tolerance = 3, shouldContinue = continue })
+            elseif aside then
+                local spot = hiding(boss) and aside or stand
+                if Movement.distanceTo(spot) > 6 then
+                    Movement.to(spot, { mode = "Tween", tolerance = 3, quiet = true, shouldContinue = continue })
+                end
             end
         end
         task.wait(0.5)
@@ -152,8 +185,7 @@ local function fightOnPlatform(boss, center, continue)
 end
 
 local function wanted(boss)
-    return Config.get(boss.Flag) == true and not trips:Waiting(boss.Name) and os.clock() >= (retryAt[boss.Name] or 0)
-        and Bosses.isUp(boss)
+    return not trips:Waiting(boss.Name) and os.clock() >= (retryAt[boss.Name] or 0) and fightable(boss)
 end
 
 function BossKiller.next()
@@ -201,7 +233,7 @@ function BossKiller.run(job)
 
     local started = os.clock()
     local continue = function()
-        return Runner.shouldContinue(job) and Bosses.isUp(boss)
+        return Runner.shouldContinue(job) and fightable(boss)
     end
     local angle = 0
     -- Tween method: on a platform above the field. A fight that cannot start, or ends
@@ -215,7 +247,7 @@ function BossKiller.run(job)
         if not okPlatform then
             Logger.warn(boss.Name .. ": platform fight failed (" .. tostring(stood) .. ")")
         end
-        if not gaveUp and (not okPlatform or not stood or Bosses.isUp(boss)) and Runner.shouldContinue(job) then
+        if not gaveUp and (not okPlatform or not stood or fightable(boss)) and Runner.shouldContinue(job) then
             platformFailed[boss.Name] = true
             Logger.warn(boss.Name .. " was not defeated from the platform; the next fight is on foot")
         end
@@ -228,7 +260,11 @@ function BossKiller.run(job)
             angle += math.pi / 3
             target = center + Vector3.new(math.cos(angle) * CIRCLE_RADIUS, 0, math.sin(angle) * CIRCLE_RADIUS)
         end
-        if Movement.distanceTo(center) > 60 then
+        local aside = boss.Aside and hiding(boss)
+        if aside then
+            target = center + boss.Aside
+        end
+        if not aside and Movement.distanceTo(center) > 60 then
             local arrived, why = Movement.to(target, { tolerance = 6, label = boss.Name, shouldContinue = continue })
             if not arrived and tripFailed(boss, why) then
                 gaveUp = true
@@ -244,7 +280,7 @@ function BossKiller.run(job)
     end
 
     FightItems.finish()
-    if not Bosses.isUp(boss) then
+    if not fightable(boss) then
         deaths[boss.Name] = nil
         Logger.success("Defeated " .. boss.Name)
     elseif not gaveUp and not Player.alive() then

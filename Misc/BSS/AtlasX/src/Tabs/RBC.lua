@@ -3,7 +3,7 @@
     Robo Bear Challenge (Atlas "RBC" tab). There is no screenshot of it, so
     the Atlas controls come from Atlas's rbc.* config keys and handlers
     ("Auto RBC Mask", "Auto RBC Tool", "Track Mobs", rbc.preset,
-    rbc.redmask). " !" marks Atlas features Atlas X does not have yet.
+    rbc.redmask).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -20,8 +20,8 @@ return function(window)
     challenge:AddSwitch({ Text = "Auto Start", Flag = "rbc.autostart", Tooltip = "Talk to Robo Bear to start a challenge (needs a Robo Pass)" })
     challenge:AddSlider({ Text = "Start Attempt Every", Flag = "rbc.startinterval", Min = 1, Max = 60, Suffix = "m" })
     challenge:AddSwitch({ Text = "Collect When No Mobs", Flag = "rbc.farmidle" })
-    challenge:AddMissing("Switch", "Track Mobs")
-    challenge:AddMissing("Dropdown", "RBC Preset")
+    challenge:AddSwitch({ Text = "Track Mobs", Flag = "rbc.trackmobs", Tooltip = "Also go after the ticked targets the game moves as flying entities instead of monsters" })
+    challenge:AddDropdown({ Text = "RBC Preset", Flag = "rbc.preset", Options = RoboChallenge.Presets, Tooltip = "Your hive's colour: wears that colour's mask and collector (Gear). Where one is not set, the general one is worn" })
     local status = challenge:AddLabel({ Text = RoboChallenge.status(), Sub = true })
     tab:Loop("ui.rbc", 2, function()
         status:Set(RoboChallenge.status())
@@ -37,9 +37,14 @@ return function(window)
     local gear = tab:AddSection("Gear", true)
     gear:AddSwitch({ Text = "Auto RBC Mask", Flag = "rbc.usemask", Tooltip = "Wear this mask during the challenge (Convert > Default mask afterwards)" })
     gear:AddDropdown({ Text = "Mask", Flag = "rbc.mask", Options = Data.Masks })
-    gear:AddMissing("Switch", "Red Mask")
     gear:AddSwitch({ Text = "Auto RBC Tool", Flag = "rbc.usetool" })
     gear:AddTextbox({ Text = "Collector", Flag = "rbc.tool", Placeholder = "e.g. Porcelain Dipper", Wide = true })
+
+    for _, color in ipairs({ "Red", "Blue", "White" }) do
+        local key = "rbc." .. color:lower()
+        gear:AddDropdown({ Text = color .. " Mask", Flag = key .. "mask", Options = Data.Masks })
+        gear:AddTextbox({ Text = color .. " Collector", Flag = key .. "tool", Placeholder = "for the " .. color .. " preset", Wide = true })
+    end
 
     local shop = tab:AddSection("Upgrades & Materials", true)
     shop:AddSwitch({ Text = "Auto Buy Upgrades", Flag = "rbc.upgradesenabled" })

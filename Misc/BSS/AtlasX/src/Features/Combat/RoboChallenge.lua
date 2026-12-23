@@ -32,6 +32,7 @@ local Runner = require("Features/Runner")
 local Autofarm = require("Features/Farming/Autofarm")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
+local GameModules = require("Game/GameModules")
 local Input = require("Game/Input")
 local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
@@ -114,6 +115,46 @@ function RoboChallenge.targets()
     return found
 end
 
+-- Track Mobs: challenge mobs the game keeps as flying entities (LocalFlyingEntity: { TypeName,
+-- Part, Alive }) instead of models in workspace.Monsters: the nearest one's part, or nil.
+function RoboChallenge.tracked()
+    local module, position = GameModules.get("LocalFlyingEntity"), Player.position()
+    local ok, entities = pcall(function()
+        return module.GetEntities()
+    end)
+    local best, bestDistance, name = nil, math.huge, nil
+    for _, entity in pairs(ok and position and type(entities) == "table" and entities or {}) do
+        local part = type(entity) == "table" and entity.Alive ~= false and entity.Part
+        if typeof(part) == "Instance" and part:IsA("BasePart") and part.Parent then
+            for _, mob in ipairs(Data.RoboMobs) do
+                if string.find(tostring(entity.TypeName), mob.name, 1, true) then
+                    local distance = (part.Position - position).Magnitude
+                    if Config.get("rbc." .. mob.flag) and distance < bestDistance then
+                        best, bestDistance, name = part, distance, mob.name
+                    end
+                    break
+                end
+            end
+        end
+    end
+    return best, name
+end
+
+local function follow(job, part, name)
+    Runner.setStatus("RBC: tracking a " .. name)
+    local ahead = part.AssemblyLinearVelocity * 0.5
+    Movement.to(part.Position + Vector3.new(ahead.X, 0, ahead.Z), {
+        tolerance = 5,
+        timeout = 3,
+        quiet = true,
+        shouldContinue = function()
+            return Runner.shouldContinue(job) and part.Parent ~= nil and RoboChallenge.inChallenge()
+        end,
+    })
+    Input.jump()
+    task.wait(0.2)
+end
+
 -- Upgrades and materials -----------------------------------------------------------
 
 function RoboChallenge.parseList(text)
@@ -177,12 +218,26 @@ end
 
 -- Gear -------------------------------------------------------------------------------
 
+RoboChallenge.Presets = { "None", "Red", "Blue", "White" }
+
+-- The mask and collector for the challenge: the preset's own, else the general ones.
+function RoboChallenge.gear()
+    local preset = string.lower(tostring(Config.get("rbc.preset")))
+    local mask = preset ~= "none" and Config.get("rbc." .. preset .. "mask") or "None"
+    local tool = preset ~= "none" and Config.get("rbc." .. preset .. "tool") or ""
+    return mask ~= "None" and mask or Config.get("rbc.mask"), tool ~= "" and tool or Config.get("rbc.tool")
+end
+
+local usualTool = nil
+
 local function equipChallengeGear()
-    if Config.get("rbc.usemask") and Config.get("rbc.mask") ~= "None" then
-        Remotes.equip(Config.get("rbc.mask"), "Accessory")
+    local mask, tool = RoboChallenge.gear()
+    if Config.get("rbc.usemask") and mask ~= "None" then
+        Remotes.equip(mask, "Accessory")
     end
-    local tool = Config.get("rbc.tool")
     if Config.get("rbc.usetool") and tool ~= "" then
+        local stats = GameModules.stats()
+        usualTool = stats and stats.EquippedCollector
         Remotes.equip(tool, "Collector")
     end
 end
@@ -192,6 +247,10 @@ local function restoreGear()
     if Config.get("rbc.usemask") and mask and mask ~= "None" then
         Remotes.equip(mask, "Accessory")
     end
+    if type(usualTool) == "string" then
+        Remotes.equip(usualTool, "Collector")
+    end
+    usualTool = nil
 end
 
 -- Watches for the challenge starting and ending (gear, shop picks, logs).
@@ -320,6 +379,13 @@ function RoboChallenge.run(job)
     if target then
         fight(job, target)
         return
+    end
+    if Config.get("rbc.trackmobs") == true then
+        local part, name = RoboChallenge.tracked()
+        if part then
+            follow(job, part, name)
+            return
+        end
     end
     -- No target alive: collect tokens in the field we are standing in.
     local field = Fields.at(Player.position())

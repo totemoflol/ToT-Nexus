@@ -23,6 +23,9 @@ local noConvert = {} -- source -> true
 FarmState.questKinds = {} -- kind -> true
 FarmState.questTokens = {} -- token name -> true
 
+-- Target kinds that make a running star grow (Features/Farming/Stars).
+FarmState.starKinds = {} -- kind -> true
+
 -- Set by Face Settings (Face Refresh): while true the collector does not
 -- swing, so fresh flames are left alone.
 FarmState.stopDig = false

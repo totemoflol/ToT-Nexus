@@ -3,8 +3,7 @@
     Atlas's Planters tab. There is no screenshot of it, so the controls come
     from Atlas's planters.* config keys and handlers ("Auto Planters",
     "Auto Quest Planters", planters.method / cycles / nectar); Atlas X's
-    three manual slots follow. " !" marks Atlas features Atlas X does not
-    have yet (planter cycles).
+    three manual slots follow, each with up to three cycle steps.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -12,6 +11,17 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local AutoPlanters = require("Features/Planters/AutoPlanters")
+
+-- "Same" (as the slot's first), then the list.
+local function withSame(source)
+    return function()
+        local list = { "Same" }
+        for _, name in ipairs(type(source) == "function" and source() or source) do
+            table.insert(list, name)
+        end
+        return list
+    end
+end
 
 return function(window)
     local tab = window:AddTab({ Name = "Planters", Split = true })
@@ -35,7 +45,13 @@ return function(window)
         table.insert(nectarNames, nectar[1])
     end
     main:AddModal({ Text = "Nectar Priority", Flag = "planters.nectars", Options = nectarNames })
-    main:AddMissing("Slider", "Planter Cycles")
+    main:AddSlider({
+        Text = "Planter Cycles",
+        Flag = "planters.cycles",
+        Min = 1,
+        Max = 3,
+        Tooltip = "After each harvest a slot goes on to its next planter and field, then starts over. 1 = always its first",
+    })
     local statusLabel = main:AddLabel({ Text = AutoPlanters.describe(), Sub = true })
     main:AddButton({
         Text = "Reset Timers",
@@ -56,6 +72,10 @@ return function(window)
         section:AddSwitch({ Text = "Use This Slot", Flag = prefix .. ".enabled" })
         section:AddDropdown({ Text = "Planter", Flag = prefix .. ".planter", Options = Data.Planters })
         section:AddDropdown({ Text = "Field", Flag = prefix .. ".field", Options = Fields.names })
+        for step = 2, 3 do
+            section:AddDropdown({ Text = ("Cycle %d Planter"):format(step), Flag = prefix .. ".planter" .. step, Options = withSame(Data.Planters) })
+            section:AddDropdown({ Text = ("Cycle %d Field"):format(step), Flag = prefix .. ".field" .. step, Options = withSame(Fields.names) })
+        end
         section:AddSlider({ Text = "Harvest After", Flag = prefix .. ".hours", Min = 0.5, Max = 24, Step = 0.5, Suffix = "h" })
     end
 

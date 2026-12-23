@@ -176,18 +176,18 @@ function Input.clickGui(object)
     return ok
 end
 
--- The game's NPC dialog box (PlayerGui.ScreenGui.Dialog), or nil when closed.
+-- The game's NPC dialog box (PlayerGui.ScreenGui.NPC), or nil when closed.
 function Input.dialog()
     local playerGui = Player.get():FindFirstChild("PlayerGui")
     local screenGui = playerGui and playerGui:FindFirstChild("ScreenGui")
-    local dialog = screenGui and screenGui:FindFirstChild("Dialog")
+    local dialog = screenGui and (screenGui:FindFirstChild("NPC") or screenGui:FindFirstChild("Dialog"))
     if dialog and Input.isShown(dialog) then
         return dialog
     end
     return nil
 end
 
--- Clicks through an open NPC dialog (Dialog.ButtonOverlay, as Atlas did)
+-- Clicks through an open NPC dialog (its ButtonOverlay)
 -- until it closes or `maxClicks` is reached. Returns the number of clicks.
 function Input.advanceDialog(maxClicks)
     local clicks = 0

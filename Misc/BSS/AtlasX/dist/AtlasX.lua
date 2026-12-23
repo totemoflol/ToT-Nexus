@@ -263,6 +263,17 @@ AtlasFormat.SAME = {
     "sprouts.left",
     "combat.snail",
     "combat.killcommando",
+    "combat.commandomethod",
+    "combat.commandohelp",
+    "combat.commandoshell",
+    "stickbug.loot",
+    "autofarm.autogummystar",
+    "autofarm.autopopstar",
+    "autofarm.autoscorchingstar",
+    "rbc.trackmobs",
+    "rbc.redmask",
+    "rbc.bluemask",
+    "rbc.whitemask",
     "autoquest.enabled",
     "puffshrooms.enabled",
     "memorymatch.mega",
@@ -1426,6 +1437,11 @@ return {
         farmshowers = true,
         farmmeteorshowers = false,
         farmdupedtokens = false, -- tokens a Digital Bee duplicates: stand on each until it is charged
+        -- Star Settings (Features/Farming/Stars.lua)
+        autoguidingstar = false, -- farm the field a Guiding Star hangs over
+        autogummystar = false, -- drop Gumdrops to call the Gummy Star, stay in the field while it runs
+        autopopstar = false, -- stay and pop bubbles while the Pop Star runs
+        autoscorchingstar = false, -- stay by the flames while the Scorching Star runs
         -- Stand and Face (Features/Farming/Stand.lua), Atlas X only
         stand = false, -- hold one spot and facing instead of walking the pattern
         standfacing = "Auto", -- "Auto" (the saved way, else along the field) or a compass direction
@@ -1490,6 +1506,9 @@ return {
         -- timed bosses (Features/Combat/BossKiller.lua)
         snail = false, -- Stump Snail (Atlas combat.snail)
         killcommando = false, -- Commando Chick (Atlas combat.killcommando)
+        commandomethod = "Walk", -- "Tween": on an invisible platform (never tried in the game yet)
+        commandohelp = false, -- also fight a Commando Chick another player started
+        commandoshell = false, -- stand aside while it hides in its shell
         killcrab = false, -- Coconut Crab
         crabmethod = "Tween", -- Atlas X: how the crab is fought: Tween (on an invisible platform above the field, the crab cannot hurt) or Walk (on the field)
         killtunnelbear = false, -- Tunnel Bear
@@ -1508,6 +1527,23 @@ return {
     ant = {
         enabled = false, -- play the Ant Challenge when an Ant Pass is owned
         antpass = false, -- buy an Ant Pass (Tickets) at the Ant Pass Dispenser when there is none
+    },
+
+    stickbug = {
+        enabled = false, -- Stick Bug Challenge with the free entry; never pays tickets
+        loot = true,
+    },
+
+    amulet = { -- every roll costs Moon Charms or honey: off, nothing ticked
+        moon = false,
+        moonstats = {},
+        moonneed = 1, -- ticked stats an amulet must have
+        star = false,
+        startier = "Bronze",
+        starstats = {},
+        starneed = 1,
+        rolldouble = false, -- Supreme, with over 500 billion honey: answer the game's question with Yes
+        maxrolls = 3, -- per start
     },
 
     autoquest = {
@@ -1533,6 +1569,8 @@ return {
         ragetokens = false,
         blooms = false,
         windshrine = false,
+        oldtool = false, -- wear questtool while a quest's field is farmed
+        questtool = "None",
         dupedtokens = false, -- "Duped Ability" tasks: farm duped tokens (needs a Digital Bee)
     },
 
@@ -1548,6 +1586,7 @@ return {
         bestfield = false, -- farm the best field the bee count allows
         fieldcolor = "Any", -- colour preference for bestfield
         interval = 20, -- seconds between purchase checks
+        blendermessages = false, -- show a message when the Blender takes, finishes or refuses an order
     },
 
     puffshrooms = {
@@ -1584,6 +1623,14 @@ return {
         mask = "Demon Mask",
         usetool = false,
         tool = "",
+        trackmobs = false, -- go after challenge mobs the game keeps as flying entities
+        preset = "None", -- "Red" / "Blue" / "White": that colour's mask and collector below
+        redmask = "None",
+        redtool = "",
+        bluemask = "None",
+        bluetool = "",
+        whitemask = "None",
+        whitetool = "",
         upgradesenabled = false,
         upgrades = "", -- names, comma separated, in priority order
         materialsenabled = false,
@@ -1595,9 +1642,10 @@ return {
         method = "Manual", -- "Manual": each slot's field. "Nectar": the nectar running out
         nectars = {}, -- nectars to keep up with "Nectar" (none chosen = all)
         quests = false, -- plant where a quest task asks first
-        slot1 = { enabled = true, planter = "Paper Planter", field = "Sunflower Field", hours = 1 },
-        slot2 = { enabled = false, planter = "Plastic Planter", field = "Dandelion Field", hours = 1 },
-        slot3 = { enabled = false, planter = "Candy Planter", field = "Strawberry Field", hours = 1 },
+        cycles = 1, -- after each harvest a slot goes on to its next planter and field (1 = always the same)
+        slot1 = { enabled = true, planter = "Paper Planter", field = "Sunflower Field", hours = 1, planter2 = "Same", field2 = "Same", planter3 = "Same", field3 = "Same" },
+        slot2 = { enabled = false, planter = "Plastic Planter", field = "Dandelion Field", hours = 1, planter2 = "Same", field2 = "Same", planter3 = "Same", field3 = "Same" },
+        slot3 = { enabled = false, planter = "Candy Planter", field = "Strawberry Field", hours = 1, planter2 = "Same", field2 = "Same", planter3 = "Same", field3 = "Same" },
     },
 
     toys = {
@@ -1611,8 +1659,18 @@ return {
             ["Field Booster"] = true,
         },
         stickerstacker = false,
-        stackselect = "Tickets",
+        stackselect = "Tickets", -- or "Stickers"
+        stackstickers = {}, -- the stickers that may be used up on the stack
         stackinterval = 30, -- minutes
+        autodelete = false, -- delete the stickers of deletestickers, for good
+        deletestickers = {},
+        deletekeep = 1, -- of each kind
+        farmboosted = false, -- farm a field while it has a boost of yours
+        boosterblacklist = {}, -- fields where a boost is ignored
+        nectarcondenser = false, -- 12 h of a nectar buff -> a vial
+        nectars = {}, -- the nectars it may take
+        dappershop = false, -- buy the ticked planters in Dapper Bear's shop
+        dapperitems = {},
         windshrine = false,
         windshrineitem = "Cloud Vial",
         windshrineamount = 1,
@@ -1637,6 +1695,15 @@ return {
         targets = { ["Any Legendary"] = true, ["Any Mythic"] = true },
         requiregifted = false,
         maxuses = 25,
+        mutate = false, -- feed the bee in cellx, celly until it has a mutation of `mutations`
+        mutatefood = "Bitterberry",
+        mutations = {},
+        bqdelete = false, -- delete stored beequips of bqdeletetypes below bqdeletebelow % potential, for good
+        bqdeletetypes = {},
+        bqdeletebelow = 40,
+        bqbuy = false, -- buy beequips of bqbuytypes in Dapper Bear's shop
+        bqbuytypes = {},
+        bqbuyquality = 60, -- ...from this potential (%)
         -- Hive tab: the plan and Auto Build Hive (Atlas X)
         planmode = "Cell Pattern", -- "Cell Pattern" or "Bee Counts"
         plancells = {}, -- { ["x,y"] = "PreciseBee" }: the bee wanted in a cell
@@ -1738,6 +1805,7 @@ return {
     -- Debug > Detected Features (Features/Farming/FastTween.lua): flights at 300 studs/s.
     -- Atlas calls these detected: they can get the player kicked.
     detected = {
+        alone = false, -- fly to them with Autofarm off too, in the field you stand in
         fastshowertween = false,
         fastcoconuttween = false,
         fastraretween = false,
@@ -3123,6 +3191,7 @@ local Input = require("Game/Input")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
+local Monsters = require("Game/Monsters")
 local TaskManager = require("Core/TaskManager")
 local FightItems = require("Features/Combat/FightItems")
 
@@ -3157,6 +3226,30 @@ local retryAt = {}
 local deaths = {} -- boss name -> deaths since the last win
 local trips = Backoff.new(60, 1800) -- boss name -> its place could not be reached
 
+-- The boss itself while it is there.
+local function monsterOf(boss)
+    return Monsters.find(boss.Name)[1]
+end
+
+-- Another player's fight: the monster stands there although the own timer still counts.
+local function helping(boss)
+    return boss.Help ~= nil and Config.get(boss.Help) == true and monsterOf(boss) ~= nil
+end
+
+local function fightable(boss)
+    return (Config.get(boss.Flag) == true and Bosses.isUp(boss)) or helping(boss)
+end
+
+-- True while the boss sits in its shell (it takes hardly any damage) and Back Off From Shell is on.
+local function hiding(boss)
+    if not (boss.Shell and Config.get(boss.Shell) == true) then
+        return false
+    end
+    local monster = monsterOf(boss)
+    local emote = monster and monster:FindFirstChild("Emote")
+    return emote ~= nil and emote.Value == "Hide"
+end
+
 -- The trip to `boss` failed: true when the fight is given up for now.
 local function tripFailed(boss, why)
     if why == "cancelled" then
@@ -3190,7 +3283,9 @@ local function fightOnPlatform(boss, center, continue)
     local top = center + Vector3.new(0, height, 0)
     local size = PLATFORM_SIZE
     local zone = boss.Field and Fields.zone(boss.Field)
-    if zone then
+    if boss.Platform then
+        top, size = boss.Platform.Position, boss.Platform.Size
+    elseif zone then
         size = Vector3.new(zone.Size.X, 1, zone.Size.Z) -- the field's own size, like Atlas
     end
     local platform = Instance.new("Part")
@@ -3216,10 +3311,11 @@ local function fightOnPlatform(boss, center, continue)
 
     local stand = onPlatform(top.X, top.Z) -- the middle of the platform
     local options = { mode = "Tween", tolerance = 3, label = boss.Name .. " platform", shouldContinue = continue }
-    local legs = {
-        Vector3.new(stand.X, center.Y + 3, stand.Z), -- on the field under the platform
-        stand, -- up onto it
-    }
+    local legs = { stand }
+    if not boss.Platform then
+        table.insert(legs, 1, Vector3.new(stand.X, center.Y + 3, stand.Z)) -- on the field under it, then up onto it
+    end
+    local aside = boss.Aside and onPlatform(stand.X + boss.Aside.X, stand.Z + boss.Aside.Z)
     for _, leg in ipairs(legs) do
         local arrived, why = Movement.to(leg, options)
         if not arrived then
@@ -3241,6 +3337,11 @@ local function fightOnPlatform(boss, center, continue)
             if root.Position.Y < top.Y - 8 or math.abs(root.Position.X - top.X) > size.X / 2 + 6 or math.abs(root.Position.Z - top.Z) > size.Z / 2 + 6 then
                 -- fell off or was thrown off: back up
                 Movement.to(stand, { mode = "Tween", tolerance = 3, shouldContinue = continue })
+            elseif aside then
+                local spot = hiding(boss) and aside or stand
+                if Movement.distanceTo(spot) > 6 then
+                    Movement.to(spot, { mode = "Tween", tolerance = 3, quiet = true, shouldContinue = continue })
+                end
             end
         end
         task.wait(0.5)
@@ -3249,8 +3350,7 @@ local function fightOnPlatform(boss, center, continue)
 end
 
 local function wanted(boss)
-    return Config.get(boss.Flag) == true and not trips:Waiting(boss.Name) and os.clock() >= (retryAt[boss.Name] or 0)
-        and Bosses.isUp(boss)
+    return not trips:Waiting(boss.Name) and os.clock() >= (retryAt[boss.Name] or 0) and fightable(boss)
 end
 
 function BossKiller.next()
@@ -3298,7 +3398,7 @@ function BossKiller.run(job)
 
     local started = os.clock()
     local continue = function()
-        return Runner.shouldContinue(job) and Bosses.isUp(boss)
+        return Runner.shouldContinue(job) and fightable(boss)
     end
     local angle = 0
     -- Tween method: on a platform above the field. A fight that cannot start, or ends
@@ -3312,7 +3412,7 @@ function BossKiller.run(job)
         if not okPlatform then
             Logger.warn(boss.Name .. ": platform fight failed (" .. tostring(stood) .. ")")
         end
-        if not gaveUp and (not okPlatform or not stood or Bosses.isUp(boss)) and Runner.shouldContinue(job) then
+        if not gaveUp and (not okPlatform or not stood or fightable(boss)) and Runner.shouldContinue(job) then
             platformFailed[boss.Name] = true
             Logger.warn(boss.Name .. " was not defeated from the platform; the next fight is on foot")
         end
@@ -3325,7 +3425,11 @@ function BossKiller.run(job)
             angle += math.pi / 3
             target = center + Vector3.new(math.cos(angle) * CIRCLE_RADIUS, 0, math.sin(angle) * CIRCLE_RADIUS)
         end
-        if Movement.distanceTo(center) > 60 then
+        local aside = boss.Aside and hiding(boss)
+        if aside then
+            target = center + boss.Aside
+        end
+        if not aside and Movement.distanceTo(center) > 60 then
             local arrived, why = Movement.to(target, { tolerance = 6, label = boss.Name, shouldContinue = continue })
             if not arrived and tripFailed(boss, why) then
                 gaveUp = true
@@ -3341,7 +3445,7 @@ function BossKiller.run(job)
     end
 
     FightItems.finish()
-    if not Bosses.isUp(boss) then
+    if not fightable(boss) then
         deaths[boss.Name] = nil
         Logger.success("Defeated " .. boss.Name)
     elseif not gaveUp and not Player.alive() then
@@ -3792,7 +3896,7 @@ local FightItems = {}
 -- The fights Atlas X knows, as the two whitelists list them (Atlas uses the same names).
 FightItems.FIGHTS = {
     "Vicious Bee", "Windy Bee", "Coconut Crab", "King Beetle", "Tunnel Bear",
-    "Stump Snail", "Commando Chick", "Robo Party", "Mondo Chick", "Ant Challenge",
+    "Stump Snail", "Commando Chick", "Robo Party", "Mondo Chick", "Ant Challenge", "Stick Bug",
 }
 
 local COOLDOWN = 30 -- seconds between Stingers (the buff lasts 30 s; Atlas waits 29 s)
@@ -4631,6 +4735,7 @@ local Runner = require("Features/Runner")
 local Autofarm = require("Features/Farming/Autofarm")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
+local GameModules = require("Game/GameModules")
 local Input = require("Game/Input")
 local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
@@ -4713,6 +4818,46 @@ function RoboChallenge.targets()
     return found
 end
 
+-- Track Mobs: challenge mobs the game keeps as flying entities (LocalFlyingEntity: { TypeName,
+-- Part, Alive }) instead of models in workspace.Monsters: the nearest one's part, or nil.
+function RoboChallenge.tracked()
+    local module, position = GameModules.get("LocalFlyingEntity"), Player.position()
+    local ok, entities = pcall(function()
+        return module.GetEntities()
+    end)
+    local best, bestDistance, name = nil, math.huge, nil
+    for _, entity in pairs(ok and position and type(entities) == "table" and entities or {}) do
+        local part = type(entity) == "table" and entity.Alive ~= false and entity.Part
+        if typeof(part) == "Instance" and part:IsA("BasePart") and part.Parent then
+            for _, mob in ipairs(Data.RoboMobs) do
+                if string.find(tostring(entity.TypeName), mob.name, 1, true) then
+                    local distance = (part.Position - position).Magnitude
+                    if Config.get("rbc." .. mob.flag) and distance < bestDistance then
+                        best, bestDistance, name = part, distance, mob.name
+                    end
+                    break
+                end
+            end
+        end
+    end
+    return best, name
+end
+
+local function follow(job, part, name)
+    Runner.setStatus("RBC: tracking a " .. name)
+    local ahead = part.AssemblyLinearVelocity * 0.5
+    Movement.to(part.Position + Vector3.new(ahead.X, 0, ahead.Z), {
+        tolerance = 5,
+        timeout = 3,
+        quiet = true,
+        shouldContinue = function()
+            return Runner.shouldContinue(job) and part.Parent ~= nil and RoboChallenge.inChallenge()
+        end,
+    })
+    Input.jump()
+    task.wait(0.2)
+end
+
 -- Upgrades and materials -----------------------------------------------------------
 
 function RoboChallenge.parseList(text)
@@ -4776,12 +4921,26 @@ end
 
 -- Gear -------------------------------------------------------------------------------
 
+RoboChallenge.Presets = { "None", "Red", "Blue", "White" }
+
+-- The mask and collector for the challenge: the preset's own, else the general ones.
+function RoboChallenge.gear()
+    local preset = string.lower(tostring(Config.get("rbc.preset")))
+    local mask = preset ~= "none" and Config.get("rbc." .. preset .. "mask") or "None"
+    local tool = preset ~= "none" and Config.get("rbc." .. preset .. "tool") or ""
+    return mask ~= "None" and mask or Config.get("rbc.mask"), tool ~= "" and tool or Config.get("rbc.tool")
+end
+
+local usualTool = nil
+
 local function equipChallengeGear()
-    if Config.get("rbc.usemask") and Config.get("rbc.mask") ~= "None" then
-        Remotes.equip(Config.get("rbc.mask"), "Accessory")
+    local mask, tool = RoboChallenge.gear()
+    if Config.get("rbc.usemask") and mask ~= "None" then
+        Remotes.equip(mask, "Accessory")
     end
-    local tool = Config.get("rbc.tool")
     if Config.get("rbc.usetool") and tool ~= "" then
+        local stats = GameModules.stats()
+        usualTool = stats and stats.EquippedCollector
         Remotes.equip(tool, "Collector")
     end
 end
@@ -4791,6 +4950,10 @@ local function restoreGear()
     if Config.get("rbc.usemask") and mask and mask ~= "None" then
         Remotes.equip(mask, "Accessory")
     end
+    if type(usualTool) == "string" then
+        Remotes.equip(usualTool, "Collector")
+    end
+    usualTool = nil
 end
 
 -- Watches for the challenge starting and ending (gear, shop picks, logs).
@@ -4920,6 +5083,13 @@ function RoboChallenge.run(job)
         fight(job, target)
         return
     end
+    if Config.get("rbc.trackmobs") == true then
+        local part, name = RoboChallenge.tracked()
+        if part then
+            follow(job, part, name)
+            return
+        end
+    end
     -- No target alive: collect tokens in the field we are standing in.
     local field = Fields.at(Player.position())
     if field and Config.get("rbc.farmidle") then
@@ -4969,6 +5139,230 @@ function RoboChallenge.init()
 end
 
 return RoboChallenge
+end
+BUNDLED_MODULES["Features/Combat/StickBug"] = function(...)
+--[[
+    Features/Combat/StickBug.lua
+    Combat > Stick Bug Challenge.
+
+    The challenge: ten minutes, the Stick Bug hops from field to field, damage is score. The
+    game shows it in ScreenGui.ChallengeInfo.SBChallengeInfo while it runs; TargetValue reads
+    "Lvl 3 at Rose Field".
+
+      Starting   only the FREE entry (one every 36 hours, stats.SystemTimes.StickBugFreeEntry),
+                 asked for at Stick Bug's platform with the same call as its dialog. The paid
+                 entry (50 tickets) is never used. The game first wants the player to have met
+                 Stick Bug (flag "StickBugTranslated"); a challenge somebody else started is
+                 joined as well.
+      Fighting   on an invisible platform 20 studs above the bug's field: it swings at 15 studs.
+      Loot       with Collect Loot, tokens are picked up while the bug is in no hurry: when it
+                 has left the field, before following it.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Backoff = require("Core/Backoff")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Runner = require("Features/Runner")
+local Trip = require("Features/Trip")
+local FightItems = require("Features/Combat/FightItems")
+local Autofarm = require("Features/Farming/Autofarm")
+local FarmState = require("Features/Farming/FarmState")
+local Fields = require("Game/Fields")
+local GameModules = require("Game/GameModules")
+local Monsters = require("Game/Monsters")
+local Movement = require("Game/Movement")
+local Player = require("Game/Player")
+local Remotes = require("Game/Remotes")
+
+local StickBug = {}
+
+local FREE_EVERY = 129600 -- seconds
+local HEIGHT = 20
+local SIZE = Vector3.new(200, 1, 200)
+local PLATFORM = "stickbugplatform"
+local LOOT_SECONDS = 8
+local trips = Backoff.new(60, 1800)
+local starting = false
+local lastField = nil
+
+local function info()
+    local gui = Player.get():FindFirstChild("PlayerGui")
+    local screen = gui and gui:FindFirstChild("ScreenGui")
+    local box = screen and screen:FindFirstChild("ChallengeInfo")
+    local frame = box and box:FindFirstChild("SBChallengeInfo")
+    return frame and frame.Visible and frame or nil
+end
+
+function StickBug.running()
+    return info() ~= nil
+end
+
+-- The field the bug is in, from "Lvl 3 at Rose Field" (nil between two fields).
+function StickBug.field()
+    local frame = info()
+    local label = frame and frame:FindFirstChild("TargetValue", true)
+    local name = label and tostring(label.Text):match(" at (.+)$")
+    return name and Fields.zone(name) and name or nil
+end
+
+-- Seconds until the free entry, or nil and why there is none.
+function StickBug.freeIn()
+    local stats = GameModules.stats()
+    if not stats then
+        return nil, "your stats cannot be read"
+    elseif type(stats.Flags) ~= "table" or not (stats.Flags.StickBugTranslated or table.find(stats.Flags, "StickBugTranslated")) then
+        return nil, "talk to Stick Bug yourself first (the game asks for it once)"
+    end
+    local last = type(stats.SystemTimes) == "table" and tonumber(stats.SystemTimes.StickBugFreeEntry) or 0
+    return math.max(last + FREE_EVERY - workspace:GetServerTimeNow(), 0)
+end
+
+local function ready()
+    if Config.get("stickbug.enabled") ~= true then
+        return false
+    elseif starting or StickBug.running() then
+        return true
+    end
+    return not trips:Waiting("start") and StickBug.freeIn() == 0
+end
+
+local function start(job)
+    local npcs = workspace:FindFirstChild("NPCs")
+    local bug = npcs and npcs:FindFirstChild("Stick Bug")
+    local platform = bug and bug:FindFirstChild("Platform")
+    local arrived, why
+    if platform then
+        arrived, why = Trip.go(job, platform.Position + Vector3.new(0, 3, 0), "Stick Bug")
+    else
+        why = "it is not in this server"
+    end
+    if arrived then
+        Remotes.event("SelectNPCOption", "StartFreeStickBugEvent")
+        local deadline = os.clock() + 8
+        while not StickBug.running() and os.clock() < deadline do
+            task.wait(0.25)
+        end
+        if StickBug.running() then
+            Logger.success("Stick Bug: the challenge is on")
+            return
+        end
+        why = "it did not start"
+    end
+    if why ~= "cancelled" then
+        Logger.warn(("Stick Bug: %s; next try in %d s"):format(tostring(why), trips:Fail("start")))
+    end
+end
+
+local function loot(job, field)
+    local stop = os.clock() + LOOT_SECONDS
+    Runner.setStatus("Stick Bug: collecting loot in " .. field)
+    while os.clock() < stop and Runner.shouldContinue(job) and Fields.contains(field, Player.position(), 20) do
+        if not Autofarm.collectTargets(job, field, 60) then
+            break
+        end
+        task.wait(0.2)
+    end
+end
+
+local function fight(job)
+    local field = StickBug.field()
+    if lastField and lastField ~= field and Config.get("stickbug.loot") == true
+        and #Monsters.near(Player.position(), 60) == 0 then
+        loot(job, lastField)
+    end
+    lastField = field or lastField
+    if not field then
+        Runner.setStatus("Stick Bug: waiting for the next field")
+        task.wait(0.5)
+        return
+    end
+    local function continue()
+        return Runner.shouldContinue(job) and StickBug.field() == field
+    end
+    local center = Fields.center(field)
+    local platform = Instance.new("Part")
+    platform.Name = "AtlasXPlatform"
+    platform.Anchored = true
+    platform.Transparency = 1
+    platform.Size = SIZE
+    platform.Position = center + Vector3.new(0, HEIGHT, 0)
+    platform.Parent = workspace
+    TaskManager:Add(PLATFORM, platform) -- destroyed on cancel and on unload
+    local spot = platform.Position + Vector3.new(0, 3.5, 0)
+    Runner.setStatus("Stick Bug: fighting in " .. field)
+    while continue() do
+        local bug = Monsters.find("Stick Bug")[1]
+        local at = bug and Monsters.position(bug) or center
+        local stand = Vector3.new(at.X, spot.Y, at.Z)
+        local here = Player.position()
+        if here and (here - stand).Magnitude > 14 then
+            local arrived, why = Movement.to(stand, { mode = "Tween", tolerance = 3, label = "Stick Bug", quiet = true, shouldContinue = continue })
+            if not arrived and why ~= "cancelled" then
+                Logger.warnEvery(60, "Stick Bug: could not get above " .. field .. " (" .. tostring(why) .. ")")
+                task.wait(3)
+            end
+        end
+        FightItems.begin("Stick Bug", 600)
+        task.wait(0.3)
+    end
+end
+
+local function run(job)
+    if not StickBug.running() then
+        starting = true
+        local ok, err = pcall(start, job)
+        starting = false
+        if not ok then
+            error(err, 0)
+        end
+        return
+    end
+    FarmState.setNoConvert("stickbug", true) -- ten minutes are too short for trips to the hive
+    local ok, err = pcall(function()
+        while Runner.shouldContinue(job) and StickBug.running() do
+            fight(job)
+            TaskManager:Cancel(PLATFORM)
+        end
+    end)
+    TaskManager:Cancel(PLATFORM)
+    FarmState.setNoConvert("stickbug", false)
+    FightItems.finish()
+    if not StickBug.running() then
+        lastField = nil
+        Logger.info("Stick Bug: the challenge is over")
+    end
+    if not ok then
+        error(err, 0)
+    end
+end
+
+function StickBug.status()
+    if Config.get("stickbug.enabled") ~= true then
+        return "Off"
+    elseif StickBug.running() then
+        return "Running: " .. (StickBug.field() or "between two fields")
+    end
+    local left, why = StickBug.freeIn()
+    if not left then
+        return "Waiting: " .. why
+    end
+    return left > 0 and ("Free entry in %dh %02dm"):format(left // 3600, left % 3600 // 60) or "Free entry ready"
+end
+
+function StickBug.init()
+    Runner.register({
+        Name = "Stick Bug",
+        Priority = 96, -- ten minutes, then a day and a half of waiting
+        TripPauseMax = 0, -- waits by itself
+        Ready = ready,
+        Run = run,
+    })
+end
+
+return StickBug
 end
 BUNDLED_MODULES["Features/Farming/AutoDig"] = function(...)
 --[[
@@ -5176,9 +5570,11 @@ local function targetKinds()
         and Player.pollenPercent() >= (tonumber(Config.get("convert.coconutAt")) or 85) then
         table.insert(kinds, "coconuts")
     end
-    for kind in pairs(FarmState.questKinds) do
-        if not table.find(kinds, kind) then
-            table.insert(kinds, kind)
+    for _, extra in ipairs({ FarmState.questKinds, FarmState.starKinds }) do
+        for kind in pairs(extra) do
+            if not table.find(kinds, kind) then
+                table.insert(kinds, kind)
+            end
         end
     end
     -- what Fast Tween covers is left out of the walking targets
@@ -5961,6 +6357,78 @@ function Badges.init()
 end
 
 return Badges
+end
+BUNDLED_MODULES["Features/Farming/BoostedField"] = function(...)
+--[[
+    Features/Farming/BoostedField.lua
+    Toys > Farm Boosted Field: while a field has a boost of yours, Autofarm works there.
+    Fields in the Booster Field Blacklist, behind a bee gate or left for being dangerous
+    are passed over. The strongest boost wins, then the one that lasts longest; the farmer
+    does not leave a boosted field for an equally strong one.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local TaskManager = require("Core/TaskManager")
+local Logger = require("Core/Logger")
+local Binder = require("Features/Binder")
+local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
+local Boosts = require("Game/Boosts")
+local Data = require("Game/Data")
+local Fields = require("Game/Fields")
+local Hive = require("Game/Hive")
+
+local BoostedField = {}
+
+local PRIORITY = 14 -- below quests (20) and badges (15)
+local MIN_LEFT = 20 -- seconds: not worth a trip for less
+local current = nil
+
+function BoostedField.choose(boosts, bees, blacklist)
+    local best = nil
+    for field, boost in pairs(boosts) do
+        local info = Data.FieldInfo[field]
+        if Fields.farmable(field) and not blacklist[field] and (not info or info.bees <= bees)
+            and not Safety.avoided(field) and (field == current or boost.left >= MIN_LEFT) then
+            local other = best and boosts[best]
+            if not other or boost.value > other.value
+                or (boost.value == other.value and best ~= current and (field == current or boost.left > other.left)) then
+                best = field
+            end
+        end
+    end
+    return best
+end
+
+local function step()
+    local field = nil
+    if Config.get("autofarm.enabled") == true then -- it chooses the field, it does not start farming
+        field = BoostedField.choose(Boosts.fields(), Hive.beeCount(), Config.get("toys.boosterblacklist") or {})
+    end
+    if field then
+        FarmState.setOverride("boost", field, PRIORITY, "boosted")
+    else
+        FarmState.clearOverride("boost")
+    end
+    if field ~= current then
+        current = field
+        Logger.info(field and ("Boosted field: farming " .. field) or "Boosted field: the boost is over")
+    end
+end
+
+function BoostedField.init()
+    Binder.toggle("toys.farmboosted", function()
+        TaskManager:Loop("toys.farmboosted", 3, step)
+    end, function()
+        TaskManager:Cancel("toys.farmboosted")
+        current = nil
+        FarmState.clearOverride("boost")
+    end)
+end
+
+return BoostedField
 end
 BUNDLED_MODULES["Features/Farming/CoconutCrab"] = function(...)
 --[[
@@ -6794,6 +7262,9 @@ local noConvert = {} -- source -> true
 FarmState.questKinds = {} -- kind -> true
 FarmState.questTokens = {} -- token name -> true
 
+-- Target kinds that make a running star grow (Features/Farming/Stars).
+FarmState.starKinds = {} -- kind -> true
+
 -- Set by Face Settings (Face Refresh): while true the collector does not
 -- swing, so fresh flames are left alone.
 FarmState.stopDig = false
@@ -6886,6 +7357,7 @@ local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local Runner = require("Features/Runner")
+local FarmState = require("Features/Farming/FarmState")
 local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
@@ -7191,7 +7663,34 @@ local function unwatch()
     table.clear(born)
 end
 
+-- Run Without Autofarm: with Autofarm off, the same flights in the field the player stands in.
+local function alone()
+    if Config.get("detected.alone") ~= true or FarmState.farming() or not FastTween.active() then
+        return nil
+    end
+    local field = Fields.at(Player.position())
+    return field and FastTween.find(field) and field or nil
+end
+
 function FastTween.init()
+    Runner.register({
+        Name = "Fast Tween",
+        Priority = 9,
+        TripPauseMax = 0, -- a flight that was sent back pauses the flights by itself
+        Ready = function()
+            return alone() ~= nil
+        end,
+        Run = function(job)
+            local field = Fields.at(Player.position())
+            if field then
+                FastTween.step(field, function()
+                    -- the thing flown to is no longer looked for once the character is on it
+                    return Runner.current() == job and not Runner.isPaused() and Player.alive()
+                        and Config.get("detected.alone") == true and not FarmState.farming()
+                end)
+            end
+        end,
+    })
     local watching = false
     local function update()
         local wanted = switchedOn()
@@ -7208,6 +7707,295 @@ function FastTween.init()
 end
 
 return FastTween
+end
+BUNDLED_MODULES["Features/Farming/NatroPatterns"] = function(...)
+--[[
+    Features/Farming/NatroPatterns.lua
+    Turns a Natro Macro pattern (AutoHotkey text) into an Atlas X pattern.
+
+    Natro patterns hold down movement keys and walk a number of tiles:
+        loop reps {
+            send "{" TCFBKey " down}"
+            Walk(11 * size)
+            send "{" TCFBKey " up}{" TCLRKey " down}"
+            nm_Walk(2, FwdKey, LeftKey)
+        }
+    The file is read, never run: loops, key presses, Walk calls and plain number sums are
+    followed, the path is drawn on a grid and scaled into the field. One repetition is kept
+    (Autofarm repeats the pattern itself). Anything else in the file is passed over.
+    Natro starts in a field corner; "towards the centre" is taken as forward / right.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Info = require("Configuration/Info")
+local FileSystem = require("Core/FileSystem")
+local Patterns = require("Features/Farming/Patterns")
+
+local NatroPatterns = {}
+
+NatroPatterns.FOLDER = Info.Folder .. "/patterns/natro"
+
+local MAX_POINTS = 400
+local MAX_STEPS = 20000
+
+local KEYS = { -- key name -> x, z (z -1 = the top of the field)
+    fwdkey = { 0, -1 }, backkey = { 0, 1 }, leftkey = { -1, 0 }, rightkey = { 1, 0 },
+    tcfbkey = { 0, -1 }, afcfbkey = { 0, 1 }, tclrkey = { 1, 0 }, afclrkey = { -1, 0 },
+    w = { 0, -1 }, s = { 0, 1 }, a = { -1, 0 }, d = { 1, 0 },
+}
+
+-- A number sum with variables: "11 * size + (A_Index - 1) / 2". Nil when it is anything else.
+function NatroPatterns.sum(text: string, variables)
+    local at = 1
+    local expression
+
+    local function peek()
+        at = text:find("%S", at) or #text + 1
+        return text:sub(at, at)
+    end
+
+    local function value()
+        local char = peek()
+        if char == "(" then
+            at += 1
+            local inner = expression()
+            if inner == nil or peek() ~= ")" then
+                return nil
+            end
+            at += 1
+            return inner
+        elseif char == "-" or char == "+" then
+            at += 1
+            local inner = value()
+            return inner and (char == "-" and -inner or inner)
+        end
+        local number = text:match("^%d*%.?%d+", at) or text:match("^%d+", at)
+        if number then
+            at += #number
+            return tonumber(number)
+        end
+        local name = text:match("^[%a_][%w_]*", at)
+        if name then
+            at += #name
+            return variables[name:lower()]
+        end
+        return nil
+    end
+
+    local function product()
+        local left = value()
+        while left do
+            local char = peek()
+            if char ~= "*" and char ~= "/" then
+                return left
+            end
+            at += 1
+            local right = value()
+            if right == nil or (char == "/" and right == 0) then
+                return nil
+            end
+            left = char == "*" and left * right or left / right
+        end
+        return nil
+    end
+
+    expression = function()
+        local left = product()
+        while left do
+            local char = peek()
+            if char ~= "+" and char ~= "-" then
+                return left
+            end
+            at += 1
+            local right = product()
+            if right == nil then
+                return nil
+            end
+            left = char == "+" and left + right or left - right
+        end
+        return nil
+    end
+
+    local result = expression()
+    return peek() == "" and result or nil
+end
+
+-- The lines without comments, each brace on its own.
+local function linesOf(text)
+    local lines = {}
+    text = text:gsub("/%*.-%*/", "")
+    for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+        line = line:gsub("^%s*;.*$", ""):gsub("%s;.*$", "")
+        line = line:match("^%s*(.-)%s*$")
+        local opens = line:match("^(.-)%s*{$")
+        if line:sub(1, 1) == "}" then
+            table.insert(lines, "}")
+            line = line:sub(2):match("^%s*(.-)%s*$")
+            opens = line:match("^(.-)%s*{$")
+        end
+        if opens then
+            if opens ~= "" then
+                table.insert(lines, opens)
+            end
+            table.insert(lines, "{")
+        elseif line ~= "" then
+            table.insert(lines, line)
+        end
+    end
+    return lines
+end
+
+-- Returns points ({ { x, z } ... } in -1..1), or nil and why.
+function NatroPatterns.parse(text)
+    local lines = linesOf(text)
+    local variables = { size = 1, reps = 1, width = 1, facingcorner = 0, a_index = 1 }
+    local held = {}
+    local x, z = 0, 0
+    local path = { { 0, 0 } }
+    local steps = 0
+
+    local function walk(distance, keys)
+        local dx, dz = 0, 0
+        for key in pairs(keys) do
+            dx += KEYS[key][1]
+            dz += KEYS[key][2]
+        end
+        if distance and distance > 0 and (dx ~= 0 or dz ~= 0) and #path < MAX_POINTS then
+            local length = math.sqrt(dx * dx + dz * dz)
+            x += dx / length * distance
+            z += dz / length * distance
+            table.insert(path, { x, z })
+        end
+    end
+
+    -- the names and quotes of both AutoHotkey versions: {%FwdKey% down}  "{" FwdKey " down}"
+    local function send(line)
+        local plain = line:gsub('[%%"]', " ")
+        for key, state in plain:gmatch("{%s*([%a_][%w_]*)%s+(%a+)%s*}") do
+            key, state = key:lower(), state:lower()
+            if KEYS[key] and (state == "down" or state == "up") then
+                held[key] = state == "down" or nil
+            end
+        end
+    end
+
+    local function blockEnd(from)
+        local depth = 0
+        for index = from, #lines do
+            if lines[index] == "{" then
+                depth += 1
+            elseif lines[index] == "}" then
+                depth -= 1
+                if depth <= 0 then
+                    return index
+                end
+            end
+        end
+        return #lines
+    end
+
+    local function run(from, to)
+        local index = from
+        while index <= to do
+            steps += 1
+            if steps > MAX_STEPS then
+                return
+            end
+            local line = lines[index]
+            local lower = line:lower()
+            local loop = lower:match("^loop[%s,(]*(.-)%)?$")
+            local name, sum = lower:match("^([%a_][%w_]*)%s*:=%s*(.+)$")
+            if loop and lines[index + 1] == "{" then
+                local last = blockEnd(index + 1)
+                local count = NatroPatterns.sum((loop:gsub("%%", "")), variables) or 1
+                local outer = variables.a_index
+                for round = 1, math.clamp(math.floor(count), 0, 100) do
+                    variables.a_index = round
+                    run(index + 2, last - 1)
+                end
+                variables.a_index = outer
+                index = last
+            elseif lower:find("^send") then
+                send(line)
+            elseif lower:find("^n?m?_?walk%s*%(") then
+                local inside = lower:match("%((.*)%)") or ""
+                local distance, rest = inside, ""
+                local depth = 0
+                for at = 1, #inside do -- the first comma outside brackets
+                    local char = inside:sub(at, at)
+                    depth += char == "(" and 1 or char == ")" and -1 or 0
+                    if char == "," and depth == 0 then
+                        distance, rest = inside:sub(1, at - 1), inside:sub(at + 1)
+                        break
+                    end
+                end
+                local keys = {}
+                for key in rest:gmatch("[%a_][%w_]*") do
+                    if KEYS[key] then
+                        keys[key] = true
+                    end
+                end
+                walk(NatroPatterns.sum(distance, variables), next(keys) and keys or held)
+            elseif name and variables then
+                variables[name] = NatroPatterns.sum(sum, variables) or variables[name]
+            end
+            index += 1
+        end
+    end
+    run(1, #lines)
+
+    if #path < 3 then
+        return nil, "no walking was found in it"
+    end
+    local lowX, highX, lowZ, highZ = math.huge, -math.huge, math.huge, -math.huge
+    for _, point in ipairs(path) do
+        lowX, highX = math.min(lowX, point[1]), math.max(highX, point[1])
+        lowZ, highZ = math.min(lowZ, point[2]), math.max(highZ, point[2])
+    end
+    local half = math.max(highX - lowX, highZ - lowZ) / 2
+    local points = {}
+    for _, point in ipairs(path) do
+        table.insert(points, {
+            math.floor((point[1] - (lowX + highX) / 2) / half * 1000 + 0.5) / 1000,
+            math.floor((point[2] - (lowZ + highZ) / 2) / half * 1000 + 0.5) / 1000,
+        })
+    end
+    return points
+end
+
+-- Loads every .ahk / .txt file of FOLDER. Returns the names loaded and the problems.
+function NatroPatterns.loadFolder()
+    local ok, why = FileSystem.ensureFolder(NatroPatterns.FOLDER)
+    if not ok then
+        return {}, { tostring(why) }
+    end
+    local loaded, problems = {}, {}
+    for _, extension in ipairs({ ".ahk", ".txt" }) do
+        for _, file in ipairs(FileSystem.list(NatroPatterns.FOLDER, extension)) do
+            local name = file:sub(1, -#extension - 1):gsub("[^%w _%-]", " ")
+            local read, text = FileSystem.read(NatroPatterns.FOLDER .. "/" .. file)
+            local points, problem
+            if read then
+                points, problem = NatroPatterns.parse(text)
+            else
+                problem = tostring(text)
+            end
+            local saved, saveProblem
+            if points then
+                saved, saveProblem = Patterns.saveCustom(Patterns.Builtin[name] and name .. " Natro" or name, points)
+            end
+            if saved then
+                table.insert(loaded, name)
+            else
+                table.insert(problems, name .. ": " .. tostring(problem or saveProblem))
+            end
+        end
+    end
+    return loaded, problems
+end
+
+return NatroPatterns
 end
 BUNDLED_MODULES["Features/Farming/Patterns"] = function(...)
 --[=[
@@ -8467,6 +9255,152 @@ end
 
 return Stand
 end
+BUNDLED_MODULES["Features/Farming/Stars"] = function(...)
+--[[
+    Features/Farming/Stars.lua
+    Farming > Star Settings: makes the most of the Star Amulet's stars.
+
+      Pop, Scorching, Gummy Star  while the star's 45 s run the farmer stays in the field (no
+          trip to the hive) and goes for what makes the star grow: bubbles for the Pop Star,
+          flames for the Scorching Star.
+      Auto Gummy Star  also drops Gumdrops to call it: the game gives each one dropped in a
+          field a 2% chance, and at least one star per 75, with 60 s between two stars. Only
+          with the ability on a worn amulet.
+      Guiding Star  farms the field one of them hangs over. The game draws it as a part
+          called "Guiding Star" in workspace.Particles, 12 studs above the field.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local TaskManager = require("Core/TaskManager")
+local Logger = require("Core/Logger")
+local Binder = require("Features/Binder")
+local Runner = require("Features/Runner")
+local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
+local Convert = require("Features/Farming/Convert")
+local Boosts = require("Game/Boosts")
+local Data = require("Game/Data")
+local Fields = require("Game/Fields")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+local Player = require("Game/Player")
+local Remotes = require("Game/Remotes")
+
+local Stars = {}
+
+local GUIDING_PRIORITY = 16
+local GUMDROP_INTERVAL = 2.5
+local GUMMY_COOLDOWN = 61 -- seconds from one Gummy Star to the next
+local STARS = {
+    { name = "Pop Star", flag = "autofarm.autopopstar", kind = "bubbles" },
+    { name = "Scorching Star", flag = "autofarm.autoscorchingstar", kind = "flames" },
+    { name = "Gummy Star", flag = "autofarm.autogummystar" },
+}
+
+local lastDrop, gummySeen = -math.huge, -math.huge
+local shown = nil
+
+function Stars.guidingField(bees)
+    local particles = workspace:FindFirstChild("Particles")
+    for _, part in ipairs(particles and particles:GetChildren() or {}) do
+        if part.Name == "Guiding Star" and part:IsA("BasePart") then
+            local field = Fields.at(part.Position)
+            local info = field and Data.FieldInfo[field]
+            if field and (not info or info.bees <= bees) and not Safety.avoided(field) then
+                return field
+            end
+        end
+    end
+    return nil
+end
+
+local function guide()
+    local field = nil
+    if Config.get("autofarm.autoguidingstar") == true and Config.get("autofarm.enabled") == true then
+        field = Stars.guidingField(Hive.beeCount())
+    end
+    if field then
+        FarmState.setOverride("guidingstar", field, GUIDING_PRIORITY, "Guiding Star")
+    else
+        FarmState.clearOverride("guidingstar")
+    end
+end
+
+local function dropGumdrops()
+    local now = os.clock()
+    local job = Runner.current()
+    if now - lastDrop < GUMDROP_INTERVAL or now - gummySeen < GUMMY_COOLDOWN then
+        return
+    end
+    if not (job and job.Name == "Autofarm") or not Fields.at(Player.position()) then
+        return
+    end
+    if not Boosts.hasPassive("Gummy Star") then
+        Logger.warnEvery(1800, "Auto Gummy Star: no worn amulet has the Gummy Star ability, so no Gumdrops are used")
+    elseif GameModules.itemCount("Gumdrops") <= 0 then
+        Logger.warnEvery(1800, "Auto Gummy Star: you have no Gumdrops")
+    else
+        lastDrop = now
+        Remotes.useItem("Gumdrops")
+    end
+end
+
+local function step()
+    local up = nil
+    table.clear(FarmState.starKinds)
+    for _, star in ipairs(STARS) do
+        if Config.get(star.flag) == true and Boosts.starActive(star.name) then
+            up = up or star.name
+            if star.kind then
+                FarmState.starKinds[star.kind] = true
+            end
+        end
+    end
+    -- a trip to the hive that is already under way is finished first
+    FarmState.setNoConvert("stars", up ~= nil and not Convert.isConverting())
+    if up ~= shown then
+        shown = up
+        if up then
+            Logger.info(up .. " is up: staying in the field")
+        end
+    end
+    if Config.get("autofarm.autogummystar") == true then
+        if Boosts.starActive("Gummy Star") then
+            gummySeen = os.clock()
+        else
+            dropGumdrops()
+        end
+    end
+    guide()
+end
+
+local FLAGS = { "autofarm.autoguidingstar", "autofarm.autopopstar", "autofarm.autoscorchingstar", "autofarm.autogummystar" }
+
+function Stars.init()
+    local on = 0
+    for _, flag in ipairs(FLAGS) do
+        Binder.toggle(flag, function()
+            on += 1
+            if on == 1 then
+                TaskManager:Loop("autofarm.stars", 1, step)
+            end
+        end, function()
+            on -= 1
+            if on == 0 then
+                TaskManager:Cancel("autofarm.stars")
+                table.clear(FarmState.starKinds)
+                FarmState.setNoConvert("stars", false)
+                FarmState.clearOverride("guidingstar")
+                shown = nil
+            end
+        end)
+    end
+end
+
+return Stars
+end
 BUNDLED_MODULES["Features/Hive/BasicBees"] = function(...)
 --[[
     Features/Hive/BasicBees.lua
@@ -8845,6 +9779,109 @@ function BeeRoller.init()
 end
 
 return BeeRoller
+end
+BUNDLED_MODULES["Features/Hive/Beequips"] = function(...)
+--[[
+    Features/Hive/Beequips.lua
+    Toys > Hive > Auto BQ Delete: throws away beequips from the storage and the inbox that are
+    of a ticked kind and have less potential than Delete Below. A deleted beequip is gone.
+
+    Never touched: beequips on a bee or in the case, waxed ones, permanent ones.
+    A beequip file: { T = kind, Q = potential 0..1, IDs = { ... }, W = waxes }.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
+local Binder = require("Features/Binder")
+local GameModules = require("Game/GameModules")
+local Remotes = require("Game/Remotes")
+local Notify = require("UI/Notify")
+
+local Beequips = {}
+
+-- The kinds, without those that never lie in the storage (read in the game 2026-12-23).
+Beequips.Names = (
+    "Autumn Sunhat|Bandage|Bang Snap|Bead Lizard|Beesmas Top|Beesmas Tree Hat|Beret|Bottle Cap|Bubble Light|"
+    .. "Camo Bandana|Camphor Lip Balm|Candy Ring|Charity Bracelet|Charm Bracelet|Demon Talisman|Electric Candle|"
+    .. "Elf Cap|Festive Wreath|Fidget Spinner|Horn Ornament|Icicles|Kazoo|Lei|Lump Of Coal|Pan Lid|Paper Angel|"
+    .. "Paperclip|Peppermint Antennas|Pinecone|Pink Eraser|Pink Shades|Poinsettia|Reindeer Antlers|Rose Headband|"
+    .. "Shell Necklace|Single Mitten|Six-Point Shuriken|Smiley Sticker|Snow Tiara|Snowglobe|Sweatband|Thimble|"
+    .. "Thumbtack|Toy Drum|Toy Horn|Warm Scarf|Whistle"
+):split("|")
+
+local MAX_IGNORED = 3
+local ignored = 0
+
+local function permanent(kind)
+    local types = GameModules.get("Beequips/BeequipTypes")
+    local ok, definition = pcall(function()
+        return types.Get(kind)
+    end)
+    return ok and type(definition) == "table" and definition.Permanent ~= nil and definition.Permanent ~= false
+end
+
+-- The next beequip to delete (its file), or nil.
+function Beequips.next()
+    local stats = GameModules.stats()
+    local bag = stats and stats.Beequips
+    local kinds = Config.get("hive.bqdeletetypes") or {}
+    local below = (tonumber(Config.get("hive.bqdeletebelow")) or 0) / 100
+    for _, list in ipairs(type(bag) == "table" and { bag.Storage or {}, bag.Inbox or {} } or {}) do
+        for _, file in pairs(list) do
+            if type(file) == "table" and kinds[file.T] == true and type(file.Q) == "number" and file.Q < below
+                and type(file.IDs) == "table" and (type(file.W) ~= "table" or #file.W == 0) and not permanent(file.T) then
+                return file
+            end
+        end
+    end
+    return nil
+end
+
+local function key(file)
+    return file and table.concat(file.IDs, ":")
+end
+
+local function step()
+    if Util.countSet(Config.get("hive.bqdeletetypes")) == 0 then
+        Notify.show("Auto BQ Delete", "Tick the beequips to delete first", 6)
+        Config.set("hive.bqdelete", false)
+        return false
+    end
+    local file = Beequips.next()
+    if not file then
+        return true
+    end
+    local name, potential, id = file.T, math.floor(file.Q * 100), key(file)
+    Remotes.event("BeequipEvent", "Discard", { BeequipIDs = file.IDs })
+    task.wait(1.5)
+    if key(Beequips.next()) == id then
+        ignored += 1
+        if ignored >= MAX_IGNORED then
+            Logger.warn("Auto BQ Delete: the game does not delete " .. name .. "; switched off")
+            Config.set("hive.bqdelete", false)
+            return false
+        end
+    else
+        ignored = 0
+        Logger.info(("Deleted a beequip: %s (%d%% potential)"):format(name, potential))
+    end
+    return true
+end
+
+function Beequips.init()
+    Binder.toggle("hive.bqdelete", function()
+        ignored = 0
+        TaskManager:Loop("hive.bqdelete", 3, step)
+    end, function()
+        TaskManager:Cancel("hive.bqdelete")
+    end)
+end
+
+return Beequips
 end
 BUNDLED_MODULES["Features/Hive/ClaimHive"] = function(...)
 --[[
@@ -9420,6 +10457,129 @@ function HiveSlots.init()
 end
 
 return HiveSlots
+end
+BUNDLED_MODULES["Features/Hive/Mutations"] = function(...)
+--[[
+    Features/Hive/Mutations.lua
+    Toys > Hive > Auto Mutations: feeds the bee in the chosen cell until it has a ticked
+    mutation.
+
+    What the game says about the food: a Bitterberry has a small chance to mutate the bee, an
+    Atomic Treat always does, a Neonberry makes it radioactive for a while. None of them
+    changes the bee itself (a Royal Jelly would, so it is not offered here).
+    A bee's mutation: stats.Honeycomb["x1"]["y1"].Mutas[<type>] = value.
+    Uses the cell and Max Uses of the Bee Roller, never at the same time as it.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
+local Binder = require("Features/Binder")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+local Remotes = require("Game/Remotes")
+local Notify = require("UI/Notify")
+
+local Mutations = {}
+
+Mutations.Foods = { "Bitterberry", "Atomic Treat", "Neonberry" }
+Mutations.Names = {
+    "Ability Rate", "Attack", "Convert Rate", "Critical Chance", "Energy", "Gather Amount", "Instant Conversion", "Movespeed",
+}
+
+local NAME_OF = { -- the game's types (BeeMutations.GetMutationTypes)
+    ConvRateMul = "Convert Rate",
+    ConvRateAdd = "Convert Rate",
+    AttackMul = "Attack",
+    AttackAdd = "Attack",
+    GatherMul = "Gather Amount",
+    GatherAdd = "Gather Amount",
+    Energy = "Energy",
+    InstantConversion = "Instant Conversion",
+    Movespeed = "Movespeed",
+    CriticalChance = "Critical Chance",
+    AbilityRate = "Ability Rate",
+}
+
+local uses = 0
+
+-- The mutations of the bee in cell x, y as names: { ["Attack"] = true }.
+function Mutations.of(x, y)
+    local stats = GameModules.stats()
+    local column = stats and type(stats.Honeycomb) == "table" and stats.Honeycomb["x" .. x]
+    local bee = type(column) == "table" and column["y" .. y]
+    local names = {}
+    for kind in pairs(type(bee) == "table" and type(bee.Mutas) == "table" and bee.Mutas or {}) do
+        names[NAME_OF[kind] or tostring(kind)] = true
+    end
+    return names
+end
+
+local function finish(message, good)
+    if good then
+        Logger.success("Auto Mutations: " .. message)
+    else
+        Logger.warn("Auto Mutations: " .. message)
+    end
+    Notify.show("Auto Mutations", message, 8)
+    Config.set("hive.mutate", false)
+    return false
+end
+
+local function step()
+    local x, y = Config.get("hive.cellx"), Config.get("hive.celly")
+    local wanted = Config.get("hive.mutations") or {}
+    local food = Config.get("hive.mutatefood")
+    if Util.countSet(wanted) == 0 then
+        return finish("Tick at least one mutation first")
+    elseif Config.get("hive.roller") == true or Config.get("hive.autobuild") == true then
+        return finish("Switch the bee roller and Auto Build Hive off first")
+    end
+    local cell = Hive.cellAt(x, y)
+    if not cell or cell.locked or Hive.isEmptyType(cell.type) then
+        return finish(("There is no bee in cell %d,%d"):format(x, y))
+    end
+    for name in pairs(Mutations.of(x, y)) do
+        if wanted[name] == true then
+            return finish(("The bee in cell %d,%d has %s (after %d uses)"):format(x, y, name, uses), true)
+        end
+    end
+    if uses >= Config.get("hive.maxuses") then
+        return finish(("Stopped after %d uses (Max Uses)"):format(uses))
+    end
+    local item = (food:gsub("%W", ""))
+    local before = GameModules.itemCount(item)
+    if before <= 0 then
+        return finish(("No %s left after %d uses"):format(food, uses))
+    end
+    local ok, err = Remotes.event("ConstructHiveCellFromEgg", x, y, item, 1, false)
+    if not ok then
+        return finish("Feeding failed: " .. tostring(err))
+    end
+    uses += 1
+    if GameModules.itemCount(item) >= before then
+        task.wait(1.5)
+        if GameModules.itemCount(item) >= before then
+            return finish("The bee did not take the " .. food)
+        end
+    end
+    return true
+end
+
+function Mutations.init()
+    Binder.toggle("hive.mutate", function()
+        uses = 0
+        Remotes.setPlayerSetting("RollToMutation", false) -- the game's "are you sure?"
+        TaskManager:Loop("hive.mutate", 0.8, step)
+    end, function()
+        TaskManager:Cancel("hive.mutate")
+    end)
+end
+
+return Mutations
 end
 BUNDLED_MODULES["Features/Home/Balance"] = function(...)
 --[[
@@ -11812,6 +12972,7 @@ local SLOT_COUNT = 3
 local SLOT_OFFSETS = { { 0, 0 }, { 9, 0 }, { -9, 0 } }
 local RETRY_SECONDS = 120
 
+local steps = {} -- slot index -> the cycle step it is on (Planter Cycles)
 local state = {} -- slot index -> { planted, plantedAt, field, planter, x, y, z }
 local retryAt = {} -- slot index -> os.clock() until which it waits after a failed use of the planter
 local trips = Backoff.new(30, 900) -- slots whose spot could not be reached
@@ -11821,7 +12982,14 @@ local function cachePath()
 end
 
 local function saveState()
-    local json = Util.jsonEncode(state)
+    local saved = {} -- text keys: "1" = the planter of slot 1, "step1" = its cycle step
+    for index, entry in pairs(state) do
+        saved[tostring(index)] = entry
+    end
+    for index, step in pairs(steps) do
+        saved["step" .. index] = step
+    end
+    local json = Util.jsonEncode(saved)
     if json then
         FileSystem.write(cachePath(), json, false)
     end
@@ -11834,15 +13002,34 @@ local function loadState()
     if type(decoded) == "table" then
         for key, entry in pairs(decoded) do
             local index = tonumber(key)
+            local slot = tonumber(string.match(tostring(key), "^step(%d)$"))
             if index and type(entry) == "table" then
                 state[index] = entry
+            elseif slot and type(entry) == "number" then
+                steps[slot] = entry
             end
         end
     end
 end
 
+local function cycles()
+    return math.clamp(math.floor(tonumber(Config.get("planters.cycles")) or 1), 1, 3)
+end
+
+-- The slot's settings for its cycle step: step 2 and 3 have their own planter and field
+-- ("Same" = the slot's first).
 local function slotConfig(index)
-    return Config.get("planters.slot" .. index) or {}
+    local slot = Config.get("planters.slot" .. index) or {}
+    local step = math.min(steps[index] or 1, cycles())
+    if step == 1 then
+        return slot
+    end
+    local own = table.clone(slot)
+    for _, key in ipairs({ "planter", "field" }) do
+        local value = slot[key .. step]
+        own[key] = value and value ~= "Same" and value or slot[key]
+    end
+    return own
 end
 
 local function slotAction(index)
@@ -12085,6 +13272,7 @@ local function harvest(job, index)
     end
     if collected then
         Logger.info("Harvested " .. tostring(entry.planter))
+        steps[index] = (steps[index] or 1) % cycles() + 1
         state[index] = nil
         saveState()
         task.wait(1)
@@ -12109,6 +13297,7 @@ end
 -- Forget a slot's timer (Planters tab "Reset timers").
 function AutoPlanters.resetTimers()
     state = {}
+    table.clear(steps)
     table.clear(retryAt)
     trips:Reset()
     saveState()
@@ -12148,6 +13337,9 @@ function AutoPlanters.describe()
             )
         else
             text = "not planted"
+        end
+        if slot.enabled and cycles() > 1 then
+            text ..= (" (cycle %d of %d)"):format(math.min(steps[index] or 1, cycles()), cycles())
         end
         table.insert(lines, ("Planter %d: %s"):format(index, text))
     end
@@ -13070,6 +14262,7 @@ local Runner = require("Features/Runner")
 local GameModules = require("Game/GameModules")
 local Movement = require("Game/Movement")
 local Toys = require("Game/Toys")
+local Notify = require("UI/Notify")
 
 local Blender = {}
 
@@ -13274,6 +14467,13 @@ local function goToBlender(job)
     return true
 end
 
+-- Show Blender Messages: orders placed, claimed and refused also show as a message.
+local function tell()
+    if Config.get("progression.blendermessages") == true then
+        Notify.show("Blender", lastText, 6)
+    end
+end
+
 local function run(job)
     local state, left = Blender.order()
     local claiming = state ~= nil and left <= 0
@@ -13299,6 +14499,7 @@ local function run(job)
         setState(nil)
         lastText = ("Claimed %d %s from the Blender"):format(tonumber(state.Count) or 0, tostring(state.Recipe))
         Logger.success("Blender: " .. lastText)
+        tell()
         task.wait(1)
         if not ok then
             Logger.warn("Blender: StopOrder failed")
@@ -13312,10 +14513,12 @@ local function run(job)
         setState(result)
         lastText = ("Crafting x%d %s"):format(order.amount, order.material)
         Logger.info("Blender: " .. lastText)
+        tell()
     else
         rejected[order.material] = os.clock() + REJECT_SECONDS
         lastText = ("The Blender refused %s"):format(order.material)
         Logger.warn("Blender: " .. lastText .. " (requirements or ingredients?)")
+        tell()
     end
     task.wait(1)
 end
@@ -14563,6 +15766,90 @@ end
 
 return QuestFarming
 end
+BUNDLED_MODULES["Features/Quests/QuestTool"] = function(...)
+--[[
+    Features/Quests/QuestTool.lua
+    Quests > Use Old Tool: wears another collector you own (Quest Collector) while Quest
+    Farming farms a field, and puts the usual one back when it stops.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local TaskManager = require("Core/TaskManager")
+local Logger = require("Core/Logger")
+local Binder = require("Features/Binder")
+local Runner = require("Features/Runner")
+local FarmState = require("Features/Farming/FarmState")
+local GameModules = require("Game/GameModules")
+local Remotes = require("Game/Remotes")
+
+local QuestTool = {}
+
+local usual = nil -- the collector to put back
+local owned = {}
+local nextTry = 0
+
+-- The collectors you own; the list is refreshed in the background (a menu may not read
+-- the game's modules itself).
+function QuestTool.owned()
+    local list = { "None" }
+    for _, name in ipairs(owned) do
+        table.insert(list, name)
+    end
+    return list
+end
+
+local function readOwned()
+    local stats = GameModules.stats()
+    local list = {}
+    for _, name in pairs(stats and type(stats.Collectors) == "table" and stats.Collectors or {}) do
+        if type(name) == "string" then
+            table.insert(list, name)
+        end
+    end
+    table.sort(list)
+    owned = list
+    return stats and stats.EquippedCollector
+end
+
+local function putBack()
+    if usual then
+        local name = usual
+        usual = nil
+        Remotes.equip(name, "Collector")
+        Logger.info("Use Old Tool: back to " .. name)
+    end
+end
+
+local function step()
+    local wanted = Config.get("autoquest.questtool")
+    local _, source = FarmState.override()
+    local job = Runner.current()
+    local worn = readOwned()
+    if source ~= "quest" or wanted == "None" or not table.find(owned, wanted) then
+        putBack()
+    elseif job and job.Name == "Autofarm" and worn and worn ~= wanted and os.clock() >= nextTry then
+        nextTry = os.clock() + 15
+        usual = usual or worn
+        Remotes.equip(wanted, "Collector")
+        Logger.info("Use Old Tool: " .. wanted .. " for the quest")
+    end
+end
+
+function QuestTool.init()
+    TaskManager:Loop("questtool.list", 60, readOwned)
+    Binder.toggle("autoquest.oldtool", function()
+        nextTry = 0
+        TaskManager:Loop("autoquest.oldtool", 2, step)
+    end, function()
+        TaskManager:Cancel("autoquest.oldtool")
+        putBack()
+    end)
+end
+
+return QuestTool
+end
 BUNDLED_MODULES["Features/Registry"] = function(...)
 --[[
     Features/Registry.lua
@@ -14585,9 +15872,14 @@ return {
     "Features/Farming/Safety",
     "Features/Farming/Sprouts",
     "Features/Farming/Badges",
+    "Features/Farming/BoostedField",
+    "Features/Farming/Stars",
     "Features/Toys/Dispensers",
     "Features/Toys/WindShrine",
     "Features/Toys/StickerStacker",
+    "Features/Toys/NectarCondenser",
+    "Features/Toys/Amulets",
+    "Features/Toys/DapperShop",
     "Features/Planters/AutoPlanters",
     "Features/Combat/FightItems",
     "Features/Combat/Hunter",
@@ -14595,11 +15887,13 @@ return {
     "Features/Combat/RoboChallenge",
     "Features/Combat/Puffshrooms",
     "Features/Combat/BossKiller",
+    "Features/Combat/StickBug",
     "Features/Misc/FollowPlayer",
     "Features/Toys/MemoryMatch",
     "Features/Combat/MobAvoidance",
     "Features/Quests/AutoQuest",
     "Features/Quests/QuestFarming",
+    "Features/Quests/QuestTool",
     "Features/Quests/AntChallenge",
     "Features/Farming/CoconutCrab",
     "Features/Progression/Blender",
@@ -14608,6 +15902,8 @@ return {
     "Features/Hive/HiveSlots",
     "Features/Hive/EggHatcher",
     "Features/Hive/BeeRoller",
+    "Features/Hive/Mutations",
+    "Features/Hive/Beequips",
     "Features/Hive/HiveBuilder",
     "Features/Hive/BasicBees",
     "Features/Misc/AntiAfk",
@@ -14909,6 +16205,492 @@ function Runner.onPause(listener)
 end
 
 return Runner
+end
+BUNDLED_MODULES["Features/Toys/Amulets"] = function(...)
+--[[
+    Features/Toys/Amulets.lua
+    Toys > Auto Moon Amulet, Auto Star Amulet.
+
+    Rolls at the game's own generator (walk there, press E) until the new amulet has enough
+    of the ticked stats. Amulets that do not are turned down with the game's No button. One
+    that does is left on screen: the player decides, the switch goes off. Nothing is rolled
+    with no stat ticked, and never more than Max Rolls per start.
+
+    The game offers a roll in ScreenGui.RewardsPopUp: AmuletFrame.Title is the amulet,
+    AmuletFrame.InfoNew lists its stats one per line ("+20% White Pollen", "x1.25 Convert
+    Rate", "+Passive: Pop Star"). An offer that was open before the first roll is not ours
+    and is not touched.
+
+    Roll Double: with more than 500 billion honey the Supreme generator asks a question
+    after the press; the switch answers Yes, otherwise No. What the question says was not
+    seen by the author (no account that rich).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Backoff = require("Core/Backoff")
+local Util = require("Core/Util")
+local Runner = require("Features/Runner")
+local Trip = require("Features/Trip")
+local GameModules = require("Game/GameModules")
+local Input = require("Game/Input")
+local Player = require("Game/Player")
+local Toys = require("Game/Toys")
+local Notify = require("UI/Notify")
+
+local Amulets = {}
+
+Amulets.Tiers = { "Bronze", "Silver", "Gold", "Diamond", "Supreme" }
+Amulets.MoonStats = {
+    "Capacity", "White Pollen", "Pollen", "Honey Per Pollen", "Instant Conversion", "Bond From Treats",
+    "Bond From Battle", "Tool Pollen", "Bee Gather Pollen", "Pineapple Patch Pollen", "Ticket Chance", "Movement Collection",
+}
+Amulets.StarStats = {
+    "Passive: Pop Star", "Passive: Scorching Star", "Passive: Gummy Star", "Passive: Guiding Star",
+    "Passive: Star Shower", "Passive: Star Saw", "Capacity", "Convert Rate", "Pollen", "White Pollen", "Red Pollen",
+    "Blue Pollen", "Bee Gather Pollen", "Bee Ability Rate", "Critical Chance", "Instant Conversion",
+}
+
+local KINDS = {
+    { flag = "amulet.moon", stats = "amulet.moonstats", need = "amulet.moonneed", title = "Auto Moon Amulet", amulet = function()
+        return "Moon Amulet"
+    end },
+    { flag = "amulet.star", stats = "amulet.starstats", need = "amulet.starneed", title = "Auto Star Amulet", amulet = function()
+        return tostring(Config.get("amulet.startier")) .. " Star Amulet"
+    end },
+}
+
+local busy = false
+local rolls = {} -- flag -> rolls since the switch went on
+local wait = Backoff.new(60, 1800)
+local status = "Off"
+
+local function screen()
+    local gui = Player.get():FindFirstChild("PlayerGui")
+    return gui and gui:FindFirstChild("ScreenGui")
+end
+
+local function popup()
+    local gui = screen()
+    local frame = gui and gui:FindFirstChild("RewardsPopUp")
+    return frame and frame.Visible and frame or nil
+end
+
+-- "+20% White Pollen" -> "White Pollen", "+Passive: Pop Star" -> "Passive: Pop Star"
+function Amulets.statNames(text)
+    local names = {}
+    for line in string.gmatch(tostring(text), "[^\n]+") do
+        local name = Util.trim((line:gsub("^%s*[%+%-x]?[%d%.,]*%%?%s*", "")))
+        if name ~= "" then
+            names[name] = true
+        end
+    end
+    return names
+end
+
+-- How many of the ticked stats the text has.
+function Amulets.matches(text, wanted)
+    local names, count = Amulets.statNames(text), 0
+    for stat, on in pairs(wanted) do
+        if on == true and names[stat] then
+            count += 1
+        end
+    end
+    return count
+end
+
+local function finish(kind, message, good)
+    status = message
+    if good then
+        Logger.success(kind.title .. ": " .. message)
+    else
+        Logger.warn(kind.title .. ": " .. message)
+    end
+    Notify.show(kind.title, message, 10)
+    Config.set(kind.flag, false)
+end
+
+local function nextKind()
+    for _, kind in ipairs(KINDS) do
+        if Config.get(kind.flag) == true and not wait:Waiting(kind.flag) then
+            return kind
+        end
+    end
+    return nil
+end
+
+-- The generator's question (Roll Double), when it shows up.
+local function answerQuestion()
+    local gui = screen()
+    local question = gui and gui:FindFirstChild("QuestionBox")
+    if question and question.Visible then
+        task.wait(0.3) -- it takes no answer right after it opened
+        Input.clickGui(question.Box[Config.get("amulet.rolldouble") == true and "YesButton" or "NoButton"])
+        task.wait(0.3)
+    end
+end
+
+local function waitForPopup(seconds)
+    local deadline = os.clock() + seconds
+    while os.clock() < deadline do
+        local frame = popup()
+        if frame then
+            task.wait(0.6) -- its buttons work half a second after it opened
+            return popup()
+        end
+        answerQuestion()
+        task.wait(0.1)
+    end
+    return nil
+end
+
+local function turnDown(frame)
+    for _ = 1, 5 do
+        Input.clickGui(frame.NoButton)
+        local deadline = os.clock() + 1.5
+        while frame.Visible and os.clock() < deadline do
+            task.wait(0.1)
+        end
+        if not frame.Visible then
+            return true
+        end
+    end
+    return false
+end
+
+local function work(job, kind)
+    local wanted = Config.get(kind.stats) or {}
+    local ticked = Util.countSet(wanted)
+    local amulet = kind.amulet()
+    local generator = amulet .. " Generator"
+    if ticked == 0 then
+        return finish(kind, "tick the stats you want first")
+    elseif popup() then
+        return finish(kind, "an amulet offer is open: answer it first")
+    end
+    local blocked = Toys.blockedReason(generator)
+    if blocked then
+        return finish(kind, blocked)
+    end
+    local position = Toys.platformPosition(generator)
+    if not position then
+        return finish(kind, "the " .. generator .. " is not in this server")
+    end
+    local arrived, why = Trip.go(job, position, generator)
+    if not arrived then
+        if why ~= "cancelled" then
+            Logger.warn(("%s: could not get there (%s); next try in %d s"):format(kind.title, tostring(why), wait:Fail(kind.flag)))
+        end
+        return nil
+    end
+    wait:Clear(kind.flag)
+    local need = math.clamp(tonumber(Config.get(kind.need)) or 1, 1, ticked)
+    while Runner.shouldContinue(job) and Config.get(kind.flag) == true do
+        local done, most = rolls[kind.flag] or 0, tonumber(Config.get("amulet.maxrolls")) or 1
+        if done >= most then
+            return finish(kind, ("no match in %d rolls (Max Rolls)"):format(done))
+        end
+        local text = Input.activateText(3)
+        if not text then
+            return finish(kind, "the generator does not answer here")
+        elseif text:find("You need", 1, true) or text:find("Discover", 1, true) then
+            return finish(kind, text)
+        end
+        status = ("Rolling a %s (%d of %d)"):format(amulet, done + 1, most)
+        Runner.setStatus(status)
+        rolls[kind.flag] = done + 1
+        Input.pressActivateButton(2)
+        local frame = waitForPopup(8)
+        if not frame then
+            return finish(kind, "no amulet came out after the press")
+        end
+        local offered = frame.AmuletFrame
+        if not tostring(offered.Title.Text):find("Amulet", 1, true) then
+            return finish(kind, "something else is on offer: answer it first")
+        end
+        local info = offered.InfoNew.Text
+        local count = Amulets.matches(info, wanted)
+        Logger.info(("%s %d: %s"):format(amulet, done + 1, Util.trim(info):gsub("\n+", ", ")))
+        if count >= need then
+            return finish(kind, ("%d of your stats on this %s. It is on screen: Yes wears it, No keeps the old one"):format(count, amulet), true)
+        end
+        if not turnDown(frame) then
+            return finish(kind, "the offer could not be turned down")
+        end
+        task.wait(1)
+    end
+    return nil
+end
+
+function Amulets.status()
+    return nextKind() and status or (status == "Off" and "Off" or "Last: " .. status)
+end
+
+function Amulets.honeyCost(tier)
+    local toy = Toys.get(tier .. " Star Amulet Generator")
+    local cost = toy and toy:FindFirstChild("CostAmount")
+    return cost and tonumber(cost.Value)
+end
+
+function Amulets.init()
+    for _, kind in ipairs(KINDS) do
+        Config.onChanged(kind.flag, function(on)
+            if on then
+                rolls[kind.flag] = 0
+                wait:Clear(kind.flag)
+                status = "Starting"
+            end
+        end)
+    end
+    Runner.register({
+        Name = "Amulets",
+        Priority = 81,
+        StuckWatch = true,
+        TripPauseMax = 0, -- waits by itself
+        Ready = function()
+            return busy or nextKind() ~= nil and GameModules.stats() ~= nil
+        end,
+        Run = function(job)
+            local kind = nextKind()
+            if not kind then
+                return
+            end
+            busy = true
+            local ok, err = pcall(work, job, kind)
+            busy = false
+            if not ok then
+                Config.set(kind.flag, false)
+                error(err, 0)
+            end
+        end,
+    })
+end
+
+return Amulets
+end
+BUNDLED_MODULES["Features/Toys/DapperShop"] = function(...)
+--[[
+    Features/Toys/DapperShop.lua
+    Toys > Auto Dapper Bear Shop (planters) and Auto BQ Buy (beequips): both are sold in
+    Dapper Bear's shop, so one visit does both.
+
+    Beequips come in six offers that change every few hours:
+        ShopTools.CyclingShopTools.GetCache()["Dapper Bundle 1" .. "6"] = { DisplayName,
+            Packs = { { Type, Category = "Beequip", Quality = 0..1 } }, Cost = { ... },
+            Requirements, CycleLimit, CycleCount, PurchaseCycle, NextUpdate }
+    Only ticked kinds are bought, only what honey (above Keep Honey) and tickets pay for,
+    each offer once. The door asks for a nice hat and cool boots.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Backoff = require("Core/Backoff")
+local Runner = require("Features/Runner")
+local Trip = require("Features/Trip")
+local AutoProgression = require("Features/Progression/AutoProgression")
+local Data = require("Game/Data")
+local GameModules = require("Game/GameModules")
+local Remotes = require("Game/Remotes")
+local Toys = require("Game/Toys")
+
+local DapperShop = {}
+
+DapperShop.Planters = { "Candy Planter", "Plastic Planter", "Tacky Planter", "Pesticide Planter", "The Planter Of Plenty" }
+
+local NAME = "Dapper Bear's shop"
+local LOOK_EVERY = 30
+local trips = Backoff.new(60, 1800)
+local tried = {} -- offer key -> true: bought or refused, not asked for again
+local busy, nextLook, found, status = false, 0, nil, "Off"
+
+local function amount(cost, kind)
+    local total = 0
+    for _, entry in ipairs(cost) do
+        if (entry.Type or entry.Category) == kind then
+            total += tonumber(entry.Amount) or 0
+        end
+    end
+    return total
+end
+
+-- True when honey (above Keep Honey) and every material are there.
+local function affordable(stats, honey, materials)
+    if honey > (tonumber(stats.Honey) or 0) - (tonumber(Config.get("progression.keephoney")) or 0) then
+        return false
+    end
+    for _, material in ipairs(materials) do
+        if material.Amount > (GameModules.itemCount(material.Type)) then
+            return false
+        end
+    end
+    return true
+end
+
+-- What to buy now: { name, buy = { type, category }, key, shop }, or nil and a reason.
+function DapperShop.pick()
+    local stats = GameModules.stats()
+    if not stats then
+        return nil, "Your stats cannot be read"
+    end
+    local reason = "Nothing ticked is on offer"
+    if Config.get("hive.bqbuy") == true then
+        local kinds = Config.get("hive.bqbuytypes") or {}
+        local lowest = (tonumber(Config.get("hive.bqbuyquality")) or 0) / 100
+        local tools, statReqs = GameModules.get("ShopTools/CyclingShopTools"), GameModules.get("StatReqs")
+        local ok, offers = pcall(function()
+            return tools.GetCache()
+        end)
+        for id, offer in pairs(ok and type(offers) == "table" and offers or {}) do
+            local pack = type(offer) == "table" and type(offer.Packs) == "table" and offer.Packs[1]
+            if type(id) == "string" and id:find("^Dapper Bundle") and pack and pack.Category == "Beequip" and kinds[pack.Type] == true then
+                local key = ("%s %s %s"):format(id, pack.Type, tostring(offer.NextUpdate or offer.PurchaseCycle))
+                local sold = (tonumber(offer.CycleCount) or 0) >= (tonumber(offer.CycleLimit) or 1)
+                local met = true
+                if offer.Requirements and statReqs then
+                    local checked, answer = pcall(statReqs.Check, stats, offer.Requirements)
+                    met = not checked or answer ~= false
+                end
+                local honey, tickets = amount(offer.Cost or {}, "Honey"), amount(offer.Cost or {}, "Ticket")
+                if sold or tried[key] then
+                    reason = pack.Type .. " is bought already"
+                elseif (tonumber(pack.Quality) or 0) < lowest then
+                    reason = ("%s has only %d%% potential"):format(pack.Type, (tonumber(pack.Quality) or 0) * 100)
+                elseif not met then
+                    reason = pack.Type .. " needs more Dapper Bear quests"
+                elseif #(offer.Cost or {}) == 0 or not affordable(stats, honey, { { Type = "Ticket", Amount = tickets } }) then
+                    reason = pack.Type .. " costs too much right now"
+                else
+                    return { name = pack.Type, type = id, category = "Bundle", key = key, shop = "DapperItemShop" }
+                end
+            end
+        end
+    end
+    if Config.get("toys.dappershop") == true then
+        for _, name in ipairs(DapperShop.Planters) do
+            local id = Data.planterId(name)
+            if (Config.get("toys.dapperitems") or {})[name] == true and id and not tried[id]
+                and AutoProgression.owns(stats, name, "Eggs") == false then
+                local price = GameModules.price(id, "Eggs")
+                if not price then
+                    reason = name .. " has no price"
+                elseif not affordable(stats, price.honey, price.materials) then
+                    reason = name .. " costs too much right now"
+                else
+                    return { name = name, type = id, category = "Eggs", key = id, shop = "DapperPlanterShop" }
+                end
+            end
+        end
+    end
+    return nil, reason
+end
+
+local function shopPosition(name)
+    local shops = workspace:FindFirstChild("Shops")
+    local shop = shops and shops:FindFirstChild(name)
+    local part = shop and shop:FindFirstChildWhichIsA("BasePart", true)
+    return part and part.Position + Vector3.new(0, part.Size.Y / 2 + 3, 0)
+end
+
+local function ready()
+    if Config.get("toys.dappershop") ~= true and Config.get("hive.bqbuy") ~= true then
+        status = "Off"
+        return false
+    elseif busy then
+        return true
+    elseif trips:Waiting(NAME) then
+        return false
+    elseif os.clock() >= nextLook then
+        nextLook = os.clock() + LOOK_EVERY
+        local reason
+        found, reason = DapperShop.pick()
+        if found then
+            local gate = Toys.gateReason("Dapper Shop")
+            if gate then
+                found, reason = nil, "The shop is " .. gate
+            end
+        end
+        status = found and ("Can buy " .. found.name) or reason
+    end
+    return found ~= nil
+end
+
+local function owned(item)
+    if item.category == "Eggs" then
+        return (GameModules.itemCount(item.type))
+    end
+    local bag, count = (GameModules.stats() or {}).Beequips, 0
+    for _, list in ipairs(type(bag) == "table" and { bag.Storage or {}, bag.Inbox or {}, bag.Case or {} } or {}) do
+        for _ in pairs(list) do
+            count += 1
+        end
+    end
+    return count
+end
+
+local function visit(job)
+    local item = found
+    local position = item and shopPosition(item.shop)
+    if not position then
+        trips:Fail(NAME)
+        return
+    end
+    local arrived, why = Trip.go(job, position, NAME, 8)
+    if not arrived then
+        if why ~= "cancelled" then
+            Logger.warn(("Dapper Bear Shop: could not get there (%s); next try in %d s"):format(tostring(why), trips:Fail(NAME)))
+        end
+        return
+    end
+    trips:Clear(NAME)
+    while item and Runner.shouldContinue(job) do
+        local before = owned(item)
+        tried[item.key] = true
+        Remotes.purchase(item.type, item.category, 1)
+        local deadline = os.clock() + 4
+        while owned(item) <= before and os.clock() < deadline do
+            task.wait(0.25)
+        end
+        if owned(item) > before then
+            Logger.success("Dapper Bear Shop: bought " .. item.name)
+        else
+            Logger.warn("Dapper Bear Shop: " .. item.name .. " did not arrive; not asking for it again")
+        end
+        item = DapperShop.pick()
+    end
+end
+
+function DapperShop.status()
+    return status
+end
+
+function DapperShop.init()
+    for _, flag in ipairs({ "toys.dappershop", "toys.dapperitems", "hive.bqbuy", "hive.bqbuytypes", "hive.bqbuyquality" }) do
+        Config.onChanged(flag, function()
+            nextLook = 0
+        end)
+    end
+    Runner.register({
+        Name = "Dapper Bear Shop",
+        Priority = 81,
+        StuckWatch = true,
+        TripPauseMax = 0, -- waits by itself
+        Ready = ready,
+        Run = function(job)
+            busy = true
+            local ok, err = pcall(visit, job)
+            busy, found, nextLook = false, nil, 0
+            if not ok then
+                error(err, 0)
+            end
+        end,
+    })
+end
+
+return DapperShop
 end
 BUNDLED_MODULES["Features/Toys/Dispensers"] = function(...)
 --[[
@@ -15529,11 +17311,161 @@ end
 
 return MemoryMatch
 end
+BUNDLED_MODULES["Features/Toys/NectarCondenser"] = function(...)
+--[[
+    Features/Toys/NectarCondenser.lua
+    Toys > Nectar Condenser: turns 12 hours of a nectar buff into a vial.
+
+    The game's rules: a nectar needs 12 h left on its buff, at most 10 vials of a kind are
+    kept, the condenser asks for 35 bees. Only the nectars ticked in the list are used.
+    A vial is sent for at the condenser itself, one a minute at most.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Backoff = require("Core/Backoff")
+local Runner = require("Features/Runner")
+local Trip = require("Features/Trip")
+local Boosts = require("Game/Boosts")
+local GameModules = require("Game/GameModules")
+local Remotes = require("Game/Remotes")
+local Toys = require("Game/Toys")
+
+local NectarCondenser = {}
+
+NectarCondenser.Nectars = { "Comforting", "Invigorating", "Motivating", "Refreshing", "Satisfying" }
+
+local NAME = "Nectar Condenser"
+local COST = 43200 -- seconds of the buff
+local MAX_VIALS = 10
+local LOOK_EVERY = 10
+local wait = Backoff.new(60, 1800)
+local busy, nextLook, found, status = false, 0, nil, "Off"
+
+local function vials(nectar)
+    return (GameModules.itemCount(nectar .. "Vial"))
+end
+
+-- The ticked nectar with the most time left that can be condensed now, or nil and why not.
+function NectarCondenser.pick()
+    local chosen = Config.get("toys.nectars") or {}
+    local best, bestLeft, reason = nil, nil, "Tick at least one nectar"
+    for _, nectar in ipairs(NectarCondenser.Nectars) do
+        if chosen[nectar] == true then
+            local left = Boosts.nectarLeft(nectar)
+            if left == nil then
+                return nil, "The nectar buffs cannot be read"
+            end
+            if vials(nectar) >= MAX_VIALS then
+                reason = nectar .. ": you hold " .. MAX_VIALS .. " vials already"
+            elseif left < COST then
+                reason = ("Waiting for 12 h of nectar (%s has %.1f h)"):format(nectar, left / 3600)
+            elseif not bestLeft or left > bestLeft then
+                best, bestLeft = nectar, left
+            end
+        end
+    end
+    return best, reason
+end
+
+local function ready()
+    if Config.get("toys.nectarcondenser") ~= true then
+        status = "Off"
+        return false
+    elseif busy then
+        return true
+    elseif wait:Waiting(NAME) then
+        return false
+    elseif os.clock() >= nextLook then
+        nextLook = os.clock() + LOOK_EVERY
+        local reason
+        found, reason = NectarCondenser.pick()
+        local blocked = found and Toys.blockedReason(NAME)
+        if blocked then
+            found, reason = nil, blocked
+        end
+        status = found and ("Ready: " .. found) or tostring(reason)
+    end
+    return found ~= nil
+end
+
+local function condense(job)
+    local position = Toys.platformPosition(NAME)
+    local arrived, why
+    if position then
+        arrived, why = Trip.go(job, position, NAME)
+    else
+        why = "it is not in this server"
+    end
+    if not arrived then
+        if why ~= "cancelled" then
+            Logger.warn(("Nectar Condenser: could not get there (%s); next try in %d s"):format(tostring(why), wait:Fail(NAME)))
+        end
+        return
+    end
+    local nectar = NectarCondenser.pick() -- the time ran on
+    if not nectar then
+        return
+    end
+    local before = vials(nectar)
+    Remotes.event("NectarCondenser", nectar)
+    local deadline = os.clock() + 5
+    while vials(nectar) <= before and os.clock() < deadline do
+        task.wait(0.25)
+    end
+    if vials(nectar) > before then
+        wait:Clear(NAME)
+        nextLook = os.clock() + 60
+        status = "Made a " .. nectar .. " vial"
+        Logger.success("Nectar Condenser: " .. status)
+    else
+        Logger.warn(("Nectar Condenser: no %s vial came out; next try in %d s"):format(nectar, wait:Fail(NAME)))
+    end
+end
+
+function NectarCondenser.status()
+    return status
+end
+
+function NectarCondenser.init()
+    Config.onChanged("toys.nectars", function()
+        nextLook = 0
+    end)
+    Runner.register({
+        Name = NAME,
+        Priority = 84,
+        StuckWatch = true,
+        TripPauseMax = 0, -- waits by itself
+        Ready = ready,
+        Run = function(job)
+            busy = true
+            local ok, err = pcall(condense, job)
+            busy, found = false, nil
+            if not ok then
+                error(err, 0)
+            end
+        end,
+    })
+end
+
+return NectarCondenser
+end
 BUNDLED_MODULES["Features/Toys/StickerStacker"] = function(...)
 --[[
     Features/Toys/StickerStacker.lua
-    Activates the Sticker Stack with the selected item every N minutes
-    (Atlas "Auto Sticker Stacker": StickerStackActivate("Tickets")).
+    Toys > Stickers.
+
+      Auto Sticker Stacker  starts the Sticker Stack boost every N minutes, once the last one
+          is over: with 25 tickets, or with a sticker (it is used up) of the kinds ticked in
+          Stickers To Stack that the stack does not hold yet.
+      Auto Delete Stickers  throws away stickers of the kinds ticked in Stickers To Delete and
+          keeps Keep Of Each. A deleted sticker is gone for good.
+
+    The book: stats.Stickers.Book / .Inbox, a list of sticker files (GetTypeName, GetTypeDef,
+    IsPlaced). Only plain stickers that are not placed on the hive are ever used or deleted;
+    vouchers, skins and star signs never are, whatever the lists say.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -15541,20 +17473,130 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
 local Binder = require("Features/Binder")
+local GameModules = require("Game/GameModules")
 local Remotes = require("Game/Remotes")
+local Notify = require("UI/Notify")
 
 local StickerStacker = {}
 
+local STACK_TICKETS = 25
+local MAX_IGNORED = 3 -- deletions in a row the game ignored before it stops
+
+-- The name of a plain sticker file that may be used up, else nil.
+local function spendable(file)
+    local ok, name = pcall(function()
+        local kind = file:GetTypeDef()
+        if kind.CosmeticType ~= "Sticker" or file:IsPlaced() then
+            return nil
+        end
+        return file:GetTypeName()
+    end)
+    if not ok or type(name) ~= "string" or name:find("Star Sign", 1, true) then
+        return nil
+    end
+    return name
+end
+StickerStacker.spendable = spendable
+
+-- What to put on the stack: "Tickets" or a sticker file and its name, or nil and why not.
+function StickerStacker.choose()
+    local stats = GameModules.stats()
+    local stack = GameModules.get("StickerStack")
+    if not (stats and stack) then
+        return nil, "the Sticker Stack cannot be read"
+    end
+    local ok, rested = pcall(stack.IsOffCooldown, stats)
+    if ok and rested == false then
+        return nil, "the boost is still running"
+    end
+    if Config.get("toys.stackselect") ~= "Stickers" then
+        if GameModules.itemCount("Ticket") < STACK_TICKETS then
+            return nil, "it takes " .. STACK_TICKETS .. " tickets"
+        end
+        return "Tickets", "25 tickets"
+    end
+    local chosen = Config.get("toys.stackstickers") or {}
+    if Util.countSet(chosen) == 0 then
+        return nil, "tick the stickers to stack first"
+    end
+    local listed, files = pcall(stack.GetDonatableStickerFiles, stats)
+    for _, file in ipairs(listed and type(files) == "table" and files or {}) do
+        local name = spendable(file)
+        if name and chosen[name] == true then
+            return file, name
+        end
+    end
+    return nil, "none of the ticked stickers can be stacked"
+end
+
 function StickerStacker.activate()
-    local item = Config.get("toys.stackselect")
+    local item, name = StickerStacker.choose()
+    if not item then
+        Logger.info("Sticker Stacker: " .. name)
+        return false, name
+    end
     local ok, err = Remotes.event("StickerStackActivate", item)
     if ok then
-        Logger.info("Doing Sticker Stacker (" .. tostring(item) .. ")")
+        Logger.info("Sticker Stacker: used " .. name)
     else
         Logger.warn("Sticker Stacker failed: " .. tostring(err))
     end
-    return ok
+    return ok, ok and ("Used " .. name) or tostring(err)
+end
+
+-- Deleting ---------------------------------------------------------------------
+
+-- The next sticker to delete: file, name, how many there are.
+function StickerStacker.nextToDelete()
+    local stats = GameModules.stats()
+    local book = stats and type(stats.Stickers) == "table" and stats.Stickers.Book
+    local chosen = Config.get("toys.deletestickers") or {}
+    local keep = tonumber(Config.get("toys.deletekeep")) or 1
+    local counts, last = {}, {}
+    for _, file in pairs(type(book) == "table" and book or {}) do
+        local name = spendable(file)
+        if name and chosen[name] == true then
+            counts[name] = (counts[name] or 0) + 1
+            last[name] = file
+        end
+    end
+    for name, count in pairs(counts) do
+        if count > keep then
+            return last[name], name, count
+        end
+    end
+    return nil
+end
+
+local ignored = 0
+
+local function deleteStep()
+    if Util.countSet(Config.get("toys.deletestickers")) == 0 then
+        Notify.show("Auto Delete Stickers", "Tick the stickers to delete first", 6)
+        Config.set("toys.autodelete", false)
+        return false
+    end
+    local file, name, count = StickerStacker.nextToDelete()
+    if not file then
+        return true
+    end
+    Remotes.event("StickerDiscard", file, false)
+    task.wait(1.5)
+    local _, same, left = StickerStacker.nextToDelete()
+    if same == name and left == count then
+        ignored += 1
+        if ignored >= MAX_IGNORED then
+            Logger.warn("Auto Delete Stickers: the game does not delete " .. name .. "; switched off")
+            Config.set("toys.autodelete", false)
+            return false
+        end
+    else
+        ignored = 0
+        Logger.info(("Deleted a sticker: %s (%d left)"):format(name, count - 1))
+    end
+    return true
 end
 
 function StickerStacker.init()
@@ -15564,6 +17606,12 @@ function StickerStacker.init()
         end, StickerStacker.activate)
     end, function()
         TaskManager:Cancel("toys.stickerstacker")
+    end)
+    Binder.toggle("toys.autodelete", function()
+        ignored = 0
+        TaskManager:Loop("toys.autodelete", 2, deleteStep)
+    end, function()
+        TaskManager:Cancel("toys.autodelete")
     end)
 end
 
@@ -15690,6 +17738,39 @@ function WindShrine.init()
 end
 
 return WindShrine
+end
+BUNDLED_MODULES["Features/Trip"] = function(...)
+--[[
+    Features/Trip.lua
+    One trip of a Runner job: shows a status, goes there, gives way to a job that comes first.
+
+        local arrived, why = Trip.go(job, position, "Dapper Bear's shop")
+        -- why == "cancelled": another job took the character; try again soon
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Runner = require("Features/Runner")
+local Movement = require("Game/Movement")
+
+local Trip = {}
+
+function Trip.go(job, position, label, tolerance)
+    Runner.setStatus("Going to " .. label)
+    local arrived, why = Movement.to(position, {
+        tolerance = tolerance or 5,
+        label = label,
+        shouldContinue = function()
+            return Runner.shouldContinue(job)
+        end,
+    })
+    if arrived then
+        task.wait(0.3)
+    end
+    return arrived, why
+end
+
+return Trip
 end
 BUNDLED_MODULES["Features/Webhook/Report"] = function(...)
 --[[
@@ -16293,6 +18374,83 @@ end
 
 return BasicPlan
 end
+BUNDLED_MODULES["Game/Boosts"] = function(...)
+--[[
+    Game/Boosts.lua
+    Field boosts, nectars and star auras the player has right now.
+
+    A field boost (Field Boosters, dice, some items) is a buff called
+    "<Field> Boost" (900 s, up to x4). The game keeps every running modifier in
+        stats.Modifiers.PollenBonus["Zone:<Field>,"].Mods = { { Src = "<Field> Boost",
+            Value = 1, Start = <server time>, Dur = 900 }, ... }
+    A nectar is a buff called "<Name> Nectar"; the time left is on its tile.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+
+local Boosts = {}
+
+-- { [field] = { left = seconds, value = strength } }
+function Boosts.fields()
+    local stats = GameModules.stats()
+    local bonus = stats and type(stats.Modifiers) == "table" and stats.Modifiers.PollenBonus
+    local found = {}
+    local now = workspace:GetServerTimeNow()
+    for _, heap in pairs(type(bonus) == "table" and bonus or {}) do
+        for _, mod in pairs(type(heap) == "table" and type(heap.Mods) == "table" and heap.Mods or {}) do
+            local field = type(mod) == "table" and type(mod.Src) == "string" and mod.Src:match("^(.+) Boost$")
+            local start, length = field and tonumber(mod.Start), field and tonumber(mod.Dur)
+            if start and length and mod.Removed ~= true and start + length > now then
+                found[field] = { left = start + length - now, value = tonumber(mod.Value) or 1 }
+            end
+        end
+    end
+    return found
+end
+
+-- Seconds of `<name> Nectar` left (0 when there is none), nil when it cannot be read.
+function Boosts.nectarLeft(name)
+    local tiles = GameModules.get("Gui/TileDisplay/BuffTile")
+    if not tiles or type(tiles.GetBuffTile) ~= "function" then
+        return nil
+    end
+    local ok, tile = pcall(tiles.GetBuffTile, name .. " Nectar")
+    if not ok then
+        return nil
+    end
+    local start = type(tile) == "table" and tonumber(tile.TimerStart)
+    local length = type(tile) == "table" and tonumber(tile.TimerDur)
+    if not (start and length) then
+        return 0
+    end
+    return math.max(start + length - workspace:GetServerTimeNow(), 0)
+end
+
+-- Pictures of the star aura tiles in the buff bar (Buffs.Get("<Star> Aura").Icon).
+local AURAS = { ["Pop Star"] = "5101328809", ["Scorching Star"] = "5101329167", ["Gummy Star"] = "5101329457" }
+
+function Boosts.starActive(star)
+    return Hive.buffFill(AURAS[star]) ~= nil
+end
+
+-- True when a worn amulet gives `ability` ("Gummy Star").
+function Boosts.hasPassive(ability)
+    local stats = GameModules.stats()
+    for _, amulet in pairs(stats and type(stats.Amulets) == "table" and stats.Amulets or {}) do
+        for _, mod in ipairs(type(amulet) == "table" and type(amulet.Mods) == "table" and amulet.Mods or {}) do
+            if mod.Type == "PlayerAbility" and type(mod.Params) == "table" and mod.Params.Ability == ability then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+return Boosts
+end
 BUNDLED_MODULES["Game/Bosses"] = function(...)
 --[[
     Game/Bosses.lua
@@ -16318,9 +18476,13 @@ local Bosses = {}
 Bosses.READY = utf8.char(9989) -- ✅, as Atlas shows
 
 -- Flag: the Combat switch that fights it; Field: where it spawns (else the
--- spawner's own position is used).
+-- spawner's own position is used). Method: "Tween" (on an invisible platform) or "Walk".
+-- Platform: where that platform is, for a boss without a field. Help: the switch for fighting
+-- one another player started. Shell: the switch for standing aside (by Aside) while it hides.
 Bosses.List = {
-    { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment", Flag = "combat.killcommando" },
+    { Name = "Commando Chick", Spawner = "Commando Chick", Attachment = "TimerAttachment", Flag = "combat.killcommando", Method = "combat.commandomethod",
+        Help = "combat.commandohelp", Shell = "combat.commandoshell", Aside = Vector3.new(-75, 0, 0),
+        Platform = { Position = Vector3.new(530, 68, 160), Size = Vector3.new(200, 1, 85) } },
     { Name = "Coconut Crab", Spawner = "CoconutCrab", Attachment = "TimerAttachment", Flag = "combat.killcrab", Field = "Coconut Field", Method = "combat.crabmethod", Territory = "CoconutTerritory" },
     { Name = "Tunnel Bear", Spawner = "TunnelBear", Attachment = "TimerAttachment", Flag = "combat.killtunnelbear" },
     { Name = "King Beetle", Spawner = "King Beetle Cave", Attachment = "Attachment", Flag = "combat.killkingbeetle" },
@@ -16763,7 +18925,7 @@ Data.QuestGivers = {
     "Dapper Bear",
 }
 
-Data.StickerStackItems = { "Tickets" }
+Data.StickerStackItems = { "Tickets", "Stickers" }
 
 Data.WindShrineItems = { "Cloud Vial", "Snowflake", "Gumdrops", "Blueberry", "Strawberry", "Pineapple", "Sunflower Seed", "Treat" }
 
@@ -17737,7 +19899,7 @@ local LEG_REACHED = 7 -- studs from a waypoint that count as there
 local FLY_TIMEOUT = 45
 local CACHE_SECONDS = 600
 local CACHE_LIMIT = 40
-local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
+local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons", "AtlasXPlatform" }
 
 local ELLIPSE_ANGLES = { 90, -90, 60, -60, 120, -120, 30, -30, 150, -150, 0, 180 }
 
@@ -19603,18 +21765,18 @@ function Input.clickGui(object)
     return ok
 end
 
--- The game's NPC dialog box (PlayerGui.ScreenGui.Dialog), or nil when closed.
+-- The game's NPC dialog box (PlayerGui.ScreenGui.NPC), or nil when closed.
 function Input.dialog()
     local playerGui = Player.get():FindFirstChild("PlayerGui")
     local screenGui = playerGui and playerGui:FindFirstChild("ScreenGui")
-    local dialog = screenGui and screenGui:FindFirstChild("Dialog")
+    local dialog = screenGui and (screenGui:FindFirstChild("NPC") or screenGui:FindFirstChild("Dialog"))
     if dialog and Input.isShown(dialog) then
         return dialog
     end
     return nil
 end
 
--- Clicks through an open NPC dialog (Dialog.ButtonOverlay, as Atlas did)
+-- Clicks through an open NPC dialog (its ButtonOverlay)
 -- until it closes or `maxClicks` is reached. Returns the number of clicks.
 function Input.advanceDialog(maxClicks)
     local clicks = 0
@@ -21817,7 +23979,7 @@ local SIDE_WHEN_CLIMB_OVER = 6 -- a step aside is tried where going over needs t
 local ARC_WHEN_LONGER = 1.12 -- an outline this much longer than the straight line is compared with the arcs
 
 -- Folders whose contents move or are only effects.
-local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons" }
+local IGNORED_FOLDERS = { "Particles", "Collectibles", "Gadgets", "Stations", "Monsters", "NPCBees", "Bees", "Balloons", "AtlasXPlatform" }
 
 local cache = {} -- key -> { time, waypoints, info }
 local cacheCount = 0
@@ -22496,6 +24658,60 @@ function Speed.current()
 end
 
 return Speed
+end
+BUNDLED_MODULES["Game/StickerNames"] = function(...)
+--[[
+    Game/StickerNames.lua
+    The stickers offered in the sticker lists (StickerTypes.GetTypes(), read in the game on
+    2026-12-23). Left out on purpose: hive skins, cub skins, vouchers and star signs, which
+    are worth too much to be stacked or thrown away by a list. A new sticker has to be added.
+]]
+
+local NAMES = (
+    "4-Pronged Vector Bee|AFK|Abstract Color Painting|Alert Icon|Ant Field Stamp|Atom Symbol|Auryn|"
+    .. "BBM From Below|Bamboo Field Stamp|Banana Painting|Barcode|Baseball Swing|Black Diamond|Black Star|"
+    .. "Black Truffle Mushroom|Blob Bumble Bee|Blowing Leaf|Blue And Green Marble|Blue Beesmas Light|"
+    .. "Blue Flower Field Stamp|Blue Square|Blue Triangle Critter|Bomber Bee Bear|Bubble Wand|Built Ship|"
+    .. "Cactus Field Stamp|Chanterelle Mushroom|Chef Hat Polar Bear|Classic Killroy|Clippers|Clover Field Stamp|"
+    .. "Coconut Field Stamp|Coiled Snake|Colorful Buttons|Comforting Nectar Icon|Cool Backpack|Cop And Robber|"
+    .. "Cordate Leaf|Critter In A Stocking|Cunate Leaf|Cyan Decorative Border|Cyan Hilted Sword|Cyan Star|"
+    .. "Dandelion Field Stamp|Dapper From Above|Dark Flame|Dark Scythe|Desperate Booth|Diamond Cluster|"
+    .. "Diamond Diamond Bee|Diamond Trim|Doodle S|Drooping Stubborn Bee|Eighth Note|Electro-Magnet|Elliptic Leaf|"
+    .. "Eviction|Evil Pig|Festive Pea|Festive Pufferfish|Fly Agaric Mushroom|Flying Bee Bear|Flying Brave Bee|"
+    .. "Flying Festive Bee|Flying Magenta Critter|Flying Ninja Bee|Flying Photon Bee|Flying Rad Bee|"
+    .. "Fork And Knife|Forward Facing Aphid|Forward Facing Spider|Fuzz Bomb|Gamer Chat Icon|Giraffe|"
+    .. "Glowering Gummy Bear|Glowing Smile|Golden Rake|Green Beesmas Light|Green Check Mark|Green Circle|"
+    .. "Green Plus Sign|Green SELL|Grey Diamond Logo|Grey Raining Cloud|Grey Shape Companion|Gummyballer|"
+    .. "Happy Fish|Hastate Leaf|Honey Bee Bear|Honey Dipper|Hourglass|Hub Field Stamp|Interrobang Block|"
+    .. "Invigorating Nectar Icon|Ionic Column Base|Ionic Column Middle|Ionic Column Top|Jack-O-Lantern|"
+    .. "Killroy With Hair|Lanceolate Leaf|Launching Rocket|Left Facing Ant|Left Gold Swirl Fleuron|"
+    .. "Left Mythic Gem Fleuron|Left Shining Diamond Fleuron|Lightning|Little Scorpion|Lyrate Leaf|Magnet|"
+    .. "Menacing Mantis|Moai|Morel Mushroom|Motivating Nectar Icon|Mountain Top Field Stamp|Mushroom Field Stamp|"
+    .. "Mythic M|Nessie|Oblique Leaf|Oiler Mushroom|Orange Green Tri Deco|Orange Leg Critter|Orange Step Array|"
+    .. "Orange Swirled Marble|Orphan Dog|Pale Heart|Palm Tree|Panicked Science Bear|Party Robo Bear|"
+    .. "Peace Sign Hand|Pearl Girl|Pepper Patch Stamp|Petal Wand|Pine Tree Forest Stamp|Pineapple Patch Stamp|"
+    .. "Pink Chair|Pink Cupcake|Pizza Delivery Man|Play Button|Porcelain Dipper|Porcini Mushroom|Precise Eye|"
+    .. "Prehistoric Boar|Prehistoric Hand|Prism Painting|Prismatic Mushroom|Pulsar|Pumpkin Patch Stamp|"
+    .. "Purple 4-Point Flower|Purple Fleuron|Purple Pointed Critter|Pyramid|Rake|Red Beesmas Light|"
+    .. "Red Doodle Person|Red Palm Hand|Red Wailing Cry|Red X|Refreshing Nectar Icon|Reniform Leaf|Rhomboid Leaf|"
+    .. "Rhubarb|Right Facing Stump Snail|Right Gold Swirl Fleuron|Right Mythic Gem Fleuron|"
+    .. "Right Shining Diamond Fleuron|Robot Head|Rose Field Stamp|Round Basic Bee|Round Green Critter|"
+    .. "Round Rascal Bee|Royal Bear|Royal Symbol|Rubber Duck|Satisfying Nectar Icon|Saturn|Scissors|Scooper|"
+    .. "Scythe|Seeker|Shiitake Mushroom|Shining Halo|Shining Star|Shocked Hive Slot|Shrugging Heart|"
+    .. "Shy Brown Bear|Sideways Spirit Bear|Silly Tongue|Simple Cloud|Simple Mountain|Simple Skyscraper|"
+    .. "Simple Sun|Sitting Green Shirt Bear|Sitting Mother Bear|Small Blue Chick|Small Dandelion|Small Flame|"
+    .. "Small Pink Tulip|Small Shield|Small Tickseed|Small White Daisy|Spark Staff|Spatulate Leaf|"
+    .. "Spider Field Stamp|Spore Covered Puffshroom|Sprout|Squashed Head Bear|Standing Bean Bug|"
+    .. "Standing Beekeeper|Standing Caterpillar|Stranded Sun Bear|Strawberry Field Stamp|Stretched Head Bear|"
+    .. "Stump Field Stamp|Sunflower Field Stamp|Super-Scooper|TNT|Tabby From Behind|Tabby Scratch|Tadpole|"
+    .. "Taunting Doodle Person|Theatrical Intruder|Thumbs Up Hand|Tide Popper|Tiny House|Tornado|Tough Potato|"
+    .. "Traffic Light|Triple Exclamation|Uplooking Bear|Vacuum|Walking Stick Nymph|Wall Crack|Waving Townsperson|"
+    .. "Waxing Crescent Moon|White Button Mushroom|White Flag|Window|Wishbone|Wobbly Looker Bee|"
+    .. "Yellow Beesmas Light|Yellow Coffee Mug|Yellow Hi|Yellow Left Arrow|Yellow Right Arrow|Yellow Sticky Hand|"
+    .. "Yellow Swirled Marble|Yellow Umbrella|Yellow Walking Wiggly Person|Young Elf"
+)
+
+return NAMES:split("|")
 end
 BUNDLED_MODULES["Game/TokenKinds"] = function(...)
 --[[
@@ -24659,7 +26875,6 @@ BUNDLED_MODULES["Tabs/Combat"] = function(...)
     Atlas's Combat tab. Folder order and the open folders (Combat, Boss
     Timers) are from screenshots of Atlas v1.0; closed folders are filled
     from Atlas's combat.* / ant.* / stickbug.* config keys and handlers.
-    " !" marks Atlas features Atlas X does not have yet.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -24669,6 +26884,7 @@ local Bosses = require("Game/Bosses")
 local Config = require("Configuration/ConfigManager")
 local Hive = require("Game/Hive")
 local FightItems = require("Features/Combat/FightItems")
+local StickBug = require("Features/Combat/StickBug")
 
 return function(window)
     local tab = window:AddTab({ Name = "Combat", Split = true })
@@ -24765,13 +26981,17 @@ return function(window)
 
     local commando = tab:AddSection("Commando Chick", true, true)
     commando:AddSwitch({ Text = "Kill Commando Chick", Flag = "combat.killcommando" })
-    commando:AddMissing("Dropdown", "Commando Method")
-    commando:AddMissing("Switch", "Help Others")
-    commando:AddMissing("Switch", "Use Shell")
+    commando:AddDropdown({ Text = "Commando Method", Flag = "combat.commandomethod", Options = { "Walk", "Tween" }, Tooltip = "Tween: stand on an invisible platform in its den while the bees fight. Walk: fight on foot" })
+    commando:AddSwitch({ Text = "Help Others", Flag = "combat.commandohelp", Tooltip = "Also fight a Commando Chick another player started, while your own timer still counts" })
+    commando:AddSwitch({ Text = "Back Off From Shell", Flag = "combat.commandoshell", Tooltip = "Stand aside while it hides in its shell, and come back when it is out" })
 
-    local stickbug = tab:AddSection("Stick Bug Challenge", true, true, { Missing = true })
-    stickbug:AddMissing("Switch", "Auto Stick Bug")
-    stickbug:AddMissing("Switch", "Collect Loot")
+    local stickbug = tab:AddSection("Stick Bug Challenge", true, true)
+    stickbug:AddSwitch({ Text = "Auto Stick Bug", Flag = "stickbug.enabled", Tooltip = "Starts the challenge with the free entry (every 36 hours, never the one for tickets) and fights above the bug. A challenge that is already running is joined" })
+    stickbug:AddSwitch({ Text = "Collect Loot", Flag = "stickbug.loot", Tooltip = "Pick up tokens for a few seconds before following the bug to its next field" })
+    local stickbugStatus = stickbug:AddLabel({ Text = "Status: -", Sub = true })
+    tab:Loop("ui.stickbug", 2, function()
+        stickbugStatus:Set("Status: " .. StickBug.status())
+    end)
 
     return tab
 end
@@ -24782,7 +27002,7 @@ BUNDLED_MODULES["Tabs/Config"] = function(...)
     The Config tab: Movement and the window's own settings on the left, configs on the right.
     Configs are saved in Atlas X's own folder (AtlasX/configs) in the same file format Atlas uses
     (Configuration/AtlasFormat.lua), so a config can be imported from there or exported to there.
-    The text boxes act when you press Enter. " !" marks features that are not available yet.
+    The text boxes act when you press Enter.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -24824,7 +27044,6 @@ return function(window, app)
     movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
     movement:AddLabel("Speeds above 70 and 8 are not recommended")
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
-    movement:AddMissing("Button", "Copy Discord", { Note = "Not available." })
     -- Atlas X
     movement:AddSwitch({ Text = "Glide Downhill", Flag = "vars.walkglide", Tooltip = "When the way goes downhill, Walk opens the equipped glider and glides down instead of walking round (needs a glider; only used when it saves a few seconds)" })
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
@@ -25207,9 +27426,7 @@ BUNDLED_MODULES["Tabs/Debug"] = function(...)
 --[[
     Tabs/Debug.lua
     Atlas's Debug tab (from screenshots of Atlas v1.0): Debug and Detected
-    Features on the left, Anti Lag on the right, in Atlas's order. " !"
-    marks Atlas features Atlas X does not have yet; "Show Missing Features"
-    hides them.
+    Features on the left, Anti Lag on the right, in Atlas's order.
 
     Show Console opens the floating console (UI/Console.lua).
 ]]
@@ -25237,11 +27454,6 @@ return function(window)
     debug:AddSwitch({ Text = "Show Console", Flag = "ui.console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
     -- Atlas X
-    debug:AddSwitch({
-        Text = "Show Missing Features",
-        Flag = "ui.showmissing",
-        Tooltip = "Shows the features that are not available yet, marked with !",
-    })
     debug:AddSwitch({ Text = "Debug Log", Flag = "ui.debuglog", Tooltip = "Also log debug lines in the console" })
     debug:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
     debug:AddSwitch({
@@ -25253,7 +27465,11 @@ return function(window)
     -- [Atlas shot] Atlas's detected features (Atlas warns they can get you reset)
     local detected = tab:AddSection("Detected Features")
     detected:AddLabel("Use this at your own risk")
-    detected:AddMissing("Switch", "Run without autofarm")
+    detected:AddSwitch({
+        Text = "Run Without Autofarm",
+        Flag = "detected.alone",
+        Tooltip = "The fast tweens below also work with Autofarm off, in the field you stand in",
+    })
     local FAST = "While Autofarm farms, flies at 300 studs/s "
     local RISK = ". Detected: moving this fast can get you kicked"
     detected:AddSwitch({
@@ -25320,8 +27536,7 @@ BUNDLED_MODULES["Tabs/Farming"] = function(...)
     Atlas's Farming tab. Folder order and the open folders (Farming, Sprout
     Settings) are from screenshots of Atlas v1.0; the contents of folders
     that are closed in those screenshots come from Atlas's config keys and
-    handlers. Controls marked " !" are Atlas features Atlas X does not have
-    yet (UI/Controls/Missing.lua). Atlas X's own extras follow Atlas's
+    handlers. Atlas X's own extras follow Atlas's
     controls in the same folder.
 ]]
 
@@ -25332,6 +27547,7 @@ local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local TokenKinds = require("Game/TokenKinds")
 local Patterns = require("Features/Farming/Patterns")
+local NatroPatterns = require("Features/Farming/NatroPatterns")
 local Sprinklers = require("Features/Farming/Sprinklers")
 local Convert = require("Features/Farming/Convert")
 local Config = require("Configuration/ConfigManager")
@@ -25554,15 +27770,29 @@ return function(window)
     })
 
     -- Atlas autofarm.auto*star keys
-    local stars = tab:AddSection("Guiding Star Settings", false, true, { Missing = true })
-    stars:AddMissing("Switch", "Auto Guiding Star")
-    stars:AddMissing("Switch", "Auto Gummy Star")
-    stars:AddMissing("Switch", "Auto Pop Star")
-    stars:AddMissing("Switch", "Auto Scorching Star")
+    local stars = tab:AddSection("Star Settings", false, true)
+    stars:AddSwitch({ Text = "Auto Guiding Star", Flag = "autofarm.autoguidingstar", Tooltip = "Farm the field a Guiding Star hangs over, yours or another player's" })
+    stars:AddSwitch({ Text = "Auto Gummy Star", Flag = "autofarm.autogummystar", Tooltip = "Drops Gumdrops while farming to call the Gummy Star (up to 75 for one star), then stays in the field while it runs. Needs the ability on a worn Star Amulet" })
+    stars:AddSwitch({ Text = "Auto Pop Star", Flag = "autofarm.autopopstar", Tooltip = "While the Pop Star runs: no trip to the hive, and bubbles are popped to make it grow" })
+    stars:AddSwitch({ Text = "Auto Scorching Star", Flag = "autofarm.autoscorchingstar", Tooltip = "While the Scorching Star runs: no trip to the hive, and the farmer goes to the flames to make it grow. It empties the bag when it ends" })
 
     -- Atlas misc.custompatterns. Atlas X's own patterns are JSON point lists.
-    local patterns = tab:AddSection("Natro Patterns", false, true)
-    patterns:AddMissing("Button", "Load Natro Patterns")
+    local patterns = tab:AddSection("Custom Patterns", false, true)
+    patterns:AddButton({
+        Text = "Load Natro Patterns",
+        Tooltip = "Reads the .ahk pattern files in the executor's workspace folder " .. NatroPatterns.FOLDER .. " and adds them to the Pattern list",
+        Callback = function()
+            local loaded, problems = NatroPatterns.loadFolder()
+            if #loaded == 0 and #problems == 0 then
+                window:Notify("Natro Patterns", "Put .ahk files into workspace/" .. NatroPatterns.FOLDER .. " first")
+                return
+            end
+            for _, problem in ipairs(problems) do
+                Logger.warn("Natro pattern " .. problem)
+            end
+            window:Notify("Natro Patterns", ("Loaded %d%s"):format(#loaded, #problems > 0 and (", %d could not be read (see Console)"):format(#problems) or ": " .. table.concat(loaded, ", ")))
+        end,
+    })
     patterns:AddLabel({ Text = 'Custom patterns (JSON): {"name":"Zigzag","points":[[-1,-1],[1,0],[-1,1]]} (x, z from -1 to 1)', Sub = true })
     local patternInput = patterns:AddTextbox({ Placeholder = "Pattern JSON...", Wide = true })
     local patternRow = patterns:AddRow()
@@ -26200,8 +28430,7 @@ BUNDLED_MODULES["Tabs/Planters"] = function(...)
     Atlas's Planters tab. There is no screenshot of it, so the controls come
     from Atlas's planters.* config keys and handlers ("Auto Planters",
     "Auto Quest Planters", planters.method / cycles / nectar); Atlas X's
-    three manual slots follow. " !" marks Atlas features Atlas X does not
-    have yet (planter cycles).
+    three manual slots follow, each with up to three cycle steps.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -26209,6 +28438,17 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local AutoPlanters = require("Features/Planters/AutoPlanters")
+
+-- "Same" (as the slot's first), then the list.
+local function withSame(source)
+    return function()
+        local list = { "Same" }
+        for _, name in ipairs(type(source) == "function" and source() or source) do
+            table.insert(list, name)
+        end
+        return list
+    end
+end
 
 return function(window)
     local tab = window:AddTab({ Name = "Planters", Split = true })
@@ -26232,7 +28472,13 @@ return function(window)
         table.insert(nectarNames, nectar[1])
     end
     main:AddModal({ Text = "Nectar Priority", Flag = "planters.nectars", Options = nectarNames })
-    main:AddMissing("Slider", "Planter Cycles")
+    main:AddSlider({
+        Text = "Planter Cycles",
+        Flag = "planters.cycles",
+        Min = 1,
+        Max = 3,
+        Tooltip = "After each harvest a slot goes on to its next planter and field, then starts over. 1 = always its first",
+    })
     local statusLabel = main:AddLabel({ Text = AutoPlanters.describe(), Sub = true })
     main:AddButton({
         Text = "Reset Timers",
@@ -26253,6 +28499,10 @@ return function(window)
         section:AddSwitch({ Text = "Use This Slot", Flag = prefix .. ".enabled" })
         section:AddDropdown({ Text = "Planter", Flag = prefix .. ".planter", Options = Data.Planters })
         section:AddDropdown({ Text = "Field", Flag = prefix .. ".field", Options = Fields.names })
+        for step = 2, 3 do
+            section:AddDropdown({ Text = ("Cycle %d Planter"):format(step), Flag = prefix .. ".planter" .. step, Options = withSame(Data.Planters) })
+            section:AddDropdown({ Text = ("Cycle %d Field"):format(step), Flag = prefix .. ".field" .. step, Options = withSame(Fields.names) })
+        end
         section:AddSlider({ Text = "Harvest After", Flag = prefix .. ".hours", Min = 0.5, Max = 24, Step = 0.5, Suffix = "h" })
     end
 
@@ -26264,8 +28514,7 @@ BUNDLED_MODULES["Tabs/Quests"] = function(...)
     Tabs/Quests.lua
     Atlas's Quests tab (folders and order from screenshots of Atlas v1.0):
     Auto Quest, one switch per quest giver, and "Quest Settings" for quest
-    farming. Auto Progression is in the Toys tab, as in Atlas. " !" marks
-    Atlas features Atlas X does not have yet.
+    farming. Auto Progression is in the Toys tab, as in Atlas.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -26273,6 +28522,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local QuestFarming = require("Features/Quests/QuestFarming")
+local QuestTool = require("Features/Quests/QuestTool")
 
 local function colorFieldOptions(color)
     return function()
@@ -26371,7 +28621,12 @@ return function(window)
         Tooltip = "For a donation task: donate the item and amount set in Toys > Wind Shrine, once every interval set there",
     })
     farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
-    farming:AddMissing("Switch", "Use Old Tool")
+    farming:AddSwitch({
+        Text = "Use Old Tool",
+        Flag = "autoquest.oldtool",
+        Tooltip = "Wear the Quest Collector while a quest's field is farmed, then put your usual one back",
+    })
+    farming:AddDropdown({ Text = "Quest Collector", Flag = "autoquest.questtool", Options = QuestTool.owned, Wide = true })
     -- Atlas X
     farming:AddSwitch({ Text = "Farm Tokens", Flag = "autoquest.tokens" })
 
@@ -26388,7 +28643,7 @@ BUNDLED_MODULES["Tabs/RBC"] = function(...)
     Robo Bear Challenge (Atlas "RBC" tab). There is no screenshot of it, so
     the Atlas controls come from Atlas's rbc.* config keys and handlers
     ("Auto RBC Mask", "Auto RBC Tool", "Track Mobs", rbc.preset,
-    rbc.redmask). " !" marks Atlas features Atlas X does not have yet.
+    rbc.redmask).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -26405,8 +28660,8 @@ return function(window)
     challenge:AddSwitch({ Text = "Auto Start", Flag = "rbc.autostart", Tooltip = "Talk to Robo Bear to start a challenge (needs a Robo Pass)" })
     challenge:AddSlider({ Text = "Start Attempt Every", Flag = "rbc.startinterval", Min = 1, Max = 60, Suffix = "m" })
     challenge:AddSwitch({ Text = "Collect When No Mobs", Flag = "rbc.farmidle" })
-    challenge:AddMissing("Switch", "Track Mobs")
-    challenge:AddMissing("Dropdown", "RBC Preset")
+    challenge:AddSwitch({ Text = "Track Mobs", Flag = "rbc.trackmobs", Tooltip = "Also go after the ticked targets the game moves as flying entities instead of monsters" })
+    challenge:AddDropdown({ Text = "RBC Preset", Flag = "rbc.preset", Options = RoboChallenge.Presets, Tooltip = "Your hive's colour: wears that colour's mask and collector (Gear). Where one is not set, the general one is worn" })
     local status = challenge:AddLabel({ Text = RoboChallenge.status(), Sub = true })
     tab:Loop("ui.rbc", 2, function()
         status:Set(RoboChallenge.status())
@@ -26422,9 +28677,14 @@ return function(window)
     local gear = tab:AddSection("Gear", true)
     gear:AddSwitch({ Text = "Auto RBC Mask", Flag = "rbc.usemask", Tooltip = "Wear this mask during the challenge (Convert > Default mask afterwards)" })
     gear:AddDropdown({ Text = "Mask", Flag = "rbc.mask", Options = Data.Masks })
-    gear:AddMissing("Switch", "Red Mask")
     gear:AddSwitch({ Text = "Auto RBC Tool", Flag = "rbc.usetool" })
     gear:AddTextbox({ Text = "Collector", Flag = "rbc.tool", Placeholder = "e.g. Porcelain Dipper", Wide = true })
+
+    for _, color in ipairs({ "Red", "Blue", "White" }) do
+        local key = "rbc." .. color:lower()
+        gear:AddDropdown({ Text = color .. " Mask", Flag = key .. "mask", Options = Data.Masks })
+        gear:AddTextbox({ Text = color .. " Collector", Flag = key .. "tool", Placeholder = "for the " .. color .. " preset", Wide = true })
+    end
 
     local shop = tab:AddSection("Upgrades & Materials", true)
     shop:AddSwitch({ Text = "Auto Buy Upgrades", Flag = "rbc.upgradesenabled" })
@@ -26506,8 +28766,7 @@ BUNDLED_MODULES["Tabs/Toys"] = function(...)
     Atlas's Toys tab. Folder order and the open folders (Progression,
     Miscellaneous) are from screenshots of Atlas v1.0; closed folders are
     filled from Atlas's toys.* / dispensers.* / amulet.* config keys and
-    handlers. " !" marks Atlas features Atlas X does not have yet; Atlas X's
-    own extras follow Atlas's controls in the same folder.
+    handlers. Atlas X's own extras follow Atlas's controls in the same folder.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -26518,12 +28777,19 @@ local Util = require("Core/Util")
 local Pacer = require("Loading/Pacer")
 local Config = require("Configuration/ConfigManager")
 local Data = require("Game/Data")
+local Fields = require("Game/Fields")
 local GameModules = require("Game/GameModules")
+local StickerNames = require("Game/StickerNames")
 local Hive = require("Game/Hive")
 local MemoryMatch = require("Features/Toys/MemoryMatch")
 local Dispensers = require("Features/Toys/Dispensers")
 local StickerStacker = require("Features/Toys/StickerStacker")
 local WindShrine = require("Features/Toys/WindShrine")
+local NectarCondenser = require("Features/Toys/NectarCondenser")
+local Amulets = require("Features/Toys/Amulets")
+local DapperShop = require("Features/Toys/DapperShop")
+local Beequips = require("Features/Hive/Beequips")
+local Mutations = require("Features/Hive/Mutations")
 local AutoProgression = require("Features/Progression/AutoProgression")
 
 -- Atlas has one switch per toy; each is one entry of Atlas X's toys.list.
@@ -26602,7 +28868,8 @@ return function(window)
     toys:AddHeading("Boosters")
     toys:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
     toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
-    toys:AddMissing("Dropdown", "Booster Field Blacklist")
+    toys:AddSwitch({ Text = "Farm Boosted Field", Flag = "toys.farmboosted", Tooltip = "While a field has a boost of yours (boosters, dice), Autofarm works there" })
+    toys:AddModal({ Text = "Booster Field Blacklist", Flag = "toys.boosterblacklist", Options = Fields.names, Tooltip = "Boosts of these fields are ignored" })
     toys:AddHeading("Timers")
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
@@ -26662,12 +28929,20 @@ return function(window)
     local stickers = tab:AddSection("Stickers", false, true)
     stickers:AddSwitch({ Text = "Auto Sticker Stacker", Flag = "toys.stickerstacker" })
     stickers:AddDropdown({ Text = "Stack Method", Flag = "toys.stackselect", Options = Data.StickerStackItems })
-    stickers:AddMissing("Dropdown", "Stickers To Stack")
-    stickers:AddMissing("Switch", "Auto Delete Stickers")
-    stickers:AddMissing("Dropdown", "Stickers To Delete")
+    stickers:AddModal({ Text = "Stickers To Stack", Flag = "toys.stackstickers", Options = StickerNames, Tooltip = "For Stack Method Stickers: the stickers that may be used up. Vouchers, skins and star signs never are" })
     -- Atlas X
     stickers:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
-    stickers:AddButton({ Text = "Activate Now", Callback = StickerStacker.activate })
+    stickers:AddButton({
+        Text = "Activate Now",
+        Callback = function()
+            local _, message = StickerStacker.activate()
+            window:Notify("Sticker Stacker", message)
+        end,
+    })
+    stickers:AddHeading("Deleting (for good)")
+    stickers:AddSwitch({ Text = "Auto Delete Stickers", Flag = "toys.autodelete", Tooltip = "Deletes the ticked stickers from your book and keeps Keep Of Each. They cannot be brought back" })
+    stickers:AddModal({ Text = "Stickers To Delete", Flag = "toys.deletestickers", Options = StickerNames })
+    stickers:AddSlider({ Text = "Keep Of Each", Flag = "toys.deletekeep", Min = 0, Max = 10 })
 
     -- [Atlas shot] status lines, Auto Progression, Show Blender Messages, an
     -- "Import Route" box and Export / Reset Route buttons.
@@ -26732,7 +29007,7 @@ return function(window)
             window:Notify("Auto Progression", "Route progress reset")
         end,
     })
-    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Not available." })
+    progression:AddSwitch({ Text = "Show Blender Messages", Flag = "progression.blendermessages", Tooltip = "A message on screen when the Blender takes, finishes or refuses an order" })
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open, these four
@@ -26742,42 +29017,63 @@ return function(window)
     toySwitch(misc, "Auto Sprout Summoner", "Sprout Summoner")
     toySwitch(misc, "Auto Meteor Shower", "Mythic Meteor Shower")
 
-    local dapper = tab:AddSection("Dapper Bear Shop", true, true, { Missing = true })
-    dapper:AddMissing("Switch", "Auto Dapper Bear Shop")
+    local dapper = tab:AddSection("Dapper Bear Shop", true, true)
+    dapper:AddSwitch({ Text = "Auto Dapper Bear Shop", Flag = "toys.dappershop", Tooltip = "Buys the ticked planters you do not have. Honey stays above Progression > Keep Honey. Wear a mask and boots: the door asks for them" })
+    dapper:AddModal({ Text = "Planters To Buy", Flag = "toys.dapperitems", Options = DapperShop.Planters })
+    local dapperStatus = dapper:AddLabel({ Text = "Status: Off", Sub = true })
 
-    local nectar = tab:AddSection("Nectar Condenser", true, true, { Missing = true })
-    nectar:AddMissing("Switch", "Auto Nectar Condenser")
-    nectar:AddMissing("Dropdown", "Nectars")
+    local nectar = tab:AddSection("Nectar Condenser", true, true)
+    nectar:AddSwitch({ Text = "Auto Nectar Condenser", Flag = "toys.nectarcondenser", Tooltip = "Turns 12 hours of a ticked nectar into a vial whenever its buff has that much left (35 bees, 10 vials of a kind at most)" })
+    nectar:AddModal({ Text = "Nectars", Flag = "toys.nectars", Options = NectarCondenser.Nectars })
+    local nectarStatus = nectar:AddLabel({ Text = "Status: Off", Sub = true })
 
-    local moon = tab:AddSection("Auto Moon Amulet", true, true, { Missing = true })
-    moon:AddMissing("Switch", "Auto Moon Amulet")
-    moon:AddMissing("Dropdown", "Moon Amulet Stats")
+    local moon = tab:AddSection("Auto Moon Amulet", true, true)
+    moon:AddSwitch({ Text = "Auto Moon Amulet", Flag = "amulet.moon", Tooltip = "Rolls (100 Moon Charms each) until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Others are turned down" })
+    moon:AddModal({ Text = "Moon Amulet Stats", Flag = "amulet.moonstats", Options = Amulets.MoonStats })
+    moon:AddSlider({ Text = "Stats Needed", Flag = "amulet.moonneed", Min = 1, Max = 4, Tooltip = "How many of the ticked stats the amulet must have" })
+    moon:AddSlider({ Text = "Max Rolls", Flag = "amulet.maxrolls", Min = 1, Max = 50, Tooltip = "Most rolls each time a switch is turned on (moon and star alike)" })
 
-    local star = tab:AddSection("Auto Star Amulet", true, true, { Missing = true })
-    star:AddMissing("Switch", "Auto Star Amulet")
-    star:AddMissing("Dropdown", "Star Amulet Stats")
+    local star = tab:AddSection("Auto Star Amulet", true, true)
+    star:AddSwitch({ Text = "Auto Star Amulet", Flag = "amulet.star", Tooltip = "Rolls until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Per roll: Bronze 25M honey, Silver 50M, Gold 250M, Diamond 1B, Supreme 10B" })
+    star:AddDropdown({ Text = "Amulet", Flag = "amulet.startier", Options = Amulets.Tiers })
+    star:AddModal({ Text = "Star Amulet Stats", Flag = "amulet.starstats", Options = Amulets.StarStats })
+    star:AddSlider({ Text = "Stats Needed", Flag = "amulet.starneed", Min = 1, Max = 8, Tooltip = "How many of the ticked stats the amulet must have" })
+    star:AddSlider({ Text = "Max Rolls", Flag = "amulet.maxrolls", Min = 1, Max = 50, Tooltip = "Most rolls each time a switch is turned on (moon and star alike)" })
+    star:AddSwitch({ Text = "Roll Double", Flag = "amulet.rolldouble", Tooltip = "Supreme with over 500 billion honey: answer the generator's question with Yes. Off: No" })
+    local amuletStatus = star:AddLabel({ Text = "Status: Off", Sub = true })
 
     -- Atlas hive.* / "Auto Royal Jelly" / "Auto Gifted Basic Bee" / "Auto Mutations"
     local hive = tab:AddSection("Hive", true, true)
     rollerSwitch(hive, "Auto Royal Jelly", "Royal Jelly")
     rollerSwitch(hive, "Auto Gifted Basic Bee", "Gifted Basic")
-    hive:AddMissing("Switch", "Auto Mutations")
-    hive:AddMissing("Switch", "Roll Double")
-    hive:AddMissing("Switch", "Auto BQ Delete")
-    hive:AddMissing("Switch", "Auto BQ Buy")
+    hive:AddSwitch({ Text = "Auto Mutations", Flag = "hive.mutate", Tooltip = "Feeds the bee in the cell below until it has a ticked mutation or Max Uses is reached. The bee itself does not change" })
     -- Atlas X
     hive:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
     hive:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
     hive:AddModal({ Text = "Targets", Flag = "hive.targets", Options = Data.beeTargetOptions })
     hive:AddSwitch({ Text = "Require Gifted", Flag = "hive.requiregifted" })
     hive:AddSlider({ Text = "Max Uses", Flag = "hive.maxuses", Min = 1, Max = 500 })
+    hive:AddModal({ Text = "Mutations", Flag = "hive.mutations", Options = Mutations.Names })
+    hive:AddDropdown({ Text = "Mutation Food", Flag = "hive.mutatefood", Options = Mutations.Foods, Tooltip = "Bitterberry: small chance. Atomic Treat: always a random mutation. Neonberry: makes the bee radioactive for a while" })
+    hive:AddHeading("Slots and eggs")
     hive:AddSwitch({ Text = "Auto Claim Hive", Flag = "hive.autoclaim" })
     hive:AddSwitch({ Text = "Buy Hive Slots", Flag = "hive.buyslots", Tooltip = "Buys slots until 50 or out of honey" })
     hive:AddSwitch({ Text = "Hatch Into Empty Cells", Flag = "hive.hatch" })
     hive:AddDropdown({ Text = "Egg", Flag = "hive.hatchegg", Options = Data.Eggs })
     local cellsLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
 
+    hive:AddHeading("Beequips")
+    hive:AddSwitch({ Text = "Auto BQ Buy", Flag = "hive.bqbuy", Tooltip = "Buys the ticked beequips when Dapper Bear offers them with enough potential (honey and tickets)" })
+    hive:AddModal({ Text = "Beequips To Buy", Flag = "hive.bqbuytypes", Options = Beequips.Names })
+    hive:AddSlider({ Text = "Buy From Potential", Flag = "hive.bqbuyquality", Min = 0, Max = 100, Step = 5, Suffix = "%" })
+    hive:AddSwitch({ Text = "Auto BQ Delete", Flag = "hive.bqdelete", Tooltip = "Deletes ticked beequips below that potential from storage and inbox, for good. Worn, cased, waxed and permanent ones are kept" })
+    hive:AddModal({ Text = "Beequips To Delete", Flag = "hive.bqdeletetypes", Options = Beequips.Names })
+    hive:AddSlider({ Text = "Delete Below Potential", Flag = "hive.bqdeletebelow", Min = 5, Max = 100, Step = 5, Suffix = "%" })
+
     tab:Loop("ui.toys", 2, function()
+        dapperStatus:Set("Status: " .. DapperShop.status())
+        nectarStatus:Set("Status: " .. NectarCondenser.status())
+        amuletStatus:Set("Status: " .. Amulets.status())
         timers:Set(Dispensers.describe())
         memoryStatus:Set(MemoryMatch.status())
         progressionStatus:Set(AutoProgression.status())

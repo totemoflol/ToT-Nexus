@@ -197,6 +197,452 @@ function SCENES.standoff()
     SIM.check("pollen is collected again", SIM.require("Game/Player").pollen() > bag)
 end
 
+-- The features that stood in the tabs as " !" until 2026-12-23. The game's side of each is a
+-- stand-in written from its decompiled scripts: these scenes test Atlas X's rules, not the game.
+
+local Storage = SIM.service("ReplicatedStorage")
+
+local function remote(name, handler)
+    if not Storage.Events:FindFirstChild(name) then
+        world.mk("RemoteEvent", { Name = name }, Storage.Events)
+    end
+    SIM.invoke[name] = handler
+end
+
+local function screenGui()
+    return SIM.playerGui:FindFirstChild("ScreenGui")
+end
+
+function SCENES.natro()
+    local Natro = SIM.require("Features/Farming/NatroPatterns")
+    local v1 = Natro.parse([[
+; a comment {
+loop, %reps% {
+  send {%TCFBKey% down}
+  walk(4*size)
+  send {%TCFBKey% up}{%TCLRKey% down}
+  walk(2)
+  send {%TCLRKey% up}
+  loop 2
+  {
+    nm_Walk(1 + A_Index, AFCFBKey, AFCLRKey)
+  }
+}]])
+    SIM.check("the old notation is read", v1 ~= nil and #v1 == 5)
+    SIM.check("it starts at the bottom and goes up", v1[1][2] == 1 and v1[2][2] == -1 and v1[1][1] == v1[2][1])
+    local v2 = Natro.parse('send "{" FwdKey " down}"\nWalk(9 * size / 3)\nsend "{" FwdKey " up}{" RightKey " down}"\nWalk((2 + 1) * width)')
+    SIM.check("the new notation is read", v2 ~= nil and #v2 == 3 and v2[3][1] == 1 and v2[3][2] == -1)
+    SIM.check("a file without walking is refused", Natro.parse("MsgBox hello") == nil)
+    SIM.check("an endless loop ends", Natro.parse(("loop 100 {\n"):rep(5) .. "walk(1)\n" .. ("}\n"):rep(5)) == nil)
+    local FileSystem = SIM.require("Core/FileSystem")
+    FileSystem.write(Natro.FOLDER .. "/My Lines.ahk", "nm_Walk(3, FwdKey)\nnm_Walk(2, RightKey)", false)
+    local loaded = Natro.loadFolder()
+    SIM.check("a file is loaded", loaded[1] == "My Lines")
+    SIM.settings("autofarm.pattern=My Lines")
+    play(10)
+    SIM.check("the farmer walks it", (shares.Autofarm or 0) > 0.7)
+end
+
+function SCENES.boosted()
+    local function boost(field, seconds, amount)
+        world.stats.Modifiers.PollenBonus = world.stats.Modifiers.PollenBonus or {}
+        world.stats.Modifiers.PollenBonus["Zone:" .. field .. ","] = {
+            Mods = { { Src = field .. " Boost", Value = amount, Start = workspace:GetServerTimeNow(), Dur = seconds } },
+        }
+    end
+    local config = SIM.settings("toys.farmboosted=true")
+    config.set("toys.boosterblacklist", { ["Clover Field"] = true })
+    boost("Clover Field", 900, 4)
+    boost("Dandelion Field", 40, 1)
+    play(12)
+    local Autofarm = SIM.require("Features/Farming/Autofarm")
+    SIM.check("the boosted field, not the blacklisted one", Autofarm.currentField() == "Dandelion Field")
+    play(40)
+    SIM.check("back when the boost is over", Autofarm.currentField() == "Sunflower Field")
+end
+
+function SCENES.stars()
+    world.capacity.p.Value = 100000
+    world.digRate = 60000
+    local config = SIM.settings("autofarm.autopopstar=true;autofarm.autogummystar=true;autofarm.autoguidingstar=true")
+    play(12)
+    SIM.check("no Gumdrops without the ability", (world.used or {}).Gumdrops == nil)
+    local tile = world.tile("5101328809", "", 0.5)
+    play(25)
+    SIM.check("the full bag waits for the Pop Star", world.capacity.p.Value == SIM.require("Game/Player").pollen())
+    tile:Destroy()
+    play(25)
+    SIM.check("then honey is made", (runs.Converting or 0) > 0)
+    world.stats.Amulets = { Star = { Type = "Gold Star Amulet", Mods = { { Type = "PlayerAbility", Params = { Ability = "Gummy Star" } } } } }
+    world.digRate = 0
+    play(20)
+    SIM.check("Gumdrops call the Gummy Star", ((world.used or {}).Gumdrops or 0) >= 3)
+    local used = world.used.Gumdrops
+    world.tile("5101329457", "", 0.5)
+    play(15)
+    SIM.check("none while it runs", world.used.Gumdrops <= used + 1)
+    local field = world.fields["Dandelion Field"]
+    world.mk("Part", { Name = "Guiding Star", Position = Vector3.new(field[1], field[2] + 12, field[3]), Anchored = true, CanCollide = false }, workspace.Particles)
+    play(5)
+    SIM.check("the Guiding Star's field", SIM.require("Features/Farming/Autofarm").currentField() == "Dandelion Field")
+    config.set("autofarm.autoguidingstar", false)
+    config.set("autofarm.autopopstar", false)
+    config.set("autofarm.autogummystar", false)
+    play(2)
+    SIM.check("everything let go", SIM.require("Features/Farming/Autofarm").currentField() == "Sunflower Field"
+        and not SIM.require("Features/Farming/FarmState").noConvert())
+end
+
+function SCENES.nectar()
+    world.toy("Nectar Condenser", 60, 4, 260)
+    local left = { ["Comforting Nectar"] = 80000, ["Refreshing Nectar"] = 86000 }
+    world.module("Gui/TileDisplay/BuffTile", {
+        GetBuffTile = function(name)
+            return left[name] and { TimerStart = workspace:GetServerTimeNow(), TimerDur = left[name] } or nil
+        end,
+    })
+    remote("NectarCondenser", function(kind)
+        left[kind .. " Nectar"] -= 43200
+        world.stats.Eggs[kind .. "Vial"] = (world.stats.Eggs[kind .. "Vial"] or 0) + 1
+    end)
+    local config = SIM.settings("toys.nectarcondenser=true")
+    play(15)
+    SIM.check("nothing without a ticked nectar", SIM.sent.NectarCondenser == nil)
+    config.set("toys.nectars", { Comforting = true })
+    play(120)
+    SIM.check("one vial of the ticked one", world.stats.Eggs.ComfortingVial == 1 and world.stats.Eggs.RefreshingVial == nil)
+    SIM.check("no more below 12 hours", SIM.sent.NectarCondenser == 1)
+end
+
+-- the generator's offers: three rolls, the third has the wanted stat
+function SCENES.amulet()
+    world.digRate = 0 -- no trip to the hive in between
+    world.toy("Moon Amulet Generator", 60, 4, 260)
+    local gui = screenGui()
+    local frame = world.mk("Frame", { Name = "RewardsPopUp", Visible = false, Size = UDim2.fromOffset(300, 200) }, gui)
+    local amulet = world.mk("Frame", { Name = "AmuletFrame", Size = UDim2.fromOffset(300, 150) }, frame)
+    local title = world.mk("TextLabel", { Name = "Title", Text = "" }, amulet)
+    local stats = world.mk("TextLabel", { Name = "InfoNew", Text = "" }, amulet)
+    local no = world.mk("TextButton", { Name = "NoButton", Size = UDim2.fromOffset(80, 30) }, frame)
+    local refused, rolls = 0, 0
+    no.MouseButton1Click:Connect(function()
+        refused += 1
+        frame.Visible = false
+    end)
+    local offers = {
+        "\n+125,000 Capacity\n+4% Pollen",
+        "\n+125,000 Capacity\n+30% White Pollen",
+        "\n+25,000 Capacity\n+3% Instant Conversion\n+20% White Pollen",
+    }
+    local onKey = SIM.onKey
+    SIM.onKey = function(key, down)
+        onKey(key, down)
+        if key == "E" and down and (world.toyDone["Moon Amulet Generator"] or 0) > rolls then
+            rolls += 1
+            title.Text, stats.Text = "Moon Amulet", offers[rolls] or offers[1]
+            frame.Visible = true
+        end
+    end
+    local config = SIM.settings("amulet.moon=true")
+    play(10)
+    SIM.check("no roll with nothing ticked", rolls == 0 and config.get("amulet.moon") == false)
+    config.set("amulet.moonstats", { ["White Pollen"] = true, ["Instant Conversion"] = true })
+    SIM.settings("amulet.moonneed=2;amulet.maxrolls=5;amulet.moon=true")
+    play(40)
+    SIM.check(("rolled %d, refused %d"):format(rolls, refused), rolls == 3 and refused == 2)
+    SIM.check("the match stays on screen, the switch is off", frame.Visible and config.get("amulet.moon") == false)
+    SIM.settings("amulet.moon=true")
+    play(10)
+    SIM.check("an open offer is left alone", rolls == 3 and refused == 2 and config.get("amulet.moon") == false)
+    frame.Visible = false
+    SIM.settings("amulet.maxrolls=2;amulet.moon=true")
+    play(40)
+    SIM.check("Max Rolls ends it", rolls == 5 and config.get("amulet.moon") == false)
+end
+
+local function sticker(name, kind, placed)
+    return {
+        GetTypeName = function()
+            return name
+        end,
+        GetTypeDef = function()
+            return { CosmeticType = kind or "Sticker" }
+        end,
+        IsPlaced = function()
+            return placed == true
+        end,
+    }
+end
+
+function SCENES.stickers()
+    local placed = sticker("Rake", nil, true)
+    local book = { sticker("Rake"), sticker("Rake"), placed, sticker("Rake"), sticker("Moai"), sticker("Moai"),
+        sticker("Leo Star Sign"), sticker("Leo Star Sign"), sticker("Ticket Voucher", "Voucher"), sticker("Ticket Voucher", "Voucher") }
+    world.stats.Stickers = { Book = book, Inbox = {} }
+    local stacked = {}
+    world.module("StickerStack", {
+        IsOffCooldown = function()
+            return true
+        end,
+        GetDonatableStickerFiles = function()
+            return book
+        end,
+    })
+    remote("StickerDiscard", function(file)
+        table.remove(book, table.find(book, file))
+    end)
+    remote("StickerStackActivate", function(item)
+        table.insert(stacked, item)
+    end)
+    local config = SIM.settings("toys.autodelete=true;toys.stackselect=Stickers")
+    local Stacker = SIM.require("Features/Toys/StickerStacker")
+    play(5)
+    SIM.check("nothing ticked: nothing deleted, switch off", #book == 10 and config.get("toys.autodelete") == false)
+    SIM.check("nothing ticked: nothing stacked", Stacker.activate() == false and #stacked == 0)
+    config.set("toys.stackstickers", { Moai = true })
+    Stacker.activate()
+    SIM.check("a ticked sticker is stacked", #stacked == 1 and stacked[1]:GetTypeName() == "Moai")
+    config.set("toys.deletestickers", { Rake = true, ["Leo Star Sign"] = true, ["Ticket Voucher"] = true })
+    config.set("toys.autodelete", true)
+    play(30)
+    SIM.check(("%d stickers left"):format(#book), #book == 8 and table.find(book, placed) ~= nil)
+    config.set("toys.stackselect", "Tickets")
+    world.stats.Eggs.Ticket = 10
+    SIM.check("no boost without 25 tickets", Stacker.activate() == false)
+end
+
+function SCENES.beequips()
+    local function file(kind, potential, id, waxed)
+        return { T = kind, Q = potential, IDs = { 1, 2, id, 4 }, W = waxed and { 1 } or nil }
+    end
+    local storage = { file("Beret", 0.1, 1), file("Beret", 0.9, 2), file("Beret", 0.2, 3, true), file("Kazoo", 0.1, 4) }
+    local worn = file("Beret", 0.1, 9)
+    world.stats.Beequips = { Storage = storage, Inbox = {}, Case = { worn } }
+    world.module("Beequips/BeequipTypes", {
+        Get = function()
+            return {}
+        end,
+    })
+    remote("BeequipEvent", function(action, data)
+        for index, entry in ipairs(storage) do
+            if action == "Discard" and entry.IDs[3] == data.BeequipIDs[3] then
+                table.remove(storage, index)
+                return
+            end
+        end
+    end)
+    local config = SIM.settings("hive.bqdelete=true;hive.bqdeletebelow=50")
+    play(6)
+    SIM.check("nothing ticked: nothing deleted", #storage == 4 and config.get("hive.bqdelete") == false)
+    config.set("hive.bqdeletetypes", { Beret = true })
+    config.set("hive.bqdelete", true)
+    play(25)
+    SIM.check("only the weak, unwaxed Beret is gone", #storage == 3 and storage[1].Q == 0.9 and SIM.sent.BeequipEvent == 1)
+end
+
+function SCENES.mutations()
+    world.stats.Honeycomb = { x1 = { y1 = { Type = "Basic", Mutas = {} } } }
+    world.stats.Eggs.Bitterberry = 10
+    local fed = 0
+    SIM.invoke.ConstructHiveCellFromEgg = function(x, y, item)
+        fed += 1
+        world.stats.Eggs[item] -= 1
+        local comb = { x1 = { y1 = { Type = "Basic", Mutas = fed == 2 and { Energy = 5 } or fed >= 4 and { AttackMul = 1.1 } or {} } } }
+        return world.stats.Eggs[item], true, comb
+    end
+    play(10)
+    local config = SIM.settings("hive.mutate=true")
+    play(3)
+    SIM.check("nothing ticked: nothing fed", fed == 0 and config.get("hive.mutate") == false)
+    config.set("hive.mutations", { Attack = true })
+    config.set("hive.mutate", true)
+    play(15)
+    SIM.check(("fed %d times, until Attack"):format(fed), fed == 4 and config.get("hive.mutate") == false)
+end
+
+function SCENES.dapper()
+    local shops = world.mk("Folder", { Name = "Shops" }, workspace)
+    for index, name in ipairs({ "DapperItemShop", "DapperPlanterShop" }) do
+        local shop = world.mk("Folder", { Name = name }, shops)
+        world.mk("Part", { Name = "Terrain", Position = Vector3.new(60 + index * 10, 4, 260), Size = Vector3.new(4, 1, 4), Anchored = true }, shop)
+    end
+    local function offer(kind, potential, tickets)
+        return {
+            Packs = { { Type = kind, Category = "Beequip", Quality = potential } },
+            Cost = { { Category = "Honey", Amount = 1000 }, { Type = "Ticket", Category = "Eggs", Amount = tickets } },
+            CycleLimit = 1, CycleCount = 0, NextUpdate = 5,
+        }
+    end
+    world.module("ShopTools/CyclingShopTools", {
+        GetShops = function()
+            return {}
+        end,
+        GetCache = function()
+            return { ["Dapper Bundle 1"] = offer("Beret", 0.9, 5), ["Dapper Bundle 2"] = offer("Kazoo", 0.2, 5),
+                ["Dapper Bundle 3"] = offer("Kazoo", 0.9, 5000), ["Bee Bundle 1"] = offer("Beret", 1, 1) }
+        end,
+    })
+    local storage, bought = {}, {}
+    world.stats.Honey = 1e6
+    world.stats.Beequips = { Storage = storage }
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        if action == "Purchase" then
+            table.insert(bought, package.Type)
+            table.insert(storage, {})
+        end
+        return true
+    end
+    SIM.bees = 30
+    local config = SIM.settings("hive.bqbuy=true")
+    play(10)
+    SIM.check("nothing ticked: nothing bought", #bought == 0)
+    config.set("hive.bqbuytypes", { Beret = true, Kazoo = true })
+    play(20)
+    SIM.check("the shut door is respected", #bought == 0 and SIM.require("Features/Toys/DapperShop").status():find("shop is") ~= nil)
+    SIM.bees = 50
+    play(60)
+    SIM.check("bought: " .. table.concat(bought, ", "), #bought == 1 and bought[1] == "Dapper Bundle 1")
+end
+
+function SCENES.stickbug()
+    local platform = world.mk("Part", { Name = "Platform", Position = Vector3.new(60, 4, 260), Size = Vector3.new(8, 1, 8), Anchored = true },
+        world.NPCs:FindFirstChild("Stick Bug") or world.mk("Model", { Name = "Stick Bug" }, world.NPCs))
+    local info = world.mk("Frame", { Name = "SBChallengeInfo", Visible = false }, world.mk("Frame", { Name = "ChallengeInfo" }, screenGui()))
+    local target = world.mk("TextLabel", { Name = "TargetValue", Text = "" }, info)
+    local answers = {}
+    remote("SelectNPCOption", function(tag)
+        table.insert(answers, tag)
+        info.Visible, target.Text = true, "Lvl 1 at Dandelion Field"
+    end)
+    world.stats.Flags, world.stats.SystemTimes = {}, {}
+    world.capacity.p.Value = 100000 -- a full bag may not end the fight
+    SIM.settings("stickbug.enabled=true")
+    play(10)
+    SIM.check("not before Stick Bug was met", #answers == 0 and platform ~= nil)
+    world.stats.Flags = { StickBugTranslated = true }
+    play(20)
+    SIM.check("the free entry, once", #answers == 1 and answers[1] == "StartFreeStickBugEvent")
+    local field = world.fields["Dandelion Field"]
+    play(8)
+    local at = world.charPos()
+    SIM.check("above the field", math.abs(at.X - field[1]) < 20 and at.Y > field[2] + 18)
+    target.Text = "Lvl 2 at Clover Field"
+    play(25)
+    SIM.check("follows to the next field", math.abs(world.charPos().X - world.fields["Clover Field"][1]) < 20)
+    world.stats.SystemTimes.StickBugFreeEntry = workspace:GetServerTimeNow()
+    info.Visible = false
+    play(15)
+    SIM.check("back to farm and hive, the platform is gone", SIM.require("Features/Runner").current().Name ~= "Stick Bug"
+        and workspace:FindFirstChild("AtlasXPlatform") == nil and #answers == 1)
+end
+
+-- another player's Commando Chick, on the platform, hiding in its shell
+function SCENES.commando()
+    local den = Vector3.new(530, 50, 160)
+    world.spawners["Commando Chick"].readyAt = NOW + 9000
+    local chick = world.monster("Commando Chick (Lvl 3)", den, { hp = 9000, still = true })
+    local emote = world.mk("StringValue", { Name = "Emote", Value = "" }, chick.model.i)
+    local config = SIM.settings("combat.commandohelp=true;combat.commandomethod=Tween;combat.commandoshell=true")
+    play(25)
+    local at = world.charPos()
+    SIM.check(("on the platform (%d, %d)"):format(at.X, at.Y), math.abs(at.X - 530) < 8 and at.Y > 68)
+    emote.Value = "Hide"
+    play(6)
+    SIM.check("stands aside while it hides", world.charPos().X < 470)
+    emote.Value = ""
+    play(6)
+    SIM.check("and comes back", math.abs(world.charPos().X - 530) < 8)
+    config.set("combat.commandohelp", false)
+    play(20)
+    SIM.check("farming again", SIM.require("Features/Runner").current().Name == "Autofarm")
+end
+
+function SCENES.cycles()
+    local planted = {}
+    local use = SIM.invoke.PlayerActivesCommand
+    SIM.invoke.PlayerActivesCommand = function(item)
+        if tostring(item.Name):find("Planter") then
+            table.insert(planted, item.Name .. " in " .. tostring((world.fieldAt(world.charPos()))))
+            world.toy("harvest " .. #planted, world.charPos().X, world.charPos().Y - 3, world.charPos().Z)
+        else
+            use(item)
+        end
+    end
+    local config = SIM.require("Configuration/ConfigManager")
+    config.set("planters.slot1", { enabled = true, planter = "Paper Planter", field = "Sunflower Field", hours = 0.01,
+        planter2 = "Plastic Planter", field2 = "Dandelion Field", planter3 = "Same", field3 = "Same" })
+    SIM.settings("planters.cycles=2;planters.enabled=true")
+    world.stats.Pollen, world.digRate = 0, 0
+    local clock = os.time
+    play(20)
+    SIM.require("Features/Planters/AutoPlanters") -- 0.1 h is the shortest wait
+    play(420)
+    SIM.check(table.concat(planted, "; "), planted[1] == "Paper Planter in Sunflower Field" and planted[2] == "Plastic Planter in Dandelion Field")
+    SIM.check("the clock is untouched", clock == os.time)
+end
+
+function SCENES.questtool()
+    local equipped = {}
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        if action == "Equip" and package.Category == "Collector" then
+            table.insert(equipped, package.Type)
+            world.stats.EquippedCollector = package.Type
+        end
+        return true
+    end
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    SIM.settings("autoquest.oldtool=true;autoquest.questtool=Scooper")
+    play(10)
+    SIM.check("not without a quest", #equipped == 0)
+    FarmState.setOverride("quest", "Dandelion Field", 20, "test")
+    play(15)
+    SIM.check("worn for the quest", equipped[1] == "Scooper" and #equipped == 1)
+    FarmState.clearOverride("quest")
+    play(5)
+    SIM.check("the usual one is back", equipped[2] == "Vacuum" and #equipped == 2)
+end
+
+-- Fast Tween with Autofarm off
+function SCENES.alone()
+    SIM.run(15) -- the farmer walks into the field first
+    SIM.settings("autofarm.enabled=false;detected.fastshowertween=true")
+    local field = world.fields["Sunflower Field"]
+    local function disk()
+        return world.mk("Part", { Name = "WarningDisk", Position = Vector3.new(field[1] + 20, field[2] + 1, field[3]),
+            Size = Vector3.new(6, 0.5, 6), BrickColor = BrickColor.new("Bright green"), Anchored = true, CanCollide = false }, workspace.Particles)
+    end
+    local first = disk()
+    play(5)
+    SIM.check("nothing without the switch", (runs["Fast Tween"] or 0) == 0)
+    first:Destroy()
+    SIM.settings("detected.alone=true")
+    disk()
+    play(3)
+    SIM.check("flies there", math.abs(world.charPos().X - field[1] - 20) < 4)
+end
+
+function SCENES.robo()
+    local Robo = SIM.require("Features/Combat/RoboChallenge")
+    SIM.settings("rbc.mask=Honey Mask;rbc.tool=Vacuum")
+    local mask, tool = Robo.gear()
+    SIM.check("general gear", mask == "Honey Mask" and tool == "Vacuum")
+    SIM.settings("rbc.preset=Red;rbc.redmask=Demon Mask")
+    mask, tool = Robo.gear()
+    SIM.check("the preset's mask, the general collector", mask == "Demon Mask" and tool == "Vacuum")
+    local label = world.mk("TextLabel", { Name = "RoundLabel", Text = "ROUND 2", Size = UDim2.fromOffset(50, 20) }, screenGui())
+    local field = world.fields["Sunflower Field"]
+    local part = world.mk("Part", { Name = "FlyingEntity", Position = Vector3.new(field[1] + 25, field[2] + 3, field[3] + 10), Anchored = true, CanCollide = false }, workspace)
+    world.module("LocalFlyingEntity", {
+        GetEntities = function()
+            return { { TypeName = "Bee", Part = part, Alive = true }, { TypeName = "Cogmower", Part = part, Alive = true } }
+        end,
+    })
+    SIM.settings("rbc.enabled=true;rbc.trackmobs=true")
+    play(12)
+    local at = world.charPos()
+    SIM.check("goes after the Cogmower", (at - part.Position).Magnitude < 10 and label ~= nil)
+end
+
 SIM.boot()
 SIM.run(3)
 SIM.settings("autofarm.enabled=true;autofarm.field1=Sunflower Field")

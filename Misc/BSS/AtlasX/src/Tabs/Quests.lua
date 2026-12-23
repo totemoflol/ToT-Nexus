@@ -2,8 +2,7 @@
     Tabs/Quests.lua
     Atlas's Quests tab (folders and order from screenshots of Atlas v1.0):
     Auto Quest, one switch per quest giver, and "Quest Settings" for quest
-    farming. Auto Progression is in the Toys tab, as in Atlas. " !" marks
-    Atlas features Atlas X does not have yet.
+    farming. Auto Progression is in the Toys tab, as in Atlas.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -11,6 +10,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local QuestFarming = require("Features/Quests/QuestFarming")
+local QuestTool = require("Features/Quests/QuestTool")
 
 local function colorFieldOptions(color)
     return function()
@@ -109,7 +109,12 @@ return function(window)
         Tooltip = "For a donation task: donate the item and amount set in Toys > Wind Shrine, once every interval set there",
     })
     farming:AddSwitch({ Text = "Do Memory Match", Flag = "autoquest.memorymatch" })
-    farming:AddMissing("Switch", "Use Old Tool")
+    farming:AddSwitch({
+        Text = "Use Old Tool",
+        Flag = "autoquest.oldtool",
+        Tooltip = "Wear the Quest Collector while a quest's field is farmed, then put your usual one back",
+    })
+    farming:AddDropdown({ Text = "Quest Collector", Flag = "autoquest.questtool", Options = QuestTool.owned, Wide = true })
     -- Atlas X
     farming:AddSwitch({ Text = "Farm Tokens", Flag = "autoquest.tokens" })
 

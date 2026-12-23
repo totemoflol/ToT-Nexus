@@ -30,6 +30,7 @@ local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local Runner = require("Features/Runner")
+local FarmState = require("Features/Farming/FarmState")
 local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
@@ -335,7 +336,34 @@ local function unwatch()
     table.clear(born)
 end
 
+-- Run Without Autofarm: with Autofarm off, the same flights in the field the player stands in.
+local function alone()
+    if Config.get("detected.alone") ~= true or FarmState.farming() or not FastTween.active() then
+        return nil
+    end
+    local field = Fields.at(Player.position())
+    return field and FastTween.find(field) and field or nil
+end
+
 function FastTween.init()
+    Runner.register({
+        Name = "Fast Tween",
+        Priority = 9,
+        TripPauseMax = 0, -- a flight that was sent back pauses the flights by itself
+        Ready = function()
+            return alone() ~= nil
+        end,
+        Run = function(job)
+            local field = Fields.at(Player.position())
+            if field then
+                FastTween.step(field, function()
+                    -- the thing flown to is no longer looked for once the character is on it
+                    return Runner.current() == job and not Runner.isPaused() and Player.alive()
+                        and Config.get("detected.alone") == true and not FarmState.farming()
+                end)
+            end
+        end,
+    })
     local watching = false
     local function update()
         local wanted = switchedOn()

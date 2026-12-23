@@ -3,8 +3,7 @@
     Atlas's Farming tab. Folder order and the open folders (Farming, Sprout
     Settings) are from screenshots of Atlas v1.0; the contents of folders
     that are closed in those screenshots come from Atlas's config keys and
-    handlers. Controls marked " !" are Atlas features Atlas X does not have
-    yet (UI/Controls/Missing.lua). Atlas X's own extras follow Atlas's
+    handlers. Atlas X's own extras follow Atlas's
     controls in the same folder.
 ]]
 
@@ -15,6 +14,7 @@ local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local TokenKinds = require("Game/TokenKinds")
 local Patterns = require("Features/Farming/Patterns")
+local NatroPatterns = require("Features/Farming/NatroPatterns")
 local Sprinklers = require("Features/Farming/Sprinklers")
 local Convert = require("Features/Farming/Convert")
 local Config = require("Configuration/ConfigManager")
@@ -237,15 +237,29 @@ return function(window)
     })
 
     -- Atlas autofarm.auto*star keys
-    local stars = tab:AddSection("Guiding Star Settings", false, true, { Missing = true })
-    stars:AddMissing("Switch", "Auto Guiding Star")
-    stars:AddMissing("Switch", "Auto Gummy Star")
-    stars:AddMissing("Switch", "Auto Pop Star")
-    stars:AddMissing("Switch", "Auto Scorching Star")
+    local stars = tab:AddSection("Star Settings", false, true)
+    stars:AddSwitch({ Text = "Auto Guiding Star", Flag = "autofarm.autoguidingstar", Tooltip = "Farm the field a Guiding Star hangs over, yours or another player's" })
+    stars:AddSwitch({ Text = "Auto Gummy Star", Flag = "autofarm.autogummystar", Tooltip = "Drops Gumdrops while farming to call the Gummy Star (up to 75 for one star), then stays in the field while it runs. Needs the ability on a worn Star Amulet" })
+    stars:AddSwitch({ Text = "Auto Pop Star", Flag = "autofarm.autopopstar", Tooltip = "While the Pop Star runs: no trip to the hive, and bubbles are popped to make it grow" })
+    stars:AddSwitch({ Text = "Auto Scorching Star", Flag = "autofarm.autoscorchingstar", Tooltip = "While the Scorching Star runs: no trip to the hive, and the farmer goes to the flames to make it grow. It empties the bag when it ends" })
 
     -- Atlas misc.custompatterns. Atlas X's own patterns are JSON point lists.
-    local patterns = tab:AddSection("Natro Patterns", false, true)
-    patterns:AddMissing("Button", "Load Natro Patterns")
+    local patterns = tab:AddSection("Custom Patterns", false, true)
+    patterns:AddButton({
+        Text = "Load Natro Patterns",
+        Tooltip = "Reads the .ahk pattern files in the executor's workspace folder " .. NatroPatterns.FOLDER .. " and adds them to the Pattern list",
+        Callback = function()
+            local loaded, problems = NatroPatterns.loadFolder()
+            if #loaded == 0 and #problems == 0 then
+                window:Notify("Natro Patterns", "Put .ahk files into workspace/" .. NatroPatterns.FOLDER .. " first")
+                return
+            end
+            for _, problem in ipairs(problems) do
+                Logger.warn("Natro pattern " .. problem)
+            end
+            window:Notify("Natro Patterns", ("Loaded %d%s"):format(#loaded, #problems > 0 and (", %d could not be read (see Console)"):format(#problems) or ": " .. table.concat(loaded, ", ")))
+        end,
+    })
     patterns:AddLabel({ Text = 'Custom patterns (JSON): {"name":"Zigzag","points":[[-1,-1],[1,0],[-1,1]]} (x, z from -1 to 1)', Sub = true })
     local patternInput = patterns:AddTextbox({ Placeholder = "Pattern JSON...", Wide = true })
     local patternRow = patterns:AddRow()

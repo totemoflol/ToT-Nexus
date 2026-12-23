@@ -3,8 +3,7 @@
     Atlas's Toys tab. Folder order and the open folders (Progression,
     Miscellaneous) are from screenshots of Atlas v1.0; closed folders are
     filled from Atlas's toys.* / dispensers.* / amulet.* config keys and
-    handlers. " !" marks Atlas features Atlas X does not have yet; Atlas X's
-    own extras follow Atlas's controls in the same folder.
+    handlers. Atlas X's own extras follow Atlas's controls in the same folder.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -15,12 +14,19 @@ local Util = require("Core/Util")
 local Pacer = require("Loading/Pacer")
 local Config = require("Configuration/ConfigManager")
 local Data = require("Game/Data")
+local Fields = require("Game/Fields")
 local GameModules = require("Game/GameModules")
+local StickerNames = require("Game/StickerNames")
 local Hive = require("Game/Hive")
 local MemoryMatch = require("Features/Toys/MemoryMatch")
 local Dispensers = require("Features/Toys/Dispensers")
 local StickerStacker = require("Features/Toys/StickerStacker")
 local WindShrine = require("Features/Toys/WindShrine")
+local NectarCondenser = require("Features/Toys/NectarCondenser")
+local Amulets = require("Features/Toys/Amulets")
+local DapperShop = require("Features/Toys/DapperShop")
+local Beequips = require("Features/Hive/Beequips")
+local Mutations = require("Features/Hive/Mutations")
 local AutoProgression = require("Features/Progression/AutoProgression")
 
 -- Atlas has one switch per toy; each is one entry of Atlas X's toys.list.
@@ -99,7 +105,8 @@ return function(window)
     toys:AddHeading("Boosters")
     toys:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
     toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
-    toys:AddMissing("Dropdown", "Booster Field Blacklist")
+    toys:AddSwitch({ Text = "Farm Boosted Field", Flag = "toys.farmboosted", Tooltip = "While a field has a boost of yours (boosters, dice), Autofarm works there" })
+    toys:AddModal({ Text = "Booster Field Blacklist", Flag = "toys.boosterblacklist", Options = Fields.names, Tooltip = "Boosts of these fields are ignored" })
     toys:AddHeading("Timers")
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
     toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
@@ -159,12 +166,20 @@ return function(window)
     local stickers = tab:AddSection("Stickers", false, true)
     stickers:AddSwitch({ Text = "Auto Sticker Stacker", Flag = "toys.stickerstacker" })
     stickers:AddDropdown({ Text = "Stack Method", Flag = "toys.stackselect", Options = Data.StickerStackItems })
-    stickers:AddMissing("Dropdown", "Stickers To Stack")
-    stickers:AddMissing("Switch", "Auto Delete Stickers")
-    stickers:AddMissing("Dropdown", "Stickers To Delete")
+    stickers:AddModal({ Text = "Stickers To Stack", Flag = "toys.stackstickers", Options = StickerNames, Tooltip = "For Stack Method Stickers: the stickers that may be used up. Vouchers, skins and star signs never are" })
     -- Atlas X
     stickers:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
-    stickers:AddButton({ Text = "Activate Now", Callback = StickerStacker.activate })
+    stickers:AddButton({
+        Text = "Activate Now",
+        Callback = function()
+            local _, message = StickerStacker.activate()
+            window:Notify("Sticker Stacker", message)
+        end,
+    })
+    stickers:AddHeading("Deleting (for good)")
+    stickers:AddSwitch({ Text = "Auto Delete Stickers", Flag = "toys.autodelete", Tooltip = "Deletes the ticked stickers from your book and keeps Keep Of Each. They cannot be brought back" })
+    stickers:AddModal({ Text = "Stickers To Delete", Flag = "toys.deletestickers", Options = StickerNames })
+    stickers:AddSlider({ Text = "Keep Of Each", Flag = "toys.deletekeep", Min = 0, Max = 10 })
 
     -- [Atlas shot] status lines, Auto Progression, Show Blender Messages, an
     -- "Import Route" box and Export / Reset Route buttons.
@@ -229,7 +244,7 @@ return function(window)
             window:Notify("Auto Progression", "Route progress reset")
         end,
     })
-    progression:AddMissing("Switch", "Show Blender Messages", { Note = "Not available." })
+    progression:AddSwitch({ Text = "Show Blender Messages", Flag = "progression.blendermessages", Tooltip = "A message on screen when the Blender takes, finishes or refuses an order" })
 
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open, these four
@@ -239,42 +254,63 @@ return function(window)
     toySwitch(misc, "Auto Sprout Summoner", "Sprout Summoner")
     toySwitch(misc, "Auto Meteor Shower", "Mythic Meteor Shower")
 
-    local dapper = tab:AddSection("Dapper Bear Shop", true, true, { Missing = true })
-    dapper:AddMissing("Switch", "Auto Dapper Bear Shop")
+    local dapper = tab:AddSection("Dapper Bear Shop", true, true)
+    dapper:AddSwitch({ Text = "Auto Dapper Bear Shop", Flag = "toys.dappershop", Tooltip = "Buys the ticked planters you do not have. Honey stays above Progression > Keep Honey. Wear a mask and boots: the door asks for them" })
+    dapper:AddModal({ Text = "Planters To Buy", Flag = "toys.dapperitems", Options = DapperShop.Planters })
+    local dapperStatus = dapper:AddLabel({ Text = "Status: Off", Sub = true })
 
-    local nectar = tab:AddSection("Nectar Condenser", true, true, { Missing = true })
-    nectar:AddMissing("Switch", "Auto Nectar Condenser")
-    nectar:AddMissing("Dropdown", "Nectars")
+    local nectar = tab:AddSection("Nectar Condenser", true, true)
+    nectar:AddSwitch({ Text = "Auto Nectar Condenser", Flag = "toys.nectarcondenser", Tooltip = "Turns 12 hours of a ticked nectar into a vial whenever its buff has that much left (35 bees, 10 vials of a kind at most)" })
+    nectar:AddModal({ Text = "Nectars", Flag = "toys.nectars", Options = NectarCondenser.Nectars })
+    local nectarStatus = nectar:AddLabel({ Text = "Status: Off", Sub = true })
 
-    local moon = tab:AddSection("Auto Moon Amulet", true, true, { Missing = true })
-    moon:AddMissing("Switch", "Auto Moon Amulet")
-    moon:AddMissing("Dropdown", "Moon Amulet Stats")
+    local moon = tab:AddSection("Auto Moon Amulet", true, true)
+    moon:AddSwitch({ Text = "Auto Moon Amulet", Flag = "amulet.moon", Tooltip = "Rolls (100 Moon Charms each) until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Others are turned down" })
+    moon:AddModal({ Text = "Moon Amulet Stats", Flag = "amulet.moonstats", Options = Amulets.MoonStats })
+    moon:AddSlider({ Text = "Stats Needed", Flag = "amulet.moonneed", Min = 1, Max = 4, Tooltip = "How many of the ticked stats the amulet must have" })
+    moon:AddSlider({ Text = "Max Rolls", Flag = "amulet.maxrolls", Min = 1, Max = 50, Tooltip = "Most rolls each time a switch is turned on (moon and star alike)" })
 
-    local star = tab:AddSection("Auto Star Amulet", true, true, { Missing = true })
-    star:AddMissing("Switch", "Auto Star Amulet")
-    star:AddMissing("Dropdown", "Star Amulet Stats")
+    local star = tab:AddSection("Auto Star Amulet", true, true)
+    star:AddSwitch({ Text = "Auto Star Amulet", Flag = "amulet.star", Tooltip = "Rolls until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Per roll: Bronze 25M honey, Silver 50M, Gold 250M, Diamond 1B, Supreme 10B" })
+    star:AddDropdown({ Text = "Amulet", Flag = "amulet.startier", Options = Amulets.Tiers })
+    star:AddModal({ Text = "Star Amulet Stats", Flag = "amulet.starstats", Options = Amulets.StarStats })
+    star:AddSlider({ Text = "Stats Needed", Flag = "amulet.starneed", Min = 1, Max = 8, Tooltip = "How many of the ticked stats the amulet must have" })
+    star:AddSlider({ Text = "Max Rolls", Flag = "amulet.maxrolls", Min = 1, Max = 50, Tooltip = "Most rolls each time a switch is turned on (moon and star alike)" })
+    star:AddSwitch({ Text = "Roll Double", Flag = "amulet.rolldouble", Tooltip = "Supreme with over 500 billion honey: answer the generator's question with Yes. Off: No" })
+    local amuletStatus = star:AddLabel({ Text = "Status: Off", Sub = true })
 
     -- Atlas hive.* / "Auto Royal Jelly" / "Auto Gifted Basic Bee" / "Auto Mutations"
     local hive = tab:AddSection("Hive", true, true)
     rollerSwitch(hive, "Auto Royal Jelly", "Royal Jelly")
     rollerSwitch(hive, "Auto Gifted Basic Bee", "Gifted Basic")
-    hive:AddMissing("Switch", "Auto Mutations")
-    hive:AddMissing("Switch", "Roll Double")
-    hive:AddMissing("Switch", "Auto BQ Delete")
-    hive:AddMissing("Switch", "Auto BQ Buy")
+    hive:AddSwitch({ Text = "Auto Mutations", Flag = "hive.mutate", Tooltip = "Feeds the bee in the cell below until it has a ticked mutation or Max Uses is reached. The bee itself does not change" })
     -- Atlas X
     hive:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
     hive:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
     hive:AddModal({ Text = "Targets", Flag = "hive.targets", Options = Data.beeTargetOptions })
     hive:AddSwitch({ Text = "Require Gifted", Flag = "hive.requiregifted" })
     hive:AddSlider({ Text = "Max Uses", Flag = "hive.maxuses", Min = 1, Max = 500 })
+    hive:AddModal({ Text = "Mutations", Flag = "hive.mutations", Options = Mutations.Names })
+    hive:AddDropdown({ Text = "Mutation Food", Flag = "hive.mutatefood", Options = Mutations.Foods, Tooltip = "Bitterberry: small chance. Atomic Treat: always a random mutation. Neonberry: makes the bee radioactive for a while" })
+    hive:AddHeading("Slots and eggs")
     hive:AddSwitch({ Text = "Auto Claim Hive", Flag = "hive.autoclaim" })
     hive:AddSwitch({ Text = "Buy Hive Slots", Flag = "hive.buyslots", Tooltip = "Buys slots until 50 or out of honey" })
     hive:AddSwitch({ Text = "Hatch Into Empty Cells", Flag = "hive.hatch" })
     hive:AddDropdown({ Text = "Egg", Flag = "hive.hatchegg", Options = Data.Eggs })
     local cellsLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
 
+    hive:AddHeading("Beequips")
+    hive:AddSwitch({ Text = "Auto BQ Buy", Flag = "hive.bqbuy", Tooltip = "Buys the ticked beequips when Dapper Bear offers them with enough potential (honey and tickets)" })
+    hive:AddModal({ Text = "Beequips To Buy", Flag = "hive.bqbuytypes", Options = Beequips.Names })
+    hive:AddSlider({ Text = "Buy From Potential", Flag = "hive.bqbuyquality", Min = 0, Max = 100, Step = 5, Suffix = "%" })
+    hive:AddSwitch({ Text = "Auto BQ Delete", Flag = "hive.bqdelete", Tooltip = "Deletes ticked beequips below that potential from storage and inbox, for good. Worn, cased, waxed and permanent ones are kept" })
+    hive:AddModal({ Text = "Beequips To Delete", Flag = "hive.bqdeletetypes", Options = Beequips.Names })
+    hive:AddSlider({ Text = "Delete Below Potential", Flag = "hive.bqdeletebelow", Min = 5, Max = 100, Step = 5, Suffix = "%" })
+
     tab:Loop("ui.toys", 2, function()
+        dapperStatus:Set("Status: " .. DapperShop.status())
+        nectarStatus:Set("Status: " .. NectarCondenser.status())
+        amuletStatus:Set("Status: " .. Amulets.status())
         timers:Set(Dispensers.describe())
         memoryStatus:Set(MemoryMatch.status())
         progressionStatus:Set(AutoProgression.status())

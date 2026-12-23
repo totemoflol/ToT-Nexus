@@ -176,7 +176,7 @@ Data.QuestGivers = {
     "Dapper Bear",
 }
 
-Data.StickerStackItems = { "Tickets" }
+Data.StickerStackItems = { "Tickets", "Stickers" }
 
 Data.WindShrineItems = { "Cloud Vial", "Snowflake", "Gumdrops", "Blueberry", "Strawberry", "Pineapple", "Sunflower Seed", "Treat" }
 
