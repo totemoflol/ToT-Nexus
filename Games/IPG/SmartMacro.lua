@@ -196,10 +196,12 @@ local function run(alive)
 
     local full = remotes.GetPlayerData:InvokeServer()
     local stats, prices = full.Stats, full.SellPrices
-    local owned, levels, other = {}, {}, 0
-    local discount = 0
+    local owned, levels, other = {}, {}, 0 -- as the server last said
+    local discount, roundTrip = 0, 0.3
     do
+        local asked = os.clock()
         local ok, cost = Tato.invoke("GetGeneratorCost", "the_final_spud")
+        roundTrip = os.clock() - asked
         cost = ok and Tato.extractCost(cost)
         for _, g in ipairs(data.generators) do
             if g.Id == "the_final_spud" and cost then
@@ -231,8 +233,9 @@ local function run(alive)
     local breakdown = stats.PrestigePointsBreakdown or {}
     local started = os.clock() - (breakdown.RunTimeSeconds or 0)
     local lastPrestige = -math.huge -- when prestiging was accepted last (this session)
-    local window = math.clamp(game:GetService("Players").LocalPlayer:GetNetworkPing() * 2 + 0.15, 0.25, 0.8)
-    local sent = {} -- { time, potatoes, golden, spent beyond the sale }
+    -- how long the server's numbers may still lack what was just sent
+    local window = math.clamp(roundTrip + 0.1, 0.2, 0.8)
+    local sent = {} -- { time, potatoes, golden, spent beyond the sale, actions }
     local genRate, goldenRate, income = nil, nil, 0
     local earned, runs, begun, lastPoints = 0, 0, os.clock(), 0
     local ending, lastTry, lastSay = false, 0, 0
@@ -271,10 +274,20 @@ local function run(alive)
         local seconds = now - started
         while sent[1] and now - sent[1].time > window do table.remove(sent, 1) end
         local sentPotatoes, sentGolden, spent = 0, 0, 0
+        local owned, levels = table.clone(owned), table.clone(levels) -- plus what is on its way
         for _, s in ipairs(sent) do
             sentPotatoes = sentPotatoes + s.potatoes
             sentGolden = sentGolden + s.golden
             spent = spent + s.spent
+            for _, a in ipairs(s.actions or {}) do
+                if a[1] == "PurchaseGenerator" then
+                    owned[a[2]] = (owned[a[2]] or 0) + 1
+                elseif a[1] == "DeleteGenerator" then
+                    owned[a[2]] = math.max(0, (owned[a[2]] or 0) - 1)
+                else
+                    levels[a[2]] = (levels[a[2]] or 0) + 1
+                end
+            end
         end
 
         local sell = { time = now, spent = 0,
@@ -333,10 +346,10 @@ local function run(alive)
                     fire(a[1], a[2])
                     total = total + a[3]
                 end
-                sell.spent = math.max(0, total - sale)
+                sell.spent, sell.actions = math.max(0, total - sale), actions
             end
         end
-        if sell.potatoes > 0 or sell.golden > 0 or sell.spent > 0 then sent[#sent + 1] = sell end
+        if sell.potatoes > 0 or sell.golden > 0 or sell.spent > 0 or sell.actions then sent[#sent + 1] = sell end
 
         if now - lastSay >= 0.5 then
             lastSay = now
@@ -362,8 +375,8 @@ local function run(alive)
             end
         end
         if message.Stats then
-            -- counts sent while purchases are still on their way are out of date
-            if #sent == 0 or os.clock() - sent[#sent].time > window then readOwned(message) end
+            -- messages from before the prestige still arrive for a moment
+            if os.clock() - lastPrestige > window or (message.Stats.TotalClicks or 0) < 60 then readOwned(message) end
             stats = message.Stats
             local ok, err = pcall(step)
             if not ok then warn("[ToT Hub] Smart Macro: " .. tostring(err)) end
@@ -382,6 +395,13 @@ local function run(alive)
             lastPotion = os.clock()
             fire("UsePotion", "potion_production")
             fire("UsePotion", "potion_golden")
+        end
+    end)
+    connections[3] = remotes.Error.OnClientEvent:Connect(function(text)
+        local wait = tostring(text):match("Please wait (%d+)s before prestiging")
+        if wait and tonumber(wait) > 1 then
+            lastPrestige = os.clock() - COOLDOWN + tonumber(wait) - 0.5
+            ending = false
         end
     end)
     Smart.stats = function()
