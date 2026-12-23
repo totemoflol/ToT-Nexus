@@ -254,18 +254,19 @@ local function brink(map, floor, direction)
 end
 
 -- Is the way through the air free? Either at full speed from the take-off, or first up along a wall and then over it.
-local function arcIsFree(map, body, from, to, seconds)
+local function arcIsFree(map, body, from, to, seconds, launch)
+    launch = launch or body.launch
     local way = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
     local length = way.Magnitude
     local rise = to.Y - from.Y
-    local up = rise > 0 and 2 * body.launch / body.gravity - seconds or 0 -- when the feet first reach the landing's height
+    local up = rise > 0 and 2 * launch / body.gravity - seconds or 0 -- when the feet first reach the landing's height
     for _, wait in ipairs(rise > 1 and { 0, up } or { 0 }) do
         if length <= (seconds - wait) * body.speed * REACH + 0.5 then
             local free = true
             for share = 0.12, 0.95, 0.12 do
                 local t = seconds * share
                 local along = math.clamp((t - wait) * body.speed / math.max(length, 0.01), 0, 1)
-                local y = from.Y + body.launch * t - body.gravity * t * t / 2
+                local y = from.Y + launch * t - body.gravity * t * t / 2
                 if not fits(map, Vector3.new(from.X + way.X * along, math.max(y, math.min(from.Y, to.Y)), from.Z + way.Z * along)) then
                     free = false
                     break
@@ -353,7 +354,7 @@ local function search(map, body, options)
                 local node = floor
                 while node do
                     local jump = jumped[node.id]
-                    table.insert(path, 1, { at = jump and jump[2] or node.at, jump = jump and jump[1], floor = node })
+                    table.insert(path, 1, { at = jump and jump[2] or node.at, jump = jump and jump[1], fall = jump and jump[3], floor = node })
                     node = from[node.id]
                 end
                 return path, item.cost
@@ -399,6 +400,18 @@ local function search(map, body, options)
                                 local rise = next.at.Y - floor.at.Y
                                 if rise <= body.height - 0.8 and rise >= -DROP and usable(next) and not closed[next.id] then
                                     local seconds = airTime(body, rise)
+                                    local falling = rise <= -1.5 and math.sqrt(-2 * rise / body.gravity)
+                                    if falling and length <= falling * body.speed * REACH + CELL then
+                                        -- low enough to just walk off the edge
+                                        local direction = Vector3.new(dx, 0, dz).Unit
+                                        local takeOff = floor.at + brink(map, floor, direction) + direction * 0.6
+                                        local cost = item.cost + math.max(falling + (takeOff - floor.at).Magnitude / body.speed, length / body.speed) + 0.06
+                                        if (not best[next.id] or cost < best[next.id])
+                                            and Vector3.new(next.at.X - takeOff.X, 0, next.at.Z - takeOff.Z).Magnitude <= falling * body.speed * REACH
+                                            and arcIsFree(map, body, takeOff, next.at, falling, 0) then
+                                            reach(next, cost, floor, { takeOff, next.at, true })
+                                        end
+                                    end
                                     local carried = seconds and seconds * body.speed * REACH or 0
                                     if seconds and length <= carried + 2 * CELL then
                                         local cost = item.cost + math.max(seconds, length / body.speed) + 0.12
@@ -502,7 +515,8 @@ local function past(map, position)
     return (position - map.start.Position):Dot(map.forward) - half
 end
 
-function Course.plan(index, body)
+-- from: plan on from a place on the course instead of from the start (after a respawn at a checkpoint)
+function Course.plan(index, body, from)
     local model = Course.room(index)
     local map, why = nil, "the room is not loaded"
     if model then
@@ -525,8 +539,11 @@ function Course.plan(index, body)
             end
         end
     end
+    if from then
+        sources = { past(map, from) > 0 and floorAt(map, from) or nil }
+    end
     if #sources == 0 then
-        return nil, "no floor behind the start"
+        return nil, from and "not on the course" or "no floor behind the start"
     end
 
     local root = Vector3.new(0, ROOT, 0)
@@ -579,6 +596,13 @@ function Course.plan(index, body)
         entry = route[1].at - map.forward * (past(map, route[1].at) + map.start.Size:Dot(map.start.CFrame:VectorToObjectSpace(map.forward):Abs()) + 2.5),
         columns = map.count,
     }
+end
+
+-- Is a position on the course (past the start)?
+function Course.onCourse(index, position)
+    local model = Course.room(index)
+    local map = model and newMap(model)
+    return map ~= nil and past(map, position) > 0.5
 end
 
 -- A walk inside the ready area.
@@ -646,7 +670,7 @@ function Course.walk(route, alive)
             end
             target += ahead * 6
         end
-        if step.jump and before then
+        if step.jump and not step.fall and before then
             humanoid.Jump = true
             local wait = os.clock() + 0.3
             while going() and humanoid.FloorMaterial ~= Enum.Material.Air and os.clock() < wait do
