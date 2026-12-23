@@ -898,6 +898,85 @@ function SCENES.events()
     SIM.check("Red looks for the Crimson Bee", nextBee():find("Crimson", 1, true) ~= nil)
 end
 
+-- Memory Match on a board built like the game's: slots in a second GuiGrid, an empty tile around each
+-- real one, a button that listens to Activated, no input while a pair is compared (played live 2026-12-23)
+function SCENES.memory()
+    local mk = world.mk
+    local screen = mk("ScreenGui", { Name = "GameGui" }, game:GetService("Players").LocalPlayer.PlayerGui)
+    local PRIZES = { 1, 2, 3, 4, 1, 5, 6, 7, 8, 2, 5, 6, 3, 7, 4, 8 }
+    local CHANCES = 6
+    local board, picks, pairsMade, clicks
+    local function build()
+        picks, pairsMade, clicks = {}, 0, 0
+        board = mk("ImageLabel", { Name = "MemoryMatchFrame", Size = UDim2.fromOffset(240, 260), Position = UDim2.new(0.5, -120, 0.5, -130) }, screen)
+        local count = mk("TextLabel", { Name = "CountLabel", Text = tostring(CHANCES) }, mk("ImageLabel", { Name = "ChancesFrame" }, board))
+        local slots = mk("Frame", { Name = "GuiGrid", Size = UDim2.fromOffset(40, 40) }, mk("Frame", { Name = "GuiGrid", Size = UDim2.fromOffset(200, 200) }, board))
+        local chances, active, last = CHANCES, true, nil
+        for index, prize in ipairs(PRIZES) do
+            local x, y = (index - 1) % 4, (index - 1) // 4
+            local slot = mk("Frame", { Name = "MemoryMatchGuiSlot", Size = UDim2.fromScale(1, 1), Position = UDim2.fromScale(0.125 + 1.25 * x, 0.125 + 1.25 * y) }, slots)
+            local empty = mk("ImageButton", { Name = "ObjCard" }, slot)
+            mk("ImageButton", { Name = "ObjButton", Visible = false }, empty)
+            local card = mk("ImageButton", { Name = "ObjCard" }, mk("Frame", { Name = "GuiTile" }, mk("ImageLabel", { Name = "ObjContent" }, empty)))
+            local content = mk("ImageLabel", { Name = "ObjContent", Visible = false }, card)
+            mk("ImageLabel", { Name = "ObjImage", Image = "rbxassetid://" .. (prize == 8 and 7 or prize) }, content) -- 7 and 8: one picture, other counts
+            if prize >= 7 then
+                mk("TextLabel", { Name = "Count", Text = prize == 8 and "x5" or "x15" }, content)
+            end
+            local button = mk("ImageButton", { Name = "ObjButton" }, card)
+            local tile = { prize = prize, content = content, up = false }
+            button.Activated:Connect(function()
+                clicks += 1
+                if not active or tile.up then
+                    return
+                end
+                active = false
+                task.delay(0.15, function() -- the server answers
+                    tile.up, content.Visible = true, true
+                    table.insert(picks, index)
+                    if not last then
+                        last, active = tile, true
+                        return
+                    end
+                    local other = last
+                    last = nil
+                    task.wait(0.7)
+                    if other.prize == tile.prize then
+                        pairsMade += 1
+                    else
+                        for _, one in ipairs({ other, tile }) do
+                            one.up, one.content.Visible = false, false
+                        end
+                    end
+                    chances -= 1
+                    count.Text = tostring(chances)
+                    active = chances > 0
+                    if chances == 0 then
+                        task.wait(1.5)
+                        board.Position = UDim2.new(0.5, -120, 1, 0)
+                    end
+                end)
+            end)
+        end
+    end
+    local key = SIM.onKey
+    SIM.onKey = function(name, down)
+        local before = world.toyDone["Memory Match"] or 0
+        key(name, down)
+        if (world.toyDone["Memory Match"] or 0) > before then
+            build()
+        end
+    end
+    SIM.settings("memorymatch.mega=false;memorymatch.enabled=true")
+    play(45)
+    SIM.print(board and table.concat(picks, " ") or "no board", pairsMade, clicks)
+    SIM.check("the board was played to the end", board ~= nil and #picks == 2 * CHANCES and board.Position.Y.Scale == 1)
+    -- 1 2, 3 4, 5 finds 1, 6 7, 8 9, 10 finds 2: with six tries two pairs, no known tile wasted
+    SIM.check("what was seen is remembered", pairsMade == 2)
+    SIM.check("and it says so", SIM.logged("Memory Match: 2 pairs (no chances left)") ~= nil)
+    SIM.check("back to farming", SIM.require("Features/Runner").current().Name == "Autofarm")
+end
+
 -- Instant Converter: the machines on the map (1 ticket, 15 minutes each) are pressed like any toy
 function SCENES.machines()
     local config = SIM.settings("convert.instantType=Nearest On The Map;convert.instantToggle=true;convert.waitBeforeConverting=false;convert.keeptickets=5")

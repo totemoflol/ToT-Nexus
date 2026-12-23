@@ -176,6 +176,14 @@ function Input.clickGui(object)
     return ok
 end
 
+-- For a button that listens to Activated instead of MouseButton1Click.
+function Input.activate(button)
+    if Env.firesignal and pcall(Env.firesignal, button.Activated) then
+        return true
+    end
+    return Input.clickGui(button)
+end
+
 -- The game's NPC dialog box (PlayerGui.ScreenGui.NPC), or nil when closed.
 function Input.dialog()
     local playerGui = Player.get():FindFirstChild("PlayerGui")

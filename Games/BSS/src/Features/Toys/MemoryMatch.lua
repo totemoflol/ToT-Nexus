@@ -6,14 +6,18 @@
     MemoryMatchGuiSlot solver):
       * the game board is a frame in PlayerGui with a "GuiGrid" child; the
         board is open while its Position.Y.Scale is not 1;
-      * tiles are the GuiGrid children that hold a "MemoryMatchGuiSlot";
       * "ChancesFrame.CountLabel" shows the attempts left ("0" = finished).
+    Read from the game (Gui/MemoryMatch and Gui/MemoryMatchGui, 2026-12-23): the
+    "MemoryMatchGuiSlot" frames, one per tile, lie in a second GuiGrid inside the first.
+    A tile is a card (ObjCard) with the picture (ObjContent > ObjImage, shown only face up,
+    with a count for some prizes) and the button (ObjButton) whose Activated counts as the
+    click. Clicks are ignored while a pair is being compared; the attempts go down when
+    that is over.
 
     ToT Hub's solver: flip an unknown tile, remember what it shows; if its
     partner has already been seen, flip the partner, otherwise flip another
     unknown tile. Known pairs are always played first, so no attempt is
-    wasted on a tile seen before. What a tile shows is read from its images
-    and texts, so it does not depend on item names.
+    wasted on a tile seen before.
 
     Starting a game: walk to the toy and press E (like the other toys).
     Next-play times are kept in AtlasX/cache/memorymatch-<player>.json.
@@ -39,7 +43,10 @@ local NOT_READY_RETRY = 10 * 60
 local MISSING_RETRY = 30 * 60
 local OPEN_TIMEOUT = 6
 local GAME_TIMEOUT = 180
-local REVEAL_TIMEOUT = 2
+local REVEAL_TIMEOUT = 4
+local CLICK_AGAIN = 0.4 -- a click while the last pair is still compared is ignored
+local COMPARE_TIMEOUT = 3
+local CLOSE_TIMEOUT = 10 -- the prizes are shown before the board closes
 local START_WORDS = { "Yes", "Play", "Start", "Confirm", "Okay", "OK" }
 
 local nextPlay = {}
@@ -121,50 +128,47 @@ function MemoryMatch.chancesLeft(board)
     return tonumber(string.match(label.Text, "%d+"))
 end
 
+-- The tiles in reading order: { { Slot, Button, Content }, ... }.
 function MemoryMatch.tiles(grid)
     local tiles = {}
-    for _, child in ipairs(grid:GetChildren()) do
-        if child:FindFirstChild("MemoryMatchGuiSlot") then
-            table.insert(tiles, child)
+    for _, slot in ipairs(grid:GetDescendants()) do
+        if slot.Name == "MemoryMatchGuiSlot" and slot:IsA("GuiObject") then
+            for _, button in ipairs(slot:GetDescendants()) do
+                -- the slot is drawn with an empty tile of its own, whose button is hidden
+                if button.Name == "ObjButton" and button:IsA("GuiButton") and button.Visible then
+                    table.insert(tiles, { Slot = slot, Button = button, Content = button.Parent:FindFirstChild("ObjContent") })
+                    break
+                end
+            end
         end
     end
     table.sort(tiles, function(a, b)
-        if a.LayoutOrder ~= b.LayoutOrder then
-            return a.LayoutOrder < b.LayoutOrder
+        local p, q = a.Slot.Position, b.Slot.Position
+        if p.Y.Scale ~= q.Y.Scale then
+            return p.Y.Scale < q.Y.Scale
         end
-        return a.Name < b.Name
+        return p.X.Scale < q.X.Scale
     end)
     return tiles
 end
 
--- What a tile currently shows: its visible images and texts.
+-- What a tile shows, or nil while it lies face down.
 function MemoryMatch.face(tile)
-    local parts = {}
-    for _, object in ipairs(tile:GetDescendants()) do
-        if object:IsA("GuiObject") and Input.isShown(object) then
-            if (object:IsA("ImageLabel") or object:IsA("ImageButton")) and object.Image ~= "" then
-                table.insert(parts, "i:" .. object.Image)
-            elseif (object:IsA("TextLabel") or object:IsA("TextButton")) and object.Text ~= "" then
-                table.insert(parts, "t:" .. object.Text)
-            end
+    local content = tile.Content
+    local picture = content and content:FindFirstChild("ObjImage")
+    if not picture or not content.Visible then
+        return nil
+    end
+    local count = ""
+    for _, label in ipairs(content:GetDescendants()) do
+        if label:IsA("TextLabel") and label.Visible and label.Text ~= "" then
+            count = label.Text
         end
     end
-    table.sort(parts)
-    return table.concat(parts, "|")
+    return picture.Image .. " " .. count
 end
 
 -- Solver ----------------------------------------------------------------------------
-
-local function mostCommon(values)
-    local counts, best, bestCount = {}, nil, 0
-    for _, value in ipairs(values) do
-        counts[value] = (counts[value] or 0) + 1
-        if counts[value] > bestCount then
-            best, bestCount = value, counts[value]
-        end
-    end
-    return best
-end
 
 --[[
     Plays the open board. Returns pairs found and a reason it stopped.
@@ -175,11 +179,6 @@ function MemoryMatch.solve(board, grid, continue)
     if #tiles < 2 then
         return 0, "no tiles"
     end
-    local faces = {}
-    for index, tile in ipairs(tiles) do
-        faces[index] = MemoryMatch.face(tile)
-    end
-    local hidden = mostCommon(faces) -- every tile starts face down
     local seen = {} -- index -> face
     local matched = {}
     local pairsFound = 0
@@ -191,12 +190,15 @@ function MemoryMatch.solve(board, grid, continue)
 
     -- Flips a tile and waits until it shows its face. Returns the face or nil.
     local function flip(index)
-        Input.clickGui(tiles[index])
-        local deadline = os.clock() + REVEAL_TIMEOUT
+        local deadline, clickAt = os.clock() + REVEAL_TIMEOUT, 0
         repeat
-            task.wait(0.1)
+            if os.clock() >= clickAt then
+                clickAt = os.clock() + CLICK_AGAIN
+                Input.activate(tiles[index].Button)
+            end
+            task.wait(0.05)
             local face = MemoryMatch.face(tiles[index])
-            if face ~= hidden then
+            if face then
                 seen[index] = face
                 return face
             end
@@ -234,22 +236,11 @@ function MemoryMatch.solve(board, grid, continue)
         return nil
     end
 
-    local function settle()
-        -- wait for an unmatched pair to turn face down again
-        local deadline = os.clock() + 2.5
-        task.wait(0.4)
-        while os.clock() < deadline and open() do
-            local anyUp = false
-            for index, tile in ipairs(tiles) do
-                if not matched[index] and MemoryMatch.face(tile) ~= hidden then
-                    anyUp = true
-                    break
-                end
-            end
-            if not anyUp then
-                return
-            end
-            task.wait(0.15)
+    -- The two are compared, and turned down again when they differ: over when an attempt is gone.
+    local function compared(chances)
+        local deadline = os.clock() + COMPARE_TIMEOUT
+        while os.clock() < deadline and open() and MemoryMatch.chancesLeft(board) == chances do
+            task.wait(0.05)
         end
     end
 
@@ -280,10 +271,8 @@ function MemoryMatch.solve(board, grid, continue)
         if firstFace and firstFace == secondFace then
             matched[first], matched[second] = true, true
             pairsFound += 1
-            task.wait(0.3)
-        else
-            settle()
         end
+        compared(chances)
     end
     return pairsFound, open() and "stopped" or "board closed"
 end
@@ -353,6 +342,10 @@ function MemoryMatch.run(job)
     end)
     nextPlay[entry.name] = os.time() + entry.cooldown
     save()
+    local closed = os.clock() + CLOSE_TIMEOUT
+    while os.clock() < closed and board.Parent and Input.isShown(board) and board.Position.Y.Scale ~= 1 do
+        task.wait(0.2)
+    end
     lastResult = ("%s: %d pairs (%s)"):format(entry.name, found, stopReason)
     Logger.success("Memory Match: " .. lastResult)
 end
