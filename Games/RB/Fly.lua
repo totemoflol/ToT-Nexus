@@ -12,7 +12,8 @@
         High Jump    hold jump: both hands swing down and up every 0.3 s, which throws the body up to about
                      8 studs (a plain jump: under 3). It is a bounce and differs from jump to jump.
 
-    Only while nobody else is in the server (tutorial): it switches itself off in a match.
+    Works in any mode while everyone else in the server is your Roblox friend (or you are alone);
+    it switches itself off when a stranger is there, so it is never used against strangers.
     Running it again replaces the old panel.
 ]]
 
@@ -44,9 +45,25 @@ if type(input) ~= "table" or type(input.GetInputState) ~= "function" then
     return
 end
 
-local mode = game:GetService("ReplicatedStorage"):WaitForChild("GameState"):WaitForChild("CurrentMode")
-local function alone()
-    return mode.Value == "ModeTutorial" and #Players:GetPlayers() == 1
+local me = Players.LocalPlayer
+local friends = {} -- UserId -> true / false
+local function onlyFriends()
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= me then
+            local id = player.UserId
+            if friends[id] == nil then
+                local ok, friend = pcall(me.IsFriendsWith, me, id)
+                if not ok then
+                    return false -- unknown counts as a stranger; asked again next time
+                end
+                friends[id] = friend == true
+            end
+            if not friends[id] then
+                return false
+            end
+        end
+    end
+    return true
 end
 
 local real = input.GetInputState
@@ -93,8 +110,8 @@ local function setFlying(on)
 end
 
 local function switch(what, on)
-    if on and not alone() then
-        notify("Only in the tutorial, while you are alone")
+    if on and not onlyFriends() then
+        notify("Only while everyone else here is your friend")
         on = false
     end
     if what == "fly" then
@@ -199,7 +216,7 @@ paint = function()
     speedLabel.Text = ("Camera speed %d"):format(SPEEDS[speed])
     hint.Text = flying and "Stick: fly. Jump: up. Hand button: down. Your body stays where it is"
         or jumping and "Hold jump. It bounces you up to about 8 studs"
-        or "Works while you are alone in the tutorial"
+        or "Any mode, while only you and friends are here"
 end
 
 -- dragging
@@ -239,13 +256,12 @@ end
 button("Close", "X", UDim2.new(1, -36, 0, 6), UDim2.fromOffset(26, 24), handle.Stop)
 
 local function check()
-    if (flying or jumping) and not alone() then
+    if (flying or jumping) and not onlyFriends() then
         switch("fly", false)
         switch("jump", false)
-        notify("Switched off: you are not alone any more")
+        notify("Switched off: someone here is not your friend")
     end
 end
-table.insert(connections, mode.Changed:Connect(check))
 table.insert(connections, Players.PlayerAdded:Connect(check))
 
 input.GetInputState = replaced
