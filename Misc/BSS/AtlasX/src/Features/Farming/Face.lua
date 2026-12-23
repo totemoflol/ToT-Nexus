@@ -31,7 +31,7 @@
     South, East or West, 30 degrees down (Atlas handler 202).
 
     Atlas also checks a "Tidal Surge" value before facing balloons; what it
-    reads is in its protected part, so Atlas X faces balloons whenever the
+    reads is in its protected part, so ToT Hub faces balloons whenever the
     switch is on.
 ]]
 

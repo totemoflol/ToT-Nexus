@@ -1,5 +1,5 @@
 -- ==================================================================================
--- ToT Nexus | Import Tool (whitelisted devs only)
+-- ToT Hub | Import Tool (whitelisted devs only)
 -- Say "import" in chat within 3 minutes of loading to open the remote dumper.
 -- Output is auto-copied to clipboard; also saveable as a text file.
 -- ==================================================================================
@@ -552,7 +552,7 @@ local function tryTrigger(message)
 
     armed = true
     stopMonitor()
-    print("[ToT Nexus] Import tool opened")
+    print("[ToT Hub] Import tool opened")
 
     gui.Enabled = true
     TweenService:Create(card, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
@@ -573,4 +573,4 @@ end)
 if WINDOW_SECONDS then
     task.delay(WINDOW_SECONDS, stopMonitor)
 end
-print("[ToT Nexus] Import monitor armed" .. (WINDOW_SECONDS and (" for " .. WINDOW_SECONDS .. "s") or " (forever)") .. ' - say "import" in chat')
+print("[ToT Hub] Import monitor armed" .. (WINDOW_SECONDS and (" for " .. WINDOW_SECONDS .. "s") or " (forever)") .. ' - say "import" in chat')

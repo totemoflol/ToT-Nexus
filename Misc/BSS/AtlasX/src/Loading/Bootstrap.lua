@@ -1,6 +1,6 @@
 --[[
     Loading/Bootstrap.lua
-    Starts Atlas X in stages and owns unload / reload.
+    Starts ToT Hub in stages and owns unload / reload.
 
     Load order (each stage is protected; a failing tab or feature is logged
     and skipped instead of stopping the whole load):

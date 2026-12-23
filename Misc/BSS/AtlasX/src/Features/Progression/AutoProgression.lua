@@ -23,9 +23,9 @@
       * planters go by the game's name ("PlasticPlanter", "Blue
         ClayPlanter"; display names work too) and count as owned while
         one is in the player's inventory or standing in a field;
-      * items no shop sells (Atlas X found Blue Clay, Red Clay, Candy and
+      * items no shop sells (ToT Hub found Blue Clay, Red Clay, Candy and
         Pesticide planters this way) are passed over with a message; Atlas
-        buys some of them at the Dapper Bear's planter shop, which Atlas X
+        buys some of them at the Dapper Bear's planter shop, which ToT Hub
         does not do;
       * Bees: hive slots ("Purchasing hive slot") and basic eggs ("Buying
         basic eggs") until the hive has that many bees;
@@ -73,7 +73,7 @@ local warnedTypes = {}
 
 -- Route helpers ----------------------------------------------------------
 
--- The route in use: config.toys.route (Atlas X path progression.route), or
+-- The route in use: config.toys.route (ToT Hub path progression.route), or
 -- the built-in route when it is empty.
 function AutoProgression.route()
     local custom = Config.get("progression.route")

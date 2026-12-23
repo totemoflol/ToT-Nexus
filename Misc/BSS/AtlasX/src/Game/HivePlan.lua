@@ -1,6 +1,6 @@
 --[[
     Game/HivePlan.lua
-    The hive plan of Atlas X's Hive tab: what the hive should look like, how the hive compares to it,
+    The hive plan of ToT Hub's Hive tab: what the hive should look like, how the hive compares to it,
     what to do next to make it so, and the text a plan is exported and imported as. No Roblox calls:
     it works on plain tables, so it can be checked offline.
 

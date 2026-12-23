@@ -38,7 +38,7 @@ return function(window)
     quests:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
     quests:AddModal({ Text = "Auto Claim Quests", Flag = "autoquest.npcs", Options = Data.QuestGivers })
 
-    -- [Atlas shot] one switch per quest giver. Atlas X keeps one list of
+    -- [Atlas shot] one switch per quest giver. ToT Hub keeps one list of
     -- quest givers (the same list as "Auto Claim Quests") and does every
     -- quest a giver offers, so a bear in both folders has one setting.
     local main = tab:AddSection("Main Quest Toggles")
@@ -115,7 +115,7 @@ return function(window)
         Tooltip = "Wear the Quest Collector while a quest's field is farmed, then put your usual one back",
     })
     farming:AddDropdown({ Text = "Quest Collector", Flag = "autoquest.questtool", Options = QuestTool.owned, Wide = true })
-    -- Atlas X
+    -- ToT Hub
     farming:AddSwitch({ Text = "Farm Tokens", Flag = "autoquest.tokens" })
 
     tab:Loop("ui.quests", 2, function()

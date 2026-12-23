@@ -215,7 +215,7 @@ function Backdrop:_every(low, high, fn, firstDelay)
             if self:_active() then
                 local ok, err = pcall(fn)
                 if not ok then
-                    warn("[Atlas X] backdrop: " .. tostring(err))
+                    warn("[ToT Hub] backdrop: " .. tostring(err))
                     return
                 end
             end
@@ -921,7 +921,7 @@ function Backdrop:Set(spec)
     self.Root.Visible = true
     local ok, err = pcall(builder, self, spec)
     if not ok then
-        warn("[Atlas X] backdrop " .. tostring(spec.Kind) .. ": " .. tostring(err))
+        warn("[ToT Hub] backdrop " .. tostring(spec.Kind) .. ": " .. tostring(err))
     end
 end
 

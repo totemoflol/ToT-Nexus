@@ -1,7 +1,7 @@
 --[[
     UI/TitleBar.lua
     The bar at the top of the window; dragging it moves the window.
-      Classic  [Atlas shot] 26 px, blue, "Atlas X", the running task dimmed on the right, a small
+      Classic  [Atlas shot] 26 px, blue, "ToT Hub", the running task dimmed on the right, a small
                cross that hides the window and a white triangle that collapses it
       Modern   40 px on top of the scene: name, version, the running task with a coloured dot, a
                chevron that collapses the window and a cross that hides it

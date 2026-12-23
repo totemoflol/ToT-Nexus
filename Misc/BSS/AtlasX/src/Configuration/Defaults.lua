@@ -23,7 +23,7 @@ return {
         rotate = false, -- unused (see field2)
         fieldinterval = 15, -- unused (see field2)
         pattern = "Snake",
-        crabfallback = "Auto", -- Atlas X: field farmed while the Coconut Crab is up and Kill Coconut Crab is off ("Auto" = best white field)
+        crabfallback = "Auto", -- ToT Hub: field farmed while the Coconut Crab is up and Kill Coconut Crab is off ("Auto" = best white field)
         patternstart = "Top Left", -- Atlas key: corner the pattern starts in (Top Left/Top Right/Bottom Left/Bottom Right/Closest)
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
@@ -43,8 +43,8 @@ return {
         farmballoons2 = false,
         farmleaves = false,
         farmmarks = false,
-        farmprecise = true,
-        precisegroup = true, -- Finish Precise Groups: the three targets of one Precise token are all touched before a target of another token is chosen (Atlas X)
+        farmprecise = false, -- switched off for everybody: Configuration/Paused.lua
+        precisegroup = true, -- Finish Precise Groups: the three targets of one Precise token are all touched before a target of another token is chosen (ToT Hub)
         precisepace = false, -- wait before running to a Precise target so distance / time stays within the game's own speed
         farmprecisemark = true,
         preciserefresh = 30, -- Precise Refresh: Precise Marks are farmed when the Precision buff has this many seconds left or fewer (0-60; the buff lasts 60 s; Atlas's fixed rule is half)
@@ -64,7 +64,7 @@ return {
         autogummystar = false, -- drop Gumdrops to call the Gummy Star, stay in the field while it runs
         autopopstar = false, -- stay and pop bubbles while the Pop Star runs
         autoscorchingstar = false, -- stay by the flames while the Scorching Star runs
-        -- Stand and Face (Features/Farming/Stand.lua), Atlas X only
+        -- Stand and Face (Features/Farming/Stand.lua), ToT Hub only
         stand = false, -- hold one spot and facing instead of walking the pattern
         standfacing = "Auto", -- "Auto" (the saved way, else along the field) or a compass direction
         standtokens = "Get Nearby", -- "Get Nearby" / "Get All" / "Ignore"
@@ -132,7 +132,7 @@ return {
         commandohelp = false, -- also fight a Commando Chick another player started
         commandoshell = false, -- stand aside while it hides in its shell
         killcrab = false, -- Coconut Crab
-        crabmethod = "Tween", -- Atlas X: how the crab is fought: Tween (on an invisible platform above the field, the crab cannot hurt) or Walk (on the field)
+        crabmethod = "Tween", -- ToT Hub: how the crab is fought: Tween (on an invisible platform above the field, the crab cannot hurt) or Walk (on the field)
         killtunnelbear = false, -- Tunnel Bear
         killkingbeetle = false, -- King Beetle
         bugloot = true, -- after a mob dies, pick up the tokens it dropped
@@ -326,7 +326,7 @@ return {
         bqbuy = false, -- buy beequips of bqbuytypes in Dapper Bear's shop
         bqbuytypes = {},
         bqbuyquality = 60, -- ...from this potential (%)
-        -- Hive tab: the plan and Auto Build Hive (Atlas X)
+        -- Hive tab: the plan and Auto Build Hive (ToT Hub)
         planmode = "Cell Pattern", -- "Cell Pattern" or "Bee Counts"
         plancells = {}, -- { ["x,y"] = "PreciseBee" }: the bee wanted in a cell
         strict = false, -- Follow Exact Positions: a cell pattern is followed cell by cell (off: only in numbers, within the pattern's cells)
@@ -356,10 +356,10 @@ return {
         tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
         walkspeedenabled = false,
         walkspeed = 70,
-        dynamicwalkspeed = false, -- Atlas X: walk speed = the game's BASE speed (no buffs) x dynamicwalkspeedmult, never below the game's own current speed
+        dynamicwalkspeed = false, -- ToT Hub: walk speed = the game's BASE speed (no buffs) x dynamicwalkspeedmult, never below the game's own current speed
         dynamicwalkspeedmult = 1.5, -- 1x - 2x (2x is the speed of a full Haste)
-        precisespeedbonus = 0, -- % over the game's own walk speed allowed while a Precise target is up (Atlas X)
-        walkglide = true, -- Atlas X: Walk opens the glider on the way down when that is faster
+        precisespeedbonus = 0, -- % over the game's own walk speed allowed while a Precise target is up (ToT Hub)
+        walkglide = true, -- ToT Hub: Walk opens the glider on the way down when that is faster
         jumpenabled = false,
         jumppower = 70,
     },
@@ -386,18 +386,18 @@ return {
     },
     ui = {
         togglekey = "RightShift",
-        theme = "Classic Blue",
-        animatedbg = true, -- Atlas X: moving theme backgrounds (off = still picture)
+        theme = "ToT",
+        animatedbg = true, -- ToT Hub: moving theme backgrounds (off = still picture)
         mobilebutton = true,
         ministatus = true, -- the running task beside the toggle button while the window is hidden
-        toggleicon = "Atlas X", -- toggle button picture: a name from UI/IconThemes ("Windy Bee" ...)
+        toggleicon = "ToT Hub", -- toggle button picture: a name from UI/IconThemes ("Windy Bee" ...)
         notifications = true,
         scale = 100, -- %
         width = 790, -- window size in pixels, Atlas's size (resize from the bottom-right corner)
         height = 420,
         debuglog = false,
-        console = false, -- show the floating Atlas X Console window (Debug tab)
-        showmissing = true, -- show Atlas features Atlas X lacks, marked "!" (Debug tab)
+        console = false, -- show the floating ToT Hub Console window (Debug tab)
+        showmissing = true, -- show Atlas features ToT Hub lacks, marked "!" (Debug tab)
         stopkey = "None", -- key that flips Stop Everything (Config > Interface)
         lasttab = "Home", -- the tab that opens on load (remembered)
         folders = {}, -- folders you opened or closed: { ["Tab/Folder"] = "open" | "closed" }
@@ -407,9 +407,9 @@ return {
 
     sprouts = {
         enabled = false, -- Atlas "Farm Sprouts"
-        fields = {}, -- Atlas X "Allowed Fields" (none ticked = all)
-        rarities = {}, -- Atlas X "Sprout Rarity" (none ticked = all)
-        collect = true, -- Atlas X "Collect Tokens": farm 20s more for the loot
+        fields = {}, -- ToT Hub "Allowed Fields" (none ticked = all)
+        rarities = {}, -- ToT Hub "Sprout Rarity" (none ticked = all)
+        collect = true, -- ToT Hub "Collect Tokens": farm 20s more for the loot
         plant = false, -- Atlas "Auto Plant Sprouts" (Magic Bean in Farming > Field)
         plantday = false, -- Atlas "Plant During Day Only"
         plantnight = false, -- Atlas "Plant During Night Only"
@@ -443,8 +443,8 @@ return {
         hidedecorations = false, -- Atlas "Destroy Decorations" (hidden, not destroyed)
         textures = false, -- Atlas "Destroy Textures" (antilag.textures)
         hidemarks = false, -- Atlas "stations": destroy mark towers and rings (permanent until rejoin)
-        hideprecisetargets = false, -- Atlas X: draw the Precise bee's crosshair targets invisible (until rejoin)
-        hidefuzz = false, -- Atlas X: destroy fuzz bombs (permanent until rejoin)
+        hideprecisetargets = false, -- ToT Hub: draw the Precise bee's crosshair targets invisible (until rejoin)
+        hidefuzz = false, -- ToT Hub: destroy fuzz bombs (permanent until rejoin)
         hideduped = false, -- Atlas "Hide Duped Tokens": duped tokens drawn invisible (until rejoin)
         hideprecise = false, -- Atlas "precise": Precise marks are not drawn
         disable3d = false, -- Atlas "Disable 3D Rendering"

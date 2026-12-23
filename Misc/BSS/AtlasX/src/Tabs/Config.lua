@@ -1,13 +1,14 @@
 --[[
     Tabs/Config.lua
     The Config tab: Movement and the window's own settings on the left, configs on the right.
-    Configs are saved in Atlas X's own folder (AtlasX/configs) in the same file format Atlas uses
+    Configs are saved in ToT Hub's own folder (AtlasX/configs) in the same file format Atlas uses
     (Configuration/AtlasFormat.lua), so a config can be imported from there or exported to there.
     The text boxes act when you press Enter.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Paused = require("Configuration/Paused")
 local Config = require("Configuration/ConfigManager")
 local Info = require("Configuration/Info")
 local Env = require("Core/Env")
@@ -32,20 +33,24 @@ return function(window, app)
         Tooltip = "Walk speed = your BASE speed (gear and bees, no Haste or other buffs) times Speed Multiplier, and never below what the game gives you at that moment. Haste is x2 at ten stacks, so the multiplier never stacks on a buff. Replaces the fixed Walk Speed while on",
     })
     movement:AddSlider({ Text = "Speed Multiplier", Flag = "vars.dynamicwalkspeedmult", Min = 1, Max = 2, Step = 0.05, Suffix = "x", Tooltip = "How much faster than your base speed (1x - 2x; 2x is the speed of a full Haste)" })
-    movement:AddSlider({
-        Text = "Precise Speed Limit",
-        Flag = "vars.precisespeedbonus",
-        Min = 0,
-        Max = 100,
-        Step = 5,
-        Suffix = "%",
-        Tooltip = "While one of your Precise targets is up, the walk speed is limited to the game's own speed (33 and up, more with Haste) plus this much. 100% = no limit at all. Running faster than the server expects at those targets is suspected of getting accounts kicked",
-    })
+    if Paused.Precise then
+        movement:AddCrossed("Slider", "Precise Speed Limit", Paused.Precise)
+    else
+        movement:AddSlider({
+            Text = "Precise Speed Limit",
+            Flag = "vars.precisespeedbonus",
+            Min = 0,
+            Max = 100,
+            Step = 5,
+            Suffix = "%",
+            Tooltip = "While one of your Precise targets is up, the walk speed is limited to the game's own speed (33 and up, more with Haste) plus this much. 100% = no limit at all. Running faster than the server expects at those targets is suspected of getting accounts kicked",
+        })
+    end
     -- [Atlas] tween speed is 1-12 (x10 studs/s, handler 186)
     movement:AddSlider({ Text = "Tween Speed", Flag = "vars.tweenspeed", Min = 1, Max = 12 })
     movement:AddLabel("Speeds above 70 and 8 are not recommended")
     movement:AddLabel("If your character is sliding or stuck on ledges change it")
-    -- Atlas X
+    -- ToT Hub
     movement:AddSwitch({ Text = "Glide Downhill", Flag = "vars.walkglide", Tooltip = "When the way goes downhill, Walk opens the equipped glider and glides down instead of walking round (needs a glider; only used when it saves a few seconds)" })
     movement:AddSwitch({ Text = "Enable Jump Power", Flag = "vars.jumpenabled" })
     movement:AddSlider({ Text = "Jump Power", Flag = "vars.jumppower", Min = 50, Max = 150 })
@@ -207,7 +212,7 @@ return function(window, app)
         end,
     })
 
-    -- Interface (Atlas X) ---------------------------------------------------------
+    -- Interface (ToT Hub) ---------------------------------------------------------
     -- Theme, background, scale and the toggle icon are in the Special tab.
     local interface = tab:AddSection("Interface", false, true)
     interface:AddKeybind({

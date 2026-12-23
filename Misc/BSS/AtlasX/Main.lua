@@ -1,5 +1,5 @@
 --[[
-    Atlas X - entry point
+    ToT Hub - entry point
     =====================
 
     Run (executor):
@@ -26,7 +26,7 @@
         once and returns the cached result afterwards.
 
     Duplicate protection
-        Running Atlas X while it is loading does nothing; running it while it
+        Running ToT Hub while it is loading does nothing; running it while it
         is loaded unloads the old copy first (clean reload). A load that has
         been stuck for STALE_LOAD_SECONDS (for example a download that never
         answered) no longer blocks new runs: the new run takes over and the
@@ -56,10 +56,10 @@ local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/a
 local globals = (type(getgenv) == "function" and getgenv()) or _G
 
 local function notify(message)
-    warn("[Atlas X] " .. message)
+    warn("[ToT Hub] " .. message)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "Atlas X",
+            Title = "ToT Hub",
             Text = string.sub(message, 1, 180),
             Duration = 10,
         })
@@ -260,7 +260,7 @@ local function launch(placeholder, run)
     local require = createRequire(reader)
     local Bootstrap = require(ENTRY_MODULE)
     if globals.AtlasX ~= placeholder then
-        warn("[Atlas X] a newer run took over; this run stops")
+        warn("[ToT Hub] a newer run took over; this run stops")
         return nil
     end
     return Bootstrap.start({
@@ -303,10 +303,10 @@ local function run()
             local startedAt = tonumber(existing.LoadingStartedAt)
             local stale = startedAt ~= nil and os.clock() - startedAt > STALE_LOAD_SECONDS
             if not stale then
-                notify("Atlas X is already loading")
+                notify("ToT Hub is already loading")
                 return
             end
-            warn("[Atlas X] previous load is stuck; starting a new one")
+            warn("[ToT Hub] previous load is stuck; starting a new one")
         end
         if type(existing.Unload) == "function" then
             pcall(existing.Unload)
@@ -329,7 +329,7 @@ local function run()
                 globals.AtlasX = nil
             end
         end
-        warn("[Atlas X] failed to start: " .. tostring(err))
+        warn("[ToT Hub] failed to start: " .. tostring(err))
         if not (BUNDLED_MODULES and startPrevious(tostring(err))) then
             notify("failed to start: " .. tostring(err))
         end

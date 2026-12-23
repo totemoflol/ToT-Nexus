@@ -202,7 +202,7 @@ function Section:_infoColumn()
 end
 
 --[[
-    [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the arrow; Atlas X folds the
+    [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the arrow; ToT Hub folds the
     folder smoothly. The state is remembered, except when `temporary` (the search opens folders
     and closes them again).
 ]]
@@ -264,10 +264,16 @@ function Section:AddHeading(text)
     return Controls.Heading(self, text)
 end
 
--- An Atlas control Atlas X does not have yet (see UI/Controls/Missing.lua).
+-- An Atlas control ToT Hub does not have yet (see UI/Controls/Missing.lua).
 function Section:AddMissing(kind, name, options)
     Pacer.step()
     return Controls.Missing.build(self, kind, name, options)
+end
+
+-- A control that is switched off for now: its name struck through, `note` when it is pressed.
+function Section:AddCrossed(kind, name, note)
+    Pacer.step()
+    return Controls.Missing.build(self, kind, name, { Crossed = true, Note = note })
 end
 
 return Section

@@ -1,6 +1,6 @@
 --[[
     Configuration/AtlasFormat.lua
-    Reads and writes configs in Atlas's file format, but only in Atlas X's
+    Reads and writes configs in Atlas's file format, but only in ToT Hub's
     own folder (AtlasX/configs, AtlasX/autoload-<player>.json). It never
     touches Atlas's own files; Atlas configs come in only by pasted import.
 
@@ -8,7 +8,7 @@
     Misc/BSS/atlas/recovery-work/named/pass5-named.lua):
       <name>.json              one config, JSONEncode of the settings table
       autoload file            the plain text "<name>.json" (Atlas keeps it
-                               in atlas-<player>.json; Atlas X uses its own
+                               in atlas-<player>.json; ToT Hub uses its own
                                AtlasX/autoload-<player>.json)
 
     Atlas rules kept here:
@@ -21,13 +21,13 @@
         "Invalid config data")
       * Auto Progression route: config.toys.route (false = built-in route)
 
-    Mapping. Atlas X keeps its settings under its own "category.key" paths
+    Mapping. ToT Hub keeps its settings under its own "category.key" paths
     (Configuration/Defaults.lua). When a config is written:
       * a setting Atlas also has is written to Atlas's key (SAME, RENAMED,
         SET_MEMBERS below), so Atlas reads it;
-      * every other Atlas X setting goes into one "atlasx" block, which
+      * every other ToT Hub setting goes into one "atlasx" block, which
         Atlas does not read;
-      * every key Atlas X does not know (Atlas-only settings such as
+      * every key ToT Hub does not know (Atlas-only settings such as
         beesmas or planters.method) is written back unchanged.
     A value is never written over an Atlas value of another type.
 ]]
@@ -41,7 +41,7 @@ local Route = require("Features/Progression/Route")
 
 local AtlasFormat = {}
 
--- Same file format as Atlas, saved in Atlas X's own place (nothing is shared).
+-- Same file format as Atlas, saved in ToT Hub's own place (nothing is shared).
 AtlasFormat.Folder = Info.Folder .. "/configs"
 AtlasFormat.MAX_NAME_LENGTH = 50
 AtlasFormat.EXTRA_KEY = "atlasx"
@@ -285,7 +285,7 @@ AtlasFormat.SAME = {
     "rbc.upgradesenabled",
 }
 
--- "Auto" in Atlas X is false (no field chosen) in Atlas.
+-- "Auto" in ToT Hub is false (no field chosen) in Atlas.
 local autoField = {
     encode = function(value)
         return (type(value) == "string" and value ~= "Auto" and value ~= "") and value or false
@@ -295,8 +295,8 @@ local autoField = {
     end,
 }
 
--- Same key, but Atlas X keeps another type. Atlas's "Amount To Plant" is a
--- number or false (not set); Atlas X keeps 0 for "not set" so the setting
+-- Same key, but ToT Hub keeps another type. Atlas's "Amount To Plant" is a
+-- number or false (not set); ToT Hub keeps 0 for "not set" so the setting
 -- keeps one type.
 AtlasFormat.CONVERTED = {
     ["sprouts.amount"] = {
@@ -314,7 +314,7 @@ AtlasFormat.CONVERTED = {
     ["autoquest.bluefield"] = { atlas = "autoquest.bestbluefield", encode = autoField.encode, decode = autoField.decode },
 }
 
--- Same setting, different key (Atlas X path -> Atlas path).
+-- Same setting, different key (ToT Hub path -> Atlas path).
 AtlasFormat.RENAMED = {
     ["webhook.questdone"] = "webhook.questdone2",
     ["autofarm.farmflames"] = "autofarm.farmfires",
@@ -339,17 +339,17 @@ AtlasFormat.RENAMED = {
     ["antilag.hidemarks"] = "antilag.stations",
 }
 
--- Newly linked keys where Atlas's value is taken even if an older Atlas X
--- kept its own (Atlas X's old switch did less than Atlas's).
+-- Newly linked keys where Atlas's value is taken even if an older ToT Hub
+-- kept its own (ToT Hub's old switch did less than Atlas's).
 AtlasFormat.ATLAS_WINS = {
     ["misc.hideparticles"] = true,
 }
 
--- Atlas X stores the Auto Progression route here; Atlas in toys.route.
+-- ToT Hub stores the Auto Progression route here; Atlas in toys.route.
 AtlasFormat.ROUTE_PATH = "progression.route"
 AtlasFormat.ATLAS_ROUTE_PATH = "toys.route"
 
--- A member of an Atlas X set <-> one Atlas boolean.
+-- A member of an ToT Hub set <-> one Atlas boolean.
 AtlasFormat.SET_MEMBERS = {
     ["toys.list"] = {
         ["Wealth Clock"] = "toys.wealthclock",
@@ -410,7 +410,7 @@ local function setInternal(root, path, value)
     node[parts[#parts]] = Util.deepCopy(value)
 end
 
--- Atlas X paths written to Atlas keys (everything else goes to "atlasx").
+-- ToT Hub paths written to Atlas keys (everything else goes to "atlasx").
 local function coveredPaths()
     local covered = {}
     for _, path in ipairs(AtlasFormat.SAME) do
@@ -427,8 +427,8 @@ local function coveredPaths()
 end
 local COVERED = coveredPaths()
 
--- True when `config` is an Atlas X config from before Atlas-format files
--- (AtlasX/configs/<name>.json, old exports): Atlas X categories at the top
+-- True when `config` is an ToT Hub config from before Atlas-format files
+-- (AtlasX/configs/<name>.json, old exports): ToT Hub categories at the top
 -- level and no "atlasx" block.
 function AtlasFormat.isLegacy(config)
     if type(config) ~= "table" or config[AtlasFormat.EXTRA_KEY] ~= nil then
@@ -438,7 +438,7 @@ function AtlasFormat.isLegacy(config)
 end
 
 --[[
-    internal: Atlas X settings (Defaults schema).
+    internal: ToT Hub settings (Defaults schema).
     base: the Atlas config the settings were loaded from (kept for its
     Atlas-only keys), or nil.
     Returns the Atlas-format table to write.
@@ -477,8 +477,8 @@ function AtlasFormat.encode(internal, base)
         end
     end
 
-    -- Route: an empty Atlas X route means "built-in route" = Atlas false.
-    -- (older Atlas X route steps are converted to Atlas's step format).
+    -- Route: an empty ToT Hub route means "built-in route" = Atlas false.
+    -- (older ToT Hub route steps are converted to Atlas's step format).
     local route = Route.normalize(getPath(internal, AtlasFormat.ROUTE_PATH))
     if type(out.toys) ~= "table" then
         out.toys = {}
@@ -515,9 +515,9 @@ function AtlasFormat.encode(internal, base)
 end
 
 --[[
-    Atlas-format table (or a legacy Atlas X table) -> Atlas X settings, to be
+    Atlas-format table (or a legacy ToT Hub table) -> ToT Hub settings, to be
     merged over the defaults. Values Atlas holds win over the "atlasx" block,
-    so a change made in Atlas shows up in Atlas X.
+    so a change made in Atlas shows up in ToT Hub.
 ]]
 function AtlasFormat.decode(config)
     if type(config) ~= "table" then
@@ -531,7 +531,7 @@ function AtlasFormat.decode(config)
     local internal = Util.deepCopy(extra)
 
     -- A setting that now has an Atlas key but is still in the "atlasx" block
-    -- was saved by an older Atlas X: keep that value this once (so its
+    -- was saved by an older ToT Hub: keep that value this once (so its
     -- switches do not flip); the next save writes it to the Atlas key.
     local function savedByOlderVersion(path)
         return not AtlasFormat.ATLAS_WINS[path] and getPath(extra, path) ~= nil

@@ -3,7 +3,7 @@
     Atlas's Toys tab. Folder order and the open folders (Progression,
     Miscellaneous) are from screenshots of Atlas v1.0; closed folders are
     filled from Atlas's toys.* / dispensers.* / amulet.* config keys and
-    handlers. Atlas X's own extras follow Atlas's controls in the same folder.
+    handlers. ToT Hub's own extras follow Atlas's controls in the same folder.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -29,7 +29,7 @@ local Beequips = require("Features/Hive/Beequips")
 local Mutations = require("Features/Hive/Mutations")
 local AutoProgression = require("Features/Progression/AutoProgression")
 
--- Atlas has one switch per toy; each is one entry of Atlas X's toys.list.
+-- Atlas has one switch per toy; each is one entry of ToT Hub's toys.list.
 local function toySwitch(section, text, toy)
     section:AddSwitch({
         Text = text,
@@ -43,7 +43,7 @@ local function toySwitch(section, text, toy)
     })
 end
 
--- Atlas's Memory Match switches work on their own; Atlas X's master switch
+-- Atlas's Memory Match switches work on their own; ToT Hub's master switch
 -- follows when one is turned on.
 local function gameSwitch(section, text, flag)
     section:AddSwitch({
@@ -57,7 +57,7 @@ local function gameSwitch(section, text, flag)
     })
 end
 
--- Atlas's "Auto Royal Jelly" / "Auto Gifted Basic Bee" are Atlas X's bee
+-- Atlas's "Auto Royal Jelly" / "Auto Gifted Basic Bee" are ToT Hub's bee
 -- roller in that mode.
 local function rollerSwitch(section, text, mode)
     section:AddSwitch({
@@ -99,7 +99,7 @@ return function(window)
     toySwitch(toys, "Royal Jelly Dispenser", "Free Royal Jelly Dispenser")
     toySwitch(toys, "Ant Pass Dispenser", "Free Ant Pass Dispenser")
     toySwitch(toys, "Robo Pass Dispenser", "Free Robo Pass Dispenser")
-    -- Atlas X
+    -- ToT Hub
     toySwitch(toys, "Honey Dispenser", "Honey Dispenser")
     toySwitch(toys, "Blueberry Dispenser", "Blueberry Dispenser")
     toys:AddHeading("Boosters")
@@ -118,7 +118,7 @@ return function(window)
     gameSwitch(memory, "Mega Memory Match", "memorymatch.mega")
     gameSwitch(memory, "Extreme Memory Match", "memorymatch.extreme")
     gameSwitch(memory, "Winter Memory Match", "memorymatch.winter")
-    -- Atlas X
+    -- ToT Hub
     gameSwitch(memory, "Night Memory Match", "memorymatch.night")
     local memoryStatus = memory:AddLabel({ Text = MemoryMatch.status(), Sub = true })
     memory:AddButton({ Text = "Reset Timers", Callback = MemoryMatch.resetTimers })
@@ -147,7 +147,7 @@ return function(window)
             end
         end
     end)
-    -- Atlas X
+    -- ToT Hub
     shrine:AddSlider({ Text = "Every", Flag = "toys.windshrineinterval", Min = 5, Max = 240, Step = 5, Suffix = "m" })
     shrine:AddButton({
         Text = "Donate Now",
@@ -157,7 +157,7 @@ return function(window)
         end,
     })
 
-    -- Atlas toys.materials (Atlas logs "Using material:"); Atlas X uses items on a timer
+    -- Atlas toys.materials (Atlas logs "Using material:"); ToT Hub uses items on a timer
     local materials = tab:AddSection("Materials", false, true)
     materials:AddSwitch({ Text = "Auto Use Materials", Flag = "items.autouse" })
     materials:AddModal({ Text = "Materials", Flag = "items.list", Options = Data.UsableItems })
@@ -167,7 +167,7 @@ return function(window)
     stickers:AddSwitch({ Text = "Auto Sticker Stacker", Flag = "toys.stickerstacker" })
     stickers:AddDropdown({ Text = "Stack Method", Flag = "toys.stackselect", Options = Data.StickerStackItems })
     stickers:AddModal({ Text = "Stickers To Stack", Flag = "toys.stackstickers", Options = StickerNames, Tooltip = "For Stack Method Stickers: the stickers that may be used up. Vouchers, skins and star signs never are" })
-    -- Atlas X
+    -- ToT Hub
     stickers:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
     stickers:AddButton({
         Text = "Activate Now",
@@ -284,7 +284,7 @@ return function(window)
     rollerSwitch(hive, "Auto Royal Jelly", "Royal Jelly")
     rollerSwitch(hive, "Auto Gifted Basic Bee", "Gifted Basic")
     hive:AddSwitch({ Text = "Auto Mutations", Flag = "hive.mutate", Tooltip = "Feeds the bee in the cell below until it has a ticked mutation or Max Uses is reached. The bee itself does not change" })
-    -- Atlas X
+    -- ToT Hub
     hive:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
     hive:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
     hive:AddModal({ Text = "Targets", Flag = "hive.targets", Options = Data.beeTargetOptions })

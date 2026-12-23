@@ -12,7 +12,7 @@
                      (and new ones as they appear)
       effects        the game's own effects are not played (the filter in
                      Features/Misc/Performance.lua reads special.lite);
-                     Atlas X still sees them, so Precise tracking, bubbles
+                     ToT Hub still sees them, so Precise tracking, bubbles
                      and flames keep working
       pop-ups        pollen pop-ups off (PollenPopUps player setting)
       this window    no animated background, no turning logo rings, no

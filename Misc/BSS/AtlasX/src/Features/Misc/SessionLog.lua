@@ -1,6 +1,6 @@
 --[[
     Features/Misc/SessionLog.lua
-    Records what Atlas X was doing, so a kick ("Server Error, please
+    Records what ToT Hub was doing, so a kick ("Server Error, please
     rejoin") or a crash leaves evidence instead of a mystery.
 
     Every RECORD_INTERVAL seconds, and at once when the game shows a
@@ -8,7 +8,7 @@
     connection to the server drops, it writes
         AtlasX/session-<player>.json
     with the time, the current job, the field, every setting that is on,
-    the last remote calls Atlas X made, its last log lines and the last
+    the last remote calls ToT Hub made, its last log lines and the last
     errors / warnings the game printed. A clean unload marks the file
     "clean". On the next start, a file that is not clean means the last
     session ended abruptly: a summary is copied to
@@ -92,7 +92,7 @@ local function position()
     return ("%.0f, %.0f, %.0f"):format(p.X, p.Y, p.Z)
 end
 
--- Facts about the server that explain a kick that is not Atlas X's doing: the
+-- Facts about the server that explain a kick that is not ToT Hub's doing: the
 -- game version (a game update restarts servers), how old the server is, the
 -- player count, the ping, and the game's own shutdown countdown (it creates
 -- "ShutdownGUI" in PlayerGui when the server is closing).

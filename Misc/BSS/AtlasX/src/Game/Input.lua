@@ -10,7 +10,7 @@
         negative while hidden), then reads its text or presses E.
 
     Atlas used the Activate button for converting at the hive, claiming
-    dispensers and talking to NPCs, so Atlas X does the same.
+    dispensers and talking to NPCs, so ToT Hub does the same.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -207,7 +207,7 @@ function Input.advanceDialog(maxClicks)
 end
 
 -- Finds a shown button in the player's GUI whose text matches one of
--- `words` (case-insensitive, whole text). Atlas X's own GUI is not searched.
+-- `words` (case-insensitive, whole text). ToT Hub's own GUI is not searched.
 function Input.findButton(words)
     local playerGui = Player.get():FindFirstChild("PlayerGui")
     if not playerGui then

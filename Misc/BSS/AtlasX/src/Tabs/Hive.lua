@@ -1,7 +1,7 @@
 --[[
     Tabs/Hive.lua
-    The Hive tab (Atlas X only): look at the hive, change it on the grid, load a comp, share the plan
-    and let Atlas X build it.
+    The Hive tab (ToT Hub only): look at the hive, change it on the grid, load a comp, share the plan
+    and let ToT Hub build it.
 
     Hive      the hive as it stands in the game (row 1 at the bottom). Press a cell to choose its bee:
               a change shows in yellow until the hive has it. Red = missing, green = as planned.

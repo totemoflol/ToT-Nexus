@@ -4,7 +4,7 @@
 ]]
 
 return {
-    Name = "Atlas X",
+    Name = "ToT Hub",
     Version = "1.0.0",
     -- Folder (inside the executor workspace) used for configs, patterns and caches.
     Folder = "AtlasX",

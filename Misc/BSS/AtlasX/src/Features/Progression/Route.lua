@@ -17,14 +17,14 @@
             redeem promo codes once; with "Bees", only from that many bees; with "Group": true, only
             for members of the game's group
         { "Type": "Event Bee", "Data": [...] } and { "Type": "Present", "Data": [...] }
-            Atlas event steps (event bees, Beesmas presents). Atlas X keeps
+            Atlas event steps (event bees, Beesmas presents). ToT Hub keeps
             them in the route but does not run them.
 
     "Data" may be one value or a list (Atlas: type(Data) == "table" and Data
-    or { Data }). Atlas walks the route in order every cycle; Atlas X does
+    or { Data }). Atlas walks the route in order every cycle; ToT Hub does
     the same and stops at the first step that still has work to do.
 
-    Older Atlas X routes ({ Type = "Rake", Category = "Collector" } and
+    Older ToT Hub routes ({ Type = "Rake", Category = "Collector" } and
     { Category = "HiveSlot", Until = 25 }) are converted by Route.normalize.
 ]]
 

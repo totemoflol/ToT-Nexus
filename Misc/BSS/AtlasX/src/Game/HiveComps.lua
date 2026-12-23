@@ -6,7 +6,7 @@
 
     Where the numbers come from (community guides read on 2026-12-20; the game changes, check them):
       "sourced"   the counts are the ones a guide gives, as far as its text could be read
-      "own mix"   the guides name the bees for that stage but give no counts; the counts are Atlas X's own split
+      "own mix"   the guides name the bees for that stage but give no counts; the counts are ToT Hub's own split
     A comp lists
         bees      bees Auto Build can make (hatched / rolled with Royal Jelly): { BeeType = count }
         manual    bees it cannot make (event, quest and gifted-only bees): { BeeType = count }; they are
@@ -73,7 +73,7 @@ HiveComps.list = {
         stage = "Mid",
         basis = "own mix",
         bees = { BubbleBee = 6, BuckoBee = 6, NinjaBee = 5, FrostyBee = 5, BumbleBee = 4, DiamondBee = 4 },
-        note = "Guides name Bumble, Frosty, Ninja and Bucko as the early blue core, with Bubble and Bucko as the two epics every mid-game blue hive builds around and Diamond as the filler that converts the most. They give no counts; this split of 30 bees is Atlas X's own. Swap in Buoyant and Tadpole as you get them.",
+        note = "Guides name Bumble, Frosty, Ninja and Bucko as the early blue core, with Bubble and Bucko as the two epics every mid-game blue hive builds around and Diamond as the filler that converts the most. They give no counts; this split of 30 bees is ToT Hub's own. Swap in Buoyant and Tadpole as you get them.",
         source = "roonby.com blue hive guide, bsstools / techwiser tier lists (bees only)",
     },
     {
@@ -136,7 +136,7 @@ HiveComps.list = {
         stage = "Early",
         basis = "own mix",
         bees = { MusicBee = 4, CarpenterBee = 3, BabyBee = 3, FrostyBee = 3, ShyBee = 3, NinjaBee = 3 },
-        note = "For about 25 slots: 3-4 Music (Focus and Melody), 3-4 Carpenter (pollen and honey marks), 2-4 Baby (Baby Love) and several Frosty, Shy and Ninja for colour coverage, as two mixed-hive guides describe it. The exact split of 19 bees is Atlas X's own.",
+        note = "For about 25 slots: 3-4 Music (Focus and Melody), 3-4 Carpenter (pollen and honey marks), 2-4 Baby (Baby Love) and several Frosty, Shy and Ninja for colour coverage, as two mixed-hive guides describe it. The exact split of 19 bees is ToT Hub's own.",
         source = "bsstools.org mixed hive guide, eloboost24.eu hive guide",
     },
 }

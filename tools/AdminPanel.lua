@@ -1,5 +1,5 @@
 -- ==================================================================================
--- ToT Nexus | Admin Panel (global whitelist control)
+-- ToT Hub | Admin Panel (global whitelist control)
 -- Opened from the ADMIN button on the loading splash (globally whitelisted users).
 --
 -- - All whitelisted users can: view the whitelist, add users
@@ -516,4 +516,4 @@ TweenService:Create(card, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.Easin
     { GroupTransparency = 0 }):Play()
 
 showUsers()
-print("[ToT Nexus] Admin panel loaded (" .. LocalPlayer.Name .. (isMainAdmin and ", main admin" or "") .. ")")
+print("[ToT Hub] Admin panel loaded (" .. LocalPlayer.Name .. (isMainAdmin and ", main admin" or "") .. ")")

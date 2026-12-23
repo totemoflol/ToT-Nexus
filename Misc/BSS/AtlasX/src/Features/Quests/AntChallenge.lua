@@ -7,7 +7,7 @@
     Ant Challenge toy (workspace.Toys["Ant Challenge"], platform near
     (91, 30, 545); Requirements: 1 "AntPass" item, not during a Robo Bear
     Challenge round; Cooldown 20 s; a Busy value is true while it is played).
-    What Atlas does (handler 129, pass5-named.lua 29713-30500) and Atlas X does:
+    What Atlas does (handler 129, pass5-named.lua 29713-30500) and ToT Hub does:
 
       Auto Challenge  (ant.enabled)  with 20 or more bees, an Ant Pass and the toy not
                       busy: go to the platform, press Activate (the game spends the pass

@@ -15,7 +15,7 @@ local Binder = require("Features/Binder")
 
 local AutoRejoin = {}
 
--- Loads Atlas X again in the server rejoined (executors that keep a script across a teleport).
+-- Loads ToT Hub again in the server rejoined (executors that keep a script across a teleport).
 local RELOAD = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Misc/BSS/AtlasX/dist/AtlasX.lua"))()'
 
 local RETRIES = 5

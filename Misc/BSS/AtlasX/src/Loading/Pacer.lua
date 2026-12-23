@@ -2,7 +2,7 @@
     Loading/Pacer.lua
     Startup frame pacer and "loading finished" latch.
 
-      * Every UI creation calls Pacer.step(), every feature start Pacer.breathe(). While Atlas X is
+      * Every UI creation calls Pacer.step(), every feature start Pacer.breathe(). While ToT Hub is
         still loading, a call waits for the next frame once this frame has used its share of CPU
         time: a fifth of what a frame takes on this device, 4 to 16 ms. A fast device keeps its
         frame rate, a slow one (13 FPS: 77 ms a frame) does not wait dozens of frames for work of
@@ -84,7 +84,7 @@ end
 function Pacer.startWatchdog()
     return task.delay(Pacer.MAX_STARTUP_SECONDS, function()
         if not startupComplete then
-            warn("[Atlas X] Startup watchdog: forcing load completion")
+            warn("[ToT Hub] Startup watchdog: forcing load completion")
             Pacer.complete()
         end
     end)

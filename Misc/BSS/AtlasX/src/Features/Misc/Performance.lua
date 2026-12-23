@@ -10,7 +10,7 @@
                           LocalFX.ClientRun(name, data) as Atlas does, and
                           ParticleEmitters are disabled (except puffshroom
                           spores, which Atlas also kept). Precise effects
-                          pass unless Hide Precise is on. Atlas X lets
+                          pass unless Hide Precise is on. ToT Hub lets
                           bubbles and fires through while it farms or
                           faces them (it needs those objects; Atlas tracks
                           them itself in its protected part).
@@ -23,7 +23,7 @@
       antilag.hideplayers Atlas "Hide Other Players": other characters get
                           LocalTransparencyModifier 1 (only for you).
       antilag.hidebssui   Atlas "Hide BSS UI": the game's own ScreenGuis are
-                          disabled; Atlas X's window stays.
+                          disabled; ToT Hub's window stays.
       antilag.hidetokens / hidebees / hideflowers / hideballoons /
       hidedecorations     Atlas "Hide Tokens", "Hide Bees", "Hide Flowers",
                           "Destroy Balloons", "Destroy Decorations": the
@@ -247,7 +247,7 @@ local function hideTokens()
 end
 
 -- Mark towers (Stations) ----------------------------------------------------------
--- Atlas hooks StationsListener.Actions.* so a tower is never built; Atlas X
+-- Atlas hooks StationsListener.Actions.* so a tower is never built; ToT Hub
 -- does the same. Spawn gets { Id, Radius, Targets, Model }. Towers that are
 -- skipped are remembered by Id and their later calls (AnimDestroy ...) are
 -- skipped too, since the game would look for parts that were never built.
@@ -364,7 +364,7 @@ end
 
 -- Precise targets: the "Crosshair" parts the Precise bee's token makes in
 -- workspace.Particles. They are only drawn invisible (LocalTransparencyModifier);
--- Atlas X's own Precise tracking reads the game's effect events, not these
+-- ToT Hub's own Precise tracking reads the game's effect events, not these
 -- parts, so Autofarm still touches and stands in the targets. Each crosshair
 -- lives only a few seconds, so no per-part connection is kept.
 local function hidePreciseTargets()
@@ -427,7 +427,7 @@ local PRECISE_EFFECTS = {
 local ALWAYS_SHOWN = { CogSawProjectile = true } -- [Atlas] RBC cog saws stay
 
 -- Falling coconuts, stars and meteors (FallingCoconut, FallingStar, MythicMeteor ...) make the
--- warning disks Atlas X farms them by.
+-- warning disks ToT Hub farms them by.
 local function fallingWanted()
     for _, flag in ipairs({
         "autofarm.farmshowers", "autofarm.farmmeteorshowers", "autofarm.farmcoconuts", "autofarm.farmcombococonuts",
@@ -448,7 +448,7 @@ local function effectAllowed(name)
     if not (lite or Config.get("misc.hideparticles")) or ALWAYS_SHOWN[name] then
         return true
     end
-    -- Atlas X finds bubbles and fires as objects, so keep them while it
+    -- ToT Hub finds bubbles and fires as objects, so keep them while it
     -- farms or faces them.
     if name == "Bubble" then
         return Config.get("autofarm.farmbubbles") or Config.get("face.bubbles") or Config.get("face.gbubbles")

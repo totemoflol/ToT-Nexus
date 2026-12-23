@@ -1,5 +1,5 @@
 -- =====================================================================
--- ToT Nexus | Remote-dump codec (TND2 format)
+-- ToT Hub | Remote-dump codec (TND2 format)
 -- Single source of truth: used in-game by ImportTool.lua and locally by
 -- tools/decode.lua. Pure Lua (no Roblox APIs) so it runs anywhere.
 --

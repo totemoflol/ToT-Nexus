@@ -3,7 +3,7 @@
     Posts session stats to a Discord webhook on a timer (Atlas "webhook
     honey stats" / "webhook embed formatting").
 
-    Only the URL you enter receives data. Atlas X has no third-party
+    Only the URL you enter receives data. ToT Hub has no third-party
     telemetry (Atlas also posted to an external dashboard; that was not
     carried over).
 ]]

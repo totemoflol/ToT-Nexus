@@ -8,18 +8,18 @@
         Config.onChanged("autofarm.enabled", function(value) ... end)
 
     Configs use the same file format as Atlas (Configuration/AtlasFormat.lua)
-    but are saved only in Atlas X's own place:
+    but are saved only in ToT Hub's own place:
         AtlasX/configs/<name>.json         one config
         AtlasX/autoload-<player>.json      the config that loads for a player
     Nothing is read from or written to another script's folders. An Atlas
     config can still be imported (Config tab > Import Config, pasted text);
-    it becomes a new preset here. Settings Atlas X has no key for are kept in
-    the file unchanged, and Atlas X settings Atlas has no key for are kept in
+    it becomes a new preset here. Settings ToT Hub has no key for are kept in
+    the file unchanged, and ToT Hub settings Atlas has no key for are kept in
     the file's "atlasx" block, so a config exported from here also imports
     into Atlas.
 
-    The first time Atlas X starts without a config of its own, the settings
-    that only Atlas X has (theme, toggle icon, Lite Mode ...) are copied
+    The first time ToT Hub starts without a config of its own, the settings
+    that only ToT Hub has (theme, toggle icon, Lite Mode ...) are copied
     once from the "atlasx" block of the config that script had loaded; its
     other settings are not taken over.
 
@@ -27,7 +27,7 @@
     each save, the file is read and only the settings another tab changed in it are taken over.
     Settings that are a tab's own (PER_TAB, and anything set with Config.setLocal) stay that way.
 
-    Saving is blocked until Atlas X has finished loading (Pass 5 config
+    Saving is blocked until ToT Hub has finished loading (Pass 5 config
     protection): a crash or force-stop during startup can never leave a
     half-written config behind. Before each write the previous file is kept
     as AtlasX/backups/<name>.json.bak, and the write is verified.
@@ -47,7 +47,8 @@ local Config = {}
 
 local BACKUP_FOLDER = Info.Folder .. "/backups"
 local SHARED_FOLDER = "atlas" -- the other script's folder: read once for the first start, never written
-Config.DEFAULT_NAME = "Atlas X" -- used when the player has no autoload
+Config.DEFAULT_NAME = "ToT Hub" -- used when the player has no autoload
+local OLD_DEFAULT_NAME = "Atlas X" -- its name before 2026-12-23
 local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one write
 local SYNC_EVERY = 15 -- seconds between looks at the config file for another tab's changes
 -- each tab's own, never taken over from another tab: what it is looking at, and what it has used up
@@ -246,10 +247,10 @@ local function writeConfigFile(name, json)
     return FileSystem.write(path, json, false)
 end
 
--- Replaces all settings with `values` (Atlas X schema) merged over the defaults.
--- Older Atlas X versions saved vars.tweenspeed in studs/s (default 70).
+-- Replaces all settings with `values` (ToT Hub schema) merged over the defaults.
+-- Older ToT Hub versions saved vars.tweenspeed in studs/s (default 70).
 -- Atlas's scale is 1-12 and Atlas never keeps a value above 12 unless
--- _G.unlocktween is set, so a bigger value is an old Atlas X speed.
+-- _G.unlocktween is set, so a bigger value is an old ToT Hub speed.
 local function migrateTweenSpeed(values)
     local vars = values.vars
     local speed = type(vars) == "table" and tonumber(vars.tweenspeed)
@@ -265,7 +266,7 @@ local function migrateTweenSpeed(values)
     vars.tweenspeed = math.clamp(math.floor(speed / 10 + 0.5), 1, 12)
 end
 
--- Older Atlas X versions kept the seconds to farm on after a full bag in convert.waitBeforeConverting
+-- Older ToT Hub versions kept the seconds to farm on after a full bag in convert.waitBeforeConverting
 -- (a number, 0 = off) and used timeToWait for a stay at the hive. Atlas has one feature: a switch
 -- (waitBeforeConverting) and its seconds (timeToWait). A saved number becomes the seconds.
 local function migrateConvertWait(values)
@@ -441,7 +442,7 @@ function Config.apply(values)
     notifyAll()
 end
 
--- Applies a decoded config file: Atlas format, or a legacy Atlas X profile.
+-- Applies a decoded config file: Atlas format, or a legacy ToT Hub profile.
 local function applyFile(decoded)
     if AtlasFormat.isLegacy(decoded) then
         base = {}
@@ -510,7 +511,7 @@ function Config.create(name)
     return true, cleanName
 end
 
--- A new "Preset N" made from the Atlas X defaults. The current config stays
+-- A new "Preset N" made from the ToT Hub defaults. The current config stays
 -- loaded. Returns ok, name or message.
 function Config.createPreset()
     local name = AtlasFormat.nextPresetName(Config.exists)
@@ -600,8 +601,8 @@ end
 
 --[[
     Import JSON text (clipboard / textbox) as a new "Preset N" config. Accepts
-    configs in the Atlas format (Atlas X's own exports and Atlas configs) and
-    older Atlas X profiles. It is saved in Atlas X's own folder; the current
+    configs in the Atlas format (ToT Hub's own exports and Atlas configs) and
+    older ToT Hub profiles. It is saved in ToT Hub's own folder; the current
     config stays loaded.
     Returns ok, name-or-message.
 ]]
@@ -667,7 +668,7 @@ end
 -- Startup
 -------------------------------------------------------------------------------
 
--- The settings only Atlas X has, from the "atlasx" block of the config the
+-- The settings only ToT Hub has, from the "atlasx" block of the config the
 -- other script has loaded for `playerName` (read only, once). Returns a
 -- settings table or nil.
 local function sharedExtras(playerName)
@@ -703,7 +704,11 @@ function Config.initialize(playerName)
             syncing = false
         end)
     end
-    local name = Config.getAutoload(playerName) or Config.DEFAULT_NAME
+    local name = Config.getAutoload(playerName)
+    if not name then
+        local old = not Config.exists(Config.DEFAULT_NAME) and Config.exists(OLD_DEFAULT_NAME)
+        name = old and OLD_DEFAULT_NAME or Config.DEFAULT_NAME
+    end
     if Config.exists(name) or FileSystem.exists(backupPath(name)) then
         local ok, err = Config.load(name)
         if ok then
@@ -712,13 +717,13 @@ function Config.initialize(playerName)
         end
         Logger.warn("Could not load config " .. name .. ": " .. tostring(err))
     end
-    -- First start with a config of its own: Atlas X's own extras once, the rest defaults.
+    -- First start with a config of its own: ToT Hub's own extras once, the rest defaults.
     currentName = name
     base = {}
     local extras = sharedExtras(playerName)
     if extras then
         Config.apply(extras)
-        Logger.info("New config " .. name .. " (Atlas X's own settings copied once)")
+        Logger.info("New config " .. name .. " (ToT Hub's own settings copied once)")
     else
         Logger.info("New config " .. name)
     end

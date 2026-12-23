@@ -1,6 +1,6 @@
 --[[
     UI/Library.lua
-    The Atlas X window. Colours, fonts and sizes are in UI/Theme.lua; the parts are
+    The ToT Hub window. Colours, fonts and sizes are in UI/Theme.lua; the parts are
 
         UI/TitleBar      title, running task, collapse and hide
         UI/Sidebar       search box and tab buttons
@@ -15,9 +15,9 @@
 
     Themes come in two styles. "Classic" is the look of Atlas v1.0: layout and behaviour from its
     readable UI code (tab handler 236, tooltip handler 233, the editable UI factories) and from
-    screenshots. "Modern" is Atlas X's own. Both have the same controls in the same places.
+    screenshots. "Modern" is ToT Hub's own. Both have the same controls in the same places.
 
-        local window = Library.new({ Title = "Atlas X", Version = "1.0.0" })
+        local window = Library.new({ Title = "ToT Hub", Version = "1.0.0" })
         local tab = window:AddTab({ Name = "Farming", Split = true })
         local section = tab:AddSection("Autofarm")              -- left column
         local other = tab:AddSection("Convert", true)           -- right column
@@ -78,7 +78,7 @@ end
 function Library.new(options)
     options = options or {}
     local self = setmetatable({}, Window)
-    self.Title = options.Title or "Atlas X"
+    self.Title = options.Title or "ToT Hub"
     self.Version = options.Version and "v" .. options.Version or ""
     self.State = options.State
     self.Maid = Maid.new()
@@ -87,7 +87,7 @@ function Library.new(options)
     self.Controls = {} -- what the search looks through (UI/Search)
     self.Hidden = {} -- frames hidden on purpose -> true
     self.Query = ""
-    self.MissingFrames = {} -- Atlas features Atlas X lacks ("!" controls and folders)
+    self.MissingFrames = {} -- Atlas features ToT Hub lacks ("!" controls and folders)
     self.ShowMissing = true
     self.Visible = true
     self.Minimized = false

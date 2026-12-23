@@ -1,11 +1,12 @@
 --[[
     UI/Controls/Missing.lua
-    Stand-in for an Atlas control that Atlas X does not have yet. It is drawn
+    Stand-in for an Atlas control that ToT Hub does not have yet. It is drawn
     like the control it replaces (toggle, dropdown, slider, textbox, button or
     label), dimmed, with " !" after the name, so every feature sits where
     Atlas puts it and the missing ones are easy to spot.
     Clicking it says the feature is not available yet; it changes no
-    setting. Debug > "Show Missing Features" hides them all.
+    setting. Crossed = true: the name struck through instead, for a feature that is switched
+    off for now (Configuration/Paused.lua). Debug > "Show Missing Features" hides them all.
 
         section:AddMissing("Switch", "Auto Star Saw")
         section:AddMissing("Dropdown", "Star Saw Whitelist")
@@ -26,7 +27,7 @@ Missing.MARK = " !"
 
 function Missing.build(section, kind, name, options)
     options = options or {}
-    local text = tostring(name) .. Missing.MARK
+    local text = tostring(name) .. (options.Crossed and "" or Missing.MARK)
     local boxed = kind == "Dropdown" or kind == "Textbox" or kind == "Slider" or kind == "Button"
     local frame = Create("TextButton", {
         Name = "Missing",
@@ -85,6 +86,18 @@ function Missing.build(section, kind, name, options)
             Size = UDim2.new(1, -left - (kind == "Dropdown" and 26 or (kind == "Switch" and modern) and 38 or boxed and 9 or 0), 1, 0),
             Parent = frame,
         })
+        if options.Crossed then
+            Create("Frame", {
+                Name = "Line",
+                BorderSizePixel = 0,
+                BackgroundColor3 = "@SubText",
+                BackgroundTransparency = 0.25,
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, left - 2, 0.5, 0),
+                Size = UDim2.fromOffset(Create.textWidth(text, sizes.TextSize, Theme.Fonts.Regular) + 4, 1),
+                Parent = frame,
+            })
+        end
         if kind == "Dropdown" then
             Create.arrow({
                 Name = "Arrow",
@@ -101,7 +114,9 @@ function Missing.build(section, kind, name, options)
         window:Notify(tostring(name), options.Note or "This feature is not available yet.", 3)
     end)
     section:_register(frame, text)
-    window:_trackMissing(frame)
+    if not options.Crossed then
+        window:_trackMissing(frame)
+    end
     return { Frame = frame, Section = section, Missing = true }
 end
 

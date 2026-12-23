@@ -3,7 +3,7 @@ SIM.layoutEvery = 0
 SIM.boot()
 SIM.run(2)
 local window = SIM.window()
-for _, theme in ipairs({ "Classic Blue", "Galaxy", "Sakura" }) do
+for _, theme in ipairs({ "ToT", "Galaxy", "Sakura" }) do
     SIM.settings("ui.theme=" .. theme)
     window:SetVisible(true)
     SIM.run(3)

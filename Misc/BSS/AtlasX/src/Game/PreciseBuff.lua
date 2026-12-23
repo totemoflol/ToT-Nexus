@@ -4,7 +4,7 @@
 
     Atlas (the farm loop, handler 288) reads the buff's tile in the buff bar: with the tile reading
     "x10" and its bar above half (the buff lasts 60 s, so more than 30 s left) a Precise Mark target
-    is left alone; otherwise it is walked to, which refreshes the buff. Atlas X does this for EVERY
+    is left alone; otherwise it is walked to, which refreshes the buff. ToT Hub does this for EVERY
     Precise target (Farm Precise and Farm Precise Mark), with the time as a setting in seconds
     (autofarm.preciserefresh, 0-60):
 
@@ -25,6 +25,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Paused = require("Configuration/Paused")
 local Logger = require("Core/Logger")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
@@ -94,7 +95,8 @@ end
 
 -- Precise Convert wants targets touched: it is on and the bag is at Precise At or fuller.
 local function convertNeedsTargets()
-    return Config.get("convert.standInPrecise") == true
+    return not Paused.Precise
+        and Config.get("convert.standInPrecise") == true
         and Player.pollen() > 0
         and Player.pollenPercent() >= (tonumber(Config.get("convert.standInPreciseAt")) or 100)
 end

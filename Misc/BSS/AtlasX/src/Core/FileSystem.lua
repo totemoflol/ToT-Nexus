@@ -2,7 +2,7 @@
     Core/FileSystem.lua
     Safe wrapper over the executor file API. Every function returns
     (ok, resultOrError) and never throws, so a missing API only disables
-    saving instead of breaking Atlas X.
+    saving instead of breaking ToT Hub.
 
     All paths are relative to the executor workspace folder.
 ]]

@@ -1,5 +1,5 @@
 --[[
-    ToT Nexus loader
+    ToT Hub loader
     ================
     loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Loader.lua"))()
 
@@ -69,9 +69,9 @@ globals.ToTNexusStopScript = function(id)
 end
 
 local function notify(text)
-    warn("[ToT Nexus] " .. text)
+    warn("[ToT Hub] " .. text)
     pcall(function()
-        StarterGui:SetCore("SendNotification", { Title = "ToT Nexus", Text = string.sub(text, 1, 180), Duration = 8 })
+        StarterGui:SetCore("SendNotification", { Title = "ToT Hub", Text = string.sub(text, 1, 180), Duration = 8 })
     end)
 end
 
@@ -295,7 +295,7 @@ if session.cancelled then -- a newer run started while the window opened
 end
 local window = session.window
 if not window then
-    warn("[ToT Nexus] no window: " .. tostring(interfaceProblem))
+    warn("[ToT Hub] no window: " .. tostring(interfaceProblem))
 end
 offerDeveloperTools(window)
 
@@ -333,7 +333,7 @@ local function attempt()
         end
         return
     end
-    warn("[ToT Nexus] " .. reason)
+    warn("[ToT Hub] " .. reason)
     if window then
         window:ShowError(reason, function()
             waitForScript = fetchChunk(entry.Path)

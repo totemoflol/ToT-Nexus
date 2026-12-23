@@ -10,6 +10,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Paused = require("Configuration/Paused")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Player = require("Game/Player")
@@ -64,7 +65,7 @@ end
 -- The override `value` limited to the game's speed + the bonus while Precise targets are up.
 function PlayerMods.limited(value)
     local bonus = math.clamp(tonumber(Config.get("vars.precisespeedbonus")) or 0, 0, 100)
-    if bonus >= NO_LIMIT then
+    if bonus >= NO_LIMIT or Paused.Precise then
         return value -- the slider at its end: no limit at all (not even twice the game's speed)
     end
     local now = os.clock()

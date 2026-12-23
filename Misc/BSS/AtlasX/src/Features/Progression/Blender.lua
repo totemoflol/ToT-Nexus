@@ -16,7 +16,7 @@
             PlaytimeAtLoad + OfflineProgressTime + (GetServerTimeNow() - LoadTime)
             - StartTime >= Count * Time
 
-    Atlas X flow: Auto Progression calls Blender.want(material, amount) with
+    ToT Hub flow: Auto Progression calls Blender.want(material, amount) with
     the first craftable material a step is missing; this module's Runner job
     walks to the Blender, claims a finished order and places the wanted one.
     The order runs on the server while the character goes back to farming.

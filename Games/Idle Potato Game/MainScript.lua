@@ -1,5 +1,5 @@
--- MainScript.lua | Tato Hub - Idle Potato Game entry point
-print("Tato Hub V3.00")
+-- MainScript.lua | ToT Hub - Idle Potato Game entry point
+print("ToT Hub V3.00")
 
 local CoreGui = game:GetService("CoreGui")
 local old = CoreGui:FindFirstChild("Rayfield")
@@ -48,11 +48,11 @@ do
     end
 end
 local Window = Rayfield:CreateWindow({
-    Name = "Potato Script V3",
+    Name = "ToT Hub",
     Icon = "venetian-mask",
     LoadingTitle = "Idle Potato Game (T)",
     LoadingSubtitle = "by Totemoflol",
-    ShowText = "Tato", -- for mobile users to unhide Rayfield
+    ShowText = "ToT Hub", -- for mobile users to unhide Rayfield
     Theme = "Serenity",
     ToggleUIKeybind = "K",
     -- Discord prompt & KeySystem are disabled (Rayfield defaults)
@@ -116,13 +116,13 @@ do
             -- pcall so a broken tab never kills the rest of the chain
             local ok, res = pcall(loadstring(body))
             if not ok then
-                warn("[Tato Hub] " .. m .. " error: " .. tostring(res))
+                warn("[ToT Hub] " .. m .. " error: " .. tostring(res))
             elseif m == "WhitelistedTaters" and type(res) == "table" then
                 -- cache for Tato.isWhitelisted (Premium loads with 0 network)
                 getgenv().Tato.whitelist = res
             end
         else
-            warn("[Tato Hub] failed to fetch " .. m)
+            warn("[ToT Hub] failed to fetch " .. m)
         end
     end
 end

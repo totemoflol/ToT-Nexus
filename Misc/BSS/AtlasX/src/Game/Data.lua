@@ -6,7 +6,7 @@
     planter, item and bee names). Edit these lists to add or remove options;
     every dropdown reads them from here.
 
-    Cooldowns are Atlas X defaults, not values recovered from Atlas. A toy
+    Cooldowns are ToT Hub defaults, not values recovered from Atlas. A toy
     that is still on cooldown simply fails to activate and is retried later,
     so a wrong cooldown only costs a wasted trip.
 ]]
@@ -69,7 +69,7 @@ Data.SprinklerNames = {
 }
 
 -- Toys activated by walking to their platform and pressing E.
--- cooldown = seconds before Atlas X tries again after a successful use.
+-- cooldown = seconds before ToT Hub tries again after a successful use.
 Data.Toys = {
     { name = "Wealth Clock", cooldown = 3600 },
     { name = "Honey Dispenser", cooldown = 3600 },
@@ -377,7 +377,7 @@ Data.DefaultRoute = {
 -- Shop category of route items, grouped like Atlas's progression item table
 -- (tools -> Collector, sprinklers -> Sprinkler, gliders -> Parachute,
 -- planters -> Eggs, anything else -> Accessory). A name not listed here is
--- looked up with ItemPackages.GetCost before Atlas X gives up on it.
+-- looked up with ItemPackages.GetCost before ToT Hub gives up on it.
 Data.ProgressionItems = {
     tools = {
         "Scooper", "Rake", "Clippers", "Magnet", "Vacuum", "Super-Scooper", "Pulsar", "Electro-Magnet",

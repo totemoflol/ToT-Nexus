@@ -24,12 +24,12 @@ function Logger.recent(count)
 end
 
 Logger.debugEnabled = false
-Logger.prefix = "[Atlas X]"
+Logger.prefix = "[ToT Hub]"
 
 -- Atlas console colours (recovered console handlers: Error red, Warn yellow,
--- Debug/Info white); Success is new in Atlas X.
+-- Debug/Info white); Success is new in ToT Hub.
 -- Console colours. Info, Debug, Warn and Error are Atlas's console colours
--- (Color3.new(1, 1, 1), (1, 0.902, 0.118), (1, 0, 0)); Success is Atlas X's.
+-- (Color3.new(1, 1, 1), (1, 0.902, 0.118), (1, 0, 0)); Success is ToT Hub's.
 Logger.Colors = {
     Info = Color3.fromRGB(255, 255, 255),
     Success = Color3.fromRGB(110, 220, 130),

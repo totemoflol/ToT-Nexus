@@ -1,6 +1,6 @@
 --[[
     Features/Farming/NatroPatterns.lua
-    Turns a Natro Macro pattern (AutoHotkey text) into an Atlas X pattern.
+    Turns a Natro Macro pattern (AutoHotkey text) into an ToT Hub pattern.
 
     Natro patterns hold down movement keys and walk a number of tiles:
         loop reps {

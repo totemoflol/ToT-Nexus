@@ -4,7 +4,7 @@
 
     Every executor exposes a slightly different set of global functions
     (request vs http_request, gethui, cloneref, file APIs ...). All executor
-    specific access in Atlas X goes through this module so a missing API is
+    specific access in ToT Hub goes through this module so a missing API is
     handled in exactly one place instead of crashing a feature.
 ]]
 
@@ -73,7 +73,7 @@ function Env.cloneref(instance)
     return instance
 end
 
--- Best parent for the Atlas X ScreenGui.
+-- Best parent for the ToT Hub ScreenGui.
 function Env.guiParent()
     if type(gethui) == "function" then
         local ok, result = pcall(gethui)
@@ -90,9 +90,9 @@ function Env.guiParent()
     return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 end
 
-local ownGuis = {} -- every ScreenGui of Atlas X
+local ownGuis = {} -- every ScreenGui of ToT Hub
 
--- True for a ScreenGui of Atlas X. They stand among the game's own when the executor offers no
+-- True for a ScreenGui of ToT Hub. They stand among the game's own when the executor offers no
 -- hidden place for them.
 function Env.isOwnGui(gui)
     return ownGuis[gui] == true
@@ -106,7 +106,7 @@ function Env.protectGui(gui)
     end
 end
 
--- Removes every ScreenGui of Atlas X, also those of a window that was only half made (unload).
+-- Removes every ScreenGui of ToT Hub, also those of a window that was only half made (unload).
 function Env.removeGuis()
     for gui in pairs(ownGuis) do
         pcall(gui.Destroy, gui)

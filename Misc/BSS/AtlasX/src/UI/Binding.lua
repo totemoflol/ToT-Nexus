@@ -21,7 +21,7 @@ local Binding = {}
 
 -- With options.Member the control shows and edits one member of a set
 -- setting ({ [name] = true }): Atlas has one toggle per dispenser or quest
--- giver where Atlas X keeps one list.
+-- giver where ToT Hub keeps one list.
 local function read(options, value)
     if options.Member then
         return type(value) == "table" and value[options.Member] == true
@@ -33,7 +33,7 @@ end
 --
 -- options.Compute = { Flags = { ... }, Get = fn() -> value, Set = fn(value) }
 -- shows a value worked out from several settings (Atlas's "Auto Royal
--- Jelly" is Atlas X's bee roller in Royal Jelly mode).
+-- Jelly" is ToT Hub's bee roller in Royal Jelly mode).
 function Binding.attach(control, options, applyToUi)
     if options.Compute then
         for _, flag in ipairs(options.Compute.Flags) do

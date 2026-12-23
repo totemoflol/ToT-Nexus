@@ -1,8 +1,8 @@
 --[[
     Tabs/Home.lua
-    What Atlas X is doing, this session's numbers, quick switches, the balance between collecting
+    What ToT Hub is doing, this session's numbers, quick switches, the balance between collecting
     and converting, and what comes next. There is no screenshot of Atlas's Home tab, so this is
-    Atlas X's own.
+    ToT Hub's own.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)

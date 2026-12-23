@@ -34,7 +34,7 @@ local ClickBurst = {}
 local TweenService = Services.TweenService
 
 local GOLD = Color3.fromRGB(255, 200, 60)
-local AMBER = Color3.fromRGB(255, 126, 32)
+local TEAR = Color3.fromRGB(64, 172, 255)
 local GLOW_IMAGE = "rbxassetid://8992230677"
 local SPARK_COUNT = 8
 local SPARK_DISTANCE = 44 -- px the sparks fly
@@ -97,10 +97,10 @@ local DEFAULT_BURST = {
     style = "dot",
     count = SPARK_COUNT,
     distance = SPARK_DISTANCE,
-    colors = { GOLD, AMBER },
+    colors = { GOLD, TEAR },
     rings = {
         { size = 96, thickness = 2.5, color = GOLD, delay = 0 },
-        { size = 72, thickness = 1.5, color = AMBER, delay = 0.09 },
+        { size = 72, thickness = 1.5, color = TEAR, delay = 0.09 },
     },
 }
 

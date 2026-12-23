@@ -4,7 +4,7 @@
     and add an entry here. Nothing else has to change.
 
     Name      shown as the title
-    Script    name of the script that is loaded
+    About     one line on what the script does
     Path      its file, from the repository root (spaces are encoded by the loader)
     PlaceIds  places it runs in; the first is the one "Play" joins
     UniverseId  optional: also matches the game's other places
@@ -15,14 +15,14 @@
 return {
     {
         Name = "Bee Swarm Simulator",
-        Script = "Atlas X",
+        About = "Farming, quests, hive and bosses",
         Path = "Games/BSS/Atlas X Loader.lua",
         PlaceIds = { 1537690962 },
         Accent = Color3.fromRGB(246, 187, 66),
     },
     {
         Name = "Idle Potato Game",
-        Script = "Tato Hub",
+        About = "Selling, upgrades and rebirths",
         Path = "Games/Idle Potato Game/MainScript.lua",
         PlaceIds = { 122079988266644 },
         UniverseId = 9655897254,

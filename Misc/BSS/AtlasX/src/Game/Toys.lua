@@ -4,7 +4,7 @@
 
     Atlas claimed toys by walking to the toy's Platform and pressing the
     Activate (E) button ("Claiming ... Platform.Position ...
-    pressActivateButton"). Atlas X does the same and falls back to the
+    pressActivateButton"). ToT Hub does the same and falls back to the
     ToyEvent remote only when the toy has no platform.
 
     Whether a toy can be used is the game's own rule: each toy holds a
@@ -29,9 +29,9 @@ local BEHIND_GATE = {
     ["Treat Dispenser"] = "10 Bee Gate",
     ["Coconut Dispenser"] = "35 Bee Gate",
 }
--- Toys Atlas X has no way to get to.
+-- Toys ToT Hub has no way to get to.
 local NO_ROUTE = {
-    ["Glue Dispenser"] = "it is in the Gummy Bear's lair, which Atlas X cannot reach",
+    ["Glue Dispenser"] = "it is in the Gummy Bear's lair, which ToT Hub cannot reach",
 }
 
 -- The first of `instance`'s Requirements the player does not meet (the game's text), or nil.

@@ -74,7 +74,7 @@ hudTitle.Font = Enum.Font.GothamBold
 hudTitle.TextSize = 13
 hudTitle.TextColor3 = Color3.fromRGB(235, 238, 250)
 hudTitle.TextXAlignment = Enum.TextXAlignment.Left
-hudTitle.Text = "ToT Nexus"
+hudTitle.Text = "ToT Hub"
 hudTitle.Parent = hud
 
 local hudRows = {}

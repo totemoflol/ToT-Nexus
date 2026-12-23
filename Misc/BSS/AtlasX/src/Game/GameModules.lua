@@ -178,7 +178,7 @@ function GameModules.myPlacedPlanters()
     return mine
 end
 
--- Clears the cache (Atlas X reload).
+-- Clears the cache (ToT Hub reload).
 function GameModules.reset()
     cache = {}
     missingAt = {}

@@ -37,10 +37,10 @@ end
 -- Legacy read-only copy (writes are silently ignored)
 getgenv().whitelistedtaters = setmetatable(idWhitelist, {
     __newindex = function() end,
-    __metatable = "ToT Nexus",
+    __metatable = "ToT Hub",
 })
 
-print("[ToT Nexus] Game whitelist loaded (" .. mode .. ")")
+print("[ToT Hub] Game whitelist loaded (" .. mode .. ")")
 
 return {
     ids = idWhitelist,

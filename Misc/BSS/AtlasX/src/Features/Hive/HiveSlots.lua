@@ -6,7 +6,7 @@
     Purchase call from the Atlas Hive Monitor in this repository:
       ItemPackageEvent:InvokeServer("Purchase", { Type = "Hive Slot", Category = "HiveSlot", Amount = 1 })
     Each purchase is logged as "Purchasing hive slot", so the Atlas Hive
-    Monitor (which watches the Console tab) keeps working with Atlas X.
+    Monitor (which watches the Console tab) keeps working with ToT Hub.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)

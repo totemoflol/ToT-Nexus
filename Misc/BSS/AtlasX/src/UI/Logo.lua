@@ -1,22 +1,19 @@
 --[[
     UI/Logo.lua
-    The Atlas X badge and the toggle-button pictures.
+    The ToT Hub badge and the toggle-button pictures.
 
-    Badge: a dark round face inside a turning honey-gold ring, a faint
-    honeycomb cell behind a heavy "AX" (A white, X with a gold-to-amber
-    gradient) and a soft gold glow around it.
+    Badge: the name is a crying face. On a yellow tile the two T are the eyes (dark lids, blue
+    tears running down) and the o is the mouth. Drawn from plain frames, so it is sharp at every
+    size. A glint runs down the tears and the mouth trembles a little.
 
         Logo.create({ Size = 44, Parent = button, ZIndex = 5 })
         Logo.createIcon("Windy Bee", { Size = 48, Parent = button })
 
-    Icons (Logo.Icons): "Atlas X" (the badge) or one of the special bees in
+    Icons (Logo.Icons): "ToT Hub" (the badge) or one of the special bees in
     UI/IconThemes.lua in the same ring. Bee pictures are the game's own
     thumbnails; each bee has its own theme there: ring, glow and face in the
     bee's colours, a ring speed, an optional pulse / bob, and its own click
     effect (UI/ClickBurst.lua reads Logo.themeFor(name)).
-
-    Roblox has no polygon shapes, so the hexagon is three rectangles of
-    side x side*sqrt(3) rotated 0, 60 and 120 degrees about the centre.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -32,7 +29,11 @@ Logo.Colors = {
     Amber = Color3.fromRGB(255, 126, 32),
     Face = Color3.fromRGB(20, 20, 26),
     FaceLight = Color3.fromRGB(42, 40, 50),
-    A = Color3.fromRGB(255, 254, 253),
+    TileTop = Color3.fromRGB(255, 222, 102),
+    TileBottom = Color3.fromRGB(255, 184, 44),
+    Ink = Color3.fromRGB(38, 28, 20),
+    TearTop = Color3.fromRGB(34, 128, 240),
+    TearBottom = Color3.fromRGB(64, 172, 255),
 }
 
 -- Base colour under gradients: a white no theme uses, so Theme.apply's
@@ -41,42 +42,13 @@ local BASE = Color3.fromRGB(255, 254, 253)
 
 Logo.Icons = IconThemes.names()
 
--- The theme of icon `name` (nil for the Atlas X badge), also used by the click effect.
+-- The theme of icon `name` (nil for the ToT Hub badge), also used by the click effect.
 function Logo.themeFor(name)
     return IconThemes.get(name)
 end
 
 local GLOW_IMAGE = "rbxassetid://8992230677" -- soft round glow (checked in game)
-local SQRT3 = math.sqrt(3)
 local RING_SPEED = 70 -- degrees per second of the ring's shine
-
-local function hexagon(width, color, transparency, zIndex, parent)
-    local side = width / 2
-    local holder = Create("Frame", {
-        Name = "Hexagon",
-        BackgroundTransparency = 1,
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(width, side * SQRT3),
-        ZIndex = zIndex,
-        Parent = parent,
-    })
-    for index, angle in ipairs({ 0, 60, 120 }) do
-        Create("Frame", {
-            Name = "Band" .. index,
-            BorderSizePixel = 0,
-            BackgroundColor3 = color,
-            BackgroundTransparency = transparency,
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.fromOffset(side, side * SQRT3),
-            Rotation = angle,
-            ZIndex = zIndex,
-            Parent = holder,
-        })
-    end
-    return holder
-end
 
 -- Turns `gradient` while `owner` exists and, for a themed icon, pulses its glow and bobs it.
 -- Logo.Still = true (Lite Mode) leaves everything standing still.
@@ -178,20 +150,40 @@ local function shell(options, name, theme)
     return badge, face, width, zIndex
 end
 
-local function letter(text, size, zIndex, parent, order)
-    return Create("TextLabel", {
-        Name = text,
-        BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBlack,
-        Text = text,
-        TextColor3 = BASE,
-        TextSize = size,
-        AutomaticSize = Enum.AutomaticSize.X,
-        Size = UDim2.fromOffset(0, size),
-        LayoutOrder = order,
+-- The glint on the tears and the trembling mouth, while `badge` exists (not in Lite Mode).
+local TEAR_SECONDS = 2.4
+
+local function cry(badge, glints, mouth)
+    local elapsed = 0
+    local connection
+    connection = Services.RunService.Heartbeat:Connect(function(dt)
+        if Logo.Still or not badge.Parent then
+            return
+        end
+        elapsed += dt
+        for index, glint in ipairs(glints) do
+            local along = (elapsed / TEAR_SECONDS + (index - 1) * 0.45) % 1
+            glint.Position = UDim2.fromScale(0.5, along * 1.3 - 0.15)
+        end
+        mouth.Size = UDim2.fromScale(1 + 0.05 * math.sin(elapsed * 9), 1 - 0.05 * math.sin(elapsed * 9))
+    end)
+    badge.Destroying:Connect(function()
+        connection:Disconnect()
+    end)
+end
+
+-- A plain part of the badge, placed by its middle in shares of the tile.
+local function part(name, x, y, width, height, zIndex, parent, color, radius)
+    return Create("Frame", {
+        Name = name,
+        BorderSizePixel = 0,
+        BackgroundColor3 = color,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(x, y),
+        Size = UDim2.fromScale(width, height),
         ZIndex = zIndex,
         Parent = parent,
-    })
+    }, { Create("UICorner", { CornerRadius = UDim.new(radius or 0.5, 0) }) })
 end
 
 --[[
@@ -199,42 +191,65 @@ end
         Size        badge width in px, default 44
         Parent      where to put it (centred unless Position/AnchorPoint)
         ZIndex      base ZIndex, default 1
-        Animated    false = the ring does not turn
+        Animated    false = nothing moves
     Returns the badge Frame.
 ]]
 function Logo.create(options)
     options = options or {}
-    local badge, face, width, zIndex = shell(options, "AtlasXLogo")
-    hexagon(width * 0.78, Logo.Colors.Gold, 0.9, zIndex + 1, face)
-    local textSize = math.floor(width * 0.4 + 0.5)
-    local word = Create("Frame", {
-        Name = "Word",
+    local colors = Logo.Colors
+    local width = options.Size or 44
+    local zIndex = options.ZIndex or 1
+    local badge = Create("Frame", {
+        Name = "AtlasXLogo",
+        BackgroundTransparency = 1,
+        AnchorPoint = options.AnchorPoint or Vector2.new(0.5, 0.5),
+        Position = options.Position or UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(width, width),
+        ZIndex = zIndex,
+        Parent = options.Parent,
+    })
+    if width >= 32 then
+        Create("ImageLabel", {
+            Name = "Glow",
+            BackgroundTransparency = 1,
+            Image = GLOW_IMAGE,
+            ImageColor3 = Color3.new(0, 0, 0),
+            ImageTransparency = 0.45,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.56),
+            Size = UDim2.fromScale(1.45, 1.45),
+            ZIndex = zIndex,
+            Parent = badge,
+        })
+    end
+    local tile = part("Tile", 0.5, 0.5, 1, 1, zIndex + 1, badge, BASE, 0.3)
+    Create("UIGradient", { Rotation = 90, Color = ColorSequence.new(colors.TileTop, colors.TileBottom), Parent = tile })
+    local glints = {}
+    for index, x in ipairs({ 0.27, 0.73 }) do
+        local tear = part("Tear" .. index, x, 0.59, 0.12, 0.46, zIndex + 2, tile, BASE)
+        tear.ClipsDescendants = true
+        Create("UIGradient", { Rotation = 90, Color = ColorSequence.new(colors.TearTop, colors.TearBottom), Parent = tear })
+        glints[index] = part("Glint", 0.5, 0.35, 0.6, 0.2, zIndex + 3, tear, Color3.fromRGB(214, 238, 255))
+        part("Lid" .. index, x, 0.34, 0.33, 0.12, zIndex + 4, tile, colors.Ink)
+    end
+    local mouthBox = Create("Frame", {
+        Name = "MouthBox",
         BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.53),
-        Size = UDim2.fromOffset(width, textSize),
+        Position = UDim2.fromScale(0.5, 0.68),
+        Size = UDim2.fromScale(0.21, 0.25),
         ZIndex = zIndex + 2,
-        Parent = face,
-    }, {
-        Create("UIListLayout", {
-            FillDirection = Enum.FillDirection.Horizontal,
-            HorizontalAlignment = Enum.HorizontalAlignment.Center,
-            VerticalAlignment = Enum.VerticalAlignment.Center,
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Padding = UDim.new(0, -math.floor(width * 0.03)),
-        }),
+        Parent = tile,
     })
-    letter("A", textSize, zIndex + 2, word, 1).TextColor3 = Logo.Colors.A
-    local x = letter("X", textSize, zIndex + 2, word, 2)
-    Create("UIGradient", {
-        Rotation = 90,
-        Color = ColorSequence.new(Logo.Colors.Gold, Logo.Colors.Amber),
-        Parent = x,
-    })
+    local mouth = part("Mouth", 0.5, 0.5, 1, 1, zIndex + 2, mouthBox, colors.Ink)
+    part("Inside", 0.5, 0.5, 0.42, 0.42, zIndex + 3, mouth, Color3.fromRGB(255, 200, 70))
+    if options.Animated ~= false then
+        cry(badge, glints, mouth)
+    end
     return badge
 end
 
--- `name` from Logo.Icons; anything unknown gives the Atlas X badge.
+-- `name` from Logo.Icons; anything unknown gives the ToT Hub badge.
 function Logo.createIcon(name, options)
     options = options or {}
     local theme = IconThemes.get(name)

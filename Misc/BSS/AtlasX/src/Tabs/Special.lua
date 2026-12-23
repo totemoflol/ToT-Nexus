@@ -1,6 +1,6 @@
 --[[
     Tabs/Special.lua
-    Features only Atlas X has: Lite Mode, and how the window looks (theme, animated background,
+    Features only ToT Hub has: Lite Mode, and how the window looks (theme, animated background,
     scale, the toggle button's picture and the status beside it). Their settings are saved in Atlas
     X's own part of a config file (the "atlasx" block).
 ]]
@@ -21,7 +21,7 @@ return function(window)
     })
     lite:AddLabel({ Text = "Lowest graphics, no shadows, fog, post effects or grass", Sub = true })
     lite:AddLabel({ Text = "Particles, the game's effects and pollen pop-ups off", Sub = true })
-    lite:AddLabel({ Text = "No animated background, turning logo or turning border here", Sub = true })
+    lite:AddLabel({ Text = "No animated background, moving logo or turning border here", Sub = true })
     lite:AddLabel({ Text = "Fully reversible. Hide Flowers / Bees etc. (Debug > Anti Lag) are not part of it: they cannot be undone", Sub = true })
 
     local appearance = tab:AddSection("Appearance", true)

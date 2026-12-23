@@ -1,4 +1,4 @@
--- ToT Nexus | Nexus UI v2
+-- ToT Hub | Nexus UI v2
 -- NEXUS_BUILD_ID: 2026.11.22.03
 -- Animated game library with responsive layout and scoped developer tools.
 
@@ -172,7 +172,7 @@ return function(config)
     logoGrad.Rotation = 35
     logoGrad.Parent = logo
 
-    label(card, "ToT Nexus", UDim2.fromOffset(68, 15), UDim2.new(1, -140, 0, 25), 19, TEXT, Enum.Font.GothamBold)
+    label(card, "ToT Hub", UDim2.fromOffset(68, 15), UDim2.new(1, -140, 0, 25), 19, TEXT, Enum.Font.GothamBold)
     label(card, "UNIVERSAL GAME HUB  /  LIBRARY", UDim2.fromOffset(69, 39), UDim2.new(1, -150, 0, 13), 8, CYAN, Enum.Font.GothamBold)
     local versionText = "v" .. tostring(config.version or "?") .. " · " .. tostring(config.versionStatus or "UNKNOWN")
     local versionBadge = label(card, versionText, UDim2.new(1, -214, 0, 43), UDim2.fromOffset(164, 12), 7,
@@ -190,7 +190,7 @@ return function(config)
     close.TextColor3 = RED
     close.TextSize = 22
 
-    local restore = makeButton(gui, "✦  ToT Nexus  ·  OPEN", UDim2.new(0, 16, 0, 72), UDim2.fromOffset(166, 38), PANEL)
+    local restore = makeButton(gui, "✦  ToT Hub  ·  OPEN", UDim2.new(0, 16, 0, 72), UDim2.fromOffset(166, 38), PANEL)
     restore.Visible = false
     restore.TextSize = 10
     local restoreStroke = Instance.new("UIStroke", restore)
@@ -238,7 +238,7 @@ return function(config)
         outline.Transparency = 0.25
         local confirmTitle = label(dialog, "CLOSE LIBRARY?", UDim2.fromOffset(18, 17), UDim2.new(1, -36, 0, 24), 15, TEXT, Enum.Font.GothamBold)
         confirmTitle.ZIndex = 52
-        local confirmBody = label(dialog, "This will close ToT Nexus. You can reopen it by executing the loader again.", UDim2.fromOffset(18, 48), UDim2.new(1, -36, 0, 48), 10, MUTED, Enum.Font.Gotham)
+        local confirmBody = label(dialog, "This will close ToT Hub. You can reopen it by executing the loader again.", UDim2.fromOffset(18, 48), UDim2.new(1, -36, 0, 48), 10, MUTED, Enum.Font.Gotham)
         confirmBody.ZIndex = 52
         local cancel = makeButton(dialog, "CANCEL", UDim2.new(0, 16, 1, -48), UDim2.new(0.5, -22, 0, 32), PANEL3)
         cancel.ZIndex = 52
@@ -252,7 +252,7 @@ return function(config)
             -- Destroying handlers remain as a second cleanup safeguard.
             if type(config.onClose) == "function" then
                 local ok, err = pcall(config.onClose)
-                if not ok then warn("[ToT Nexus] Close cleanup failed: " .. tostring(err)) end
+                if not ok then warn("[ToT Hub] Close cleanup failed: " .. tostring(err)) end
             end
             tween(scale, 0.18, {Scale = 0.95}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
             tween(shade, 0.18, {BackgroundTransparency = 1})
@@ -564,7 +564,7 @@ return function(config)
             writefile(CONFIG_PATH, HttpService:JSONEncode(snapshot))
         end)
         if ok then updateSaveStatus("SAVED", GREEN); return true end
-        warn("[ToT Nexus] Could not save General Tools config: " .. tostring(err))
+        warn("[ToT Hub] Could not save General Tools config: " .. tostring(err))
         updateSaveStatus("SAVE FAILED", RED)
         return false
     end
@@ -1531,7 +1531,7 @@ return function(config)
             {date = "20 NOV 2026 · ESP VISIBILITY", title = "Team refresh and partial visibility", body = "Teams refresh every 7 seconds and on team property changes. Enemy body parts blend individually between green (visible) and red (hidden).", affected = "Affects: Advanced Team ESP; per-limb visibility approximation, capped highlights and raycasts."},
             {date = "20 NOV 2026 · ESP + UI HOTFIX", title = "Restored visibility checks and fixed dragging", body = "Enemy visibility now uses bounded raycasts that can pass through a few transparent or glass blockers. Both windows now capture mouse and touch movement globally.", affected = "Affects: Advanced Team ESP line-of-sight colors, mobile/desktop dragging, and performance safeguards."},
             {date = "20 NOV 2026 · ESP STABILITY", title = "Removed expensive ESP work", body = "Removed world raycasts, transparent-object scans and the recurring refresh loop. Player and character events now drive updates.", affected = "Affects: Advanced Team ESP performance. Enemy visibility colors are temporarily replaced with simple team-based colors."},
-            {date = "20 NOV 2026 · MOBILE CONTROLS", title = "Improved touch dragging", body = "Added touch-movement handling for the ESP window and drag support for the main library.", affected = "Affects: Moving both ToT Nexus and the ESP panel on touch devices."},
+            {date = "20 NOV 2026 · MOBILE CONTROLS", title = "Improved touch dragging", body = "Added touch-movement handling for the ESP window and drag support for the main library.", affected = "Affects: Moving both ToT Hub and the ESP panel on touch devices."},
             {date = "20 NOV 2026 · LIBRARY", title = "Added this update log", body = "The library now includes a chronological summary of changes and their impact.", affected = "Affects: General Tools library navigation."},
             {date = "19 NOV 2026 · LIBRARY UI", title = "Window controls and tool artwork", body = "Added custom ESP artwork, a minimize button with a reopen control, and a close confirmation dialog.", affected = "Affects: General Tools presentation and library window controls."},
         }

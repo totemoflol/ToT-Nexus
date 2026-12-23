@@ -27,6 +27,19 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
   and `src/`. Put no notes, docs or research files in it.
 - Do not put model names or identifiers in repo files or commits.
 
+## Name (2026-12-23, owner)
+
+Everything the player sees is called **ToT Hub**: the hub, the Bee Swarm script (was Atlas X) and the Idle Potato script
+(was Tato Hub). "Atlas X" in these notes is that Bee Swarm script. Paths, the executor folder `AtlasX/`, `getgenv().AtlasX`
+and GUI object names keep the old name on purpose (the autoexec, saved configs and the tests use them). A config called
+"Atlas X" is still found when no autoload is set.
+- Badge (`UI/Logo.lua`): the name as a crying face, two T eyes with tears and an o for the mouth, from plain frames.
+- Theme "ToT" is the default (graphite, the badge's yellow); Classic Blue is gone (`Theme.Aliases` turns it into ToT). No
+  theme uses the "Classic" style any more; its branches in `src/UI/` are unused.
+- `Configuration/Paused.lua`: Farm Precise, Finish Precise Groups, Pace Precise Targets, Stand In Precise, Precise At and
+  Precise Speed Limit are off for everybody whatever the config says, drawn crossed out (`Section:AddCrossed`). Farm
+  Precise Mark stays. Set `Precise` to nil to bring them back.
+
 ## Repository layout and the loader
 
 See `README.md`. `Loader.lua` (root), `Whitelist.lua` (the admin panel commits to it) and `Misc/BSS/AtlasX/`

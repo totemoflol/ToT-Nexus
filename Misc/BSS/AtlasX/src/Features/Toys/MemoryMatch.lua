@@ -9,7 +9,7 @@
       * tiles are the GuiGrid children that hold a "MemoryMatchGuiSlot";
       * "ChancesFrame.CountLabel" shows the attempts left ("0" = finished).
 
-    Atlas X's solver: flip an unknown tile, remember what it shows; if its
+    ToT Hub's solver: flip an unknown tile, remember what it shows; if its
     partner has already been seen, flip the partner, otherwise flip another
     unknown tile. Known pairs are always played first, so no attempt is
     wasted on a tile seen before. What a tile shows is read from its images

@@ -1,5 +1,5 @@
 -- =====================================================================
--- ToT Nexus | TND2 dump decoder (CLI)
+-- ToT Hub | TND2 dump decoder (CLI)
 -- Usage:
 --   lua5.4 tools/decode.lua "TND2:....blob...."
 --   lua5.4 tools/decode.lua blob.txt        (file containing the blob)

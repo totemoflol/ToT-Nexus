@@ -26,7 +26,7 @@ local Theme = {}
       [Atlas shot]  measured from screenshots of Atlas v1.0 running in
                     Roblox (colours sampled from the pixels; sizes measured
                     against the 95 px sidebar and 30 px content offset);
-      [Atlas X]     Atlas X's own choice where neither shows the value.
+      [ToT Hub]     ToT Hub's own choice where neither shows the value.
 ]]
 Theme.Colors = {
     Window = Color3.fromRGB(21, 22, 24), -- [Atlas shot] window background between folders
@@ -36,20 +36,20 @@ Theme.Colors = {
     Section = Color3.fromRGB(27, 27, 29), -- [Atlas] / [Atlas shot] folder body (0.1059, 0.1059, 0.1137)
     SectionHeader = Color3.fromRGB(42, 42, 42), -- [Atlas shot] folder header bar
     Control = Color3.fromRGB(52, 53, 57), -- [Atlas shot] dropdown, textbox and slider background
-    ControlHover = Color3.fromRGB(60, 61, 66), -- [Atlas X]
+    ControlHover = Color3.fromRGB(60, 61, 66), -- [ToT Hub]
     SliderFill = Color3.fromRGB(66, 67, 71), -- [Atlas shot] slider indicator
-    Stroke = Color3.fromRGB(45, 46, 50), -- [Atlas X]
+    Stroke = Color3.fromRGB(45, 46, 50), -- [ToT Hub]
     Text = Color3.fromRGB(255, 255, 255), -- [Atlas] / [Atlas shot] labels, buttons, title
     SubText = Color3.fromRGB(207, 207, 209), -- [Atlas shot] folder titles, toggle names, dropdown and textbox text
     TabText = Color3.fromRGB(245, 245, 245), -- [Atlas shot] sidebar tab names and icons
-    Disabled = Color3.fromRGB(110, 110, 118), -- [Atlas X]
+    Disabled = Color3.fromRGB(110, 110, 118), -- [ToT Hub]
     TabSelected = Color3.fromRGB(255, 255, 255), -- [Atlas] tab buttons are white at 0.96 / 0.93 / 0.85 transparency
     Danger = Color3.fromRGB(255, 0, 0), -- [Atlas] console error colour Color3.new(1, 0, 0)
     Warning = Color3.fromRGB(255, 230, 30), -- [Atlas] console warn colour (1, 0.902, 0.118)
     Tooltip = Color3.fromRGB(1, 1, 1), -- [Atlas] tooltip box ImageColor3 (0.0039, 0.0039, 0.0039)
     Accent = Color3.fromRGB(42, 74, 123), -- [Atlas shot] title bar and buttons; Atlas's _G.uicolor overrides it
     ToggleBox = Color3.fromRGB(36, 57, 86), -- [Atlas shot] check box (the accent 40% of the way to the folder colour)
-    -- [Atlas X]
+    -- [ToT Hub]
     Hint = Color3.fromRGB(207, 207, 209), -- notes and the names in "name: value" lines (Modern: dimmer)
     Good = Color3.fromRGB(74, 222, 128), -- running, done, balanced
     Caution = Color3.fromRGB(251, 191, 36), -- paused, attention
@@ -71,7 +71,7 @@ Theme.Fonts = {
 -- constant) and place things that depend on it with Theme.layout().
 local CLASSIC_SIZES = {
     Window = Vector2.new(790, 420), -- [Atlas shot] about 790 x 420
-    MinWindow = Vector2.new(560, 300), -- [Atlas X] smallest size when resizing
+    MinWindow = Vector2.new(560, 300), -- [ToT Hub] smallest size when resizing
     TitleBarHeight = 26, -- [Atlas shot] blue title bar
     TopBarHeight = 30, -- [Atlas] tab content starts 30 px from the top
     SidebarWidth = 95, -- [Atlas] tab content starts 95 px from the left
@@ -130,7 +130,7 @@ local MODERN_SIZES = {
     SliderInset = 0,
 }
 
-Theme.Sizes = table.clone(CLASSIC_SIZES)
+Theme.Sizes = table.clone(MODERN_SIZES)
 Theme.TextIndent = "   " -- [Atlas] folder, slider and dropdown titles start with 3 spaces (Classic)
 
 Theme.TweenTime = 0.15 -- [Atlas] tab buttons: TweenInfo.new(0.15, Linear, In)
@@ -169,7 +169,7 @@ end
 -- A theme is:
 --   Colors    a full palette (every key of Theme.Colors, plus Accent2, the
 --             second colour of gradients);
---   Style     "Classic" (Atlas's flat look; Classic Blue only) or "Modern"
+--   Style     "Modern", or "Classic" (a flat look no theme uses since 2026-12-23)
 --             (roomier rows, floating cards on the scene, sliding toggles,
 --             quiet buttons with one accent; see UI/Style.lua);
 --   Glass     how see-through the sidebar and the cards are;
@@ -220,20 +220,23 @@ end
 -- hint of it through, so it never competes with the text on them.
 local MODERN_GLASS = { Sidebar = 0.2, Section = 0.12 }
 local BRIGHT_GLASS = { Sidebar = 0.12, Section = 0.07 } -- bright scenes
-local NO_GLASS = { Sidebar = 0, Section = 0 }
 
 local function modern(spec, backdrop, glass)
     return { Colors = derive(spec), Style = "Modern", Glass = glass or MODERN_GLASS, Backdrop = backdrop }
 end
 
-local ATLAS = {}
-for colorKey, color in pairs(Theme.Colors) do
-    ATLAS[colorKey] = color
-end
-ATLAS.Accent2 = ATLAS.Accent
-
 Theme.Themes = {
-    ["Classic Blue"] = { Colors = ATLAS, Style = "Classic", Glass = NO_GLASS },
+    -- The default: graphite with the badge's yellow; one glow of its tear blue behind the window.
+    ["ToT"] = modern({
+        window = rgb(17, 17, 20), sidebar = rgb(25, 25, 29), section = rgb(29, 29, 34),
+        header = rgb(40, 40, 46), control = rgb(54, 54, 62),
+        accent = rgb(255, 200, 64), accent2 = rgb(255, 224, 130), text = rgb(250, 249, 245),
+    }, {
+        Kind = "ambient",
+        Gradient = { rgb(30, 30, 35), rgb(15, 15, 18) },
+        Rotation = 120,
+        Orbs = { rgb(214, 158, 36), rgb(52, 140, 214) },
+    }),
 
     -- Animated scenes ----------------------------------------------------------
     ["Galaxy"] = modern({
@@ -376,14 +379,16 @@ Theme.Themes = {
 }
 
 Theme.Order = {
-    "Classic Blue", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
+    "ToT", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
     "Midnight", "Mint", "Rose", "Violet", "Ember", "Sunset",
 }
 
-Theme.Current = "Classic Blue"
-Theme.Glass = table.clone(NO_GLASS)
-Theme.Style = "Classic"
-Theme.Colors.Accent2 = ATLAS.Accent2
+Theme.Current = "ToT"
+Theme.Style = Theme.Themes.ToT.Style
+Theme.Glass = table.clone(Theme.Themes.ToT.Glass)
+for colorKey, color in pairs(Theme.Themes.ToT.Colors) do
+    Theme.Colors[colorKey] = color
+end
 
 -- Everything that follows the theme is registered here; Theme.apply walks these lists instead of
 -- the whole window. Util.instanceMap keeps entries while the instance is on screen and drops
@@ -508,8 +513,8 @@ local function refresh(theme, styleChanged)
     end
 end
 
--- Saved configs from before the rename.
-Theme.Aliases = { ["Atlas Blue"] = "Classic Blue" }
+-- Themes that are gone, in saved configs.
+Theme.Aliases = { ["Atlas Blue"] = "ToT", ["Classic Blue"] = "ToT" }
 
 -- Switches to the theme called `name`. Returns false for an unknown one.
 function Theme.apply(name)

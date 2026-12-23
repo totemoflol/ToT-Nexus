@@ -16,7 +16,7 @@
     Day Only" / "Plant During Night Only" use Lighting.ClockTime the way
     Atlas does (day: before 19:00, night: 19:00 or later or 5:00 or earlier).
 
-    Atlas X's own code: farming is done by Autofarm through a FarmState
+    ToT Hub's own code: farming is done by Autofarm through a FarmState
     override, so converting, sprinklers, patterns and token collection work
     as on any other field. How Atlas reads a sprout's rarity is not in the
     readable part of Atlas; Sprouts.rarity reads a Rarity attribute or value
@@ -352,7 +352,7 @@ local function startTracking()
     end
     local sprouts = folder()
     if not sprouts then
-        -- workspace.Sprouts may arrive after Atlas X loads.
+        -- workspace.Sprouts may arrive after ToT Hub loads.
         table.insert(connections, workspace.ChildAdded:Connect(function(child)
             if child.Name == "Sprouts" then
                 for _, connection in ipairs(connections) do

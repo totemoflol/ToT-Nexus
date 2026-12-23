@@ -5,7 +5,7 @@
     Humanoid:MoveTo in a straight line walks into walls, fences, machines and
     cliffs. Roblox's PathfindingService does not help in this game (checked
     live: NoPath to almost every field, even from the hive area, and "too
-    long" past a few hundred studs), so Atlas X plans over the real
+    long" past a few hundred studs), so ToT Hub plans over the real
     collision geometry itself.
 
     WalkPath.plan(from, to, options) returns a list of steps

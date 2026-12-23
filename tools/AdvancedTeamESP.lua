@@ -1,4 +1,4 @@
--- ToT Nexus | Advanced Team ESP V5
+-- ToT Hub | Advanced Team ESP V5
 -- NEXUS_BUILD_ID: 2026.11.20.12
 -- Standalone client-side player ESP UI. Uses native per-limb Highlights with immediate visibility colors.
 local Players = game:GetService("Players")
@@ -546,4 +546,4 @@ ENV.ToTNexusTools[KEY] = {cleanup = cleanup}
 if ENV.ToTNexusStartScript then
     ENV.ToTNexusStartScript("tool-advanced-team-esp", cleanup)
 end
-print("[ToT Nexus] Advanced Team ESP V5 native limb renderer loaded")
+print("[ToT Hub] Advanced Team ESP V5 native limb renderer loaded")

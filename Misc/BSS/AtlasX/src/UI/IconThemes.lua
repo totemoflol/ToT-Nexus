@@ -17,9 +17,9 @@
     bubbles, Spicy embers that rise, Vector and Photon quick bolts, Fuzzy soft round
     sparks.
 
-    Logo.Icons is IconThemes.names(): "Atlas X" and "<Bee> Bee" for the special bees
+    Logo.Icons is IconThemes.names(): "ToT Hub" and "<Bee> Bee" for the special bees
     listed in BEES (an icon name saved from an older version that is no longer in the
-    list shows the Atlas X badge).
+    list shows the ToT Hub badge).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -28,7 +28,7 @@ local GameModules = require("Game/GameModules")
 
 local IconThemes = {}
 
-IconThemes.ATLAS = "Atlas X"
+IconThemes.ATLAS = "ToT Hub"
 
 -- The special bees only (BeeTypes.GetTypes keys): Windy, the mythics, and the event bees Digital and
 -- Photon. No common or random bees.
@@ -112,7 +112,7 @@ local function beeEntry(bee)
     return nil
 end
 
--- The theme of icon `name`, or nil for the Atlas X badge / an unknown name.
+-- The theme of icon `name`, or nil for the ToT Hub badge / an unknown name.
 function IconThemes.get(name)
     local bee = IconThemes.beeOf(name)
     if not bee then

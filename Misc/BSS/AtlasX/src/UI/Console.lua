@@ -1,6 +1,6 @@
 --[[
     UI/Console.lua
-    The floating console (Atlas's "Show Atlas Console", Debug > Show Console): Atlas X's log in a
+    The floating console (Atlas's "Show Atlas Console", Debug > Show Console): ToT Hub's log in a
     window of its own that can be dragged.
 
     It holds a Frame named "Console" with a ScrollingFrame named "ScrollingFrame" and one TextLabel
@@ -29,7 +29,7 @@ function Console.colors()
         return { Info = "SubText", Success = "Good", Warn = "Caution", Error = "Bad", Debug = "Hint", Action = "Accent2", Output = "SubText" }
     end
     local colors = table.clone(Logger.Colors)
-    colors.Action = Color3.fromRGB(120, 200, 255) -- a change of Atlas X's status
+    colors.Action = Color3.fromRGB(120, 200, 255) -- a change of ToT Hub's status
     colors.Output = colors.Info
     return colors
 end

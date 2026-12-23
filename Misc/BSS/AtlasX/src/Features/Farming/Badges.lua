@@ -19,8 +19,8 @@
     Field badges are the sets whose Task is "Collect Pollen" with a Zone (the
     zone name is a workspace.FlowerZones part, e.g. "Stump Field").
 
-    Atlas X flow (Atlas keeps this logic in its protected part, so this is
-    Atlas X's own design):
+    ToT Hub flow (Atlas keeps this logic in its protected part, so this is
+    ToT Hub's own design):
       * every UPDATE_INTERVAL seconds: collect every finished badge, then pick
         the field badge with the least pollen still to collect and send
         Autofarm there through FarmState (priority below quests and sprouts);

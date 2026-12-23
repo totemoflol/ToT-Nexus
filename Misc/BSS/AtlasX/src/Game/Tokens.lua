@@ -8,7 +8,7 @@
     v687, handlers 212-220):
 
       kind            Atlas key                  game object
-      tokens          (Atlas X)                  workspace.Collectibles
+      tokens          (ToT Hub)                  workspace.Collectibles
       bubbles         autofarm.farmbubbles       Particles "Bubble"
       flames          autofarm.farmfires         workspace.PlayerFlames
       clouds          autofarm.farmclouds        workspace.Clouds
@@ -584,7 +584,7 @@ end
 ]]
 -- Each kind's parts are listed at most every PROVIDER_TTL seconds: the
 -- farmer asks for the nearest target dozens of times a second, and a fresh
--- scan of every token each time was most of Atlas X's garbage. Targets that
+-- scan of every token each time was most of ToT Hub's garbage. Targets that
 -- vanish inside the window are caught by Tokens.available.
 local PROVIDER_TTL = 0.08
 local providerAt = {}

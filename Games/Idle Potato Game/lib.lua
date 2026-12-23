@@ -1,4 +1,4 @@
--- lib.lua | Tato Hub shared helpers (loaded before all tabs)
+-- lib.lua | ToT Hub shared helpers (loaded before all tabs)
 local Players = game:GetService("Players")
 
 local Tato = {}
@@ -103,7 +103,7 @@ function Tato.loop(fn)
             while alive() do
                 local ok, err = pcall(fn, alive)
                 if not ok then
-                    warn("[Tato Hub] loop error: " .. tostring(err))
+                    warn("[ToT Hub] loop error: " .. tostring(err))
                     break
                 end
             end

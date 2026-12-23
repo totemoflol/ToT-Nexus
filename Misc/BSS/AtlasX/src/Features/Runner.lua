@@ -1,6 +1,6 @@
 --[[
     Features/Runner.lua
-    Priority job runner: Atlas X's version of the Atlas "master autofarm
+    Priority job runner: ToT Hub's version of the Atlas "master autofarm
     dispatcher".
 
     Features that need to MOVE the character (farming, converting, toys,

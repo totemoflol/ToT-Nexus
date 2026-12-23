@@ -15,6 +15,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Paused = require("Configuration/Paused")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Patterns = require("Features/Farming/Patterns")
@@ -109,11 +110,11 @@ local function targetKinds()
     end
     local kinds = {}
     for _, entry in ipairs(Tokens.SettingKeys) do
-        if Config.get("autofarm." .. entry.key) then
+        if Config.get("autofarm." .. entry.key) and not (entry.kind == "precise" and Paused.Precise) then
             table.insert(kinds, entry.kind)
         end
     end
-    if Config.get("convert.standInPrecise") and not Config.get("autofarm.farmprecise") then
+    if not Paused.Precise and Config.get("convert.standInPrecise") and not Config.get("autofarm.farmprecise") then
         table.insert(kinds, "precise") -- Precise Convert needs the targets
     end
     -- Use Coconuts: the coconut that falls after the item is used has to be caught.
@@ -147,7 +148,8 @@ end
 -- group until it is shot (the part shrinks away) or gone, so the bee's shot lands on the player.
 -- The purple state is read from the target's colour in the world; no game function is hooked.
 local function preciseConvertActive()
-    return Config.get("convert.standInPrecise") == true
+    return not Paused.Precise
+        and Config.get("convert.standInPrecise") == true
         and Player.pollen() > 0
         and Player.pollenPercent() >= (tonumber(Config.get("convert.standInPreciseAt")) or 100)
 end
@@ -381,7 +383,7 @@ end
 Autofarm.collectTargets = collectTargets
 
 -- Pattern Start (Atlas autofarm.patternstart; Atlas handler 141 maps the four
--- corner names to start 1-4 and anything else to 5). Atlas X mirrors the whole
+-- corner names to start 1-4 and anything else to 5). ToT Hub mirrors the whole
 -- pattern so its first point lands in the chosen corner; the path keeps its
 -- shape and order. "Closest" picks the mirror whose first point is nearest to
 -- the character. Best guess for what Atlas's start 5 does.

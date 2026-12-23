@@ -2,7 +2,7 @@
     Tabs/Planters.lua
     Atlas's Planters tab. There is no screenshot of it, so the controls come
     from Atlas's planters.* config keys and handlers ("Auto Planters",
-    "Auto Quest Planters", planters.method / cycles / nectar); Atlas X's
+    "Auto Quest Planters", planters.method / cycles / nectar); ToT Hub's
     three manual slots follow, each with up to three cycle steps.
 ]]
 
@@ -65,7 +65,7 @@ return function(window)
         statusLabel:Set(AutoPlanters.describe())
     end)
 
-    -- Atlas X manual slots (Atlas planters.manual)
+    -- ToT Hub manual slots (Atlas planters.manual)
     for index = 1, 3 do
         local prefix = "planters.slot" .. index
         local section = tab:AddSection("Planter " .. index, index ~= 1)

@@ -3,12 +3,13 @@
     Atlas's Farming tab. Folder order and the open folders (Farming, Sprout
     Settings) are from screenshots of Atlas v1.0; the contents of folders
     that are closed in those screenshots come from Atlas's config keys and
-    handlers. Atlas X's own extras follow Atlas's
+    handlers. ToT Hub's own extras follow Atlas's
     controls in the same folder.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Paused = require("Configuration/Paused")
 local Env = require("Core/Env")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
@@ -83,7 +84,7 @@ return function(window)
         Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again. A mob that wins a fight (Avoid Mobs, Kill mob) gets its field left at once, for 30 minutes or until the hive has more bees",
     })
 
-    -- Atlas X: stand on one spot facing one way, for collectors that hit in front
+    -- ToT Hub: stand on one spot facing one way, for collectors that hit in front
     local stand = tab:AddSection("Stand and Face", false, true)
     stand:AddSwitch({
         Text = "Stand Still Farming",
@@ -169,14 +170,26 @@ return function(window)
     farmSettings:AddSwitch({ Text = "Farm Showers", Flag = "autofarm.farmshowers" })
     farmSettings:AddSwitch({ Text = "Farm Meteor Showers", Flag = "autofarm.farmmeteorshowers" })
     farmSettings:AddHeading("Precise")
-    farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
+    if Paused.Precise then
+        farmSettings:AddCrossed("Switch", "Farm Precise", Paused.Precise)
+    else
+        farmSettings:AddSwitch({ Text = "Farm Precise", Flag = "autofarm.farmprecise", Tooltip = "Touch every Precise target (one boost each)" })
+    end
     farmSettings:AddSwitch({ Text = "Farm Precise Mark", Flag = "autofarm.farmprecisemark" })
-    farmSettings:AddSwitch({
-        Text = "Finish Precise Groups",
-        Flag = "autofarm.precisegroup",
-        Tooltip = "A Precise token makes three targets. Once the farmer goes for one, it finishes the other two before it goes for a target of another token (it gives up on a group after 5 s). Off: always the nearest target",
-    })
-    farmSettings:AddSwitch({ Text = "Pace Precise Targets", Flag = "autofarm.precisepace", Tooltip = "Before running to a Precise target, wait so that distance divided by time stays within the game's own walk speed, however fast you run (the walk speed override can stay at 70; the Precise Speed Limit is a separate cap on the running speed). Reaching targets faster than the server expects is suspected of getting accounts kicked" })
+    if Paused.Precise then
+        farmSettings:AddCrossed("Switch", "Finish Precise Groups", Paused.Precise)
+    else
+        farmSettings:AddSwitch({
+            Text = "Finish Precise Groups",
+            Flag = "autofarm.precisegroup",
+            Tooltip = "A Precise token makes three targets. Once the farmer goes for one, it finishes the other two before it goes for a target of another token (it gives up on a group after 5 s). Off: always the nearest target",
+        })
+    end
+    if Paused.Precise then
+        farmSettings:AddCrossed("Switch", "Pace Precise Targets", Paused.Precise)
+    else
+        farmSettings:AddSwitch({ Text = "Pace Precise Targets", Flag = "autofarm.precisepace", Tooltip = "Before running to a Precise target, wait so that distance divided by time stays within the game's own walk speed, however fast you run (the walk speed override can stay at 70; the Precise Speed Limit is a separate cap on the running speed). Reaching targets faster than the server expects is suspected of getting accounts kicked" })
+    end
     farmSettings:AddSlider({
         Text = "Precise Refresh",
         Flag = "autofarm.preciserefresh",
@@ -184,7 +197,7 @@ return function(window)
         Max = 60,
         Step = 1,
         Suffix = "s",
-        Tooltip = "Precise targets and marks are only touched when the Precision buff is missing, below x10, or has this many seconds left or fewer (it lasts 60). At 60 they are always touched; at 0 only when the buff has run out. While Precise Convert needs them (the bag at Precise At or fuller) they are touched whatever the buff says",
+        Tooltip = "Precise marks are only touched when the Precision buff is missing, below x10, or has this many seconds left or fewer (it lasts 60). At 60 they are always touched; at 0 only when the buff has run out.",
     })
     farmSettings:AddHeading("Sprinklers")
     farmSettings:AddDropdown({ Text = "Sprinkler Position", Flag = "autofarm.sprinklerpos", Options = { "Top", "Center", "Bottom" }, Tooltip = "Where a single sprinkler goes; sets of 2-4 are placed around the middle" })
@@ -219,12 +232,20 @@ return function(window)
     convert:AddSwitch({ Text = "Convert In Field", Flag = "convert.convertField", Tooltip = "Use the instant converter from where you stand in the field. Off: walk to the converter first (needs Instant Converter)" })
     convert:AddSwitch({ Text = "Use Coconuts", Flag = "convert.coconut", Tooltip = "At Coconut At, use a Coconut item and catch the falling coconut: it turns pollen into honey tokens" })
     convert:AddSlider({ Text = "Coconut At", Flag = "convert.coconutAt", Min = 5, Max = 100, Step = 5, Suffix = "%" })
-    convert:AddSwitch({
-        Text = "Stand In Precise",
-        Flag = "convert.standInPrecise",
-        Tooltip = "Once the bag reaches Precise At, stand on a purple Precise target until the bee shoots it, so the shot hits you",
-    })
-    convert:AddSlider({ Text = "Precise At", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
+    if Paused.Precise then
+        convert:AddCrossed("Switch", "Stand In Precise", Paused.Precise)
+    else
+        convert:AddSwitch({
+            Text = "Stand In Precise",
+            Flag = "convert.standInPrecise",
+            Tooltip = "Once the bag reaches Precise At, stand on a purple Precise target until the bee shoots it, so the shot hits you",
+        })
+    end
+    if Paused.Precise then
+        convert:AddCrossed("Slider", "Precise At", Paused.Precise)
+    else
+        convert:AddSlider({ Text = "Precise At", Flag = "convert.standInPreciseAt", Min = 0, Max = 100, Step = 5, Suffix = "%" })
+    end
     convert:AddHeading("Mask")
     convert:AddSwitch({ Text = "Auto Honey Mask", Flag = "convert.autoHoneyMask", Tooltip = "Wear the Honey Mask while converting" })
     convert:AddDropdown({ Text = "Default Mask", Flag = "convert.defaultMask", Options = Data.Masks })
@@ -243,7 +264,7 @@ return function(window)
     stars:AddSwitch({ Text = "Auto Pop Star", Flag = "autofarm.autopopstar", Tooltip = "While the Pop Star runs: no trip to the hive, and bubbles are popped to make it grow" })
     stars:AddSwitch({ Text = "Auto Scorching Star", Flag = "autofarm.autoscorchingstar", Tooltip = "While the Scorching Star runs: no trip to the hive, and the farmer goes to the flames to make it grow. It empties the bag when it ends" })
 
-    -- Atlas misc.custompatterns. Atlas X's own patterns are JSON point lists.
+    -- Atlas misc.custompatterns. ToT Hub's own patterns are JSON point lists.
     local patterns = tab:AddSection("Custom Patterns", false, true)
     patterns:AddButton({
         Text = "Load Natro Patterns",

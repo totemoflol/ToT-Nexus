@@ -1,6 +1,6 @@
 --[[
     UI/StatusPill.lua
-    What Atlas X is doing, beside the toggle button while the window is hidden: the running task
+    What ToT Hub is doing, beside the toggle button while the window is hidden: the running task
     with its coloured dot and a line of numbers. It hangs on the button, so it moves with it; on the
     right half of the screen it stands on the button's left. Pressing it opens the window.
 

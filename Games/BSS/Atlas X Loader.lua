@@ -1,13 +1,13 @@
 --[[
     Games/BSS/Atlas X Loader.lua
-    Starts Atlas X. Atlas X itself stays in Misc/BSS/AtlasX: this file only
+    Starts ToT Hub. ToT Hub itself stays in Misc/BSS/AtlasX: this file only
     downloads and runs its bundle, so both ways of starting it always give the
     same version.
 
     Run by the hub (Loader.lua), or on its own:
         loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/Atlas%20X%20Loader.lua"))()
 
-    Running it while Atlas X is loaded reloads Atlas X (its own rule, see
+    Running it while ToT Hub is loaded reloads ToT Hub (its own rule, see
     Misc/BSS/AtlasX/Main.lua).
 ]]
 
@@ -41,7 +41,7 @@ local function download(path)
     return chunk
 end
 
-report("Downloading Atlas X", DOWNLOAD_SECONDS)
+report("Downloading ToT Hub", DOWNLOAD_SECONDS)
 local chunk, problems = nil, {}
 for _, path in ipairs(SOURCES) do
     local problem
@@ -52,15 +52,15 @@ for _, path in ipairs(SOURCES) do
     table.insert(problems, path .. ": " .. problem)
 end
 if not chunk then
-    error("Atlas X could not be downloaded.\n" .. table.concat(problems, "\n"), 0)
+    error("ToT Hub could not be downloaded.\n" .. table.concat(problems, "\n"), 0)
 end
 if type(context) == "table" and context.cancelled and context.cancelled() then
     return
 end
 
-report("Starting Atlas X", START_SECONDS)
+report("Starting ToT Hub", START_SECONDS)
 local starting, startedAt = true, os.clock()
-task.spawn(function() -- what Atlas X says it is doing (Loading/Bootstrap.lua)
+task.spawn(function() -- what ToT Hub says it is doing (Loading/Bootstrap.lua)
     while starting do
         local handle = globals.AtlasX
         if type(handle) == "table" and handle.Loading and handle.Stage then
@@ -75,7 +75,7 @@ if not ok then
     error(problem, 0)
 end
 
--- Atlas X catches its own start errors and clears its handle.
+-- ToT Hub catches its own start errors and clears its handle.
 if globals.AtlasX == nil then
-    error("Atlas X stopped while starting. The console has the reason.", 0)
+    error("ToT Hub stopped while starting. The console has the reason.", 0)
 end

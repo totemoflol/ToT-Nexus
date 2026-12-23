@@ -8,7 +8,7 @@
     whole corridor and the replans that start from other spots nearby are
     nearly free. This runs only while Walk Pathfinding is on and Movement is
     Walk, does nothing but read the map (no character movement), is sliced
-    like any plan (a few ms per frame), and can be cancelled: unloading Atlas X
+    like any plan (a few ms per frame), and can be cancelled: unloading ToT Hub
     or changing the fields restarts it.
 ]]
 

@@ -117,7 +117,7 @@ function ToggleButton:Update()
     self.Button.Visible = needed or (self.Enabled and not (self.Covering and window:IsOpen()))
 end
 
--- A name from Logo.Icons ("Atlas X", "Windy Bee" ...); anything else is the Atlas X badge.
+-- A name from Logo.Icons ("ToT Hub", "Windy Bee" ...); anything else is the ToT Hub badge.
 function ToggleButton:SetIcon(name)
     if self.Icon and self.IconName == name then
         return
@@ -126,7 +126,7 @@ function ToggleButton:SetIcon(name)
         self.Icon:Destroy()
     end
     self.IconName = name
-    self.Theme = Logo.themeFor(name) -- the click effect of this icon (nil = the Atlas X badge)
+    self.Theme = Logo.themeFor(name) -- the click effect of this icon (nil = the ToT Hub badge)
     self.Icon = Logo.createIcon(name, { Size = SIZE, ZIndex = 5, Parent = self.Holder })
 end
 

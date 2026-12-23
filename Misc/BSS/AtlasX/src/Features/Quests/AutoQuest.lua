@@ -19,7 +19,7 @@
     calls it did not expect (stat TriedToExploitPoolQuest) and the owner's
     account had it set; "Server error. Please rejoin." kicks followed a
     version of this feature that fired both remotes with the bear's name
-    every few seconds. So Atlas X now
+    every few seconds. So ToT Hub now
       - asks the game's own NPCs module what the state is and sends nothing
         unless it is "Start" or "Finish",
       - stands on the giver's platform first (where the dialogue opens),

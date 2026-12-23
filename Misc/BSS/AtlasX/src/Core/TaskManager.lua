@@ -5,7 +5,7 @@
     Atlas kept every running worker in a named registry and used
     `tasks:Add(name, item)`, `tasks:Get(name)` and `tasks:Cancel(name)` to
     start/stop features (see the recovered sprout tracker, native template
-    13454). Atlas X keeps the same model so every feature can be switched
+    13454). ToT Hub keeps the same model so every feature can be switched
     off cleanly and everything is stopped on unload.
 
     An item can be a thread, an RBXScriptConnection, an Instance, a table

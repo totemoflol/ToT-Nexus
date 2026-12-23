@@ -8,6 +8,7 @@ return {
     "Configuration/ConfigManager",
     "Configuration/Defaults",
     "Configuration/Info",
+    "Configuration/Paused",
     "Core/Backoff",
     "Core/Env",
     "Core/FileSystem",

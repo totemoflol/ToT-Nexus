@@ -243,7 +243,7 @@ function Window:_buildFrame(options)
         Size = UDim2.new(1, -40, 0, 28),
         Font = Fonts.Strong,
         TextColor3 = Colors.Muted,
-        Text = "ToT Nexus",
+        Text = "ToT Hub",
     })
     local close = button(self.Body, "quiet", "", self.Accent, {
         Name = "Close",
@@ -273,7 +273,7 @@ function Window:_buildFrame(options)
         Size = UDim2.new(1, 0, 0, 20),
         TextSize = 16,
         TextColor3 = Colors.Muted,
-        Text = options.Entry and options.Entry.Script or "There is no script for this game",
+        Text = options.Entry and options.Entry.About or "There is no script for this game",
     })
 
     self.Footer = text(self.Body, {
@@ -328,7 +328,7 @@ function Window:_buildSteps()
                 Size = UDim2.new(1, -90, 1, 0),
                 TextSize = 16,
                 TextColor3 = Colors.Muted,
-                Text = index == 1 and "Connecting" or "Starting " .. self.Entry.Script,
+                Text = index == 1 and "Connecting" or "Starting the script",
             }),
             Time = text(row, {
                 AnchorPoint = Vector2.new(1, 0),
@@ -408,7 +408,7 @@ function Window:ShowError(message, retry)
     end
     self.StepList.Visible = false
     self.Footer.Visible = false
-    self.Subtitle.Text = self.Entry.Script .. " did not start"
+    self.Subtitle.Text = "The script did not start"
     self.Subtitle.TextColor3 = Colors.Bad
 
     local panel = make("Frame", {
@@ -434,7 +434,7 @@ function Window:ShowError(message, retry)
             return
         end
         panel:Destroy()
-        self.Subtitle.Text = self.Entry.Script
+        self.Subtitle.Text = self.Entry.About
         self.Subtitle.TextColor3 = Colors.Muted
         self.StepList:Destroy()
         self:_buildSteps()
@@ -496,7 +496,7 @@ function Window:ShowCatalog(join)
             Size = UDim2.new(1, -58 - 72, 0, 18),
             TextSize = 14,
             TextColor3 = Colors.Muted,
-            Text = entry.Script,
+            Text = entry.About,
         })
         local play = button(row, "primary", "Play", entry.Accent, {
             AnchorPoint = Vector2.new(1, 0.5),
@@ -512,7 +512,7 @@ function Window:ShowCatalog(join)
             detail.Text, detail.TextColor3 = "Joining", Colors.Muted
             join(entry, function(problem)
                 joining = false
-                warn("[ToT Nexus] could not join " .. entry.Name .. ": " .. tostring(problem))
+                warn("[ToT Hub] could not join " .. entry.Name .. ": " .. tostring(problem))
                 detail.Text, detail.TextColor3 = "Could not join", Colors.Bad
             end)
         end)

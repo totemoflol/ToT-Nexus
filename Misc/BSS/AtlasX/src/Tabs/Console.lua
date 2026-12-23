@@ -2,7 +2,7 @@
     Tabs/Console.lua
     The Console tab: two views of what is going on.
 
-        Actions   what Atlas X does: its own log (every line it writes: tweens, walks,
+        Actions   what ToT Hub does: its own log (every line it writes: tweens, walks,
                   purchases, quests, bosses, warnings, errors) and every change of its status
                   ("Farming Pepper Patch", "Converting honey" ...), newest at the bottom
         Output    the game's console (LogService): prints, warnings and errors of the game and
@@ -55,7 +55,7 @@ return function(window)
     local views = { Actions = newView("ActionLog"), Output = newView("OutputLog") }
     local actions, output = views.Actions, views.Output
 
-    -- Actions: Atlas X's log, and every change of its status
+    -- Actions: ToT Hub's log, and every change of its status
     actions:SetEntries(Logger.history())
     maid:Give(Logger.subscribe(function(entry)
         actions:Add(entry)

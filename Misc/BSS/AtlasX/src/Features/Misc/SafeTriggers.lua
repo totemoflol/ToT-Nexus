@@ -3,7 +3,7 @@
     Disables touch triggers that would interrupt automation (walking into
     the Diamond Mask Hall doors, the Retro Challenge portal or the 30 Bee
     Zone pit). Port of the Atlas native helper (native template 12797 /
-    atlasDisableWorldTouchTriggers); Atlas X also restores them.
+    atlasDisableWorldTouchTriggers); ToT Hub also restores them.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)

@@ -1,6 +1,6 @@
 --[[
     UI/Animate.lua
-    Smooth open and close for the UI (an Atlas X extra: Atlas pops its
+    Smooth open and close for the UI (an ToT Hub extra: Atlas pops its
     dropdowns and folders open at once).
 
         Animate.reveal(frame, true)    grow `frame` from its current height

@@ -32,7 +32,7 @@ local Hive = require("Game/Hive")
 
 local FightItems = {}
 
--- The fights Atlas X knows, as the two whitelists list them (Atlas uses the same names).
+-- The fights ToT Hub knows, as the two whitelists list them (Atlas uses the same names).
 FightItems.FIGHTS = {
     "Vicious Bee", "Windy Bee", "Coconut Crab", "King Beetle", "Tunnel Bear",
     "Stump Snail", "Commando Chick", "Robo Party", "Mondo Chick", "Ant Challenge", "Stick Bug",

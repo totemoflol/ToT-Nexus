@@ -221,7 +221,7 @@ function Tab:_refresh()
 end
 
 -- Creates a section ("folder"). `right` puts it in the right column of a split tab; `collapsed`
--- starts it closed (Atlas starts most folders closed). options.Missing marks a folder Atlas X does
+-- starts it closed (Atlas starts most folders closed). options.Missing marks a folder ToT Hub does
 -- not have yet: " !" after its name. [QoL] a folder you opened or closed stays that way next time.
 function Tab:AddSection(name, right, collapsed, options)
     Pacer.step() -- [load spread]

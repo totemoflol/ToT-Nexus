@@ -6,7 +6,7 @@
     (handler 265): it looks the remote up by name and uses FireServer for a
     RemoteEvent or InvokeServer for a RemoteFunction.
 
-    Remote names and argument shapes used by Atlas X:
+    Remote names and argument shapes used by ToT Hub:
       seen in the recovered Atlas source
         ItemPackageEvent      ("Purchase", { Type, Category, Amount }) / ("Equip", {...})
         PlayerActivesCommand  ({ Name = itemName })
@@ -48,7 +48,7 @@ function Remotes.connected()
     return not ok or count > 0
 end
 
--- The last remote calls Atlas X made (name, first argument), newest last.
+-- The last remote calls ToT Hub made (name, first argument), newest last.
 -- Session recorder (Features/Misc/SessionLog.lua) reads it after a kick.
 local RECENT_MAX = 25
 local recent = {}
@@ -132,7 +132,7 @@ end
 
 -- Equips an accessory (mask) or collector.
 -- Equips on the server, then updates the local stat cache the way the game's
--- own shop does (ItemPackages.Equip(package, stats)), so the stats Atlas X
+-- own shop does (ItemPackages.Equip(package, stats)), so the stats ToT Hub
 -- reads agree with what is worn. The local call may throw inside the game's
 -- gate-colour refresh; the cache is already changed by then.
 function Remotes.equip(itemType, category)
