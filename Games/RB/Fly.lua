@@ -110,7 +110,7 @@ local function setFlying(on)
 end
 
 local function switch(what, on)
-    if on and not onlyFriends() then
+    if on and onlyFriends() then
         notify("Only while everyone else here is your friend")
         on = false
     end
