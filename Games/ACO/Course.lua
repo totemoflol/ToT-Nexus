@@ -24,7 +24,7 @@ local STEP_DOWN = 2.6
 local DROP = 45 -- deepest fall that is planned
 local ROOT = 3 -- the root part's height above the floor
 local BODY = Vector3.new(2.6, 4.2, 2.6)
-local REACH = 0.86 -- share of the calculated jump length that is used
+local REACH = 0.93 -- share of the calculated jump length that is used
 local SLICE = 0.006 -- s of planning per frame
 local NODE_LIMIT = 26000
 
@@ -157,9 +157,9 @@ local function isTrap(map, part)
     return false
 end
 
--- Room for a body whose feet are at `feet`.
-local function fits(map, feet)
-    local place = CFrame.new(feet + Vector3.new(0, 0.7 + BODY.Y / 2, 0))
+-- Room for a body whose feet are at `feet`; `slope` is how far a tilted floor rises under half of it.
+local function fits(map, feet, slope)
+    local place = CFrame.new(feet + Vector3.new(0, 0.7 + (slope or 0) + BODY.Y / 2, 0))
     return #workspace:GetPartBoundsInBox(place, BODY, map.solid) == 0
         and #workspace:GetPartBoundsInBox(place, BODY, map.deadly) == 0
 end
@@ -190,7 +190,8 @@ local function column(map, ix, iz)
         if isTrap(map, hit.Instance) then
             break
         end
-        if hit.Normal.Y > 0.6 and fits(map, hit.Position) then
+        local tilt = math.sqrt(math.max(1 - hit.Normal.Y ^ 2, 0)) / math.max(hit.Normal.Y, 0.01) -- rise per stud
+        if hit.Normal.Y > 0.6 and fits(map, hit.Position, tilt * BODY.X / 2) then
             map.count += 1
             local spot = Vector3.new(x, hit.Position.Y, z)
             local pad = false
@@ -200,7 +201,7 @@ local function column(map, ix, iz)
                     break
                 end
             end
-            table.insert(floors, { id = map.count, ix = ix, iz = iz, at = spot, pad = pad })
+            table.insert(floors, { id = map.count, ix = ix, iz = iz, at = spot, pad = pad, tilt = tilt })
         end
         from = hit.Position.Y - 0.5
         -- what is inside this part is no floor: go on below it
@@ -213,10 +214,11 @@ local function column(map, ix, iz)
 end
 
 -- The floor of a column that a step from height `y` leads to.
-local function stepTo(map, ix, iz, y)
+local function stepTo(map, ix, iz, y, tilt)
     for _, floor in ipairs(column(map, ix, iz)) do
         local rise = floor.at.Y - y
-        if rise <= STEP_UP and rise >= -STEP_DOWN then
+        local slope = math.max(floor.tilt, tilt or 0) * CELL * 1.5
+        if rise <= STEP_UP + slope and rise >= -STEP_DOWN - slope then
             return floor
         end
     end
@@ -236,6 +238,19 @@ end
 local function airTime(body, rise)
     local rest = body.launch ^ 2 - 2 * body.gravity * rise
     return rest > 0 and (body.launch + math.sqrt(rest)) / body.gravity or nil
+end
+
+-- How far the floor goes on from the middle of its column in a direction (at most to the next column's middle).
+local function brink(map, floor, direction)
+    local out = 0
+    for ahead = 0.4, 2, 0.4 do
+        local hit = workspace:Raycast(floor.at + direction * ahead + Vector3.new(0, 2, 0), Vector3.new(0, -3, 0), map.cast)
+        if not hit or math.abs(hit.Position.Y - floor.at.Y) > 0.6 + floor.tilt * ahead then
+            break
+        end
+        out = ahead
+    end
+    return direction * out
 end
 
 local function arcIsFree(map, body, from, to, seconds)
@@ -295,8 +310,9 @@ end
 
 --[[ options: sources (floors), done(floor), aim (Vector3), allowed(position), pads (true: may step on buy pads) ]]
 local function search(map, body, options)
-    local best, from, jumped, closed, heap = {}, {}, {}, {}, {}
+    local best, from, jumped, closed, heap = {}, {}, {}, {}, {} -- jumped: { take-off, landing }
     local clock, opened = os.clock(), 0
+    local nearest, closest = math.huge, nil
     local function reach(floor, cost, parent, jump)
         if best[floor.id] and best[floor.id] <= cost then
             return
@@ -308,7 +324,7 @@ local function search(map, body, options)
         return floor and (options.pads or not floor.pad) and (not options.allowed or options.allowed(floor.at))
     end
     for _, floor in ipairs(options.sources) do
-        reach(floor, 0, nil, false)
+        reach(floor, 0, nil, nil)
     end
 
     local farthest = airTime(body, -DROP) * body.speed * REACH
@@ -318,11 +334,16 @@ local function search(map, body, options)
         if not closed[floor.id] and item.cost <= best[floor.id] then
             closed[floor.id] = true
             opened += 1
+            local gap = (floor.at - options.aim).Magnitude
+            if gap < nearest then
+                nearest, closest = gap, floor.at
+            end
             if options.done(floor) then
                 local path = {}
                 local node = floor
                 while node do
-                    table.insert(path, 1, { at = node.at, jump = jumped[node.id] or false, floor = node })
+                    local jump = jumped[node.id]
+                    table.insert(path, 1, { at = jump and jump[2] or node.at, jump = jump and jump[1], floor = node })
                     node = from[node.id]
                 end
                 return path, item.cost
@@ -334,10 +355,10 @@ local function search(map, body, options)
             local open = {}
             local gaps = 0
             for _, side in ipairs(AROUND) do
-                local next = stepTo(map, floor.ix + side[1], floor.iz + side[2], floor.at.Y)
+                local next = stepTo(map, floor.ix + side[1], floor.iz + side[2], floor.at.Y, floor.tilt)
                 -- a diagonal step needs both corners
                 if next and side[1] ~= 0 and side[2] ~= 0 then
-                    if not (stepTo(map, floor.ix + side[1], floor.iz, floor.at.Y) and stepTo(map, floor.ix, floor.iz + side[2], floor.at.Y)) then
+                    if not (stepTo(map, floor.ix + side[1], floor.iz, floor.at.Y, floor.tilt) and stepTo(map, floor.ix, floor.iz + side[2], floor.at.Y, floor.tilt)) then
                         next = nil
                     end
                 end
@@ -349,9 +370,9 @@ local function search(map, body, options)
             end
             for _, side in ipairs(AROUND) do
                 if open[side[1] * 3 + side[2]] then
-                    local next = stepTo(map, floor.ix + side[1], floor.iz + side[2], floor.at.Y)
+                    local next = stepTo(map, floor.ix + side[1], floor.iz + side[2], floor.at.Y, floor.tilt)
                     if usable(next) and not closed[next.id] then
-                        reach(next, item.cost + side[3] / body.speed + gaps * 0.012, floor, false)
+                        reach(next, item.cost + side[3] / body.speed + gaps * 0.012, floor, nil)
                     end
                 end
             end
@@ -363,15 +384,25 @@ local function search(map, body, options)
                         local length = math.sqrt(dx * dx + dz * dz) * CELL
                         local heading = math.sign(math.round(dx / math.max(math.abs(dx), math.abs(dz), 1))) * 3
                             + math.sign(math.round(dz / math.max(math.abs(dx), math.abs(dz), 1)))
-                        if length > 0 and length <= farthest and not open[heading] then
+                        if length > 0 and length <= farthest + CELL and not open[heading] then
                             for _, next in ipairs(column(map, floor.ix + dx, floor.iz + dz)) do
                                 local rise = next.at.Y - floor.at.Y
                                 if rise <= body.height - 0.8 and rise >= -DROP and usable(next) and not closed[next.id] then
                                     local seconds = airTime(body, rise)
-                                    if seconds and length <= seconds * body.speed * REACH then
+                                    local carried = seconds and seconds * body.speed * REACH or 0
+                                    if seconds and length <= carried + 2 * CELL then
                                         local cost = item.cost + math.max(seconds, length / body.speed) + 0.12
-                                        if (not best[next.id] or cost < best[next.id]) and arcIsFree(map, body, floor.at, next.at, seconds) then
-                                            reach(next, cost, floor, true)
+                                        if not best[next.id] or cost < best[next.id] then
+                                            local direction = Vector3.new(dx, 0, dz).Unit
+                                            local takeOff = floor.at + brink(map, floor, direction)
+                                            local landing = next.at
+                                            if (landing - takeOff).Magnitude > carried * 0.85 then
+                                                landing += brink(map, next, -direction) * 0.8
+                                            end
+                                            if Vector3.new(landing.X - takeOff.X, 0, landing.Z - takeOff.Z).Magnitude <= carried
+                                                and arcIsFree(map, body, takeOff, landing, seconds) then
+                                                reach(next, cost, floor, { takeOff, landing })
+                                            end
                                         end
                                     end
                                 end
@@ -390,7 +421,7 @@ local function search(map, body, options)
             end
         end
     end
-    return nil, "no way through (" .. opened .. " spots seen)"
+    return nil, "no way through (" .. opened .. " spots seen)", closest
 end
 
 -- Can the character walk straight from a to b? Every stud must have floor at the right height.
@@ -429,6 +460,9 @@ local function shorten(map, path, pads)
                 and straight(map, path[index].at, path[last + 1].at, pads) do
                 last += 1
             end
+        end
+        if path[last].jump then
+            table.insert(out, { at = path[last].jump, floor = path[index].floor, edge = true })
         end
         table.insert(out, path[last])
         index = last
@@ -486,7 +520,7 @@ function Course.plan(index, body)
     end
 
     local root = Vector3.new(0, ROOT, 0)
-    local path, cost = search(map, body, {
+    local path, cost, closest = search(map, body, {
         sources = sources,
         aim = map.checkpoint.Position - root,
         allowed = function(at)
@@ -497,7 +531,7 @@ function Course.plan(index, body)
         end,
     })
     if not path then
-        return nil, cost
+        return nil, cost, closest
     end
     local last, more = search(map, body, {
         sources = { path[#path].floor },
@@ -584,7 +618,7 @@ function Course.walk(route, alive)
             end
         end
         local direction = distance > 0.1 and flat(target - start).Unit or Vector3.zero
-        local close = step.jump and 1.4 or 0.9
+        local close = step.jump and 1.4 or step.edge and 0.35 or 0.9
         local nudged = false
         while true do
             if not going() then
