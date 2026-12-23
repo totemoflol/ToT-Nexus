@@ -3,6 +3,7 @@
     Features only the test build (Games/BSS/Test/ToTHub.lua) has. A feature that has proved itself
     is taken off the list; then every build has it.
 
+        Beta.ONLY = { ["Hive Editor"] = true }
         if Beta.has("Hive Editor") then ... end
 ]]
 
@@ -12,9 +13,7 @@ local Info = require("Configuration/Info")
 
 local Beta = {}
 
-Beta.ONLY = {
-    ["Hive Editor"] = true, -- planning on the real hive (Features/Hive/HiveEditor)
-}
+Beta.ONLY = {} -- nothing right now: both builds have the same features
 
 function Beta.has(feature)
     return Info.Beta or not Beta.ONLY[feature]

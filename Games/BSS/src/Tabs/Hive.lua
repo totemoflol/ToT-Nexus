@@ -6,7 +6,7 @@
     Hive      the hive as it stands in the game (row 1 at the bottom). Press a cell to choose its bee:
               a change shows in yellow until the hive has it. Red = missing, green = as planned.
               "Start Building" switches Auto Build on (the same button stops it).
-              "Edit On My Hive" does the same on the real hive (UI/HiveEditor; test build only for now).
+              "Edit On My Hive" does the same on the real hive (UI/HiveEditor).
     My Hives  the plan saved under a name, and loaded again
     Comps     ready-made hive compositions (Blue, Red, White, Mixed; Game/HiveComps). Choosing one only
               LOADS it into the grid: bees you already have keep their cells, the rest fill from the

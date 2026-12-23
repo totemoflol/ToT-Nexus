@@ -1640,7 +1640,7 @@ Changed 2026-12-23 (owner: badges in Auto Progression, always there and not edit
   Progression tab: card Always On (badges, event bees), nothing to set. Offline scene `badges`.
 - `Features/Hive/HivePlans.lua` holds the plan (Hive tab and Hive Editor), undo and My Hives (`hive.saved`); saved hives are also offered in
   the route's hive steps. Progression > Royal Jelly For Bees (None / 500 / 2000 / All) sets `hive.rjbudget`, counted from then.
-- Hive Editor (test build): `UI/HiveEditor.lua` + `Features/Hive/HiveEditor.lua` (Runner job, 300: the character waits at the hive).
+- Hive Editor (released to both builds the same day, owner; `Beta.ONLY` is empty now): `UI/HiveEditor.lua` + `Features/Hive/HiveEditor.lua` (Runner job, 300: the character waits at the hive).
   The camera looks straight at the hive (`Game/HiveSpace.lua`), so flat buttons on the screen lie on the real cells; a sheet behind them keeps
   taps from the game. The game writes CameraType back to Custom every frame; the editor's RenderStepped comes later and its view is the one
   drawn. Show Plan On My Hive (`hive.ghost`): a SurfaceGui on the hive. Offline scene `hiveeditor`.

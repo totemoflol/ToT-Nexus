@@ -955,7 +955,7 @@ function SCENES.badges()
     SIM.check("Farm Badges by itself always farms one", FarmState.override() ~= nil)
 end
 
--- planning on the real hive (test build), saving the plan by name, and the Royal Jelly choice
+-- planning on the real hive, saving the plan by name, and the Royal Jelly choice
 function SCENES.hiveeditor()
     local HivePlans = SIM.require("Features/Hive/HivePlans")
     local HiveSpace = SIM.require("Game/HiveSpace")
@@ -1231,10 +1231,6 @@ function SCENES.routeui()
     SIM.check("undone while open: the overview", cards():find("Your Route") ~= nil)
 end
 
-if SCENE == "hiveeditor" then
-    BETA = true
-    SIM.http["https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/src/Configuration/Channel.lua"] = 'return "beta"'
-end
 SIM.boot()
 SIM.run(3)
 SIM.settings("autofarm.enabled=true;autofarm.field1=Sunflower Field")
