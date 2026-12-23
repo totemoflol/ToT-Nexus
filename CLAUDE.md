@@ -59,6 +59,21 @@ only opened by the archived loader now. Checked offline: 14 scenarios on mocked 
 other game, joining, errors, retry, slow start, closing, running twice, no window) and a drawn preview of the
 window with a stand-in font and picture. NOT run in Roblox.
 
+## Idle Potato (`Games/IPG/`): Smart Macro (2026-12-23)
+
+`SmartMacro.lua` (own tab) replaces guessing with the game's rules, read from its client-side modules
+(`ReplicatedStorage.Modules.GameCalc`, `PlayerData`, `GameConfig`):
+- points = floor((floor(log3(cash held / 2M)) + 1) * bonus * run-time multiplier); 30 s between prestiges, so 30 s runs win.
+- Purchases have no rate limit; about 14 clicks a second count. Generators pay far better than click upgrades and also make
+  golden potatoes. Free slots are the limit: the weakest generator of the run is deleted for a better one. Magic, cosmic and
+  item generators survive a prestige and are never touched.
+- Sell prices are rolled every 30 s (golden seen 11 to 199). With nothing left to buy and golden under 80 it waits for the next roll.
+- Every purchase is answered by one `DataUpdated` holding the whole save, late after a burst: orders are matched to those answers.
+Measured live (BJDHCMAIN, 116 ascensions, bonus 7.03): 260, 260, 253, 253, 260 points in 30.2 s each (about 510 a minute); the old
+Generator Farm V1 210 in 32.6 s (one run, about 385 a minute). Rules checked offline (20 checks). NOT run live: its two extras (Use
+Potions, Buy Prestige Upgrades), a new account with few points, the 'next bracket' waiting.
+Also new: `Tato.stats()` (exact numbers instead of the rounded labels), loops retry after an error and end when the script is started again.
+
 ## Atlas X layout (`Games/BSS/`)
 
 - `Main.lua` is the loader: `Source = "remote"` fetches `src/` files.

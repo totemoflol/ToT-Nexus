@@ -247,7 +247,7 @@ local function run(alive)
     local pending = {} -- purchases the server's counts do not show yet: { time, action }
     local priceSince, lastStep, lastAnswer = nil, 0, 0
     local genRate, goldenRate, income = nil, nil, 0
-    local earned, runs, begun, lastPoints = 0, 0, os.clock(), 0
+    local earned, runs, begun, finished, lastPoints = 0, 0, os.clock(), os.clock(), 0
     local ending, lastTry, lastSay = false, 0, 0
     local lastPotion = -math.huge
 
@@ -375,7 +375,7 @@ local function run(alive)
 
         if now - lastSay >= 0.5 then
             lastSay = now
-            local minutes = (now - begun) / 60
+            local minutes = (finished - begun) / 60 -- finished runs only
             say(("Run %d: %d s, about %d points\nLast run: %d points\nPer minute: %d (%d points in %d min)"):format(
                 runs + 1, math.floor(seconds), stats.PotentialPrestigePoints or 0, lastPoints,
                 minutes > 0.4 and math.floor(earned / minutes) or 0, earned, math.floor(minutes)))
@@ -447,7 +447,7 @@ local function run(alive)
         reset()
         -- the first run was already going before the macro started: not counted
         if runs > 0 then earned = earned + points else begun = os.clock() end
-        lastPoints, runs = points, runs + 1
+        lastPoints, runs, finished = points, runs + 1, os.clock()
         if options.upgrades and type(result) == "table" then
             pcall(buyPrestigeUpgrades, result.TotalPoints or 0)
         end
@@ -465,7 +465,7 @@ local function run(alive)
         end
     end)
     Smart.stats = function()
-        return { runs = runs, earned = earned, minutes = (os.clock() - begun) / 60, last = lastPoints,
+        return { runs = runs, earned = earned, minutes = (finished - begun) / 60, last = lastPoints,
             seconds = os.clock() - started, income = income, owned = owned, genRate = genRate,
             goldenRate = goldenRate, discount = discount, slots = slots, other = other }
     end
