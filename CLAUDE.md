@@ -1519,7 +1519,12 @@ Everything that spends or deletes is off by default and does nothing until somet
 Bugs found on the way: both challenge panels in the game count as Visible (off screen) while no challenge runs, so Auto RBC
 thought one was running (now `stats.RoboChallenges.ActiveChallenge`); the game's dialog box is `ScreenGui.NPC`, not
 `Dialog`, so Robo Bear's dialog was never clicked through; own platforms were obstacles for the route planner.
-Offline: 15 new scenes (`tests/scenes.luau`) with stand-ins for the game's side, full round clean. LIVE_NOTE
+Offline: 15 new scenes (`tests/scenes.luau`) with stand-ins for the game's side, full round clean.
+Live (BJDHC1, 18 bees, build 3680a5e): loads in 1.6 s, 12 tabs without " !" or cut-off text, all 18 new switches on for
+50 s with nothing ticked: the ones that spend or delete refused or waited with the right reason, farming and quests went on,
+worst frame 0.053 s, no errors, settings put back. NOT seen live, because the account cannot do it yet or it costs
+something: a roll, a purchase, a deletion, a vial, a mutation, the sticker boost, Stick Bug, Commando platform, a star, a
+boosted field, an RBC round, planter cycles, a collector swap, a real Natro file.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from

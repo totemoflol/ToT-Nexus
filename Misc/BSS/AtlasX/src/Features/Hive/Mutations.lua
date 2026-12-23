@@ -94,6 +94,9 @@ local function step()
     if before <= 0 then
         return finish(("No %s left after %d uses"):format(food, uses))
     end
+    if uses == 0 then
+        Remotes.setPlayerSetting("RollToMutation", false) -- the game's "are you sure?"
+    end
     local ok, err = Remotes.event("ConstructHiveCellFromEgg", x, y, item, 1, false)
     if not ok then
         return finish("Feeding failed: " .. tostring(err))
@@ -111,7 +114,6 @@ end
 function Mutations.init()
     Binder.toggle("hive.mutate", function()
         uses = 0
-        Remotes.setPlayerSetting("RollToMutation", false) -- the game's "are you sure?"
         TaskManager:Loop("hive.mutate", 0.8, step)
     end, function()
         TaskManager:Cancel("hive.mutate")
