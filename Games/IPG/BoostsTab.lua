@@ -43,7 +43,7 @@ BoostsTab:CreateToggle({
 
         task.spawn(function()
             task.wait(10) -- let the game finish loading data first
-            while autoClaim do
+            while autoClaim and Tato.current() do
                 Tato.fire("ClaimLoginStreak")
                 Tato.fire("ClaimOfflineBoostBonus")
                 task.wait(1800) -- re-try every 30 min

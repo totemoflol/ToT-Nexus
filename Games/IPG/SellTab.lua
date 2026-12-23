@@ -34,8 +34,7 @@ SellTab:CreateToggle({
     end),
 })
 
--- Sell all: reads the on-screen currency counters (game formats numbers,
--- so plain tonumber() fails -- Tato.parseCount handles "1.5K"/"5QA" etc.)
+-- Sell all: the exact amounts come from the server's own messages (Tato.stats)
 SellTab:CreateSection("Sell All")
 
 local sellGold, sellPotatoes = false, false
@@ -57,26 +56,20 @@ local AutoSellPotatoesToggle = SellTab:CreateToggle({
 Tato.registerToggle("AutoSellPotatoes", AutoSellPotatoesToggle)
 
 task.spawn(function()
-    local player = game:GetService("Players").LocalPlayer
-    local currency = Tato.waitForPath(player.PlayerGui,
-        "PotatoGameGUI", "Background", "ClickerArea", "ClickerContainer", "CurrencyFrame")
-    local goldLabel = Tato.waitForPath(currency, "GoldenRow", "GoldenCount")
-    local potatoLabel = Tato.waitForPath(currency, "PotatoRow", "PotatoCount")
-
-    while true do
+    while Tato.current() do
         local fired = false
 
         if sellGold then
-            local gold = Tato.parseCount(goldLabel.Text)
-            if gold > 0 then
+            local gold = Tato.stats().GoldenPotatoes or 0
+            if gold >= 1 then
                 Tato.fire("SellGoldenPotatoes", gold)
                 fired = true
             end
         end
 
         if sellPotatoes then
-            local potatoes = Tato.parseCount(potatoLabel.Text)
-            if potatoes > 0 then
+            local potatoes = Tato.stats().Potatoes or 0
+            if potatoes >= 1 then
                 Tato.fire("SellPotatoes", potatoes)
                 fired = true
             end

@@ -1,5 +1,5 @@
 -- MainScript.lua | ToT Hub - Idle Potato Game entry point
-print("ToT Hub V3.00")
+print("ToT Hub V3.10")
 
 local CoreGui = game:GetService("CoreGui")
 local old = CoreGui:FindFirstChild("Rayfield")
@@ -82,7 +82,7 @@ end
 do
     local Modules = {
         "lib", "WhitelistedTaters", "SellTab", "AutoTab",
-        "RebirthTab", "MiscTab", "ShopTab", "BoostsTab", "MacroTab", "Premium",
+        "RebirthTab", "MiscTab", "ShopTab", "BoostsTab", "SmartMacro", "MacroTab", "Premium",
     }
 
     local src = {}

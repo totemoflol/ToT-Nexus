@@ -163,19 +163,14 @@ task.spawn(function()
     local potatoLabel = currency:WaitForChild("PotatoRow"):WaitForChild("PotatoCount")
     local cashLabel = currency:WaitForChild("CashRow"):WaitForChild("CashCount")
 
-    local tick = 0
-    while true do
+    while Tato.current() do
         if hudOn then
             hudRows[1].value.Text = cashLabel.Text
             hudRows[2].value.Text = goldLabel.Text
             hudRows[3].value.Text = potatoLabel.Text
 
-            tick = tick + 1
-            if tick % 10 == 0 then -- prestige invoke every ~5s only
-                local okPts, pts = Tato.invoke("GetPotentialPrestigePoints")
-                hudRows[4].value.Text = (okPts and type(pts) == "number")
-                    and tostring(math.floor(pts)) or "-"
-            end
+            local points = Tato.stats().PotentialPrestigePoints
+            hudRows[4].value.Text = points and tostring(math.floor(points)) or "-"
         end
         task.wait(0.5)
     end

@@ -32,6 +32,30 @@ local SUFFIXES = {
     OC = 1e27, NO = 1e30, DC = 1e33,
 }
 
+-- False once the script was started again: loops of the old copy end themselves
+function Tato.current()
+    return getgenv().Tato == Tato
+end
+
+-- The exact numbers from the server (Potatoes, GoldenPotatoes, Cash ...), kept up to
+-- date by the game's own messages. The labels on screen only show rounded ones.
+local stats, watching = nil, false
+function Tato.stats()
+    if not watching then
+        watching = true
+        task.spawn(function()
+            local connection
+            connection = getRemotes():WaitForChild("DataUpdated").OnClientEvent:Connect(function(message)
+                if not Tato.current() then return connection:Disconnect() end
+                if type(message) == "table" and message.Stats then stats = message.Stats end
+            end)
+            local ok, all = Tato.invoke("GetPlayerData")
+            if ok and type(all) == "table" and not stats then stats = all.Stats end
+        end)
+    end
+    return stats or {}
+end
+
 function Tato.parseCount(text)
     if type(text) ~= "string" then return 0 end
     local s = text:gsub(",", "")
@@ -99,12 +123,12 @@ function Tato.loop(fn)
         gen = gen + 1
         local myGen = gen
         task.spawn(function()
-            local function alive() return on and gen == myGen end
+            local function alive() return on and gen == myGen and Tato.current() end
             while alive() do
                 local ok, err = pcall(fn, alive)
                 if not ok then
                     warn("[ToT Hub] loop error: " .. tostring(err))
-                    break
+                    task.wait(2) -- then try again
                 end
             end
         end)

@@ -137,14 +137,15 @@ function Smart.plan(s, generators, upgrades, limit)
     return actions
 end
 
--- Prestige upgrades worth their points: `perRun` = points a run gives now, `runs` =
--- how many runs they have to earn themselves back in.
-function Smart.worthUpgrading(upgrade, cost, base, bonus, runs)
+-- Is a prestige upgrade worth its points? `base` and `bonus` = the two factors of a
+-- run's points, `runs` = how many runs it has to earn itself back in.
+function Smart.worthUpgrading(upgrade, level, cost, base, bonus, runs)
     local gain = 0
     if upgrade.PrestigePointBonus then
         gain = base * upgrade.PrestigePointBonus
     elseif upgrade.GeneratorPercentBonus then
-        gain = bonus * math.log(1 + upgrade.GeneratorPercentBonus / 2) / LN3
+        local step = upgrade.GeneratorPercentBonus
+        gain = bonus * math.log((1 + step * (level + 1)) / (1 + step * level)) / LN3
     end
     return gain * runs > cost
 end
@@ -243,7 +244,9 @@ local function run(alive)
     end
 
     local function buyPrestigeUpgrades(points)
-        local bonus = lastPoints / math.max(1, Smart.basePoints(stats.Cash or 0))
+        -- `stats` is still from the moment before the prestige
+        local b = stats.PrestigePointsBreakdown or {}
+        local base, bonus = b.BasePoints or 0, b.BonusMultiplier or 1
         local cap = math.max(0, (stats.AscensionCost or 0) - points)
         local perRun = math.max(1, lastPoints)
         local toGo = cap / perRun -- runs until the next ascension takes them away again
@@ -253,7 +256,7 @@ local function run(alive)
                 local level = have[u.Id] or 0
                 local cost = Smart.cost(u, level, 0)
                 if level >= u.MaxLevel or cost > points
-                    or not Smart.worthUpgrading(u, cost, perRun / math.max(1, bonus), bonus, toGo * 0.8) then
+                    or not Smart.worthUpgrading(u, level, cost, base, bonus, toGo * 0.8) then
                     break
                 end
                 fire("PurchasePrestigeUpgrade", u.Id)
@@ -295,9 +298,6 @@ local function run(alive)
             clickPower = clickPower + (u.ClickFlatBonus or 0) * (levels[u.Id] or 0)
         end
         local clickRate = (stats.PotatoesPerClick or 0) / clickPower
-        if production > 0 and (stats.PotatoesPerSecond or 0) > 0 and #sent == 0 then
-            genRate = stats.PotatoesPerSecond / production
-        end
         if (stats.TotalPotatoesEarned or 0) > 0 and (stats.TotalGoldenPotatoesEarned or 0) > 0 then
             goldenRate = stats.TotalGoldenPotatoesEarned / stats.TotalPotatoesEarned
         end
@@ -351,6 +351,16 @@ local function run(alive)
         if type(message) ~= "table" then return end
         if message.SellPrices then prices = message.SellPrices end
         if message.PrestigeUpgrades then full.PrestigeUpgrades = message.PrestigeUpgrades end
+        if message.Stats and message.Generators then
+            -- counts and production from the same message: the real rate per unit
+            local production = 0
+            for _, g in ipairs(data.generators) do
+                production = production + g.BaseProduction * (message.Generators[g.Id] or 0)
+            end
+            if production > 0 and (message.Stats.PotatoesPerSecond or 0) > 0 then
+                genRate = message.Stats.PotatoesPerSecond / production
+            end
+        end
         if message.Stats then
             -- counts sent while purchases are still on their way are out of date
             if #sent == 0 or os.clock() - sent[#sent].time > window then readOwned(message) end

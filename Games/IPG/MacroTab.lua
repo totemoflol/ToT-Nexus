@@ -70,13 +70,6 @@ MacroTab:CreateToggle({
         Tato.setToggle("AutoSellGolden", true)
         Tato.setToggle("AutoSellPotatoes", true)
 
-        local player = game:GetService("Players").LocalPlayer
-        local currency = Tato.waitForPath(player.PlayerGui,
-            "PotatoGameGUI", "Background", "ClickerArea", "ClickerContainer", "CurrencyFrame")
-        local goldLabel = Tato.waitForPath(currency, "GoldenRow", "GoldenCount")
-        local potatoLabel = Tato.waitForPath(currency, "PotatoRow", "PotatoCount")
-        local cashLabel = Tato.waitForPath(currency, "CashRow", "CashCount")
-
         local lastSell, lastBuy = 0, 0
         -- First prestige waits a full interval so early cash isn't wasted
         local lastPrestige = os.clock()
@@ -127,11 +120,11 @@ MacroTab:CreateToggle({
             -- Sell pass every 0.15s (macro-local rate; SellTab stays at 0.25s)
             if now - lastSell >= 0.15 then
                 lastSell = now
-                local gold = Tato.parseCount(goldLabel.Text)
+                local gold = Tato.stats().GoldenPotatoes or 0
                 if gold > 0 then
                     sell(gold)
                 end
-                local potatoes = Tato.parseCount(potatoLabel.Text)
+                local potatoes = Tato.stats().Potatoes or 0
                 if potatoes > 0 then
                     Tato.fire("SellPotatoes", potatoes)
                 end
@@ -149,7 +142,7 @@ MacroTab:CreateToggle({
             if not inGrace and now - lastBuy >= 0.025 then
                 lastBuy = now
 
-                local money = Tato.parseCount(cashLabel.Text)
+                local money = Tato.stats().Cash or 0
                 local best, bestCost = nil, -1
                 local allCapped = true
 
