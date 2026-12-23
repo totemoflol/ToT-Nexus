@@ -701,8 +701,12 @@ function SCENES.robo()
     SIM.check("nothing while no challenge runs", runs["Robo Bear Challenge"] == nil)
     world.stats.RoboChallenges = { ActiveChallenge = { Round = 2 } }
     play(8)
-    local at = world.charPos()
-    SIM.check("goes after the Cogmower", (at - part.Position).Magnitude < 10)
+    local closest = math.huge -- it may be picking up a token at any one moment
+    for _ = 1, 40 do
+        SIM.run(0.1)
+        closest = math.min(closest, (world.charPos() - part.Position).Magnitude)
+    end
+    SIM.check("goes after the Cogmower", closest < 10)
 end
 
 -- the route presets, the editor, the grinder and a hive stage of Auto Progression

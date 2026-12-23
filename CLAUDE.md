@@ -33,7 +33,7 @@ Everything the player sees is called **ToT Hub**: the hub, the Bee Swarm script 
 (was Tato Hub). "Atlas X" in these notes is that Bee Swarm script. Paths, the executor folder `AtlasX/`, `getgenv().AtlasX`
 and GUI object names keep the old name on purpose (the autoexec, saved configs and the tests use them). A config called
 "Atlas X" is still found when no autoload is set.
-- Badge (`UI/Logo.lua`): the name as a crying face, two T eyes with tears and an o for the mouth, from plain frames.
+- Badge: see "The badge" below (the crying face was the first one).
 - Theme "ToT" is the default (graphite, the badge's yellow); Classic Blue is gone (`Theme.Aliases` turns it into ToT). No
   theme uses the "Classic" style any more; its branches in `src/UI/` are unused.
 - `Configuration/Paused.lua`: Farm Precise, Finish Precise Groups, Pace Precise Targets, Stand In Precise, Precise At and
@@ -92,18 +92,29 @@ presses; NOT tested: a finger, the switch-off when a match starts or somebody jo
 ## AFK Clone Obby (`Games/ACO/`, place 122834286334543), 2026-12-23
 
 Chinese-made; all names in the game (modules, tags, remotes, tables) are Chinese and all 267 client modules decompile. In the hub's catalog.
-- `Course.lua`: floor map from raycasts (2 studs), A* with steps, walked-off edges and jumps worked out from walk speed, jump height and
-  gravity, then the humanoid walks it (MoveTo + Jump). No flying, no teleport, no made-up times: there are leaderboards of real players.
-  Two things that cost time: MoveTo stops up to a stud short (aim past the end of a leg), and a body against a wall rises first (2nd arc).
-- `Brain.lua`: income as the game computes it (run = base reward; each clone = base x multiplier x size per lap of your best run), shortest
+- Source in `Games/ACO/src/`, built with `python3 Research/ACO/build.py` into the one file `Games/ACO/Main.lua`. A module is taken from there or,
+  when it is not there, from `Games/BSS/src/`: the window is the Bee Swarm one, so a change in BSS `UI/` or `Core/` needs both build scripts.
+- `Game/Course.lua`: floor map from raycasts (2 studs), A* with steps, walked-off edges and jumps worked out from walk speed, jump height and
+  gravity. Walk = the humanoid does it (MoveTo stops up to a stud short: aim past the end). Tween = `Course.fly`, moved along the same checked
+  arcs at 20 to 80 studs/s (default 40); for courses a walk cannot do it plans with longer jumps (`Course.stride`).
+- Owner's rule for Tween: never faster than the global times. Floor = 1.25 x the room's world record (6 s when it is not known). No teleport to
+  the finish, no made-up times. TO DO: use the leaderboard's list (`房间.同步房间排行榜`, its format was not read yet), not only the record.
+- `Game/Brain.lua`: income as the game computes it (run = base reward; each clone = base x multiplier x size per lap of your best run), shortest
   payback first, cheaper things only when they bring the goal closer. Upgrades (`玩家科技.升级`) are only sold in the room you are in, from
-  anywhere in it. A chest costs 60 / 120 / 300 / 600 s of clone income, so Open Chests is off by default.
-- `Main.lua`: panel; settings in `ToTHub/clone-obby.json`. `ToTCloneObbyBase` (getgenv) loads the files of another commit.
-Tested live (Borxtzz, Delta, 113f26d): Room 1 in 14.3 s and Room 2 in 18.3 s, both on the first full run and accepted by the server; the
-autopilot for 47 s: 2 runs, 0 failed, income 250 -> 1672 a second, travel between rooms, 20+ purchases. Then the bridge moved to another client.
-Routes are planned (not run) for Rooms 3, 4 and 8. Rooms 5, 6, 7 have no route yet (spinning bars, springs, conveyors, moving platforms).
-NOT seen live: unlocking Room 3 by itself, a fall and the retry, checkpoints, Wear Best Gear and the rewards through the panel (the gear
-remote itself works), Open Chests through the panel, the panel's look, the start through the hub.
+  anywhere in it. A chest costs 60 / 120 / 300 / 600 s of clone income, so Open Chests is off by default. It calls game modules in its own
+  threads and leaves plain values in `brain.info`; the tabs only read those.
+Tested live (Borxtzz, Delta, 113f26d, Walk and the first panel): Room 1 in 14.3 s and Room 2 in 18.3 s, both on the first full run and accepted
+by the server; the autopilot for 47 s: 2 runs, 0 failed, income 250 -> 1672 a second, travel between rooms, 20+ purchases.
+Offline (`run.py cloneobby`, a small copy of the game): Walk and Tween, buying, unlocking, the time floor, 10 FPS, closing, saved settings.
+NOT seen live: Tween at all, the new window there, unlocking Room 3 by itself, Rooms 3 to 8, a fall and the retry, gear / rewards / chests
+through the switches, the start through the hub.
+
+## The badge (2026-12-23, owner)
+
+`Assets/ToT.png` (the owner's green T, cut to its circle) is the toggle button's and title bar's picture in every game except IPG. `UI/Picture.lua`
+downloads it once to `ToTHub/badge-1.png` and shows it with getcustomasset; a new picture needs a new file name there. The drawn crying face is the
+fallback and the icon "Crying ToT". New theme "Neon" (its green): default in Clone Obby, a choice in Bee Swarm, whose default stays "ToT".
+Tested live: the picture loads on Delta (0.12 s). NOT seen live: the button with it.
 
 ## Atlas X layout (`Games/BSS/`)
 

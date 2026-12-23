@@ -21,11 +21,15 @@ Games/
     Main.lua, src/        its source
     Hive Monitor/
   IPG/                  Idle Potato Game (MainScript.lua is what the hub runs)
-  ACO/                  AFK Clone Obby (Main.lua: panel; Brain.lua: what to run and buy; Course.lua: finds and walks the courses)
+  ACO/                  AFK Clone Obby
+    Main.lua              what the hub runs, one file (generated)
+    src/                  its source; the window comes from BSS/src/UI
   RB/                   RAGDOLL BEASTS (Fly.lua, run on its own; not in the hub)
+Assets/               ToT.png, the badge on the toggle button
 Research/             nothing in here is loaded by a player
   BSS/atlas/            recovered script and notes
   BSS/tools/            build script, offline tests (sim/), route recorder
+  ACO/build.py          builds Games/ACO/Main.lua
   Idle Dinosaur/        UI and design documents
   Old Loader/           the loader before version 2.0 and its script library
 Misc/                 one file that forwards the old Bee Swarm address to the new one

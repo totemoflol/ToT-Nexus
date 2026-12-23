@@ -264,6 +264,9 @@ if STYLE == "Tween" then
     config.set("auto.speed", 80)
     SIM.run(15, 1 / 30)
     SIM.check("not at the highest speed either", math.min(best["1001"] or 99, best["1002"] or 99) >= 4)
+    local ran, failed = info.runs, info.failed
+    SIM.run(30, 1 / 10)
+    SIM.check("10 frames a second are enough", info.runs > ran and info.failed == failed)
 end
 
 for _, name in ipairs({ "Home", "Autopilot", "Settings" }) do

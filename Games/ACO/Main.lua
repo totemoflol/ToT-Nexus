@@ -2557,7 +2557,7 @@ function Course.plan(index, body, from)
         end
         table.insert(route, { at = Vector3.new(into.X, from.Y, into.Z), leap = true })
     end
-    route[#route].finish = map.finish
+    route[#route].finish, route[#route].checkpoint = map.finish, map.checkpoint
     return {
         steps = route,
         seconds = cost + more,
@@ -2733,7 +2733,7 @@ function Course.fly(route, speed, atLeast, alive)
         return false, "no character"
     end
     local points = trace(route, root.Position, humanoid.HipHeight + root.Size.Y / 2)
-    local finish = route.steps[#route.steps].finish
+    local finish, checkpoint = route.steps[#route.steps].finish, route.steps[#route.steps].checkpoint
     if atLeast and atLeast > 0 then
         speed = math.min(speed, Course.length(route) / atLeast)
     end
@@ -2756,6 +2756,10 @@ function Course.fly(route, speed, atLeast, alive)
             break
         end
         local left = speed * math.min(dt, 0.1)
+        if checkpoint and (checkpoint.Position - place).Magnitude < checkpoint.Size.Magnitude / 2 + 8 then
+            -- the game only looks where the character stands each frame, and the checkpoint is 3 studs thick
+            left = math.min(left, 1.4)
+        end
         while left > 0 and index <= #points do
             local way = points[index] - place
             if way.Magnitude <= left then

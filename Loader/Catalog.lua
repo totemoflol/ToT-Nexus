@@ -35,6 +35,6 @@ return {
         Path = "Games/ACO/Main.lua",
         PlaceIds = { 122834286334543 },
         UniverseId = 10748155432,
-        Accent = Color3.fromRGB(120, 200, 255),
+        Accent = Color3.fromRGB(78, 228, 44),
     },
 }

@@ -585,6 +585,9 @@ local function stepCharacter(ch, dt)
         return
     end
     ch.vy = ch.vy or 0
+    if ch.wrote and vel ~= ch.wrote then -- a script set the velocity
+        ch.vy = vel.Y
+    end
     local hip = 3
     local floorY, floorPart = floorBelow(pos + V3(0, 0.5, 0), ch.model, 600)
     local grounded = floorY and pos.Y - floorY <= hip + 0.3 and ch.vy <= 0
@@ -651,6 +654,7 @@ local function stepCharacter(ch, dt)
     end
     root.p.CFrame = CFraw(nx, ny, nz, table.unpack(r))
     root.p.AssemblyLinearVelocity = V3(move.X, ch.vy, move.Z)
+    ch.wrote = root.p.AssemblyLinearVelocity
     hum.p.MoveDirection = move.Magnitude > 0.1 and move.Unit or V3(0, 0, 0)
     for _, m in ipairs(ch.model.ch) do
         if isPart(m) and m ~= root then
