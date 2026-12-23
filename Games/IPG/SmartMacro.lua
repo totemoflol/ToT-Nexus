@@ -20,6 +20,8 @@ local MIN_CASH = 2000000   -- below this a prestige gives nothing
 local CLICK_EVERY = 0.055  -- the server counts about 14 clicks a second, however many are sent
 local CLICKS = 14
 local LN3 = math.log(3)
+local PRICE_EVERY = 30     -- the sell prices are rolled again this often ...
+local FAIR_GOLDEN = 80     -- ... golden between about 10 and 200: below this, waiting is the better bet
 
 -- ---------------------------------------------------------------- pure maths
 
@@ -58,6 +60,12 @@ function Smart.shouldPrestige(seconds, cash, income, brackets)
         if min > seconds and base * (b.Multiplier or 1) / min > rate then return false end
     end
     return true
+end
+
+-- Keep the golden potatoes for the next price? Only when nothing is left to buy with
+-- them and the new price comes well before the prestige.
+function Smart.holdGolden(price, untilPrice, untilPrestige)
+    return price < FAIR_GOLDEN and untilPrice > 0 and untilPrice < untilPrestige - 1.5
 end
 
 -- What to buy with `cash`. `s` = { cash, owned (id -> count), levels (id -> level),
@@ -235,14 +243,16 @@ local function run(alive)
     local lastPrestige = -math.huge -- when prestiging was accepted last (this session)
     -- how long the server's numbers may still lack what was just sent
     local window = math.clamp(roundTrip + 0.1, 0.2, 0.8)
-    local sent = {} -- { time, potatoes, golden, spent beyond the sale, actions }
+    local sent = {} -- { time, potatoes, golden, spent beyond the sale }
+    local pending = {} -- purchases the server's counts do not show yet: { time, action }
+    local priceSince, asking = nil, false
     local genRate, goldenRate, income = nil, nil, 0
     local earned, runs, begun, lastPoints = 0, 0, os.clock(), 0
     local ending, lastTry, lastSay = false, 0, 0
     local lastPotion = -math.huge
 
     local function reset()
-        owned, levels, sent = {}, {}, {}
+        owned, levels, sent, pending = {}, {}, {}, {}
         started, lastPrestige, ending = os.clock(), os.clock(), false
     end
 
@@ -269,6 +279,7 @@ local function run(alive)
         end
     end
 
+    local settle
     local function step()
         local now = os.clock()
         local seconds = now - started
@@ -279,25 +290,28 @@ local function run(alive)
             sentPotatoes = sentPotatoes + s.potatoes
             sentGolden = sentGolden + s.golden
             spent = spent + s.spent
-            for _, a in ipairs(s.actions or {}) do
-                if a[1] == "PurchaseGenerator" then
-                    owned[a[2]] = (owned[a[2]] or 0) + 1
-                elseif a[1] == "DeleteGenerator" then
-                    owned[a[2]] = math.max(0, (owned[a[2]] or 0) - 1)
-                else
-                    levels[a[2]] = (levels[a[2]] or 0) + 1
-                end
+        end
+        for _, p in ipairs(pending) do
+            local a = p[2]
+            if a[1] == "PurchaseGenerator" then
+                owned[a[2]] = (owned[a[2]] or 0) + 1
+            elseif a[1] == "DeleteGenerator" then
+                owned[a[2]] = math.max(0, (owned[a[2]] or 0) - 1)
+            else
+                levels[a[2]] = (levels[a[2]] or 0) + 1
             end
         end
 
         local sell = { time = now, spent = 0,
             potatoes = math.max(0, (stats.Potatoes or 0) - sentPotatoes),
             golden = math.max(0, (stats.GoldenPotatoes or 0) - sentGolden) }
-        if sell.potatoes < 1 then sell.potatoes = 0 else fire("SellPotatoes", sell.potatoes) end
-        if sell.golden < 1 then sell.golden = 0 else fire("SellGoldenPotatoes", sell.golden) end
         local potatoPrice, goldenPrice = prices.Potato or 1, prices.Golden or 10
         local sale = sell.potatoes * potatoPrice + sell.golden * goldenPrice
         local cash = math.max(0, (stats.Cash or 0) - spent) + sale
+        local function sellNow()
+            if sell.potatoes >= 1 then fire("SellPotatoes", sell.potatoes) end
+            if sell.golden >= 1 then fire("SellGoldenPotatoes", sell.golden) end
+        end
 
         -- what one unit of production is worth, from what the server reports
         local production, used = 0, other
@@ -324,6 +338,7 @@ local function run(alive)
         if readyIn <= 0 and Smart.shouldPrestige(math.max(seconds, COOLDOWN), cash, income, data.config.RunDurationMultiplier) then
             if now - lastTry >= 0.2 then
                 ending, lastTry = true, now
+                sellNow()
                 fire("PerformPrestige")
             end
         else
@@ -341,15 +356,21 @@ local function run(alive)
                     income = income, golden = rate * goldenPrice / perPotato, rate = rate,
                     goldenFactor = full.OwnedGamepasses and full.OwnedGamepasses.double_golden and 2 or 1,
                 }, data.generators, data.upgrades)
+                if #actions == 0 and priceSince and Smart.holdGolden(goldenPrice,
+                    priceSince + PRICE_EVERY - now, started + COOLDOWN - now) then
+                    sell.golden = 0
+                end
+                sellNow()
                 local total = 0
                 for _, a in ipairs(actions) do
+                    pending[#pending + 1] = { now, a }
                     fire(a[1], a[2])
                     total = total + a[3]
                 end
-                sell.spent, sell.actions = math.max(0, total - sale), actions
+                sell.spent = math.max(0, total - sale)
             end
         end
-        if sell.potatoes > 0 or sell.golden > 0 or sell.spent > 0 or sell.actions then sent[#sent + 1] = sell end
+        if sell.potatoes > 0 or sell.golden > 0 or sell.spent > 0 then sent[#sent + 1] = sell end
 
         if now - lastSay >= 0.5 then
             lastSay = now
@@ -360,9 +381,32 @@ local function run(alive)
         end
     end
 
+    -- Counts from the server: they include (or refused) everything sent long enough before.
+    function settle(message)
+        if message.Generators and message.ClickUpgrades then
+            readOwned(message)
+            local late, keep = os.clock() - window, {}
+            for _, p in ipairs(pending) do
+                if p[1] > late then keep[#keep + 1] = p end
+            end
+            pending = keep
+        elseif pending[1] and not asking and os.clock() - pending[1][1] > 1.5 then
+            asking = true -- no counts for a while: ask for them
+            local run = started
+            task.spawn(function()
+                local ok, all = Tato.invoke("GetPlayerData")
+                if ok and type(all) == "table" and run == started then settle(all) end
+                asking = false
+            end)
+        end
+    end
+
     connections[1] = remotes.DataUpdated.OnClientEvent:Connect(function(message)
         if type(message) ~= "table" then return end
-        if message.SellPrices then prices = message.SellPrices end
+        if message.SellPrices then
+            if message.SellPrices.Golden ~= prices.Golden then priceSince = os.clock() end
+            prices = message.SellPrices
+        end
         if message.PrestigeUpgrades then full.PrestigeUpgrades = message.PrestigeUpgrades end
         if message.Stats and message.Generators then
             -- counts and production from the same message: the real rate per unit
@@ -375,8 +419,7 @@ local function run(alive)
             end
         end
         if message.Stats then
-            -- messages from before the prestige still arrive for a moment
-            if os.clock() - lastPrestige > window or (message.Stats.TotalClicks or 0) < 60 then readOwned(message) end
+            settle(message)
             stats = message.Stats
             local ok, err = pcall(step)
             if not ok then warn("[ToT Hub] Smart Macro: " .. tostring(err)) end
@@ -459,4 +502,4 @@ Tab:CreateToggle({
     Callback = function(state) options.upgrades = state end,
 })
 
-print("Smart Macro Loaded V1.00")
+print("Smart Macro Loaded V1.10")
