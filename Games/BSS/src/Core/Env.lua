@@ -62,6 +62,30 @@ function Env.hasFileSystem()
     return Env.readfile ~= nil and Env.writefile ~= nil and Env.isfile ~= nil
 end
 
+local getIdentity = firstFunction(getthreadidentity, getidentity, getthreadcontext)
+local setIdentity = firstFunction(setthreadidentity, setidentity, setthreadcontext)
+local full = nil
+if getIdentity and setIdentity then
+    local ok, level = pcall(getIdentity)
+    full = ok and level or nil
+end
+
+-- The game's own code can leave the calling thread with fewer rights than the executor gave it
+-- (seen on Delta: "lacking capability Plugin" for everything the window drew from that thread on).
+-- This gives them back; it does nothing where the executor has no such functions.
+function Env.restoreRights()
+    if full and getIdentity() ~= full then
+        pcall(setIdentity, full)
+    end
+end
+
+-- pcall for the game's own functions and modules: the thread keeps its rights.
+function Env.gameCall(fn, ...)
+    local result = table.pack(pcall(fn, ...))
+    Env.restoreRights()
+    return table.unpack(result, 1, result.n)
+end
+
 -- Wraps a service/instance so the game cannot detect the reference (when supported).
 function Env.cloneref(instance)
     if type(cloneref) == "function" then

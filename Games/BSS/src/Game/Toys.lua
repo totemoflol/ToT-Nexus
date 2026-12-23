@@ -14,6 +14,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local Movement = require("Game/Movement")
 local Input = require("Game/Input")
 local Remotes = require("Game/Remotes")
@@ -42,14 +43,14 @@ local function unmetRequirement(instance)
     if not (module and statReqs and type(statReqs.Check) == "function" and stats) then
         return nil -- cannot tell: the trip will
     end
-    local ok, requirements = pcall(require, module)
+    local ok, requirements = Env.gameCall(require, module)
     if not ok or type(requirements) ~= "table" then
         return nil
     end
     for _, requirement in ipairs(requirements) do
-        local checked, met = pcall(statReqs.Check, stats, { requirement })
+        local checked, met = Env.gameCall(statReqs.Check, stats, { requirement })
         if checked and met == false then
-            local described, text = pcall(statReqs.Description, requirement)
+            local described, text = Env.gameCall(statReqs.Description, requirement)
             return described and type(text) == "string" and text or tostring(requirement.Type)
         end
     end

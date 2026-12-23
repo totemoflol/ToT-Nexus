@@ -20,6 +20,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local GameModules = require("Game/GameModules")
 local Logger = require("Core/Logger")
 
@@ -110,9 +111,9 @@ local function loadAbilityIds()
     -- BeeAbilityDefs returns a function that builds the table (GameModules.get only takes tables).
     local defs = nil
     local node = game:GetService("ReplicatedStorage"):FindFirstChild("BeeAbilityDefs")
-    local okRequire, builder = pcall(require, node)
+    local okRequire, builder = Env.gameCall(require, node)
     if okRequire and type(builder) == "function" then
-        local okBuild, built = pcall(builder)
+        local okBuild, built = Env.gameCall(builder)
         defs = okBuild and built or nil
     end
     if type(defs) ~= "table" or not collectibles or type(collectibles.GetVisuals) ~= "function" then
@@ -123,7 +124,7 @@ local function loadAbilityIds()
     end
     for name, def in pairs(defs) do
         if type(def) == "table" and type(def.Collectible) == "table" then
-            local ok, _, icon = pcall(collectibles.GetVisuals, def.Collectible)
+            local ok, _, icon = Env.gameCall(collectibles.GetVisuals, def.Collectible)
             local id = ok and icon and tostring(icon):match("%d+")
             if id then
                 abilityIds[name] = id

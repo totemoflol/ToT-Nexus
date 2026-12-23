@@ -28,6 +28,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Logger = require("Core/Logger")
 local Config = require("Configuration/ConfigManager")
+local Env = require("Core/Env")
 local Runner = require("Features/Runner")
 local GameModules = require("Game/GameModules")
 local Movement = require("Game/Movement")
@@ -52,7 +53,7 @@ local function recipe(material)
     if not module or type(module.Get) ~= "function" then
         return nil
     end
-    local ok, result = pcall(module.Get, material)
+    local ok, result = Env.gameCall(module.Get, material)
     return ok and type(result) == "table" and result or nil
 end
 

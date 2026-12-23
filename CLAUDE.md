@@ -1624,6 +1624,9 @@ Cobalt, Festive) and never holds the route up: hatch a held egg (waits for an em
 job "Event Bee" (81). A failure waits 1 to 30 min and is no longer given up for ever. The Bees card shows what is next. Read live: Cobalt and
 Crimson 250 tickets, Tabby, Festive, Photon, Gummy, Puppy 500; the only claimers standing are Vicious and Gummy (not looked for: they
 cost 250 Stingers / 2500 Gumdrops). Offline: scene `events`. NOT seen live: a purchase or a claim (144 tickets there).
+Also fixed (seen live when the script started with the Progression tab open; it comes and goes): a call into the game's code can leave the
+thread with identity 2, and everything it draws after that fails with "lacking capability Plugin". Calls into game modules go through
+`Env.gameCall` and `TaskManager:Loop` calls `Env.restoreRights` before each pass (scene `rights`). Use `gameCall` for new ones.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from

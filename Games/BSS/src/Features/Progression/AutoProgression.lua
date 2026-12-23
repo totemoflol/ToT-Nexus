@@ -40,6 +40,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Info = require("Configuration/Info")
+local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local Backoff = require("Core/Backoff")
@@ -384,7 +385,7 @@ local function accessoryInfo(name)
     if not module or type(module.Get) ~= "function" then
         return nil
     end
-    local ok, info = pcall(module.Get, name)
+    local ok, info = Env.gameCall(module.Get, name)
     return ok and type(info) == "table" and info or nil
 end
 

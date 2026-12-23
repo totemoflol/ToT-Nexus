@@ -382,6 +382,13 @@ do
     newcclosure = function(f)
         return f
     end
+    IDENTITY = setmetatable({}, { __mode = "k" }) -- thread -> its rights, 8 like on Delta
+    getthreadidentity = function()
+        return IDENTITY[coroutine.running()] or 8
+    end
+    setthreadidentity = function(level)
+        IDENTITY[coroutine.running()] = level
+    end
     UPVALUES = {}
     debug = setmetatable({
         getupvalue = function(f, i)

@@ -14,6 +14,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 
 local TaskManager = {}
@@ -139,6 +140,7 @@ function TaskManager:Loop(name, interval, step)
     local thread = task.spawn(function()
         task.wait() -- let Add() register the token first
         while token and self:IsCurrent(name, token) do
+            Env.restoreRights()
             local ok, result = xpcall(step, debug.traceback)
             if not ok then
                 Logger.error(("Loop '%s' error: %s"):format(tostring(name), tostring(result)))

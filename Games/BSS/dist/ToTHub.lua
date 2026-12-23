@@ -1987,6 +1987,30 @@ function Env.hasFileSystem()
     return Env.readfile ~= nil and Env.writefile ~= nil and Env.isfile ~= nil
 end
 
+local getIdentity = firstFunction(getthreadidentity, getidentity, getthreadcontext)
+local setIdentity = firstFunction(setthreadidentity, setidentity, setthreadcontext)
+local full = nil
+if getIdentity and setIdentity then
+    local ok, level = pcall(getIdentity)
+    full = ok and level or nil
+end
+
+-- The game's own code can leave the calling thread with fewer rights than the executor gave it
+-- (seen on Delta: "lacking capability Plugin" for everything the window drew from that thread on).
+-- This gives them back; it does nothing where the executor has no such functions.
+function Env.restoreRights()
+    if full and getIdentity() ~= full then
+        pcall(setIdentity, full)
+    end
+end
+
+-- pcall for the game's own functions and modules: the thread keeps its rights.
+function Env.gameCall(fn, ...)
+    local result = table.pack(pcall(fn, ...))
+    Env.restoreRights()
+    return table.unpack(result, 1, result.n)
+end
+
 -- Wraps a service/instance so the game cannot detect the reference (when supported).
 function Env.cloneref(instance)
     if type(cloneref) == "function" then
@@ -2631,6 +2655,7 @@ BUNDLED_MODULES["Core/TaskManager"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 
 local TaskManager = {}
@@ -2756,6 +2781,7 @@ function TaskManager:Loop(name, interval, step)
     local thread = task.spawn(function()
         task.wait() -- let Add() register the token first
         while token and self:IsCurrent(name, token) do
+            Env.restoreRights()
             local ok, result = xpcall(step, debug.traceback)
             if not ok then
                 Logger.error(("Loop '%s' error: %s"):format(tostring(name), tostring(result)))
@@ -13561,6 +13587,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Info = require("Configuration/Info")
+local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local Backoff = require("Core/Backoff")
@@ -13905,7 +13932,7 @@ local function accessoryInfo(name)
     if not module or type(module.Get) ~= "function" then
         return nil
     end
-    local ok, info = pcall(module.Get, name)
+    local ok, info = Env.gameCall(module.Get, name)
     return ok and type(info) == "table" and info or nil
 end
 
@@ -14702,6 +14729,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Logger = require("Core/Logger")
 local Config = require("Configuration/ConfigManager")
+local Env = require("Core/Env")
 local Runner = require("Features/Runner")
 local GameModules = require("Game/GameModules")
 local Movement = require("Game/Movement")
@@ -14726,7 +14754,7 @@ local function recipe(material)
     if not module or type(module.Get) ~= "function" then
         return nil
     end
-    local ok, result = pcall(module.Get, material)
+    local ok, result = Env.gameCall(module.Get, material)
     return ok and type(result) == "table" and result or nil
 end
 
@@ -20419,6 +20447,7 @@ BUNDLED_MODULES["Game/GameModules"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local Services = require("Core/Services")
 local Logger = require("Core/Logger")
 
@@ -20456,7 +20485,7 @@ function GameModules.get(path)
         Logger.debug("Game module not found: " .. path)
         return nil
     end
-    local ok, result = pcall(require, node)
+    local ok, result = Env.gameCall(require, node)
     if not ok or type(result) ~= "table" then
         missingAt[path] = os.clock()
         warnOnce(path, "Could not load game module " .. path .. ": " .. tostring(result))
@@ -20473,11 +20502,11 @@ function GameModules.call(module, method, ...)
     if type(fn) ~= "function" then
         return false, "missing function " .. tostring(method)
     end
-    local ok, result = pcall(fn, module, ...)
+    local ok, result = Env.gameCall(fn, module, ...)
     if ok and result ~= nil then
         return true, result
     end
-    local okPlain, plainResult = pcall(fn, ...)
+    local okPlain, plainResult = Env.gameCall(fn, ...)
     if okPlain then
         return true, plainResult
     end
@@ -20530,7 +20559,7 @@ function GameModules.price(itemType, category)
         return nil
     end
     local package = { Type = itemType, Category = category, Amount = 1 }
-    local ok, result = pcall(module.GetCost, package, GameModules.stats())
+    local ok, result = Env.gameCall(module.GetCost, package, GameModules.stats())
     if not ok or type(result) ~= "table" then
         return nil
     end
@@ -25710,6 +25739,7 @@ BUNDLED_MODULES["Game/TokenKinds"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local GameModules = require("Game/GameModules")
 local Logger = require("Core/Logger")
 
@@ -25800,9 +25830,9 @@ local function loadAbilityIds()
     -- BeeAbilityDefs returns a function that builds the table (GameModules.get only takes tables).
     local defs = nil
     local node = game:GetService("ReplicatedStorage"):FindFirstChild("BeeAbilityDefs")
-    local okRequire, builder = pcall(require, node)
+    local okRequire, builder = Env.gameCall(require, node)
     if okRequire and type(builder) == "function" then
-        local okBuild, built = pcall(builder)
+        local okBuild, built = Env.gameCall(builder)
         defs = okBuild and built or nil
     end
     if type(defs) ~= "table" or not collectibles or type(collectibles.GetVisuals) ~= "function" then
@@ -25813,7 +25843,7 @@ local function loadAbilityIds()
     end
     for name, def in pairs(defs) do
         if type(def) == "table" and type(def.Collectible) == "table" then
-            local ok, _, icon = pcall(collectibles.GetVisuals, def.Collectible)
+            local ok, _, icon = Env.gameCall(collectibles.GetVisuals, def.Collectible)
             local id = ok and icon and tostring(icon):match("%d+")
             if id then
                 abilityIds[name] = id
@@ -26566,6 +26596,7 @@ BUNDLED_MODULES["Game/Toys"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local Movement = require("Game/Movement")
 local Input = require("Game/Input")
 local Remotes = require("Game/Remotes")
@@ -26594,14 +26625,14 @@ local function unmetRequirement(instance)
     if not (module and statReqs and type(statReqs.Check) == "function" and stats) then
         return nil -- cannot tell: the trip will
     end
-    local ok, requirements = pcall(require, module)
+    local ok, requirements = Env.gameCall(require, module)
     if not ok or type(requirements) ~= "table" then
         return nil
     end
     for _, requirement in ipairs(requirements) do
-        local checked, met = pcall(statReqs.Check, stats, { requirement })
+        local checked, met = Env.gameCall(statReqs.Check, stats, { requirement })
         if checked and met == false then
-            local described, text = pcall(statReqs.Description, requirement)
+            local described, text = Env.gameCall(statReqs.Description, requirement)
             return described and type(text) == "string" and text or tostring(requirement.Type)
         end
     end

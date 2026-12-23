@@ -14,6 +14,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local Services = require("Core/Services")
 local Logger = require("Core/Logger")
 
@@ -51,7 +52,7 @@ function GameModules.get(path)
         Logger.debug("Game module not found: " .. path)
         return nil
     end
-    local ok, result = pcall(require, node)
+    local ok, result = Env.gameCall(require, node)
     if not ok or type(result) ~= "table" then
         missingAt[path] = os.clock()
         warnOnce(path, "Could not load game module " .. path .. ": " .. tostring(result))
@@ -68,11 +69,11 @@ function GameModules.call(module, method, ...)
     if type(fn) ~= "function" then
         return false, "missing function " .. tostring(method)
     end
-    local ok, result = pcall(fn, module, ...)
+    local ok, result = Env.gameCall(fn, module, ...)
     if ok and result ~= nil then
         return true, result
     end
-    local okPlain, plainResult = pcall(fn, ...)
+    local okPlain, plainResult = Env.gameCall(fn, ...)
     if okPlain then
         return true, plainResult
     end
@@ -125,7 +126,7 @@ function GameModules.price(itemType, category)
         return nil
     end
     local package = { Type = itemType, Category = category, Amount = 1 }
-    local ok, result = pcall(module.GetCost, package, GameModules.stats())
+    local ok, result = Env.gameCall(module.GetCost, package, GameModules.stats())
     if not ok or type(result) ~= "table" then
         return nil
     end

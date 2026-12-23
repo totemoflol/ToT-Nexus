@@ -885,6 +885,33 @@ function SCENES.events()
     SIM.check("Red looks for the Crimson Bee", AP.eventStatus():find("Crimson", 1, true) ~= nil)
 end
 
+-- the game's code takes rights from the calling thread: they are given back, so the tabs go on drawing
+function SCENES.rights()
+    local GameModules = SIM.require("Game/GameModules")
+    local TaskManager = SIM.require("Core/TaskManager")
+    local after, passes, start = nil, 0, nil
+    task.spawn(function()
+        GameModules.call({
+            Get = function()
+                setthreadidentity(2)
+                return {}
+            end,
+        }, "Get")
+        after = getthreadidentity()
+    end)
+    TaskManager:Loop("rights", 0.5, function()
+        passes += 1
+        if passes == 2 then
+            start = getthreadidentity()
+        end
+        setthreadidentity(2)
+    end)
+    SIM.run(3)
+    TaskManager:Cancel("rights")
+    SIM.check("rights back after a call into the game", after == 8)
+    SIM.check("each pass of a loop starts with them", start == 8)
+end
+
 -- the same through the controls of the tab
 function SCENES.routeui()
     local AP = SIM.require("Features/Progression/AutoProgression")
