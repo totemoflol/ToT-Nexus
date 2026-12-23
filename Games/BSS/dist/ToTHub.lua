@@ -28535,7 +28535,7 @@ end
 BUNDLED_MODULES["Tabs/Order"] = function(...)
 --[[
     Tabs/Order.lua
-    Tabs in sidebar order (Atlas's order). Each entry names the module in
+    Tabs in sidebar order (Atlas's order; Progression and Hive are ToT Hub's own tabs). Each entry names the module in
     Tabs/ that builds the tab (it returns function(window)), the tab name and
     its options. Every button appears at once; the contents are built
     in this order, the open tab first (Loading/Bootstrap.lua).
@@ -28546,6 +28546,7 @@ return {
     { Module = "Tabs/Farming", Name = "Farming" },
     { Module = "Tabs/Combat", Name = "Combat" },
     { Module = "Tabs/Quests", Name = "Quests" },
+    { Module = "Tabs/Progression", Name = "Progression" },
     { Module = "Tabs/Planters", Name = "Planters" },
     { Module = "Tabs/Hive", Name = "Hive" },
     { Module = "Tabs/Toys", Name = "Toys" },
@@ -28642,12 +28643,107 @@ return function(window)
     return tab
 end
 end
+BUNDLED_MODULES["Tabs/Progression"] = function(...)
+--[[
+    Tabs/Progression.lua
+    Auto Progression (Features/Progression/): the route, what it farms and what it does with
+    the bees. In Atlas this is a folder of the Toys tab.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Env = require("Core/Env")
+local AutoProgression = require("Features/Progression/AutoProgression")
+
+return function(window)
+    local tab = window:AddTab({ Name = "Progression", Split = true })
+
+    local function notify(message)
+        window:Notify("Auto Progression", message)
+    end
+
+    -- Left column ------------------------------------------------------------
+    local main = tab:AddSection("Auto Progression")
+    main:AddSwitch({
+        Text = "Auto Progression",
+        Flag = "progression.enabled",
+        Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes. A route is built in; paste your own under Route",
+    })
+    local status = main:AddLabel({ Text = AutoProgression.status(), Sub = true })
+    main:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
+    main:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
+    main:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
+    main:AddSwitch({ Text = "Show Blender Messages", Flag = "progression.blendermessages", Tooltip = "A message on screen when the Blender takes, finishes or refuses an order" })
+
+    local route = tab:AddSection("Route")
+    local routeBox
+    routeBox = route:AddTextbox({
+        Placeholder = "Import Route",
+        Tooltip = "Paste a route (JSON) and press Enter",
+        Callback = function(text)
+            if type(text) ~= "string" or text == "" then
+                return
+            end
+            local _, message = AutoProgression.importRoute(text)
+            notify(message)
+            routeBox:Set("")
+        end,
+    })
+    local buttons = route:AddRow()
+    buttons:AddButton({
+        Text = "Export Route",
+        Callback = function()
+            local json = AutoProgression.exportRoute()
+            if Env.setclipboard and json then
+                Env.setclipboard(json)
+                notify("Exported route to clipboard")
+            else
+                notify("Clipboard is not available in this executor")
+            end
+        end,
+    })
+    buttons:AddButton({
+        Text = "Reset Route",
+        Callback = function()
+            AutoProgression.resetRoute()
+            notify("Using the built-in route")
+        end,
+    })
+    route:AddButton({
+        Text = "Reset Progress",
+        Callback = function()
+            AutoProgression.resetProgress()
+            notify("Route progress reset")
+        end,
+    })
+
+    -- Right column -----------------------------------------------------------
+    local field = tab:AddSection("Field", true)
+    field:AddSwitch({
+        Text = "Farm Best Field",
+        Flag = "progression.bestfield",
+        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
+    })
+    field:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
+
+    local bees = tab:AddSection("Bees", true)
+    bees:AddSwitch({ Text = "No Basic Bees", Flag = "progression.nobasic", Tooltip = "A Royal Jelly on every plain Basic Bee, bought when the honey is there (250k each). Gifted Basic Bees are left alone" })
+    bees:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
+    bees:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
+
+    tab:Loop("ui.progression", 2, function()
+        status:Set(AutoProgression.status())
+    end)
+
+    return tab
+end
+end
 BUNDLED_MODULES["Tabs/Quests"] = function(...)
 --[[
     Tabs/Quests.lua
     Atlas's Quests tab (folders and order from screenshots of Atlas v1.0):
     Auto Quest, one switch per quest giver, and "Quest Settings" for quest
-    farming. Auto Progression is in the Toys tab, as in Atlas.
+    farming. Auto Progression has its own tab.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -28896,15 +28992,14 @@ end
 BUNDLED_MODULES["Tabs/Toys"] = function(...)
 --[[
     Tabs/Toys.lua
-    Atlas's Toys tab. Folder order and the open folders (Progression,
-    Miscellaneous) are from screenshots of Atlas v1.0; closed folders are
+    Atlas's Toys tab (Auto Progression has its own tab, Tabs/Progression.lua).
+    Folder order and the open folder (Miscellaneous) are from screenshots of Atlas v1.0; closed folders are
     filled from Atlas's toys.* / dispensers.* / amulet.* config keys and
     handlers. ToT Hub's own extras follow Atlas's controls in the same folder.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local Pacer = require("Loading/Pacer")
@@ -28923,7 +29018,6 @@ local Amulets = require("Features/Toys/Amulets")
 local DapperShop = require("Features/Toys/DapperShop")
 local Beequips = require("Features/Hive/Beequips")
 local Mutations = require("Features/Hive/Mutations")
-local AutoProgression = require("Features/Progression/AutoProgression")
 
 -- Atlas has one switch per toy; each is one entry of ToT Hub's toys.list.
 local function toySwitch(section, text, toy)
@@ -29077,71 +29171,6 @@ return function(window)
     stickers:AddModal({ Text = "Stickers To Delete", Flag = "toys.deletestickers", Options = StickerNames })
     stickers:AddSlider({ Text = "Keep Of Each", Flag = "toys.deletekeep", Min = 0, Max = 10 })
 
-    -- [Atlas shot] status lines, Auto Progression, Show Blender Messages, an
-    -- "Import Route" box and Export / Reset Route buttons.
-    local progression = tab:AddSection("Progression")
-    progression:AddSwitch({
-        Text = "Auto Progression",
-        Flag = "progression.enabled",
-        Tooltip = "Works through the route in order: purchases, bees (hive slots + basic eggs), fields, codes. A route is built in; paste your own under Route",
-    })
-    local progressionStatus = progression:AddLabel({ Text = AutoProgression.status(), Sub = true })
-    progression:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
-    progression:AddSwitch({
-        Text = "Farm Best Field",
-        Flag = "progression.bestfield",
-        Tooltip = "Send Autofarm to the best field your bee count allows (quest farming comes first)",
-    })
-    progression:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
-    progression:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0" })
-    progression:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
-    progression:AddHeading("Bees")
-    progression:AddSwitch({ Text = "No Basic Bees", Flag = "progression.nobasic", Tooltip = "A Royal Jelly on every plain Basic Bee, bought when the honey is there (250k each). Gifted Basic Bees are left alone" })
-    progression:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
-    progression:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
-    progression:AddHeading("Route")
-    local routeBox
-    routeBox = progression:AddTextbox({
-        Placeholder = "Import Route",
-        Tooltip = "Paste a route (JSON) and press Enter",
-        Callback = function(text)
-            if type(text) ~= "string" or text == "" then
-                return
-            end
-            local _, message = AutoProgression.importRoute(text)
-            window:Notify("Auto Progression", message)
-            routeBox:Set("")
-        end,
-    })
-    local routeButtons = progression:AddRow()
-    routeButtons:AddButton({
-        Text = "Export Route",
-        Callback = function()
-            local json = AutoProgression.exportRoute()
-            if Env.setclipboard and json then
-                Env.setclipboard(json)
-                window:Notify("Auto Progression", "Exported route to clipboard")
-            else
-                window:Notify("Auto Progression", "Clipboard is not available in this executor")
-            end
-        end,
-    })
-    routeButtons:AddButton({
-        Text = "Reset Route",
-        Callback = function()
-            AutoProgression.resetRoute()
-            window:Notify("Auto Progression", "Using the built-in route")
-        end,
-    })
-    progression:AddButton({
-        Text = "Reset Progress",
-        Callback = function()
-            AutoProgression.resetProgress()
-            window:Notify("Auto Progression", "Route progress reset")
-        end,
-    })
-    progression:AddSwitch({ Text = "Show Blender Messages", Flag = "progression.blendermessages", Tooltip = "A message on screen when the Blender takes, finishes or refuses an order" })
-
     -- Right column -----------------------------------------------------------
     -- [Atlas shot] open, these four
     local misc = tab:AddSection("Miscellaneous", true)
@@ -29209,7 +29238,6 @@ return function(window)
         amuletStatus:Set("Status: " .. Amulets.status())
         timers:Set(Dispensers.describe())
         memoryStatus:Set(MemoryMatch.status())
-        progressionStatus:Set(AutoProgression.status())
         if Hive.owned() then
             cellsLabel:Set(("Cells unlocked: %d, empty: %d"):format(Hive.unlockedCount(), #Hive.emptyCells()))
         else
@@ -36595,7 +36623,7 @@ local MODERN_SIZES = {
     TitleBarHeight = 40,
     TopBarHeight = 40,
     SidebarWidth = 126, -- 8 margin + 110 card + 8 gap
-    SidebarButtonHeight = 25, -- all 12 tabs fit the default window
+    SidebarButtonHeight = 23, -- all 13 tabs fit the default window
     SidebarButtonGap = 2,
     ControlHeight = 24,
     ControlGap = 6,

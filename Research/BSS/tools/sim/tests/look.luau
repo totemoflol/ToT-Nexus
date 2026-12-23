@@ -11,7 +11,7 @@ for _, theme in ipairs(string.split(THEMES or "Galaxy", ",")) do
     SIM.settings("ui.theme=" .. theme)
     for _, wanted in
         ipairs(
-            string.split(TABS or "Home,Farming,Combat,Quests,Planters,Hive,Toys,RBC,Config,Debug,Console,Special", ",")
+            string.split(TABS or "Home,Farming,Combat,Quests,Progression,Planters,Hive,Toys,RBC,Config,Debug,Console,Special", ",")
         )
     do
         local name, folder = wanted:match("^([^/]+)/?(.*)$")

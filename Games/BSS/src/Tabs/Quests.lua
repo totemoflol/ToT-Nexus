@@ -2,7 +2,7 @@
     Tabs/Quests.lua
     Atlas's Quests tab (folders and order from screenshots of Atlas v1.0):
     Auto Quest, one switch per quest giver, and "Quest Settings" for quest
-    farming. Auto Progression is in the Toys tab, as in Atlas.
+    farming. Auto Progression has its own tab.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)

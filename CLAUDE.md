@@ -1582,6 +1582,10 @@ middle on average (13-24 before the last step), all killed in 3-7 s; 7 hits, 6 o
 in Bamboo Field. Build 78c00f8 before it also killed a level 6 Scorpion (15 s) and a level 4 Mantis (14 s), neither
 despawned. A full bag in the middle of a fight: offline only (scene `centre`).
 
+Changed 2026-12-23 (owner): Auto Progression moved from a folder of the Toys tab to its own tab (`Tabs/Progression.lua`, after
+Quests): Auto Progression, Route, Field, Bees. Same flags, so saved settings stay. "Only What Progression Needs" stays with
+the dispensers. Offline round clean; not seen in Roblox.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

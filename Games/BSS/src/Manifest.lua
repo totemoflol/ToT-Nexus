@@ -129,6 +129,7 @@ return {
     "Tabs/Home",
     "Tabs/Order",
     "Tabs/Planters",
+    "Tabs/Progression",
     "Tabs/Quests",
     "Tabs/RBC",
     "Tabs/Special",
