@@ -32,10 +32,11 @@ def quote(text):
 
 def previous_build():
     """The bundle Main.lua falls back to, from the git history."""
-    commit = re.search(r'ToT-Nexus/([0-9a-f]{40})/', read(os.path.join(SOURCE, 'Main.lua'))).group(1)
-    text = subprocess.run(['git', 'show', commit + ':Misc/BSS/AtlasX/dist/AtlasX.lua'], cwd=HERE,
+    commit, path = re.search(
+        r'PREVIOUS_BUILD = "' + re.escape(RAW) + r'([0-9a-f]+)/([^"]+)"', read(os.path.join(SOURCE, 'Main.lua'))).groups()
+    text = subprocess.run(['git', 'show', commit + ':' + path], cwd=HERE,
                           capture_output=True, text=True, check=True).stdout
-    return RAW + commit + '/Misc/BSS/AtlasX/dist/AtlasX.lua', text
+    return RAW + commit + '/' + path, text
 
 
 def run(test, pre='', dist=False, source=SOURCE, pictures=None):
