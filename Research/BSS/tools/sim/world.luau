@@ -496,6 +496,7 @@ do
         Planter = { PlasticPlanter = 100000 },
     }
     W.prices = PRICES
+    W.recipes = {} -- more Blender recipes: name -> { Ingredients, Time }
     module("ItemPackages", {
         Honey = { HoneyIcon = "rbxassetid://1472135114" },
         GetCost = function(p)
@@ -793,6 +794,7 @@ do
             end
             if name == "BlenderCommand" and a == "PlaceOrder" then
                 stats.BlenderState = { Recipe = b.Recipe, Count = b.Count, StartTime = stats.PlaytimeAtLoad + NOW - 90 }
+                return stats.BlenderState
             end
             if name == "BlenderCommand" and a == "StopOrder" then
                 stats.BlenderState = nil
@@ -823,7 +825,7 @@ do
                     Time = 300,
                 }
             end
-            return nil
+            return W.recipes[n]
         end,
     })
     module("Accessories", {

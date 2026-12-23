@@ -32,13 +32,12 @@ local HiveBuilder = require("Features/Hive/HiveBuilder")
 local HivePlans = require("Features/Hive/HivePlans")
 local Badges = require("Features/Farming/Badges")
 local AutoProgression = require("Features/Progression/AutoProgression")
-local Grind = require("Features/Progression/Grind")
 local Route = require("Features/Progression/Route")
 local Timeline = require("Features/Progression/Timeline")
 
 local ROUTE, STEP, PRESET = "progression.route", "progression.openstep", "progression.preset"
 local ALL_JELLY = 100000 -- what the Royal Jelly Budget box goes up to
-local MATERIALS = 6 -- lines under Next Goal
+local MATERIALS = 7 -- lines under Next Goal
 local GROUPS = { "tools", "accessories", "sprinklers", "planters", "gliders" }
 local NOT_SOLD = { ["Rage Guard"] = true, ["Bubble Guard"] = true, ["Fire Guard"] = true } -- no price in the game
 local ITEM_NOTES = {
@@ -303,7 +302,7 @@ return function(window)
     goalCard:AddSwitch({
         Text = "Farm Missing Materials",
         Flag = "progression.grind",
-        Tooltip = "Farms the fields that drop what the next item needs and claims the dispensers that give it. Quests go first",
+        Tooltip = "Farms the fields that drop what this goal needs and claims the dispensers that give it. Quests go first. If it only needs honey, your route's field is farmed",
     })
 
     local bees = tab:AddSection("Bees", true)
@@ -740,12 +739,17 @@ return function(window)
         local events, nextBee = AutoProgression.eventStatus()
         alwaysLines:Set({ { badges or "Badges", count or "-" }, { "Event bees", events } })
         badgeNote:Set((doing or "Badges are collected and farmed along the way") .. (nextBee and "\nNext event bee: " .. nextBee or ""))
-        local result = Grind.look()
-        goal:Set(result and Data.itemLabel(result.item) or "No materials needed", result and "Accent" or "Good", "")
+        local target = AutoProgression.goal() -- the one View Progress shows in white
+        local step = target and AutoProgression.route()[target.step]
+        goal:Set(target and (target.item and Data.itemLabel(target.item) or step and Route.label(step)) or "Nothing left to buy", target and "Accent" or "Good", "")
+        local cost = target and AutoProgression.goalCost(target)
         local shown = {}
-        for position, row in ipairs(result and result.rows or {}) do
-            if position <= MATERIALS then
-                shown[position] = {
+        if cost and cost.honey > 0 then
+            shown[1] = { "Honey", ("%s / %s"):format(Util.formatNumber(cost.have), Util.formatNumber(cost.honey)) }
+        end
+        for _, row in ipairs(cost and cost.rows or {}) do
+            if #shown < MATERIALS then
+                shown[#shown + 1] = {
                     ("%s - %s"):format(row.material:gsub("(%l)(%u)", "%1 %2"), row.where),
                     ("%s / %s"):format(Util.formatNumber(row.have), Util.formatNumber(row.need)),
                     row.field and "Good" or nil,

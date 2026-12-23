@@ -86,8 +86,12 @@ end
 --[[
     What to craft so that `amount` of `material` exists: returns
     recipeName, count, or nil, reason. A short ingredient is crafted first.
+    `keep` ({ Type = amount }) is left alone: other items need it.
 ]]
-local function plan(stats, material, amount, depth)
+local function plan(stats, material, amount, depth, keep)
+    local function free(kind)
+        return math.max(have(stats, kind) - (keep[kind] or 0), 0)
+    end
     local info = recipe(material)
     if not info then
         return nil, material .. " cannot be crafted"
@@ -101,7 +105,7 @@ local function plan(stats, material, amount, depth)
     local shortIngredient
     for _, ingredient in ipairs(info.Ingredients or {}) do
         local per = tonumber(ingredient.Amount) or 1
-        local units = math.floor(have(stats, ingredient.Type) / per)
+        local units = math.floor(free(ingredient.Type) / per)
         if units < affordable then
             affordable = units
             shortIngredient = ingredient
@@ -113,8 +117,8 @@ local function plan(stats, material, amount, depth)
     if depth >= DEPTH or not shortIngredient then
         return nil, ("missing %s for %s"):format(tostring(shortIngredient and shortIngredient.Type), material)
     end
-    local need = (tonumber(shortIngredient.Amount) or 1) - have(stats, shortIngredient.Type)
-    return plan(stats, shortIngredient.Type, need, depth + 1)
+    local need = (tonumber(shortIngredient.Amount) or 1) - free(shortIngredient.Type)
+    return plan(stats, shortIngredient.Type, need, depth + 1, keep)
 end
 
 --[[
@@ -143,6 +147,26 @@ function Blender.shortages(required, stats)
     return short
 end
 
+--[[
+    Adds to `keep` ({ Type = amount }) all that `required` takes, with the ingredients of what is still
+    to be crafted: an order for a later item must not use it up (one Royal Jelly at a time went into
+    Moon Charms for a mask while the guard ahead of it waited for ten).
+]]
+function Blender.reserve(keep, required)
+    local stats = GameModules.stats()
+    local function take(material: string, amount: number, depth: number)
+        local free = math.max(have(stats, material) - (keep[material] or 0), 0)
+        keep[material] = (keep[material] or 0) + amount
+        local info = amount > free and depth < DEPTH and recipe(material)
+        for _, ingredient in ipairs(info and info.Ingredients or {}) do
+            take(ingredient.Type, (amount - free) * (tonumber(ingredient.Amount) or 1), depth + 1)
+        end
+    end
+    for material, amount in pairs(required) do
+        take(material, amount, 1)
+    end
+end
+
 function Blender.craftable(material)
     return recipe(material) ~= nil
 end
@@ -150,9 +174,9 @@ end
 --[[
     Asks for `amount` of `material` to be crafted. Returns true when it can
     be done (an order will be placed, or one is running), false, reason when
-    not (not craftable, ingredients out of reach).
+    not (not craftable, ingredients out of reach). `keep`: see Blender.reserve.
 ]]
-function Blender.want(material, amount)
+function Blender.want(material, amount, keep)
     if not Config.get("progression.enabled") then
         return false, "Auto Progression is off"
     end
@@ -165,7 +189,7 @@ function Blender.want(material, amount)
     if not stats then
         return false, "no stats"
     end
-    local recipeName, count = plan(stats, material, amount, 1)
+    local recipeName, count = plan(stats, material, amount, 1, keep or {})
     if not recipeName then
         return false, count -- the reason
     end

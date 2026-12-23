@@ -1738,7 +1738,7 @@ features so it looks less like Atlas):
   Settings, Convert Settings = Converting, Face Settings = Look Direction, Star Settings = Stars, Custom Patterns = My Patterns, Combat = Gear In Fights,
   Main / Repeatable Quest Toggles = Story / Repeating Quests, Quest Settings = Doing Quests, Miscellaneous = Map Machines, Detected Features = Risky,
   Anti Lag = Less Lag (its switch: Lowest Graphics). Controls: "Farm X" = "X", "Face X" = "Look At X", Avoid Mobs = Fight Field Mobs, Destroy X =
-  Remove X, Dynamic Walk Speed = Scale Walk Speed, Tween Speed = Flight Speed, Anonymous Mode = Hide My Name. New names go into tooltips and log lines too.
+  Remove X, Dynamic Walk Speed = Scale Walk Speed, Tween Speed = Flight Speed, Anonymous Mode keeps its name (owner). New names go into tooltips and log lines too.
 Offline: test `atlas` (both builds), full round clean, tabs looked at in the drawn preview. Live (BJDHC1, test build 06b2340): the popup came by itself with
 the account's real `atlas/Preset 1.json` and the right list, nothing cut off; Only Convert saved it, loading it gave its field, speed and mobs, Atlas's
 files unchanged; the test config was deleted again. NOT seen live: Convert And Use pressed, the picker, pasted text, a config with a webhook in it.

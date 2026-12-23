@@ -56,7 +56,7 @@ local function fromBees(step)
 end
 
 function Timeline.build()
-    local route, working = AutoProgression.route(), AutoProgression.task()
+    local route, working = AutoProgression.route(), AutoProgression.goal()
     local done, open, beside = {}, {}, {}
     local seen = {} -- item -> true: listed once, also when two steps name it
     local stillOpen = {} -- item names not owned now (a planter bought before and used up since)

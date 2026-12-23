@@ -895,6 +895,123 @@ function SCENES.events()
     SIM.check("Red looks for the Crimson Bee", nextBee():find("Crimson", 1, true) ~= nil)
 end
 
+-- one goal at a time: what is farmed, Next Goal and View Progress are the same item (seen live 2026-12-23:
+-- seeds were farmed for the Blue Clay Planter, which also needs 95 Honeysuckle, while honey was saved for
+-- the Silver Soakers, and the Blender used up every Royal Jelly the Elite Blue Guard was waiting for)
+function SCENES.goal()
+    local AP = SIM.require("Features/Progression/AutoProgression")
+    local Blender = SIM.require("Features/Progression/Blender")
+    local Timeline = SIM.require("Features/Progression/Timeline")
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    local config = SIM.settings("ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.skipworse=false;progression.keephoney=0")
+    table.clear(world.badges)
+    world.noMonsters = true
+    world.stats.Badges = { Old = 15 } -- the Blender's gate is open
+    local function cost(honey, items)
+        local list = { { Category = "Honey", Amount = honey } }
+        for name, amount in pairs(items or {}) do
+            table.insert(list, { Type = name, Category = "Eggs", Amount = amount })
+        end
+        return list
+    end
+    local function made(items)
+        local list = {}
+        for name, amount in pairs(items) do
+            table.insert(list, { Type = name, Category = "Eggs", Amount = amount })
+        end
+        return { Ingredients = list, Time = 300 }
+    end
+    world.recipes.MoonCharm = made({ Pineapple = 5, Gumdrops = 5, RoyalJelly = 1 })
+    world.recipes.Glitter = made({ MoonCharm = 25 })
+    world.recipes.SoftWax = made({ Honeysuckle = 5, Oil = 1, RoyalJelly = 10 })
+    world.recipes.Oil = made({ SunflowerSeed = 50, RoyalJelly = 10 })
+    world.recipes.Enzymes = made({ Pineapple = 50 })
+    world.recipes.Gumdrops = made({ Blueberry = 3, Strawberry = 3, Pineapple = 3 })
+    world.prices.Accessory["Elite Blue Guard"] = cost(500, { BlueExtract = 3, Blueberry = 50, RoyalJelly = 5, MoonCharm = 15 })
+    world.prices.Eggs["Blue ClayPlanter"] = cost(1000, { BlueExtract = 15, SoftWax = 20 })
+    world.prices.Accessory["Beekeeper's Mask"] = cost(2000, { Glitter = 1 })
+    world.prices.Accessory["Honeycomb Belt"] = cost(3000, { Enzymes = 50 })
+    world.prices.Sprinkler = world.prices.Sprinkler or {}
+    world.prices.Sprinkler["Silver Soakers"] = cost(1e12)
+    local eggs = world.stats.Eggs
+    for name, amount in pairs({ BlueExtract = 1, Blueberry = 800, RoyalJelly = 0, MoonCharm = 15, SunflowerSeed = 283, Pineapple = 495,
+        Gumdrops = 104, Honeysuckle = 5, SoftWax = 0, Oil = 0, Enzymes = 0, Glitter = 0 }) do
+        eggs[name] = amount
+    end
+    world.stats.Accessories = { "Pouch" }
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        if action == "Purchase" then
+            table.insert(world.stats.Accessories, package.Type)
+        end
+        return true
+    end
+    config.set("progression.route", {
+        { Type = "Field", Data = { "Blue Flower Field" } },
+        { Type = "Purchase", Data = { "Elite Blue Guard", "Blue ClayPlanter", "Beekeeper's Mask", "Silver Soakers", "Honeycomb Belt" }, Craft = true, Continue = true },
+    })
+    local tab = SIM.window().TabsByName.Progression
+    tab:Select()
+    local function white()
+        for _, row in ipairs(Timeline.build().Rows) do
+            if row.State == "now" then
+                return row.Text
+            end
+        end
+    end
+    local function card()
+        for _, section in ipairs(tab.Sections) do
+            if section.Name == "Next Goal" then
+                local list = {}
+                for _, item in ipairs(section.Frame:GetDescendants()) do
+                    if item:IsA("TextLabel") and item.Text ~= "" and item.Name ~= "Label" then
+                        table.insert(list, item.Text)
+                    end
+                end
+                return table.concat(list, " | ")
+            end
+        end
+    end
+    local function same(name, field)
+        SIM.run(20)
+        local text = card()
+        SIM.print(white(), "/", text, "/", FarmState.override(), "/", (AP.doing()))
+        SIM.check(name .. ": View Progress, Next Goal and the farmer agree", white() == name and text:find(name, 1, true) ~= nil
+            and AP.doing():find(name:gsub("Clay Planter", "ClayPlanter"), 1, true) ~= nil and FarmState.override() == field)
+    end
+    SIM.run(4)
+    SIM.check("switched off: the first one open, in both", white() == "Elite Blue Guard" and card():find("Elite Blue Guard", 1, true) ~= nil)
+    SIM.settings("progression.grind=true;progression.enabled=true")
+    same("Silver Soakers", nil)
+    SIM.check("the honey is on the card", card():find("Honey", 1, true) ~= nil)
+    SIM.check("Royal Jelly for the guard is picked first", FarmState.grindTokens["Royal Jelly"] == true and not FarmState.grindTokens["Sunflower Seed"])
+    eggs.RoyalJelly = 4
+    SIM.run(20)
+    SIM.check("a few Royal Jelly are not used up on Moon Charms for the mask", not Blender.busy())
+    eggs.RoyalJelly = 26
+    local seen
+    for _ = 1, 40 do
+        SIM.run(0.5)
+        local order = world.stats.BlenderState
+        seen = seen or type(order) == "table" and order.Recipe or nil
+    end
+    SIM.check("enough: the extract for the guard is made", seen == "BlueExtract")
+    world.stats.BlenderState = nil
+    eggs.BlueExtract, eggs.RoyalJelly = 3, 5
+    SIM.run(15)
+    SIM.check("the guard is bought", SIM.logged("Purchasing Elite Blue Guard") ~= nil)
+    eggs.BlueExtract, eggs.RoyalJelly, eggs.MoonCharm = 0, 0, 0
+
+    -- nothing left that only needs honey
+    world.prices.Sprinkler["Silver Soakers"] = nil -- nobody sells it any more: skipped
+    eggs.Pineapple = 0
+    same("Beekeeper's Mask", "Pineapple Patch")
+    table.insert(world.stats.Accessories, "Beekeeper's Mask")
+    same("Honeycomb Belt", "Pineapple Patch")
+    -- only the planter is left: it is gone for after all, as far as fields go
+    table.insert(world.stats.Accessories, "Honeycomb Belt")
+    same("Blue Clay Planter", "Sunflower Field")
+end
+
 -- badges with Auto Progression: always collected; farmed until the Blender's gate opens, then only quick ones
 function SCENES.badges()
     local FarmState = SIM.require("Features/Farming/FarmState")

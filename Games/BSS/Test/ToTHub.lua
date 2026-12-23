@@ -14887,6 +14887,7 @@ local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
 local Toys = require("Game/Toys")
 local Blender = require("Features/Progression/Blender")
+local Materials = require("Features/Progression/Materials")
 
 local AutoProgression = {}
 
@@ -15340,8 +15341,8 @@ local function missingMaterials(price)
 end
 
 -- "done": owned already or bought; "busy": a purchase was tried; "wait":
--- saving honey (the route waits); "missing": materials are missing (the
--- next item is tried); "unsold": no shop sells it.
+-- saving honey (the route waits); "missing", what and the price: materials
+-- are missing (the next item is tried); "unsold": no shop sells it.
 local function buyItem(item, category)
     local name = gameName(item, category)
     local price = GameModules.price(name, category)
@@ -15350,19 +15351,14 @@ local function buyItem(item, category)
     end
     local missing = missingMaterials(price)
     if #missing > 0 then
-        local parts = {}
-        for _, entry in ipairs(missing) do
-            table.insert(parts, ("x%d %s"):format(entry.Amount, entry.Type))
-        end
-        setStatus(("Auto Progression (%s): Missing %s"):format(item, table.concat(parts, ", ")))
-        return "missing", statusText, missing
+        return "missing", missing, price
     end
     local honey = Player.honey()
     local cost = price.honey
     if cost > 0 and honeyBudget() < cost then
         setStatus(("Saving for %s (%s / %s honey)"):format(item, Util.formatNumber(honey), Util.formatNumber(cost)))
         logOnce("Auto Progression: " .. statusText)
-        return "wait"
+        return "wait", nil, price
     end
 
     -- The game wears whatever is bought at once (ItemPackages Accessory
@@ -15403,16 +15399,27 @@ local function buyItem(item, category)
     return "busy"
 end
 
-local craftRequested = false -- one Blender order per cycle, the first item's
+-- { step, item, materials = { Type = amount it costs }, missing, craft }: what this pass found short of
+-- materials, in route order
+local short = {}
+local held = nil -- { Type = amount } the item being saved for costs: not to be crafted away
 
-local function purchaseStep(step)
+local function amounts(price)
+    local materials = {}
+    for _, material in ipairs(price.materials) do
+        materials[material.Type] = (materials[material.Type] or 0) + material.Amount
+    end
+    return materials
+end
+
+local function purchaseStep(index, step)
     workItem = nil
     if step.Bees and Hive.beeCount() < step.Bees then
         setStatus(("Waiting for %d bees"):format(step.Bees))
         return "wait"
     end
     local stats = GameModules.stats()
-    local pending, pendingItem = nil, nil -- first "Missing ..." message of this step, and its item
+    local pending = false
     for _, item in ipairs(Route.dataList(step.Data)) do
         if not progress.skipped[item] then
             local category = AutoProgression.category(item)
@@ -15423,40 +15430,62 @@ local function purchaseStep(step)
             end
             if not AutoProgression.owns(stats, item, category)
                 and not (Config.get("progression.skipworse") and AutoProgression.isNoBetter(gameName(item, category), category)) then
-                local result, message, missing = buyItem(item, category)
-                if result == "missing" and step.Craft and not craftRequested then
-                    -- [Atlas] "Craft": true makes the Blender produce what the item lacks.
-                    for _, entry in ipairs(missing) do
-                        local ok, reason = Blender.want(entry.Type, entry.Amount)
-                        if ok then
-                            craftRequested = true
-                            message = message .. " (crafting " .. entry.Type .. ")"
-                            break
-                        end
-                        logOnce(("Auto Progression: cannot craft %s: %s"):format(entry.Type, tostring(reason)))
-                    end
-                end
+                local result, missing, price = buyItem(item, category)
                 if result == "unsold" then
                     progress.skipped[item] = true
                     saveProgress()
                     Logger.warn(("Auto Progression: %s is not sold in a shop that can be used; skipped"):format(item))
                 elseif result == "missing" then
-                    pending, pendingItem = pending or message, pendingItem or item
+                    pending = true
+                    table.insert(short, { step = index, item = item, missing = missing, materials = amounts(price), craft = step.Craft == true })
                 elseif result ~= "done" then
                     workItem = item
+                    held = price and amounts(price) or nil
                     return result -- "busy", "wait"
                 end
             end
         end
     end
-    if pending then
-        -- Everything buyable in this step is owned; the rest needs materials.
-        workItem = pendingItem
-        setStatus(pending)
-        logOnce(pending)
-        return step.Continue and "later" or "wait"
+    -- short: everything buyable in this step is owned; the rest needs materials
+    return not pending and "done" or step.Continue and "later" or "short"
+end
+
+-- [Atlas] "Craft": true makes the Blender produce what the items lack. One order per pass: for the
+-- first item within reach, then the next one from what that leaves, then the others.
+-- Returns the item and the material asked for.
+local function craft(stats)
+    local keep, later = {}, {}
+    if held then
+        Blender.reserve(keep, held)
     end
-    return "done"
+    local function order(entry)
+        for _, material in ipairs(entry.craft and entry.missing or {}) do
+            local ok, reason = Blender.want(material.Type, material.Amount, keep)
+            if ok then
+                return entry.item, material.Type
+            end
+            logOnce(("Auto Progression: cannot craft %s: %s"):format(material.Type, tostring(reason)))
+        end
+        return nil
+    end
+    for _, entry in ipairs(short) do
+        if Materials.reachable(entry.materials, stats) then
+            local item, material = order(entry)
+            if item then
+                return item, material
+            end
+            Blender.reserve(keep, entry.materials)
+        else
+            table.insert(later, entry)
+        end
+    end
+    for _, entry in ipairs(later) do
+        local item, material = order(entry)
+        if item then
+            return item, material
+        end
+    end
+    return nil
 end
 
 -- true when the route has nothing left to do about `item`: owned, skipped, or no better than what is worn
@@ -15467,7 +15496,7 @@ end
 
 --[[
     The items the route is short of materials for, in route order: { { item, materials = { Type =
-    amount the item costs } } }. Steps that wait for more bees are left out.
+    amount the item costs }, step = index } }. Steps that wait for more bees are left out.
 ]]
 function AutoProgression.shortItems()
     local stats = GameModules.stats()
@@ -15475,17 +15504,13 @@ function AutoProgression.shortItems()
     if type(stats) ~= "table" then
         return list
     end
-    for _, step in ipairs(AutoProgression.route()) do
+    for index, step in ipairs(AutoProgression.route()) do
         if step.Type == "Purchase" and Hive.beeCount() >= (tonumber(step.Bees) or 0) then
             for _, item in ipairs(Route.dataList(step.Data)) do
                 local category = AutoProgression.category(item)
                 local price = category and not settled(stats, item, category) and GameModules.price(gameName(item, category), category)
                 if price and #missingMaterials(price) > 0 then
-                    local materials = {}
-                    for _, material in ipairs(price.materials) do
-                        materials[material.Type] = (materials[material.Type] or 0) + material.Amount
-                    end
-                    table.insert(list, { item = item, materials = materials })
+                    table.insert(list, { step = index, item = item, materials = amounts(price) })
                 end
             end
         end
@@ -15518,6 +15543,35 @@ end
 -- complete. The last whole pass counts: currentStep() runs through the route during one.
 function AutoProgression.task()
     return Config.get("progression.enabled") and workingOn or nil
+end
+
+-- The same, or what it would start with: the first thing the route still needs. nil when it is complete.
+function AutoProgression.goal()
+    local task = AutoProgression.task()
+    if task then
+        return task
+    end
+    for index, step in ipairs(AutoProgression.route()) do
+        if step.Type == "Purchase" then
+            for _, item in ipairs(Route.dataList(step.Data)) do
+                if AutoProgression.itemState(item) == "open" then
+                    return { step = index, item = item }
+                end
+            end
+        elseif step.Type == "Codes" and not step.Group and #Route.dataList(step.Data) > 0 and not select(2, AutoProgression.stepState(step)) then
+            return { step = index }
+        end
+    end
+    return nil
+end
+
+-- What goal() still costs: { honey, have, rows (Materials.rows) }, nil when it is no item for sale.
+function AutoProgression.goalCost(goal)
+    local price = goal.item and AutoProgression.itemPrice(goal.item)
+    if not price then
+        return nil
+    end
+    return { honey = price.honey, have = Player.honey(), rows = Materials.rows(amounts(price), GameModules.stats()) }
 end
 
 -- The last thing it said about that, without the step: "Saving for Glider (1.2M / 5M honey)".
@@ -15893,18 +15947,33 @@ function AutoProgression.cycle()
     local bees = Hive.beeCount()
     local field = nil
     local beesIndex, beesStatus = nil, nil -- the bee goal still being worked on
-    local laterIndex, laterStatus, laterItem = nil, nil, nil -- the first "Continue" step that lacks materials
-    craftRequested = false
+    local laterIndex = nil -- the first "Continue" step that lacks materials
+    table.clear(short)
+    held = nil
     eventBees()
+    -- Only materials are missing: go for the item that can be got to, not simply the first one.
+    local function goForMaterials()
+        local stats = GameModules.stats()
+        local crafting, material = craft(stats)
+        local pick = Materials.pick(short, stats)
+        local parts = {}
+        for _, entry in ipairs(pick.missing) do
+            table.insert(parts, ("x%d %s"):format(entry.Amount, entry.Type))
+        end
+        currentIndex = pick.step
+        workingOn = { step = pick.step, item = pick.item }
+        setStatus(("Auto Progression (%s): Missing %s%s"):format(pick.item, table.concat(parts, ", "),
+            crafting == pick.item and (" (crafting %s)"):format(material) or ""))
+        logOnce(statusText)
+        return pick.step
+    end
     for index, step in ipairs(route) do
         currentIndex = index
         local result
         if step.Type == "Purchase" then
-            result = purchaseStep(step)
+            result = purchaseStep(index, step)
             if result == "later" then
-                if not laterIndex then
-                    laterIndex, laterStatus, laterItem = index, statusText, workItem
-                end
+                laterIndex = laterIndex or index
                 result = "done"
             end
         elseif step.Type == "Bees" then
@@ -15935,7 +16004,11 @@ function AutoProgression.cycle()
                 Logger.info("Auto Progression: farming " .. field)
                 Config.setLocal("autofarm.field1", field) -- this account's own
             end
+            if result == "short" then
+                return goForMaterials()
+            end
             workingOn = { step = index, item = step.Type == "Purchase" and workItem or nil }
+            craft(GameModules.stats())
             return index
         end
     end
@@ -15944,10 +16017,7 @@ function AutoProgression.cycle()
         Config.setLocal("autofarm.field1", field) -- this account's own
     end
     if laterIndex then
-        currentIndex = laterIndex
-        workingOn = { step = laterIndex, item = laterItem }
-        setStatus(laterStatus)
-        return laterIndex
+        return goForMaterials()
     end
     if beesIndex then
         currentIndex = beesIndex
@@ -16114,8 +16184,12 @@ end
 --[[
     What to craft so that `amount` of `material` exists: returns
     recipeName, count, or nil, reason. A short ingredient is crafted first.
+    `keep` ({ Type = amount }) is left alone: other items need it.
 ]]
-local function plan(stats, material, amount, depth)
+local function plan(stats, material, amount, depth, keep)
+    local function free(kind)
+        return math.max(have(stats, kind) - (keep[kind] or 0), 0)
+    end
     local info = recipe(material)
     if not info then
         return nil, material .. " cannot be crafted"
@@ -16129,7 +16203,7 @@ local function plan(stats, material, amount, depth)
     local shortIngredient
     for _, ingredient in ipairs(info.Ingredients or {}) do
         local per = tonumber(ingredient.Amount) or 1
-        local units = math.floor(have(stats, ingredient.Type) / per)
+        local units = math.floor(free(ingredient.Type) / per)
         if units < affordable then
             affordable = units
             shortIngredient = ingredient
@@ -16141,8 +16215,8 @@ local function plan(stats, material, amount, depth)
     if depth >= DEPTH or not shortIngredient then
         return nil, ("missing %s for %s"):format(tostring(shortIngredient and shortIngredient.Type), material)
     end
-    local need = (tonumber(shortIngredient.Amount) or 1) - have(stats, shortIngredient.Type)
-    return plan(stats, shortIngredient.Type, need, depth + 1)
+    local need = (tonumber(shortIngredient.Amount) or 1) - free(shortIngredient.Type)
+    return plan(stats, shortIngredient.Type, need, depth + 1, keep)
 end
 
 --[[
@@ -16171,6 +16245,26 @@ function Blender.shortages(required, stats)
     return short
 end
 
+--[[
+    Adds to `keep` ({ Type = amount }) all that `required` takes, with the ingredients of what is still
+    to be crafted: an order for a later item must not use it up (one Royal Jelly at a time went into
+    Moon Charms for a mask while the guard ahead of it waited for ten).
+]]
+function Blender.reserve(keep, required)
+    local stats = GameModules.stats()
+    local function take(material: string, amount: number, depth: number)
+        local free = math.max(have(stats, material) - (keep[material] or 0), 0)
+        keep[material] = (keep[material] or 0) + amount
+        local info = amount > free and depth < DEPTH and recipe(material)
+        for _, ingredient in ipairs(info and info.Ingredients or {}) do
+            take(ingredient.Type, (amount - free) * (tonumber(ingredient.Amount) or 1), depth + 1)
+        end
+    end
+    for material, amount in pairs(required) do
+        take(material, amount, 1)
+    end
+end
+
 function Blender.craftable(material)
     return recipe(material) ~= nil
 end
@@ -16178,9 +16272,9 @@ end
 --[[
     Asks for `amount` of `material` to be crafted. Returns true when it can
     be done (an order will be placed, or one is running), false, reason when
-    not (not craftable, ingredients out of reach).
+    not (not craftable, ingredients out of reach). `keep`: see Blender.reserve.
 ]]
-function Blender.want(material, amount)
+function Blender.want(material, amount, keep)
     if not Config.get("progression.enabled") then
         return false, "Auto Progression is off"
     end
@@ -16193,7 +16287,7 @@ function Blender.want(material, amount)
     if not stats then
         return false, "no stats"
     end
-    local recipeName, count = plan(stats, material, amount, 1)
+    local recipeName, count = plan(stats, material, amount, 1, keep or {})
     if not recipeName then
         return false, count -- the reason
     end
@@ -16342,18 +16436,16 @@ end
 BUNDLED_MODULES["Features/Progression/Grind"] = function(...)
 --[[
     Features/Progression/Grind.lua
-    Farm Missing Materials (Progression tab): farms what the next item of the route is short of.
-
-    The next item is the first one of the route that lacks materials a field gives. Its materials are broken down
-    through the Blender's recipes to what can be picked up (1500 Blue Extract -> 75,000 Blueberries
-    and 15,000 Royal Jelly), less what is on hand. Then, while the switch and Auto Progression are on:
-        fields      Autofarm is sent where the most needed ingredient drops, and its tokens are
-                    picked first. Quests, badges and sprouts go first (their overrides are stronger).
-        dispensers  the ones giving a needed ingredient are claimed even when they are not ticked
-    What neither gives (Stingers, vials ...) is only listed, with where it comes from.
-
-    Seen in the game: Blueberries in Pine Tree Forest, Pineapples in Pineapple Patch, Strawberries in
-    Strawberry Field. The other fields here are the ones the game names after them or of that colour.
+    Farm Missing Materials (Progression tab): farms what the goal of Auto Progression is short of
+    (AutoProgression.task: the same one View Progress and Next Goal show). While the switch and Auto
+    Progression are on:
+        fields      Autofarm is sent where the most needed ingredient drops. Quests, badges and sprouts
+                    go first (their overrides are stronger). A goal that only needs honey is saved for
+                    in the route's own field: nothing sends the farmer away.
+        tokens      what the goal is short of is picked first; while honey is saved, what the next item
+        dispensers  after it needs. The dispensers that give it are claimed even when they are not ticked
+    What neither gives (Stingers, vials ...) is only listed, with where it comes from
+    (Features/Progression/Materials.lua).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -16363,105 +16455,25 @@ local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local AutoProgression = require("Features/Progression/AutoProgression")
-local Blender = require("Features/Progression/Blender")
+local Materials = require("Features/Progression/Materials")
 local FarmState = require("Features/Farming/FarmState")
-local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
-local Hive = require("Game/Hive")
 
 local Grind = {}
 
 local SOURCE = "grind"
 local PRIORITY = 12 -- above Farm Best Field (10), below badges (15) and quests (20)
 local INTERVAL = 10
-local LOOK_SECONDS = 8
-
--- best field first
-local FIELDS = {
-    Blueberry = { "Pine Tree Forest", "Bamboo Field", "Blue Flower Field" },
-    Strawberry = { "Strawberry Field", "Mushroom Field" },
-    SunflowerSeed = { "Sunflower Field" },
-    Pineapple = { "Pineapple Patch" },
-}
-local TOKENS = { Blueberry = "Blueberry", Strawberry = "Strawberry", SunflowerSeed = "Sunflower Seed", Pineapple = "Pineapple" }
-local DISPENSERS = {
-    Blueberry = "Blueberry Dispenser",
-    Strawberry = "Strawberry Dispenser",
-    Treat = "Treat Dispenser",
-    Coconut = "Coconut Dispenser",
-    RoyalJelly = "Free Royal Jelly Dispenser",
-}
-local ELSEWHERE = {
-    Stinger = "Vicious Bee, mobs",
-    Coconut = "coconuts, crab",
-    RoyalJelly = "dispenser, tokens",
-}
 
 -- The needed ingredients' dispensers (read by Features/Toys/Dispensers; a plain table, so the Toys
 -- tab can be built without touching a game module).
 Grind.dispensers = {}
 
-local looked, lookedAt = nil, -math.huge
 local current = nil -- the ingredient being farmed
 
 local function on()
     return Config.get("progression.enabled") == true and Config.get("progression.grind") == true
-end
-
-local function fieldFor(material)
-    local bees = Hive.beeCount()
-    for _, field in ipairs(FIELDS[material] or {}) do
-        local info = Data.FieldInfo[field]
-        if info and info.bees <= bees and not Safety.avoided(field) then
-            return field
-        end
-    end
-    return nil
-end
-
---[[
-    { item = name, rows = { { material, have, need, field, where } } } of the item to farm for (the ingredients still short, the ones a field gives first, most missing first), or
-    nil. Reads game modules: only from loops, never while the tabs are built.
-]]
-function Grind.look()
-    if os.clock() - lookedAt < LOOK_SECONDS then
-        return looked
-    end
-    lookedAt, looked = os.clock(), nil
-    local stats = GameModules.stats()
-    for _, short in ipairs(stats and AutoProgression.shortItems() or {}) do
-        local rows = {}
-        for material, missing in pairs(Blender.shortages(short.materials, stats)) do
-            if not Blender.craftable(material) then
-                local field = fieldFor(material)
-                table.insert(rows, {
-                    material = material,
-                    have = (GameModules.itemCount(material)),
-                    need = (GameModules.itemCount(material)) + missing,
-                    missing = missing,
-                    field = field,
-                    where = field or ELSEWHERE[material] or (string.find(material, "Vial$") and "Nectar Condenser") or "planters, quests",
-                })
-            end
-        end
-        table.sort(rows, function(a, b)
-            if (a.field ~= nil) ~= (b.field ~= nil) then
-                return a.field ~= nil
-            end
-            if a.missing ~= b.missing then
-                return a.missing > b.missing
-            end
-            return a.material < b.material
-        end)
-        -- an item that only waits for things no field gives is passed over for one that can be farmed for
-        looked = looked or { item = short.item, rows = rows }
-        if rows[1] and rows[1].field then
-            looked = { item = short.item, rows = rows }
-            break
-        end
-    end
-    return looked
 end
 
 local function clear()
@@ -16475,17 +16487,31 @@ local function step()
     if not on() then
         return clear()
     end
-    local result = Grind.look()
+    local stats = GameModules.stats()
+    if type(stats) ~= "table" then
+        return -- not to be read just now: as it was
+    end
+    local goal = AutoProgression.task()
+    local cost = goal and AutoProgression.goalCost(goal)
+    local rows = cost and cost.rows or {}
+    local gather = rows
+    if #rows == 0 then
+        local after = Materials.pick(AutoProgression.shortItems(), stats)
+        gather = after and Materials.rows(after.materials, stats) or {}
+    end
     table.clear(FarmState.grindTokens)
     table.clear(Grind.dispensers)
+    for _, row in ipairs(gather) do
+        local dispenser, token = Materials.DISPENSERS[row.material], Materials.TOKENS[row.material]
+        if dispenser then
+            Grind.dispensers[dispenser] = true
+        end
+        if token then
+            FarmState.grindTokens[token] = true
+        end
+    end
     local pick
-    for _, row in ipairs(result and result.rows or {}) do
-        if DISPENSERS[row.material] then
-            Grind.dispensers[DISPENSERS[row.material]] = true
-        end
-        if TOKENS[row.material] then
-            FarmState.grindTokens[TOKENS[row.material]] = true
-        end
+    for _, row in ipairs(rows) do
         -- the ingredient being farmed is finished before the next one is started
         if row.field and (not pick or row.material == current) then
             pick = row
@@ -16497,9 +16523,9 @@ local function step()
     end
     if pick.material ~= current then
         current = pick.material
-        Logger.info(("Auto Progression: farming %s in %s for the %s"):format(pick.material, pick.field, Data.itemLabel(result.item)))
+        Logger.info(("Auto Progression: farming %s in %s for the %s"):format(pick.material, pick.field, Data.itemLabel(goal.item)))
     end
-    FarmState.setOverride(SOURCE, pick.field, PRIORITY, ("%s for the %s"):format(pick.material, Data.itemLabel(result.item)))
+    FarmState.setOverride(SOURCE, pick.field, PRIORITY, ("%s for the %s"):format(pick.material, Data.itemLabel(goal.item)))
 end
 
 function Grind.init()
@@ -16509,12 +16535,136 @@ function Grind.init()
         TaskManager:Cancel("progression.grind")
         clear()
     end)
-    Config.onChanged("progression.route", function()
-        lookedAt = -math.huge
-    end)
 end
 
 return Grind
+end
+BUNDLED_MODULES["Features/Progression/Materials"] = function(...)
+--[[
+    Features/Progression/Materials.lua
+    Where the materials of route items come from, and which item to go for first.
+
+        Materials.rows(materials, stats)  -> { { material, have, need, missing, field, where, reach } }
+            what { Type = amount } is short of, broken down through the Blender's recipes to what can be
+            picked up (1500 Blue Extract -> 75,000 Blueberries and 15,000 Royal Jelly)
+        Materials.pick(list, stats)       -> the entry of { { item, materials }, ... } to go for
+
+    One item is gone for at a time, and everything (the farmer, Next Goal, View Progress) follows it:
+    the first one that can be got to without planters or quests. An item short of Honeysuckle used to
+    send the farmer to its other ingredients for days without coming any closer.
+
+    Seen in the game: Blueberries in Pine Tree Forest, Pineapples in Pineapple Patch, Strawberries in
+    Strawberry Field. The other fields here are the ones the game names after them or of that colour.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Blender = require("Features/Progression/Blender")
+local Safety = require("Features/Farming/Safety")
+local Data = require("Game/Data")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+
+local Materials = {}
+
+-- best field first
+local FIELDS = {
+    Blueberry = { "Pine Tree Forest", "Bamboo Field", "Blue Flower Field" },
+    Strawberry = { "Strawberry Field", "Mushroom Field" },
+    SunflowerSeed = { "Sunflower Field" },
+    Pineapple = { "Pineapple Patch" },
+}
+local ELSEWHERE = { -- comes in along the way
+    Stinger = "Vicious Bee, mobs",
+    Coconut = "coconuts, crab",
+    RoyalJelly = "dispenser, tokens",
+}
+-- material -> its token's name (Game/TokenKinds)
+Materials.TOKENS = {
+    Blueberry = "Blueberry",
+    Strawberry = "Strawberry",
+    SunflowerSeed = "Sunflower Seed",
+    Pineapple = "Pineapple",
+    RoyalJelly = "Royal Jelly",
+}
+Materials.DISPENSERS = {
+    Blueberry = "Blueberry Dispenser",
+    Strawberry = "Strawberry Dispenser",
+    Treat = "Treat Dispenser",
+    Coconut = "Coconut Dispenser",
+    RoyalJelly = "Free Royal Jelly Dispenser",
+}
+
+local function fieldFor(material)
+    local bees = Hive.beeCount()
+    for _, field in ipairs(FIELDS[material] or {}) do
+        local info = Data.FieldInfo[field]
+        if info and info.bees <= bees and not Safety.avoided(field) then
+            return field
+        end
+    end
+    return nil
+end
+
+-- Reads game modules: only from loops, never while the tabs are built. What a field gives comes
+-- first, then what is missing most.
+function Materials.rows(materials, stats)
+    local rows = {}
+    for material, missing in pairs(Blender.shortages(materials, stats)) do
+        if not Blender.craftable(material) then
+            local field, elsewhere = fieldFor(material), ELSEWHERE[material]
+            local vial = string.find(material, "Vial$") ~= nil
+            local have = GameModules.itemCount(material)
+            table.insert(rows, {
+                material = material,
+                have = have,
+                need = have + missing,
+                missing = missing,
+                field = field,
+                where = field or elsewhere or vial and "Nectar Condenser" or "planters, quests",
+                reach = field ~= nil or elsewhere ~= nil
+                    or Config.get(vial and "toys.nectarcondenser" or "planters.enabled") == true,
+            })
+        end
+    end
+    table.sort(rows, function(a, b)
+        if (a.field ~= nil) ~= (b.field ~= nil) then
+            return a.field ~= nil
+        end
+        if a.missing ~= b.missing then
+            return a.missing > b.missing
+        end
+        return a.material < b.material
+    end)
+    return rows
+end
+
+-- True when all that is missing comes from fields, dispensers, mobs or the Blender (or planters / the
+-- condenser, while they are used).
+function Materials.reachable(materials, stats)
+    for _, row in ipairs(Materials.rows(materials, stats)) do
+        if not row.reach then
+            return false
+        end
+    end
+    return true
+end
+
+-- The first within reach; without one the first a field gives something for, else the first.
+function Materials.pick(list, stats)
+    local farmable
+    for _, entry in ipairs(list) do
+        if Materials.reachable(entry.materials, stats) then
+            return entry
+        end
+        local first = not farmable and Materials.rows(entry.materials, stats)[1]
+        farmable = farmable or first and first.field and entry or nil
+    end
+    return farmable or list[1]
+end
+
+return Materials
 end
 BUNDLED_MODULES["Features/Progression/Route"] = function(...)
 --[[
@@ -16800,7 +16950,7 @@ local function fromBees(step)
 end
 
 function Timeline.build()
-    local route, working = AutoProgression.route(), AutoProgression.task()
+    local route, working = AutoProgression.route(), AutoProgression.goal()
     local done, open, beside = {}, {}, {}
     local seen = {} -- item -> true: listed once, also when two steps name it
     local stillOpen = {} -- item names not owned now (a planter bought before and used up since)
@@ -30053,7 +30203,7 @@ return function(window)
 
     -- [Atlas shot] in this order
     local debug = tab:AddSection("General")
-    debug:AddSwitch({ Text = "Hide My Name", Flag = "misc.anonymous", Tooltip = "Show your username as X on your hive slot, the hive pad and the leaderboards, and hide the player list" })
+    debug:AddSwitch({ Text = "Anonymous Mode", Flag = "misc.anonymous", Tooltip = "Show your username as X on your hive slot, the hive pad and the leaderboards, and hide the player list" })
     debug:AddSwitch({ Text = "Round Button", Flag = "ui.mobilebutton" })
     debug:AddSwitch({ Text = "Show Console", Flag = "ui.console" })
     debug:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
@@ -31219,13 +31369,12 @@ local HiveBuilder = require("Features/Hive/HiveBuilder")
 local HivePlans = require("Features/Hive/HivePlans")
 local Badges = require("Features/Farming/Badges")
 local AutoProgression = require("Features/Progression/AutoProgression")
-local Grind = require("Features/Progression/Grind")
 local Route = require("Features/Progression/Route")
 local Timeline = require("Features/Progression/Timeline")
 
 local ROUTE, STEP, PRESET = "progression.route", "progression.openstep", "progression.preset"
 local ALL_JELLY = 100000 -- what the Royal Jelly Budget box goes up to
-local MATERIALS = 6 -- lines under Next Goal
+local MATERIALS = 7 -- lines under Next Goal
 local GROUPS = { "tools", "accessories", "sprinklers", "planters", "gliders" }
 local NOT_SOLD = { ["Rage Guard"] = true, ["Bubble Guard"] = true, ["Fire Guard"] = true } -- no price in the game
 local ITEM_NOTES = {
@@ -31490,7 +31639,7 @@ return function(window)
     goalCard:AddSwitch({
         Text = "Farm Missing Materials",
         Flag = "progression.grind",
-        Tooltip = "Farms the fields that drop what the next item needs and claims the dispensers that give it. Quests go first",
+        Tooltip = "Farms the fields that drop what this goal needs and claims the dispensers that give it. Quests go first. If it only needs honey, your route's field is farmed",
     })
 
     local bees = tab:AddSection("Bees", true)
@@ -31927,12 +32076,17 @@ return function(window)
         local events, nextBee = AutoProgression.eventStatus()
         alwaysLines:Set({ { badges or "Badges", count or "-" }, { "Event bees", events } })
         badgeNote:Set((doing or "Badges are collected and farmed along the way") .. (nextBee and "\nNext event bee: " .. nextBee or ""))
-        local result = Grind.look()
-        goal:Set(result and Data.itemLabel(result.item) or "No materials needed", result and "Accent" or "Good", "")
+        local target = AutoProgression.goal() -- the one View Progress shows in white
+        local step = target and AutoProgression.route()[target.step]
+        goal:Set(target and (target.item and Data.itemLabel(target.item) or step and Route.label(step)) or "Nothing left to buy", target and "Accent" or "Good", "")
+        local cost = target and AutoProgression.goalCost(target)
         local shown = {}
-        for position, row in ipairs(result and result.rows or {}) do
-            if position <= MATERIALS then
-                shown[position] = {
+        if cost and cost.honey > 0 then
+            shown[1] = { "Honey", ("%s / %s"):format(Util.formatNumber(cost.have), Util.formatNumber(cost.honey)) }
+        end
+        for _, row in ipairs(cost and cost.rows or {}) do
+            if #shown < MATERIALS then
+                shown[#shown + 1] = {
                     ("%s - %s"):format(row.material:gsub("(%l)(%u)", "%1 %2"), row.where),
                     ("%s / %s"):format(Util.formatNumber(row.have), Util.formatNumber(row.need)),
                     row.field and "Good" or nil,

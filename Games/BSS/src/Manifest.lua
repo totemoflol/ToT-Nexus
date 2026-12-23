@@ -78,6 +78,7 @@ return {
     "Features/Progression/AutoProgression",
     "Features/Progression/Blender",
     "Features/Progression/Grind",
+    "Features/Progression/Materials",
     "Features/Progression/Route",
     "Features/Progression/Timeline",
     "Features/Quests/AntChallenge",
