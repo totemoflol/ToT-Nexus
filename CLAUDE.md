@@ -1709,7 +1709,18 @@ Changed 2026-12-23 (owner): Progression > View Progress opens a list over the wi
 tasks green with a tick, the current one white, the next 8 grey with their price, then the goals beside the shopping (bees, hives). What
 Auto Progression buys is kept with its time in `progress.bought` (the account's cache/progression file, last 100; "Try Skipped Items Again"
 keeps it); what was owned before has no time. `AutoProgression.task()` = what the last whole pass ended with. Offline scene `progress`.
-Live (BJDHC1, test build 5c9e6cb): 18 done, Bubble Wand white (it was saving for it), nothing cut off. NOT seen live: a purchase moving up.
+Live (BJDHC1, test build 5c9e6cb): 18 done, Bubble Wand white (it was saving for it), nothing cut off. The Bubble Wand it bought later moved up with its time.
+
+Changed 2026-12-23 (owner: a Honeystorm lags the accounts): Debug > Anti Lag has Anti Honeystorm (`antilag.honeystorm`: no fog at all, and no
+honey tokens while a storm runs) and Remove Honey Tokens (`antilag.removehoney`: never), both off by default and undone when switched off
+(`Features/Misc/Honeystorm.lua`). Read from the game: the storm is server code (`ServerStorage.Honeystorm`), nothing on the client names it; the
+fog is Lighting's (yellow all day, FogEnd 2200 by day, 9800 at night); each token is built by `ReplicatedStorage.CollectiblesAnimator.Spawn(data)`
+(part, two decals, endless tween, sparkles, sound, a 30 Hz loop over all). Our Spawn in that module's table leaves honey tokens (icon
+1472135114, not treasures) out. The server decides pickups by position: of 5 collected tokens 4 had never been drawn. A storm is told by 10+
+honey tokens within 5 s in 3+ parts of the map. Offline scene `honeystorm`. Live (BJDHC1, test build 44f65ff) with a FAKE storm, 800 honey tokens made
+through the game's own Spawn, standing at the hive: 22.7 and 21.8 FPS without, 40.8 with (idle 43); 800 tokens already there were taken away at once.
+NOT seen live: a real storm (the account lacks the 4 Legendary bee types it needs), so its fog and token rate are assumed; the log line
+"Honeystorm: ... fog from N studs" tells next time. BJDHC1 has Anti Honeystorm on.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
