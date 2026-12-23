@@ -245,7 +245,7 @@ local function run(alive)
     local window = math.clamp(roundTrip + 0.1, 0.2, 0.8)
     local sent = {} -- { time, potatoes, golden, spent beyond the sale }
     local pending = {} -- purchases the server's counts do not show yet: { time, action }
-    local priceSince, lastStep = nil, 0
+    local priceSince, lastStep, lastAnswer = nil, 0, 0
     local genRate, goldenRate, income = nil, nil, 0
     local earned, runs, begun, lastPoints = 0, 0, os.clock(), 0
     local ending, lastTry, lastSay = false, 0, 0
@@ -356,7 +356,7 @@ local function run(alive)
                     discount = discount, left = left, genValue = genValue, clickValue = clickValue,
                     income = income, golden = rate * goldenPrice / perPotato, rate = rate,
                     goldenFactor = full.OwnedGamepasses and full.OwnedGamepasses.double_golden and 2 or 1,
-                }, data.generators, data.upgrades)
+                }, data.generators, data.upgrades, 25)
                 if #actions == 0 and priceSince and Smart.holdGolden(goldenPrice,
                     priceSince + PRICE_EVERY - now, started + COOLDOWN - now) then
                     sell.golden = 0
@@ -383,21 +383,19 @@ local function run(alive)
     end
 
     -- The server answers every purchase with a message holding all counts. Each count
-    -- that moved confirms that many of the oldest orders; the rest were refused if
-    -- nothing came back in time.
+    -- that moved confirms that many orders. After a burst the answers trickle in late (each is
+    -- the whole save), so orders only count as refused once the answers have stopped.
     local function confirm(name, before, after)
         for id, count in pairs(after) do
             local moved = count - (before[id] or 0)
             local action = name or (moved > 0 and "PurchaseGenerator" or "DeleteGenerator")
-            local open = math.abs(moved)
-            local i = 1
-            while open > 0 and i <= #pending do
-                local a = pending[i][2]
-                if a[1] == action and a[2] == id then
-                    table.remove(pending, i)
-                    open = open - 1
-                else
-                    i = i + 1
+            for _ = 1, math.abs(moved) do
+                for i, p in ipairs(pending) do
+                    if p[2][1] == action and p[2][2] == id then
+                        -- answered in order: whatever was sent before it was refused
+                        for _ = 1, i do table.remove(pending, 1) end
+                        break
+                    end
                 end
             end
         end
@@ -405,12 +403,16 @@ local function run(alive)
     local function settle(message)
         if message.Generators and message.ClickUpgrades then
             local ownedBefore, levelsBefore = owned, levels
+            lastAnswer = os.clock()
             readOwned(message)
             confirm(nil, ownedBefore, owned)
             confirm("PurchaseClickUpgrade", levelsBefore, levels)
         end
-        local late = os.clock() - window
-        while pending[1] and pending[1][1] < late do table.remove(pending, 1) end
+        local now = os.clock()
+        while pending[1] and now - pending[1][1] > window
+            and (now - lastAnswer > window or now - pending[1][1] > 3) do
+            table.remove(pending, 1)
+        end
     end
 
     connections[1] = remotes.DataUpdated.OnClientEvent:Connect(function(message)
@@ -517,4 +519,4 @@ Tab:CreateToggle({
     Callback = function(state) options.upgrades = state end,
 })
 
-print("Smart Macro Loaded V1.20")
+print("Smart Macro Loaded V1.30")
