@@ -7166,7 +7166,7 @@ local Hive = require("Game/Hive")
 
 local BoostedField = {}
 
-local PRIORITY = 14 -- below quests (20) and badges (15)
+local PRIORITY = 21 -- above quests (20) and badges (15): a boost is over in 15 minutes, they can wait
 local MIN_LEFT = 20 -- seconds: not worth a trip for less
 local current = nil
 
@@ -32490,7 +32490,7 @@ return function(window)
     toys:AddHeading("Boosters")
     toys:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
     toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
-    toys:AddSwitch({ Text = "Farm Boosted Field", Flag = "toys.farmboosted", Tooltip = "While a field has a boost of yours (boosters, dice), Autofarm works there" })
+    toys:AddSwitch({ Text = "Farm Boosted Field", Flag = "toys.farmboosted", Tooltip = "While a field has a boost of yours (boosters, dice), Autofarm works there. It goes before quests and badges, they can wait 15 minutes" })
     toys:AddModal({ Text = "Ignore Boosts In", Flag = "toys.boosterblacklist", Options = Fields.names, Tooltip = "Boosts of these fields are ignored" })
     toys:AddHeading("Timers")
     local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })

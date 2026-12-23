@@ -21,7 +21,7 @@ local Hive = require("Game/Hive")
 
 local BoostedField = {}
 
-local PRIORITY = 14 -- below quests (20) and badges (15)
+local PRIORITY = 21 -- above quests (20) and badges (15): a boost is over in 15 minutes, they can wait
 local MIN_LEFT = 20 -- seconds: not worth a trip for less
 local current = nil
 
