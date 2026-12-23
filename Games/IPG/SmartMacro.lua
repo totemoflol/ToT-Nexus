@@ -308,7 +308,9 @@ local function run(alive)
         local potatoPrice, goldenPrice = prices.Potato or 1, prices.Golden or 10
         local sale = sell.potatoes * potatoPrice + sell.golden * goldenPrice
         local cash = math.max(0, (stats.Cash or 0) - spent) + sale
+        local sold = false
         local function sellNow()
+            sold = true
             if sell.potatoes >= 1 then fire("SellPotatoes", sell.potatoes) end
             if sell.golden >= 1 then fire("SellGoldenPotatoes", sell.golden) end
         end
@@ -370,7 +372,7 @@ local function run(alive)
                 sell.spent = math.max(0, total - sale)
             end
         end
-        if sell.potatoes > 0 or sell.golden > 0 or sell.spent > 0 then sent[#sent + 1] = sell end
+        if sold and (sell.potatoes > 0 or sell.golden > 0 or sell.spent > 0) then sent[#sent + 1] = sell end
 
         if now - lastSay >= 0.5 then
             lastSay = now
