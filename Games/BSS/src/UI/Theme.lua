@@ -238,6 +238,19 @@ Theme.Themes = {
         Orbs = { rgb(214, 158, 36), rgb(52, 140, 214) },
     }),
 
+    -- Black and the green of the ToT Hub picture.
+    ["Neon"] = modern({
+        window = rgb(5, 9, 6), sidebar = rgb(10, 16, 11), section = rgb(13, 20, 14),
+        header = rgb(20, 31, 21), control = rgb(29, 45, 31),
+        accent = rgb(78, 228, 44), accent2 = rgb(178, 255, 120), text = rgb(240, 252, 238),
+    }, {
+        Kind = "ambient",
+        Gradient = { rgb(9, 20, 10), rgb(2, 5, 3) },
+        Rotation = 120,
+        Orbs = { rgb(40, 190, 24), rgb(18, 120, 52) },
+        Stars = 24,
+    }),
+
     -- Animated scenes ----------------------------------------------------------
     ["Galaxy"] = modern({
         window = rgb(9, 7, 22), sidebar = rgb(14, 11, 33), section = rgb(17, 13, 40),
@@ -379,7 +392,7 @@ Theme.Themes = {
 }
 
 Theme.Order = {
-    "ToT", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
+    "ToT", "Neon", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
     "Midnight", "Mint", "Rose", "Violet", "Ember", "Sunset",
 }
 

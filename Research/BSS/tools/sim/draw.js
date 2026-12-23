@@ -11,7 +11,7 @@ function at(list,t){if(t<=list[0][0])return list[0][1];for(let i=1;i<list.length
 function css(g,base,bt){const ts=[...new Set([...g.c.map(k=>k[0]),...g.t.map(k=>k[0])])].sort((a,b)=>a-b);const r=((g.rot%360)+360)%360*Math.PI/180;const sh=g.ox*Math.cos(r)+g.oy*Math.sin(r);
 const stops=ts.map(t=>{const c=at(g.c,t).map((v,i)=>Math.round(v*base[i]/255));return `${rgba(c,1-(1-bt)*(1-at(g.t,t)))} ${((t+sh)*100).toFixed(2)}%`});return `linear-gradient(${(g.rot+90).toFixed(2)}deg,${stops.join(',')})`}
 const W={GothamMedium:500,Gotham:500,GothamBold:700,GothamSemibold:700,GothamBlack:900};
-let uid=0;
+const BADGE=fs.readFileSync(path.join(__dirname,'../../../../Assets/ToT.png')).toString('base64');
 function R(o){let s=`position:absolute;left:${o.x.toFixed(2)}px;top:${o.y.toFixed(2)}px;width:${o.w.toFixed(2)}px;height:${o.h.toFixed(2)}px;z-index:${o.z};`,inner='',deco='';
 if(o.rot)s+=`transform:rotate(${o.rot}deg);`;
 const rad=o.corner?Math.min(o.corner,Math.min(o.w,o.h)/2):0;
@@ -19,7 +19,7 @@ const isImg=!!o.img;
 let bgs='';if(o.bt<1)bgs=o.grad?`background:${css(o.grad,o.bg,o.bt)};`:`background:${rgba(o.bg,o.bt)};`;
 deco+=`<div style="position:absolute;inset:0;border-radius:${rad}px;${bgs}"></div>`;
 if(isImg){const id=(o.img.match(/\d+/)||['0'])[0];const c=rgba(o.ic,o.it);let b;
-if(id=='6014261993'){deco+=`<div style="position:absolute;inset:24px;border-radius:14px;box-shadow:0 0 24px 10px ${c}"></div>`;b=''}
+if(o.img.includes('ToTHub/badge')){deco+=`<img src="data:image/png;base64,${BADGE}" style="position:absolute;inset:0;width:100%;height:100%;opacity:${1-o.it}">`;b=''}else if(id=='6014261993'){deco+=`<div style="position:absolute;inset:24px;border-radius:14px;box-shadow:0 0 24px 10px ${c}"></div>`;b=''}
 else if(id=='8992230677')b=`radial-gradient(closest-side,${c},${rgba(o.ic,1)})`;
 else if(id=='5587865193')b=`linear-gradient(90deg,${rgba(o.ic,1)},${c} 50%,${rgba(o.ic,1)})`;
 else if(id=='241876428')b=`radial-gradient(closest-side,${c},${rgba(o.ic,1)})`;

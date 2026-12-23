@@ -1,15 +1,17 @@
 --[[
-    Games/ACO/Course.lua
-    AFK Clone Obby: finds a way through the course of a room and walks it.
+    Game/Course.lua
+    AFK Clone Obby: finds a way through the course of a room and follows it.
 
     Course.plan(room, body)  -> route, or nil and the reason
     Course.walk(route, alive) -> true, or false and the reason
+    Course.fly(route, speed, atLeast, alive)  the same way, moved along it at a steady speed and never in less
+                              than `atLeast` seconds
     Course.approach(room, body, spot) -> a walk to a spot in the ready area that steps on no buy pad
 
     The floor is read from the room's real parts, one column of 2 x 2 studs at a time. An A* search joins the
     columns by steps and by jumps: a jump is only used when the character's own speed, jump height and gravity
-    carry it there and its body fits through the arc. Nothing is flown or skipped: the humanoid walks and jumps
-    like a player's, at the speed the game gives it.
+    carry it there and its body fits through the arc. Walking uses the humanoid like a player does. Flying follows
+    exactly the arcs that were checked; Course.stride() is a body with longer jumps for courses a walk cannot do.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -74,6 +76,12 @@ function Course.body(humanoid)
     local gravity = workspace.Gravity
     local height = humanoid.UseJumpPower and humanoid.JumpPower ^ 2 / (2 * gravity) or humanoid.JumpHeight
     return { speed = humanoid.WalkSpeed, height = height, gravity = gravity, launch = math.sqrt(2 * gravity * height) }
+end
+
+-- A body that jumps further than the character can: only for flying along.
+function Course.stride(body)
+    local height, speed = math.max(body.height, 16), math.max(body.speed, 42)
+    return { speed = speed, height = height, gravity = body.gravity, launch = math.sqrt(2 * body.gravity * height) }
 end
 
 -- Floor map ------------------------------------------------------------------------------------------
@@ -273,11 +281,11 @@ local function arcIsFree(map, body, from, to, seconds, launch)
                 end
             end
             if free then
-                return true
+                return wait
             end
         end
     end
-    return false
+    return nil
 end
 
 -- Search ---------------------------------------------------------------------------------------------
@@ -321,7 +329,7 @@ end
 
 --[[ options: sources (floors), done(floor), aim (Vector3), allowed(position), pads (true: may step on buy pads) ]]
 local function search(map, body, options)
-    local best, from, jumped, closed, heap = {}, {}, {}, {}, {} -- jumped: { take-off, landing }
+    local best, from, jumped, closed, heap = {}, {}, {}, {}, {} -- jumped: { take-off, landing, falls, arc }
     local clock, opened = os.clock(), 0
     local nearest, closest = math.huge, nil
     local function reach(floor, cost, parent, jump)
@@ -354,7 +362,7 @@ local function search(map, body, options)
                 local node = floor
                 while node do
                     local jump = jumped[node.id]
-                    table.insert(path, 1, { at = jump and jump[2] or node.at, jump = jump and jump[1], fall = jump and jump[3], floor = node })
+                    table.insert(path, 1, { at = jump and jump[2] or node.at, jump = jump and jump[1], fall = jump and jump[3], arc = jump and jump[4], floor = node })
                     node = from[node.id]
                 end
                 return path, item.cost
@@ -409,7 +417,7 @@ local function search(map, body, options)
                                         if (not best[next.id] or cost < best[next.id])
                                             and Vector3.new(next.at.X - takeOff.X, 0, next.at.Z - takeOff.Z).Magnitude <= falling * body.speed * REACH
                                             and arcIsFree(map, body, takeOff, next.at, falling, 0) then
-                                            reach(next, cost, floor, { takeOff, next.at, true })
+                                            reach(next, cost, floor, { takeOff, next.at, true, { seconds = falling, wait = 0, launch = 0, speed = body.speed, gravity = body.gravity } })
                                         end
                                     end
                                     local carried = seconds and seconds * body.speed * REACH or 0
@@ -422,9 +430,10 @@ local function search(map, body, options)
                                             if (landing - takeOff).Magnitude > carried * 0.85 then
                                                 landing += brink(map, next, -direction) * 0.8
                                             end
-                                            if Vector3.new(landing.X - takeOff.X, 0, landing.Z - takeOff.Z).Magnitude <= carried
-                                                and arcIsFree(map, body, takeOff, landing, seconds) then
-                                                reach(next, cost, floor, { takeOff, landing })
+                                            local wait = Vector3.new(landing.X - takeOff.X, 0, landing.Z - takeOff.Z).Magnitude <= carried
+                                                and arcIsFree(map, body, takeOff, landing, seconds)
+                                            if wait then
+                                                reach(next, cost, floor, { takeOff, landing, false, { seconds = seconds, wait = wait, launch = body.launch, speed = body.speed, gravity = body.gravity } })
                                             end
                                         end
                                     end
@@ -675,14 +684,14 @@ function Course.walk(route, alive)
             local wait = os.clock() + 0.3
             while going() and humanoid.FloorMaterial ~= Enum.Material.Air and os.clock() < wait do
                 humanoid.Jump = true
-                humanoid:MoveTo(target)
+                humanoid:MoveTo(target + (target - start).Unit)
                 RunService.Heartbeat:Wait()
             end
         end
         local direction = distance > 0.1 and flat(target - start).Unit or Vector3.zero
         local close = step.jump and 1.4 or step.edge and 0.35 or 0.9
-        -- MoveTo stops up to a stud short, so a leg that is walked through is aimed a little past its end
-        local aim = target + (step.jump and Vector3.zero or direction * 2)
+        -- MoveTo stops up to a stud short: aimed that much past a landing, further past the end of a walked leg
+        local aim = target + direction * (step.jump and 0.9 or 2)
         local nudged = false
         local last = root.Position
         while true do
@@ -718,6 +727,107 @@ function Course.walk(route, alive)
     end
     humanoid:MoveTo(root.Position)
     return true
+end
+
+-- Flying -----------------------------------------------------------------------------------------------
+
+-- The way of a route as points for the root part, `stand` studs above the floor.
+local function trace(route, from, stand)
+    local lift = Vector3.new(0, stand, 0)
+    local points = { from }
+    for _, step in ipairs(route.steps) do
+        local arc = step.arc
+        if step.jump and arc then
+            local way = flat(step.at - step.jump)
+            local length = math.max(way.Magnitude, 0.01)
+            table.insert(points, step.jump + lift)
+            for index = 1, 9 do
+                local t = arc.seconds * index / 10
+                local along = math.clamp((t - arc.wait) * arc.speed / length, 0, 1)
+                local y = step.jump.Y + arc.launch * t - arc.gravity * t * t / 2
+                table.insert(points, Vector3.new(step.jump.X + way.X * along, math.max(y, math.min(step.jump.Y, step.at.Y)), step.jump.Z + way.Z * along) + lift)
+            end
+        end
+        table.insert(points, step.at + lift)
+    end
+    return points
+end
+
+local function lengthOf(points)
+    local length = 0
+    for index = 2, #points do
+        length += (points[index] - points[index - 1]).Magnitude
+    end
+    return length
+end
+
+-- Studs from the start to the finish.
+function Course.length(route)
+    return lengthOf(trace(route, route.steps[1].at + Vector3.new(0, ROOT, 0), ROOT))
+end
+
+function Course.fly(route, speed, atLeast, alive)
+    local character = Players.LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = humanoid and humanoid.RootPart
+    if not root then
+        return false, "no character"
+    end
+    local points = trace(route, root.Position, humanoid.HipHeight + root.Size.Y / 2)
+    local finish = route.steps[#route.steps].finish
+    if atLeast and atLeast > 0 then
+        speed = math.min(speed, Course.length(route) / atLeast)
+    end
+    local turn = humanoid.AutoRotate
+    humanoid.AutoRotate = false
+    local index, place, facing = 2, points[1], flat(root.CFrame.LookVector)
+    local done, why = true, nil
+    while index <= #points do
+        local dt = RunService.Heartbeat:Wait()
+        if not humanoid.Parent or not root.Parent or humanoid.Health <= 0 or (alive and not alive()) then
+            done, why = false, "called off"
+            break
+        end
+        if (root.Position - place).Magnitude > 14 then
+            -- the game moved the character: at the finish that is its reward, anywhere else a trap or a respawn
+            done, why = finish ~= nil and index >= #points - 1, "thrown off the way"
+            break
+        end
+        if finish and inside(root.Position, finish) then
+            break
+        end
+        local left = speed * math.min(dt, 0.1)
+        while left > 0 and index <= #points do
+            local way = points[index] - place
+            if way.Magnitude <= left then
+                left -= way.Magnitude
+                place = points[index]
+                index += 1
+            else
+                place += way.Unit * left
+                left = 0
+            end
+        end
+        local ahead = points[math.min(index, #points)] - place
+        if flat(ahead).Magnitude > 0.05 then
+            facing = flat(ahead).Unit
+        end
+        root.CFrame = CFrame.lookAt(place, place + facing)
+        root.AssemblyLinearVelocity = ahead.Magnitude > 0.05 and ahead.Unit * speed or Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+    end
+    if finish and done then
+        -- the last point lies inside the finish: give the game a moment to see it
+        local limit = os.clock() + 0.5
+        while os.clock() < limit and inside(root.Position, finish) and (not alive or alive()) do
+            RunService.Heartbeat:Wait()
+        end
+    end
+    if humanoid.Parent then
+        humanoid.AutoRotate = turn
+        root.AssemblyLinearVelocity = Vector3.zero
+    end
+    return done, why
 end
 
 Course.parts = { newMap = newMap, column = column, stepTo = stepTo, fits = fits, search = search } -- for tests

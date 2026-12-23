@@ -329,6 +329,22 @@ do
         return nil
     end)
 
+    -- tags ---------------------------------------------------------------------------
+    local tagged = {} -- tag -> instances in the order they got it
+    M("AddTag", function(_, inst, tag)
+        tagged[tag] = tagged[tag] or {}
+        table.insert(tagged[tag], inst)
+    end)
+    M("GetTagged", function(_, tag)
+        local out = {}
+        for _, inst in ipairs(tagged[tag] or {}) do
+            if inst:IsDescendantOf(game) then
+                table.insert(out, inst)
+            end
+        end
+        return out
+    end)
+
     -- modules ------------------------------------------------------------------------
     function SIM.module(parent, name, value)
         local m, r = newInst("ModuleScript")

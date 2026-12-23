@@ -967,6 +967,12 @@ end
 isfile = function(p)
     return FILESYS[norm(p)] ~= nil
 end
+getcustomasset = function(p)
+    if FILESYS[norm(p)] == nil then
+        error("getcustomasset: file does not exist: " .. p, 2)
+    end
+    return "rbxasset://" .. norm(p)
+end
 isfolder = function(p)
     return FOLDERS[norm(p)] == true
 end

@@ -178,6 +178,7 @@ return {
     "UI/Notify",
     "UI/OptionList",
     "UI/OrderList",
+    "UI/Picture",
     "UI/Preferences",
     "UI/Search",
     "UI/Section",

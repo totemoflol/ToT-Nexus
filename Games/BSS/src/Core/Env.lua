@@ -57,6 +57,7 @@ Env.isfolder = firstFunction(isfolder)
 Env.makefolder = firstFunction(makefolder)
 Env.listfiles = firstFunction(listfiles)
 Env.delfile = firstFunction(delfile)
+Env.customAsset = firstFunction(getcustomasset, getsynasset) -- a file as a picture address
 
 function Env.hasFileSystem()
     return Env.readfile ~= nil and Env.writefile ~= nil and Env.isfile ~= nil

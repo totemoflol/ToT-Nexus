@@ -4,12 +4,12 @@
 
         ClickBurst.press(holder)           the icon dips (squash) while held
         ClickBurst.release(holder, opened) pop back with overshoot, a turn of
-                                           the icon, two gold rings and a
-                                           spray of honey sparks
+                                           the icon, two rings and a spray of
+                                           sparks
 
     The sparks and rings come from the icon's theme (UI/IconThemes.lua, passed
     to release): their colours and one of these shapes:
-        dot      round glows that fly out (the default, honey sparks)
+        dot      round glows that fly out (the default)
         streak   thin bars that shoot out along their direction (wind, bolts)
         bubble   hollow circles that drift up and out
         ember    small glows that rise with a flicker
@@ -35,6 +35,8 @@ local TweenService = Services.TweenService
 
 local GOLD = Color3.fromRGB(255, 200, 60)
 local TEAR = Color3.fromRGB(64, 172, 255)
+local NEON = Color3.fromRGB(86, 255, 40) -- the ToT Hub picture's green
+local PALE = Color3.fromRGB(214, 255, 196)
 local GLOW_IMAGE = "rbxassetid://8992230677"
 local SPARK_COUNT = 8
 local SPARK_DISTANCE = 44 -- px the sparks fly
@@ -93,16 +95,20 @@ local function ring(button, delay, size, thickness, color)
     end)
 end
 
-local DEFAULT_BURST = {
-    style = "dot",
-    count = SPARK_COUNT,
-    distance = SPARK_DISTANCE,
-    colors = { GOLD, TEAR },
-    rings = {
-        { size = 96, thickness = 2.5, color = GOLD, delay = 0 },
-        { size = 72, thickness = 1.5, color = TEAR, delay = 0.09 },
-    },
-}
+local function plainBurst(first, second)
+    return {
+        style = "dot",
+        count = SPARK_COUNT,
+        distance = SPARK_DISTANCE,
+        colors = { first, second },
+        rings = {
+            { size = 96, thickness = 2.5, color = first, delay = 0 },
+            { size = 72, thickness = 1.5, color = second, delay = 0.09 },
+        },
+    }
+end
+local DEFAULT_BURST = plainBurst(NEON, PALE)
+ClickBurst.CRYING = plainBurst(GOLD, TEAR) -- for the drawn badge (UI/Logo.lua)
 
 local function bar(parent, length, thickness, color, rotation)
     return Create("Frame", {

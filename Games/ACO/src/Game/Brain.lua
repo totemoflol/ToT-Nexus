@@ -1,11 +1,14 @@
 --[[
-    Games/ACO/Brain.lua
+    Game/Brain.lua
     AFK Clone Obby: decides what to buy, which room to run, and does it.
 
-    local brain = Brain(Course, settings)
-        settings   { run, upgrade, unlock, terrain, chests, gear, claims, afk } = true / false, read all the time
+    local brain = Brain(settings)
+        settings   the "auto.*" settings without that word (Configuration/ConfigManager.lua), read all the time
         brain.stop()
-        brain.info   what the panel shows: status, next, runs, best, earned, perSecond, failed
+        brain.info   what the window shows. Plain numbers and texts only: calling the game's modules from a
+                     thread that draws takes away its rights to draw
+
+    A Tween run is never faster than the global times: the room's world record plus a margin is the floor.
 
     How the game pays (its client-side modules, room manager and tech table):
         a finished run        base reward of the room
@@ -16,12 +19,19 @@
     bought before a big goal only when that brings the goal closer.
 ]]
 
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Course = require("Game/Course")
+local Logger = require("Core/Logger")
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local OVERHEAD = 3.5 -- s between two runs
 local GUESS = 18 -- s, a run through a room that is not known yet
 local LOBBY = "0"
+local RECORD_MARGIN = 1.25 -- a Tween run takes at least this many times the world record
+local RECORD_GUESS = 6 -- s, the floor of a room whose record is not known
 
 -- The game's names.
 local BASE, SUPER, MULTIPLIER = "基础奖励", "超级基础奖励", "克隆体奖励倍数"
@@ -31,7 +41,7 @@ local FINAL, PASS = "最终属性", "通行证"
 local P_BASE, P_MULTIPLIER, P_SPEED, P_SIZE, P_WALK =
     "基础金币奖励百分比", "克隆体奖励百分比", "克隆体速度百分比", "克隆体大小百分比", "移动速度百分比"
 
-return function(Course, settings)
+return function(settings)
     local References = require(ReplicatedStorage:WaitForChild("Module").Base.Common.ReferenceManager)
     local Rooms = References.getModuleScript("客户端房间管理器")
     local Tracks = References.getModuleScript("房间轨迹压缩工具")
@@ -42,10 +52,20 @@ return function(Course, settings)
     local RoomTable = References.getData("房间表")
     local player = Players.LocalPlayer
 
-    local brain = { info = { status = "Starting", next = "", runs = 0, failed = 0, earned = 0, perSecond = 0 } }
+    local brain = { Course = Course, info = {
+        status = "Starting", kind = "load", runs = 0, failed = 0, earned = 0, perSecond = 0, coins = 0, rooms = {}, events = {},
+        startedAt = os.clock(),
+    } }
     local info = brain.info
     local running = true
     local connections = {}
+
+    -- Something worth telling, newest first.
+    local function note(text)
+        table.insert(info.events, 1, { at = os.clock(), text = text })
+        info.events[13] = nil
+        Logger.info(text)
+    end
 
     local function fire(folder, name, ...)
         References.getRemoteEvent(folder, name):FireServer(...)
@@ -59,7 +79,6 @@ return function(Course, settings)
     local function coins()
         return number("货币", "金币")
     end
-    brain.coins = coins
 
     local order = {} -- room numbers as text, first to last
     for _, room in pairs(RoomTable) do
@@ -76,7 +95,6 @@ return function(Course, settings)
     local function title(room)
         return position[room] and "Room " .. position[room] or "the lobby"
     end
-    brain.title = title
 
     local techs = {} -- room -> type -> its line in the tech table
     for _, tech in pairs(TechTable) do
@@ -155,6 +173,25 @@ return function(Course, settings)
         return trouble[room] and trouble[room].rest and os.clock() < trouble[room].rest
     end
 
+    local function tweens()
+        return settings.style == "Tween"
+    end
+    -- The least seconds a Tween run may take in a room.
+    local asked = {}
+    local function floorOf(room)
+        local track = Rooms.getWorldBestTrack(room)
+        if not track and not asked[room] then
+            asked[room] = true
+            Rooms.requestWorldRecordSync(room)
+            local limit = os.clock() + 2
+            while not track and os.clock() < limit do
+                task.wait(0.1)
+                track = Rooms.getWorldBestTrack(room)
+            end
+        end
+        return track and Tracks.getTrackDuration(track) * RECORD_MARGIN or RECORD_GUESS
+    end
+
     -- The route through a room, planned again when the body or the course changed.
     local function routeOf(room)
         local able = body()
@@ -162,16 +199,23 @@ return function(Course, settings)
             return nil, "no character"
         end
         local terrain = techs[room] and techs[room][TERRAIN]
-        local key = ("%.1f %.1f %.0f %s"):format(able.speed, able.height, able.gravity, terrain and levelOf(terrain) or 0)
+        local key = ("%s %.1f %.1f %.0f %s"):format(tweens() and "tween " .. settings.speed or "walk", able.speed, able.height, able.gravity, terrain and levelOf(terrain) or 0)
         local known = plans[room]
         if not known or known.key ~= key or (not known.route and os.clock() - known.at > 60) then
             local route, why = Course.plan(room, able)
+            if tweens() then
+                if not route then
+                    route, why = Course.plan(room, Course.stride(able))
+                end
+                if route then
+                    route.seconds = math.max(Course.length(route) / settings.speed, floorOf(room))
+                end
+            end
             known = { key = key, route = route, why = why, at = os.clock() }
             plans[room] = known
         end
         return known.route, known.why
     end
-    brain.routeOf = routeOf
 
     local function runIncome(room, raised)
         if not settings.run or blocked(room) or not Rooms.isRoomUnlocked(room) then
@@ -299,7 +343,7 @@ return function(Course, settings)
                 refused[offer.room] = os.clock() + 60
                 return false
             end
-            info.last = "Unlocked " .. offer.name
+            note("Unlocked " .. offer.name)
             return true
         end
         local before = levelOf(offer.tech)
@@ -315,7 +359,7 @@ return function(Course, settings)
             refused[offer.tech.Index] = os.clock() + 30
             return false
         end
-        info.last = offer.name .. " " .. before + 1
+        note(("%s: %s %d"):format(title(offer.room), offer.name, before + 1))
         return true
     end
 
@@ -339,7 +383,7 @@ return function(Course, settings)
         end)
         buying = false
         if not ok then
-            warn("[ToT Hub] shop: " .. tostring(problem))
+            Logger.error("Shop: " .. tostring(problem))
         end
     end
 
@@ -347,9 +391,9 @@ return function(Course, settings)
 
     local function openChest()
         local chest = Chests.getHeldChestData()
-        if chest and (tonumber(chest["价格"]) or math.huge) <= coins() * 0.1 then
+        if chest and (tonumber(chest["价格"]) or math.huge) <= coins() * settings.chestshare / 100 then
             Chests.requestOpenHeldChest()
-            info.last = "Opened " .. tostring(chest["表数据"]["名称"])
+            note("Opened " .. tostring(chest["表数据"]["名称"]))
             task.wait(3)
         end
     end
@@ -377,7 +421,7 @@ return function(Course, settings)
         local offline = References.getUIObject("离线奖励界面")
         if offline and offline.Visible then
             fire("玩家离线奖励", "领取")
-            info.last = "Offline reward claimed"
+            note("Offline reward claimed")
         end
         local daily = References.getUIObject("7日奖励")
         if daily then
@@ -385,7 +429,7 @@ return function(Course, settings)
             for day, frame in ipairs(buttons) do
                 if frame["按钮"].Visible then
                     fire("7日奖励", "领取", day)
-                    info.last = "Daily reward " .. day .. " claimed"
+                    note("Daily reward " .. day .. " claimed")
                     task.wait(1)
                     if daily.Visible then
                         References.getSignal("UI", "关闭7日奖励界面"):Fire()
@@ -426,10 +470,19 @@ return function(Course, settings)
         entry.count += 1
         info.failed += 1
         info.status = title(room) .. ": " .. why
+        note(info.status)
         if entry.count >= 5 then
             entry.count = 0
             entry.rest = os.clock() + 300
         end
+    end
+
+    -- Walks or flies a route.
+    local function follow(route, room)
+        if tweens() then
+            return Course.fly(route, settings.speed, room and floorOf(room), alive)
+        end
+        return Course.walk(route, alive)
     end
 
     -- One run. True when the game accepted it.
@@ -478,6 +531,9 @@ return function(Course, settings)
             if onCourse and Rooms.isRaceRunning() then
                 -- a checkpoint put us back on the course
                 route, why = Course.plan(room, able, ground(humanoid))
+                if not route and tweens() then
+                    route, why = Course.plan(room, Course.stride(able), ground(humanoid))
+                end
                 if not route then
                     break
                 end
@@ -490,13 +546,13 @@ return function(Course, settings)
                     why = "cannot reach the start"
                     break
                 end
-                done, why = Course.walk(way, alive)
+                done, why = follow(way)
                 if not done then
                     break
                 end
             end
             info.status = "Running " .. title(room) .. (try > 1 and " (again)" or "")
-            done, why = Course.walk(route, alive)
+            done, why = follow(route, room)
             if done or not running or not settings.run or not mine() then
                 break
             end
@@ -530,7 +586,7 @@ return function(Course, settings)
         info.runs += 1
         info.lap = lapTimes[room]
         if data["是否破纪录"] then
-            info.last = ("New best in %s: %.1f s"):format(title(room), lapTimes[room])
+            note(("New best in %s: %.1f s"):format(title(room), lapTimes[room]))
         end
         return true
     end
@@ -538,6 +594,10 @@ return function(Course, settings)
     -- Which room to run next.
     local function pick()
         local best, bestPay
+        local wanted = order[tonumber(string.match(tostring(settings.room), "%d+")) or 0]
+        if wanted and Rooms.isRoomUnlocked(wanted) and not blocked(wanted) and routeOf(wanted) then
+            return wanted
+        end
         for _, room in ipairs(order) do
             if Rooms.isRoomUnlocked(room) and not blocked(room) then
                 local route = routeOf(room)
@@ -574,6 +634,11 @@ return function(Course, settings)
         local room = pick()
         if not room then
             info.status = "No room I can run right now"
+            for _, known in ipairs(order) do
+                if Rooms.isRoomUnlocked(known) and plans[known] and plans[known].why then
+                    info.status = title(known) .. ": " .. plans[known].why
+                end
+            end
             task.wait(3)
             return
         end
@@ -592,7 +657,7 @@ return function(Course, settings)
                 local ok, problem = pcall(step)
                 if not ok and running then
                     info.status = "Something went wrong, trying again"
-                    warn("[ToT Hub] " .. tostring(problem))
+                    Logger.error(tostring(problem))
                     task.wait(3)
                 end
                 task.wait(seconds)
@@ -611,16 +676,41 @@ return function(Course, settings)
 
     loop(0.2, function()
         if not settings.run then
-            info.status = settings.upgrade and "Buying upgrades in this room" or "Off"
+            info.status = settings.upgrade and "Buying upgrades in this room" or "Nothing is on"
+            info.kind = settings.upgrade and "run" or "idle"
             task.wait(0.3)
         elseif not mine() then
-            info.status = "You are steering"
+            info.status, info.kind = "You are steering", "pause"
             task.wait(0.3)
         else
+            info.kind = "run"
             autopilot()
         end
     end)
     loop(1, shop)
+    loop(1, function()
+        local rooms, income = {}, 0
+        for place, room in ipairs(order) do
+            local line = { name = "Room " .. place }
+            if Rooms.isRoomUnlocked(room) then
+                local record = Rooms.getBestTime(room)
+                local each = cloneIncome(room)
+                income += each
+                line.best, line.clones, line.income, line.resting = record, Rooms.getRoomCloneCount(room), each, blocked(room)
+                line.here = Rooms.getCurrentRoomIndex() == room
+            else
+                line.price = RoomTable[room]["解锁价格"]
+            end
+            rooms[place] = line
+        end
+        info.rooms, info.clones, info.coins = rooms, income, coins()
+        if not settings.upgrade then
+            info.perSecond, info.goal = total(), nil
+        end
+        local goal = info.goal
+        info.goalText = goal and ("%s, %s"):format(goal.name, title(goal.room)) or nil
+        info.goalPrice = goal and goal.price or nil
+    end)
     loop(5, function()
         if settings.chests then
             openChest()
@@ -651,6 +741,5 @@ return function(Course, settings)
         local room = Rooms.getCurrentRoomIndex()
         return room ~= LOBBY and room or nil
     end
-    brain.format = References.getModuleScript("数学工具").formatNumber
     return brain
 end

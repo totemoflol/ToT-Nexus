@@ -48,5 +48,6 @@ local values = {}
 for flag in pairs(changes) do
     values[flag] = config.get(flag)
 end
+FILESYS["ToTHub/badge-1.png"] = nil -- a picture is no text
 SIM.print("@@CONFIG " .. Util.jsonEncode({ files = FILESYS, values = values }))
 SIM.report()

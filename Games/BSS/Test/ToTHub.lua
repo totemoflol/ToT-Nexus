@@ -2080,6 +2080,7 @@ Env.isfolder = firstFunction(isfolder)
 Env.makefolder = firstFunction(makefolder)
 Env.listfiles = firstFunction(listfiles)
 Env.delfile = firstFunction(delfile)
+Env.customAsset = firstFunction(getcustomasset, getsynasset) -- a file as a picture address
 
 function Env.hasFileSystem()
     return Env.readfile ~= nil and Env.writefile ~= nil and Env.isfile ~= nil
@@ -33172,12 +33173,12 @@ BUNDLED_MODULES["UI/ClickBurst"] = function(...)
 
         ClickBurst.press(holder)           the icon dips (squash) while held
         ClickBurst.release(holder, opened) pop back with overshoot, a turn of
-                                           the icon, two gold rings and a
-                                           spray of honey sparks
+                                           the icon, two rings and a spray of
+                                           sparks
 
     The sparks and rings come from the icon's theme (UI/IconThemes.lua, passed
     to release): their colours and one of these shapes:
-        dot      round glows that fly out (the default, honey sparks)
+        dot      round glows that fly out (the default)
         streak   thin bars that shoot out along their direction (wind, bolts)
         bubble   hollow circles that drift up and out
         ember    small glows that rise with a flicker
@@ -33203,6 +33204,8 @@ local TweenService = Services.TweenService
 
 local GOLD = Color3.fromRGB(255, 200, 60)
 local TEAR = Color3.fromRGB(64, 172, 255)
+local NEON = Color3.fromRGB(86, 255, 40) -- the ToT Hub picture's green
+local PALE = Color3.fromRGB(214, 255, 196)
 local GLOW_IMAGE = "rbxassetid://8992230677"
 local SPARK_COUNT = 8
 local SPARK_DISTANCE = 44 -- px the sparks fly
@@ -33261,16 +33264,20 @@ local function ring(button, delay, size, thickness, color)
     end)
 end
 
-local DEFAULT_BURST = {
-    style = "dot",
-    count = SPARK_COUNT,
-    distance = SPARK_DISTANCE,
-    colors = { GOLD, TEAR },
-    rings = {
-        { size = 96, thickness = 2.5, color = GOLD, delay = 0 },
-        { size = 72, thickness = 1.5, color = TEAR, delay = 0.09 },
-    },
-}
+local function plainBurst(first, second)
+    return {
+        style = "dot",
+        count = SPARK_COUNT,
+        distance = SPARK_DISTANCE,
+        colors = { first, second },
+        rings = {
+            { size = 96, thickness = 2.5, color = first, delay = 0 },
+            { size = 72, thickness = 1.5, color = second, delay = 0.09 },
+        },
+    }
+end
+local DEFAULT_BURST = plainBurst(NEON, PALE)
+ClickBurst.CRYING = plainBurst(GOLD, TEAR) -- for the drawn badge (UI/Logo.lua)
 
 local function bar(parent, length, thickness, color, rotation)
     return Create("Frame", {
@@ -36697,7 +36704,7 @@ BUNDLED_MODULES["UI/IconThemes"] = function(...)
     bubbles, Spicy embers that rise, Vector and Photon quick bolts, Fuzzy soft round
     sparks.
 
-    Logo.Icons is IconThemes.names(): "ToT Hub" and "<Bee> Bee" for the special bees
+    Logo.Icons is IconThemes.names(): "ToT Hub", "Crying ToT" (the drawn badge) and "<Bee> Bee" for the special bees
     listed in BEES (an icon name saved from an older version that is no longer in the
     list shows the ToT Hub badge).
 ]]
@@ -36710,6 +36717,7 @@ local GameModules = require("Game/GameModules")
 local IconThemes = {}
 
 IconThemes.ATLAS = "ToT Hub"
+IconThemes.CRYING = "Crying ToT"
 
 -- The special bees only (BeeTypes.GetTypes keys): Windy, the mythics, and the event bees Digital and
 -- Photon. No common or random bees.
@@ -36740,7 +36748,7 @@ local DEFAULT_SPIN = 70
 local WHITE = Color3.fromRGB(255, 255, 255)
 
 function IconThemes.names()
-    local list = { IconThemes.ATLAS }
+    local list = { IconThemes.ATLAS, IconThemes.CRYING }
     for _, bee in ipairs(BEES) do
         table.insert(list, bee .. " Bee")
     end
@@ -37575,14 +37583,15 @@ BUNDLED_MODULES["UI/Logo"] = function(...)
     UI/Logo.lua
     The ToT Hub badge and the toggle-button pictures.
 
-    Badge: the name is a crying face. On a yellow tile the two T are the eyes (dark lids, blue
+    Badge: the owner's picture (Assets/ToT.png through UI/Picture.lua), a green T in a glowing ring.
+    Where it cannot be shown, and as the icon "Crying ToT", the drawn badge: the name is a crying face. On a yellow tile the two T are the eyes (dark lids, blue
     tears running down) and the o is the mouth. Drawn from plain frames, so it is sharp at every
     size. A glint runs down the tears and the mouth trembles a little.
 
         Logo.create({ Size = 44, Parent = button, ZIndex = 5 })
         Logo.createIcon("Windy Bee", { Size = 48, Parent = button })
 
-    Icons (Logo.Icons): "ToT Hub" (the badge) or one of the special bees in
+    Icons (Logo.Icons): "ToT Hub" (the badge), "Crying ToT" or one of the special bees in
     UI/IconThemes.lua in the same ring. Bee pictures are the game's own
     thumbnails; each bee has its own theme there: ring, glow and face in the
     bee's colours, a ring speed, an optional pulse / bob, and its own click
@@ -37591,8 +37600,10 @@ BUNDLED_MODULES["UI/Logo"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local ClickBurst = require("UI/ClickBurst")
 local Create = require("UI/Create")
 local IconThemes = require("UI/IconThemes")
+local Picture = require("UI/Picture")
 local Services = require("Core/Services")
 
 local Logo = {}
@@ -37607,6 +37618,7 @@ Logo.Colors = {
     Ink = Color3.fromRGB(38, 28, 20),
     TearTop = Color3.fromRGB(34, 128, 240),
     TearBottom = Color3.fromRGB(64, 172, 255),
+    Neon = Color3.fromRGB(86, 255, 40),
 }
 
 -- Base colour under gradients: a white no theme uses, so Theme.apply's
@@ -37617,6 +37629,9 @@ Logo.Icons = IconThemes.names()
 
 -- The theme of icon `name` (nil for the ToT Hub badge), also used by the click effect.
 function Logo.themeFor(name)
+    if name == IconThemes.CRYING then
+        return { burst = ClickBurst.CRYING }
+    end
     return IconThemes.get(name)
 end
 
@@ -37759,28 +37774,66 @@ local function part(name, x, y, width, height, zIndex, parent, color, radius)
     }, { Create("UICorner", { CornerRadius = UDim.new(radius or 0.5, 0) }) })
 end
 
---[[
-    options:
-        Size        badge width in px, default 44
-        Parent      where to put it (centred unless Position/AnchorPoint)
-        ZIndex      base ZIndex, default 1
-        Animated    false = nothing moves
-    Returns the badge Frame.
-]]
-function Logo.create(options)
-    options = options or {}
-    local colors = Logo.Colors
+local function holder(options)
     local width = options.Size or 44
-    local zIndex = options.ZIndex or 1
-    local badge = Create("Frame", {
+    return Create("Frame", {
         Name = "AtlasXLogo",
         BackgroundTransparency = 1,
         AnchorPoint = options.AnchorPoint or Vector2.new(0.5, 0.5),
         Position = options.Position or UDim2.fromScale(0.5, 0.5),
         Size = UDim2.fromOffset(width, width),
-        ZIndex = zIndex,
+        ZIndex = options.ZIndex or 1,
         Parent = options.Parent,
+    }), width, options.ZIndex or 1
+end
+
+-- The picture in `badge`, with a green glow that breathes behind it.
+local function showPicture(badge, id, width, zIndex, animated)
+    local glow
+    if width >= 32 then
+        glow = Create("ImageLabel", {
+            Name = "Glow",
+            BackgroundTransparency = 1,
+            Image = GLOW_IMAGE,
+            ImageColor3 = Logo.Colors.Neon,
+            ImageTransparency = 0.6,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromScale(1.7, 1.7),
+            ZIndex = zIndex,
+            Parent = badge,
+        })
+    end
+    Create("ImageLabel", {
+        Name = "Picture",
+        BackgroundTransparency = 1,
+        Image = id,
+        ScaleType = Enum.ScaleType.Fit,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = zIndex + 1,
+        Parent = badge,
     })
+    if not glow or not animated then
+        return
+    end
+    local elapsed = 0
+    local connection
+    connection = Services.RunService.Heartbeat:Connect(function(dt)
+        if Logo.Still or not badge.Parent then
+            return
+        end
+        elapsed += dt
+        glow.ImageTransparency = 0.62 + 0.14 * math.sin(elapsed * 2)
+    end)
+    badge.Destroying:Connect(function()
+        connection:Disconnect()
+    end)
+end
+
+-- The crying face, drawn.
+local function draw(options)
+    local colors = Logo.Colors
+    local badge, width, zIndex = holder(options)
     if width >= 32 then
         Create("ImageLabel", {
             Name = "Glow",
@@ -37822,9 +37875,41 @@ function Logo.create(options)
     return badge
 end
 
+--[[
+    options:
+        Size        badge width in px, default 44
+        Parent      where to put it (centred unless Position/AnchorPoint)
+        ZIndex      base ZIndex, default 1
+        Animated    false = nothing moves
+    Returns the badge Frame.
+]]
+function Logo.create(options)
+    options = options or {}
+    local animated = options.Animated ~= false
+    local id = Picture.get()
+    if id then
+        local badge, width, zIndex = holder(options)
+        showPicture(badge, id, width, zIndex, animated)
+        return badge
+    end
+    -- drawn first; the picture takes its place when it has been downloaded
+    local badge, width, zIndex = holder(options)
+    local drawn = draw({ Size = width, ZIndex = zIndex, Animated = animated, Parent = badge })
+    Picture.whenReady(function(ready)
+        if badge.Parent then
+            drawn:Destroy()
+            showPicture(badge, ready, width, zIndex, animated)
+        end
+    end)
+    return badge
+end
+
 -- `name` from Logo.Icons; anything unknown gives the ToT Hub badge.
 function Logo.createIcon(name, options)
     options = options or {}
+    if name == IconThemes.CRYING then
+        return draw(options)
+    end
     local theme = IconThemes.get(name)
     if not theme then
         return Logo.create(options)
@@ -38359,6 +38444,97 @@ function OrderList.new(section, options)
 end
 
 return OrderList
+end
+BUNDLED_MODULES["UI/Picture"] = function(...)
+--[[
+    UI/Picture.lua
+    The ToT Hub picture (Assets/ToT.png in the repository) as something an ImageLabel can show.
+    Roblox only shows uploaded pictures or files the executor lends it, so the file is downloaded
+    once into the executor's folder (shared by every ToT Hub script) and read from there afterwards.
+
+        local id = Picture.get()              -- the picture, or nil (not there yet, or no executor support)
+        Picture.whenReady(function(id) end)   -- now or once it has been downloaded; never without support
+
+    Until then, or for good on an executor that cannot do it, UI/Logo.lua draws its own badge.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Env = require("Core/Env")
+
+local Picture = {}
+
+-- A new picture needs a new file name: the old one is on the players' devices.
+local ADDRESS = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Assets/ToT.png"
+local FOLDER, FILE = "ToTHub", "ToTHub/badge-1.png"
+local HEADER = "\137PNG\r\n\26\n"
+
+local content = nil
+local state = "new" -- "new", "loading", "ready", "failed"
+local waiting = {}
+
+local function read()
+    local ok, id = pcall(function()
+        return Env.isfile(FILE) and string.sub(Env.readfile(FILE), 1, 8) == HEADER and Env.customAsset(FILE) or nil
+    end)
+    return ok and type(id) == "string" and id ~= "" and id or nil
+end
+
+local function finish(id)
+    content = id
+    state = id and "ready" or "failed"
+    local callbacks = waiting
+    waiting = {}
+    if id then
+        for _, callback in ipairs(callbacks) do
+            task.spawn(callback, id)
+        end
+    end
+end
+
+local function start()
+    if state ~= "new" then
+        return
+    end
+    if not (Env.customAsset and Env.hasFileSystem()) then
+        state = "failed"
+        return
+    end
+    local id = read()
+    if id then
+        finish(id)
+        return
+    end
+    state = "loading"
+    task.spawn(function()
+        local ok, body = Env.httpGet(ADDRESS)
+        if ok and string.sub(body, 1, 8) == HEADER then
+            pcall(function()
+                if Env.makefolder and not (Env.isfolder and Env.isfolder(FOLDER)) then
+                    Env.makefolder(FOLDER)
+                end
+                Env.writefile(FILE, body)
+            end)
+        end
+        finish(read())
+    end)
+end
+
+function Picture.get()
+    start()
+    return content
+end
+
+function Picture.whenReady(callback)
+    start()
+    if content then
+        callback(content)
+    elseif state == "loading" then
+        table.insert(waiting, callback)
+    end
+end
+
+return Picture
 end
 BUNDLED_MODULES["UI/Preferences"] = function(...)
 --[[
@@ -39850,6 +40026,19 @@ Theme.Themes = {
         Orbs = { rgb(214, 158, 36), rgb(52, 140, 214) },
     }),
 
+    -- Black and the green of the ToT Hub picture.
+    ["Neon"] = modern({
+        window = rgb(5, 9, 6), sidebar = rgb(10, 16, 11), section = rgb(13, 20, 14),
+        header = rgb(20, 31, 21), control = rgb(29, 45, 31),
+        accent = rgb(78, 228, 44), accent2 = rgb(178, 255, 120), text = rgb(240, 252, 238),
+    }, {
+        Kind = "ambient",
+        Gradient = { rgb(9, 20, 10), rgb(2, 5, 3) },
+        Rotation = 120,
+        Orbs = { rgb(40, 190, 24), rgb(18, 120, 52) },
+        Stars = 24,
+    }),
+
     -- Animated scenes ----------------------------------------------------------
     ["Galaxy"] = modern({
         window = rgb(9, 7, 22), sidebar = rgb(14, 11, 33), section = rgb(17, 13, 40),
@@ -39991,7 +40180,7 @@ Theme.Themes = {
 }
 
 Theme.Order = {
-    "ToT", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
+    "ToT", "Neon", "Galaxy", "Aurora", "Ocean", "Sakura", "Inferno", "Honey",
     "Midnight", "Mint", "Rose", "Violet", "Ember", "Sunset",
 }
 

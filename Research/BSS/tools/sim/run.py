@@ -51,6 +51,7 @@ def run(test, pre='', dist=False, source=SOURCE, pictures=None):
             path = os.path.relpath(os.path.join(folder, name), source).replace(os.sep, '/')
             if name.endswith('.lua') and (dist or not path.startswith(('dist/', 'Test/'))):
                 files[RAW + 'main/Games/BSS/' + path] = read(os.path.join(source, path))
+    files[RAW + 'main/Games/ACO/Main.lua'] = read(os.path.join(HERE, *['..'] * 4, 'Games', 'ACO', 'Main.lua'))
     if test == 'broken':
         url, text = previous_build()
         files[url] = text
@@ -103,6 +104,7 @@ def whole_round():
             ('unload', '', False), ('unload', '', True), ('configs', '', False),
             ('start', 'BETA = true', True), ('unload', 'BETA = true', True), ('controls', 'BETA = true', False),
             ('beta', 'BETA = true', True)]
+    jobs += [('cloneobby', 'STYLE = "%s"' % style, False) for style in ('Tween', 'Walk')]
     jobs += [('switches', 'PART, PARTS = %d, 4' % part, False) for part in range(4)]
     farm = 'autofarm.enabled=true;autofarm.field1=Sunflower Field'
     jobs += [('play', 'SET = "%s"' % setting, False) for setting in (

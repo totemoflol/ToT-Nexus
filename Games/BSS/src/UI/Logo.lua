@@ -2,14 +2,15 @@
     UI/Logo.lua
     The ToT Hub badge and the toggle-button pictures.
 
-    Badge: the name is a crying face. On a yellow tile the two T are the eyes (dark lids, blue
+    Badge: the owner's picture (Assets/ToT.png through UI/Picture.lua), a green T in a glowing ring.
+    Where it cannot be shown, and as the icon "Crying ToT", the drawn badge: the name is a crying face. On a yellow tile the two T are the eyes (dark lids, blue
     tears running down) and the o is the mouth. Drawn from plain frames, so it is sharp at every
     size. A glint runs down the tears and the mouth trembles a little.
 
         Logo.create({ Size = 44, Parent = button, ZIndex = 5 })
         Logo.createIcon("Windy Bee", { Size = 48, Parent = button })
 
-    Icons (Logo.Icons): "ToT Hub" (the badge) or one of the special bees in
+    Icons (Logo.Icons): "ToT Hub" (the badge), "Crying ToT" or one of the special bees in
     UI/IconThemes.lua in the same ring. Bee pictures are the game's own
     thumbnails; each bee has its own theme there: ring, glow and face in the
     bee's colours, a ring speed, an optional pulse / bob, and its own click
@@ -18,8 +19,10 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local ClickBurst = require("UI/ClickBurst")
 local Create = require("UI/Create")
 local IconThemes = require("UI/IconThemes")
+local Picture = require("UI/Picture")
 local Services = require("Core/Services")
 
 local Logo = {}
@@ -34,6 +37,7 @@ Logo.Colors = {
     Ink = Color3.fromRGB(38, 28, 20),
     TearTop = Color3.fromRGB(34, 128, 240),
     TearBottom = Color3.fromRGB(64, 172, 255),
+    Neon = Color3.fromRGB(86, 255, 40),
 }
 
 -- Base colour under gradients: a white no theme uses, so Theme.apply's
@@ -44,6 +48,9 @@ Logo.Icons = IconThemes.names()
 
 -- The theme of icon `name` (nil for the ToT Hub badge), also used by the click effect.
 function Logo.themeFor(name)
+    if name == IconThemes.CRYING then
+        return { burst = ClickBurst.CRYING }
+    end
     return IconThemes.get(name)
 end
 
@@ -186,28 +193,66 @@ local function part(name, x, y, width, height, zIndex, parent, color, radius)
     }, { Create("UICorner", { CornerRadius = UDim.new(radius or 0.5, 0) }) })
 end
 
---[[
-    options:
-        Size        badge width in px, default 44
-        Parent      where to put it (centred unless Position/AnchorPoint)
-        ZIndex      base ZIndex, default 1
-        Animated    false = nothing moves
-    Returns the badge Frame.
-]]
-function Logo.create(options)
-    options = options or {}
-    local colors = Logo.Colors
+local function holder(options)
     local width = options.Size or 44
-    local zIndex = options.ZIndex or 1
-    local badge = Create("Frame", {
+    return Create("Frame", {
         Name = "AtlasXLogo",
         BackgroundTransparency = 1,
         AnchorPoint = options.AnchorPoint or Vector2.new(0.5, 0.5),
         Position = options.Position or UDim2.fromScale(0.5, 0.5),
         Size = UDim2.fromOffset(width, width),
-        ZIndex = zIndex,
+        ZIndex = options.ZIndex or 1,
         Parent = options.Parent,
+    }), width, options.ZIndex or 1
+end
+
+-- The picture in `badge`, with a green glow that breathes behind it.
+local function showPicture(badge, id, width, zIndex, animated)
+    local glow
+    if width >= 32 then
+        glow = Create("ImageLabel", {
+            Name = "Glow",
+            BackgroundTransparency = 1,
+            Image = GLOW_IMAGE,
+            ImageColor3 = Logo.Colors.Neon,
+            ImageTransparency = 0.6,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromScale(1.7, 1.7),
+            ZIndex = zIndex,
+            Parent = badge,
+        })
+    end
+    Create("ImageLabel", {
+        Name = "Picture",
+        BackgroundTransparency = 1,
+        Image = id,
+        ScaleType = Enum.ScaleType.Fit,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = zIndex + 1,
+        Parent = badge,
     })
+    if not glow or not animated then
+        return
+    end
+    local elapsed = 0
+    local connection
+    connection = Services.RunService.Heartbeat:Connect(function(dt)
+        if Logo.Still or not badge.Parent then
+            return
+        end
+        elapsed += dt
+        glow.ImageTransparency = 0.62 + 0.14 * math.sin(elapsed * 2)
+    end)
+    badge.Destroying:Connect(function()
+        connection:Disconnect()
+    end)
+end
+
+-- The crying face, drawn.
+local function draw(options)
+    local colors = Logo.Colors
+    local badge, width, zIndex = holder(options)
     if width >= 32 then
         Create("ImageLabel", {
             Name = "Glow",
@@ -249,9 +294,41 @@ function Logo.create(options)
     return badge
 end
 
+--[[
+    options:
+        Size        badge width in px, default 44
+        Parent      where to put it (centred unless Position/AnchorPoint)
+        ZIndex      base ZIndex, default 1
+        Animated    false = nothing moves
+    Returns the badge Frame.
+]]
+function Logo.create(options)
+    options = options or {}
+    local animated = options.Animated ~= false
+    local id = Picture.get()
+    if id then
+        local badge, width, zIndex = holder(options)
+        showPicture(badge, id, width, zIndex, animated)
+        return badge
+    end
+    -- drawn first; the picture takes its place when it has been downloaded
+    local badge, width, zIndex = holder(options)
+    local drawn = draw({ Size = width, ZIndex = zIndex, Animated = animated, Parent = badge })
+    Picture.whenReady(function(ready)
+        if badge.Parent then
+            drawn:Destroy()
+            showPicture(badge, ready, width, zIndex, animated)
+        end
+    end)
+    return badge
+end
+
 -- `name` from Logo.Icons; anything unknown gives the ToT Hub badge.
 function Logo.createIcon(name, options)
     options = options or {}
+    if name == IconThemes.CRYING then
+        return draw(options)
+    end
     local theme = IconThemes.get(name)
     if not theme then
         return Logo.create(options)

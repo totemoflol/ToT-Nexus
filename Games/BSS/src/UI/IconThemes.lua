@@ -17,7 +17,7 @@
     bubbles, Spicy embers that rise, Vector and Photon quick bolts, Fuzzy soft round
     sparks.
 
-    Logo.Icons is IconThemes.names(): "ToT Hub" and "<Bee> Bee" for the special bees
+    Logo.Icons is IconThemes.names(): "ToT Hub", "Crying ToT" (the drawn badge) and "<Bee> Bee" for the special bees
     listed in BEES (an icon name saved from an older version that is no longer in the
     list shows the ToT Hub badge).
 ]]
@@ -30,6 +30,7 @@ local GameModules = require("Game/GameModules")
 local IconThemes = {}
 
 IconThemes.ATLAS = "ToT Hub"
+IconThemes.CRYING = "Crying ToT"
 
 -- The special bees only (BeeTypes.GetTypes keys): Windy, the mythics, and the event bees Digital and
 -- Photon. No common or random bees.
@@ -60,7 +61,7 @@ local DEFAULT_SPIN = 70
 local WHITE = Color3.fromRGB(255, 255, 255)
 
 function IconThemes.names()
-    local list = { IconThemes.ATLAS }
+    local list = { IconThemes.ATLAS, IconThemes.CRYING }
     for _, bee in ipairs(BEES) do
         table.insert(list, bee .. " Bee")
     end

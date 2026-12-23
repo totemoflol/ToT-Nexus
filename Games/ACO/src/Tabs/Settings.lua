@@ -1,0 +1,25 @@
+--[[
+    Tabs/Settings.lua
+    How the window looks and closing the script.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Logo = require("UI/Logo")
+local Theme = require("UI/Theme")
+
+return function(window, _, app)
+    local tab = window:AddTab({ Name = "Settings", Split = true })
+
+    local look = tab:AddSection("Appearance")
+    look:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names(), Wide = true })
+    look:AddSwitch({ Text = "Animated Background", Flag = "ui.animatedbg", Tooltip = "Off keeps the picture behind the window still, a little lighter on slow devices" })
+    look:AddDropdown({ Text = "Toggle Icon", Flag = "ui.toggleicon", Options = Logo.Icons, Wide = true, Tooltip = "The picture on the round button that opens and hides the window" })
+    look:AddSlider({ Text = "UI Scale", Flag = "ui.scale", Min = 50, Max = 150, Step = 5, Suffix = "%" })
+
+    local use = tab:AddSection("Window", true)
+    use:AddKeybind({ Text = "Toggle Key", Flag = "ui.togglekey" })
+    use:AddSwitch({ Text = "Mini Status", Flag = "ui.ministatus", Tooltip = "While the window is hidden, the round button shows what the autopilot is doing" })
+    use:AddSwitch({ Text = "Messages", Flag = "ui.notifications" })
+    use:AddButton({ Text = "Close ToT Hub", Kind = "danger", Confirm = "Press again to close", Callback = app.unload })
+end

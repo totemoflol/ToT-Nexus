@@ -13,6 +13,7 @@
 ]]
 
 local BASE = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/"
+SIM.http["https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Assets/ToT.png"] = "\137PNG\r\n\26\n(the picture)"
 
 do
     -- the app's own module loader becomes SIM.require
