@@ -36,6 +36,10 @@
     { Category = "HiveSlot", Until = 25 }) are converted by Route.normalize.
 ]]
 
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Data = require("Game/Data")
+
 local Route = {}
 
 Route.KNOWN_TYPES = {
@@ -196,15 +200,16 @@ function Route.label(step)
     elseif step.Type == "Bees" then
         return ("Bees to %s"):format(tostring(step.Data))
     elseif step.Type == "Purchase" or step.Type == "Field" or step.Type == "Codes" then
+        local name = step.Type == "Purchase" and "Buy" or step.Type
         local shown = {}
         for index = 1, math.min(#data, 3) do
-            shown[index] = tostring(data[index])
+            shown[index] = Data.itemLabel(tostring(data[index]))
         end
         local text = table.concat(shown, ", ")
         if #data > 3 then
             text ..= (", +%d"):format(#data - 3)
         end
-        return ("%s: %s"):format(step.Type, text)
+        return ("%s: %s"):format(name, text)
     end
     return tostring(step.Type)
 end

@@ -327,6 +327,7 @@ function HivePlan.nextAction(cells, mode, planCells, planCounts, ctx)
         return ctx.rank(cell.type) >= protectRank
     end
 
+    local canHatch = ctx.canHatch ~= false
     local positions = sortedPositions()
     local blockedReason = nil
     local lockedPlanned = 0
@@ -343,14 +344,16 @@ function HivePlan.nextAction(cells, mode, planCells, planCounts, ctx)
         end
         for _, position in ipairs(positions) do
             local cell = byKey[position.key]
-            if planCells[position.key] and cell and not cell.locked and HivePlan.isEmptyType(cell.type) then
+            if canHatch and planCells[position.key] and cell and not cell.locked and HivePlan.isEmptyType(cell.type) then
                 return { kind = "hatch", x = position.x, y = position.y }
             end
         end
         local candidates = {}
         for _, position in ipairs(positions) do
             local cell = byKey[position.key]
-            if planCells[position.key] and cell and evaluation.status[position.key] == "missing" then
+            if planCells[position.key] and cell and HivePlan.isEmptyType(cell.type) then
+                blockedReason = blockedReason or "an empty cell needs an egg"
+            elseif planCells[position.key] and cell and evaluation.status[position.key] == "missing" then
                 if protected(cell) then
                     blockedReason = blockedReason
                         or ("cell %s holds %s%s, which is protected"):format(position.key, cell.type, cell.gifted and " (gifted)" or "")
@@ -420,7 +423,7 @@ function HivePlan.nextAction(cells, mode, planCells, planCounts, ctx)
         end
         for _, position in ipairs(positions) do
             local cell = byKey[position.key]
-            if cell and not cell.locked and HivePlan.isEmptyType(cell.type) then
+            if canHatch and cell and not cell.locked and HivePlan.isEmptyType(cell.type) then
                 return { kind = "hatch", x = position.x, y = position.y }
             end
         end

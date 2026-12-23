@@ -10197,7 +10197,18 @@ function HiveBuilder.nextAction()
     if next(planCells) == nil and next(planCounts) == nil then
         return { kind = "blocked", reason = "the plan is empty" }
     end
-    return HivePlan.nextAction(Hive.cells(), mode, planCells, planCounts, context())
+    local ctx = context()
+    local action = HivePlan.nextAction(Hive.cells(), mode, planCells, planCounts, ctx)
+    local why = action.kind == "hatch" and HiveBuilder.noEgg()
+    if why then
+        -- no egg for the empty cells now: go on with the bees that are there
+        ctx.canHatch = false
+        action = HivePlan.nextAction(Hive.cells(), mode, planCells, planCounts, ctx)
+        if action.kind ~= "roll" then
+            return { kind = "blocked", reason = why }
+        end
+    end
+    return action
 end
 
 -- ---------------------------------------------------------------------------
@@ -10211,9 +10222,11 @@ function HiveBuilder.royalJellyLeft()
     return math.max(budget - used, 0)
 end
 
--- true when `price` ({ honey, materials = { { Type, Amount } } }) can be paid now
+-- true when `price` ({ honey, materials = { { Type, Amount } } }) can be paid now. A stage of the
+-- route keeps to Auto Progression's Keep Honey.
 local function affordable(price)
-    if Player.honey() < price.honey then
+    local keep = currentStage() and tonumber(Config.get("progression.keephoney")) or 0
+    if Player.honey() - keep < price.honey then
         return false
     end
     for _, material in ipairs(price.materials) do
@@ -10222,6 +10235,20 @@ local function affordable(price)
         end
     end
     return true
+end
+
+-- Why no Basic egg can be had now, or nil.
+function HiveBuilder.noEgg()
+    if itemCount(BASIC) >= 1 then
+        return nil
+    elseif Config.get("hive.buybasic") ~= true then
+        return "no Basic eggs (Buy Basic Eggs is off)"
+    end
+    local price = GameModules.price(BASIC, "Eggs")
+    if not price then
+        return "no Basic eggs, and the shop has none"
+    end
+    return not affordable(price) and ("saving for a Basic egg (%s honey)"):format(Util.formatNumber(price.honey)) or nil
 end
 
 local function waitForCount(name, above, seconds)
@@ -15102,6 +15129,10 @@ BUNDLED_MODULES["Features/Progression/Route"] = function(...)
     { Category = "HiveSlot", Until = 25 }) are converted by Route.normalize.
 ]]
 
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Data = require("Game/Data")
+
 local Route = {}
 
 Route.KNOWN_TYPES = {
@@ -15262,15 +15293,16 @@ function Route.label(step)
     elseif step.Type == "Bees" then
         return ("Bees to %s"):format(tostring(step.Data))
     elseif step.Type == "Purchase" or step.Type == "Field" or step.Type == "Codes" then
+        local name = step.Type == "Purchase" and "Buy" or step.Type
         local shown = {}
         for index = 1, math.min(#data, 3) do
-            shown[index] = tostring(data[index])
+            shown[index] = Data.itemLabel(tostring(data[index]))
         end
         local text = table.concat(shown, ", ")
         if #data > 3 then
             text ..= (", +%d"):format(#data - 3)
         end
-        return ("%s: %s"):format(step.Type, text)
+        return ("%s: %s"):format(name, text)
     end
     return tostring(step.Type)
 end
@@ -21950,6 +21982,7 @@ function HivePlan.nextAction(cells, mode, planCells, planCounts, ctx)
         return ctx.rank(cell.type) >= protectRank
     end
 
+    local canHatch = ctx.canHatch ~= false
     local positions = sortedPositions()
     local blockedReason = nil
     local lockedPlanned = 0
@@ -21966,14 +21999,16 @@ function HivePlan.nextAction(cells, mode, planCells, planCounts, ctx)
         end
         for _, position in ipairs(positions) do
             local cell = byKey[position.key]
-            if planCells[position.key] and cell and not cell.locked and HivePlan.isEmptyType(cell.type) then
+            if canHatch and planCells[position.key] and cell and not cell.locked and HivePlan.isEmptyType(cell.type) then
                 return { kind = "hatch", x = position.x, y = position.y }
             end
         end
         local candidates = {}
         for _, position in ipairs(positions) do
             local cell = byKey[position.key]
-            if planCells[position.key] and cell and evaluation.status[position.key] == "missing" then
+            if planCells[position.key] and cell and HivePlan.isEmptyType(cell.type) then
+                blockedReason = blockedReason or "an empty cell needs an egg"
+            elseif planCells[position.key] and cell and evaluation.status[position.key] == "missing" then
                 if protected(cell) then
                     blockedReason = blockedReason
                         or ("cell %s holds %s%s, which is protected"):format(position.key, cell.type, cell.gifted and " (gifted)" or "")
@@ -22043,7 +22078,7 @@ function HivePlan.nextAction(cells, mode, planCells, planCounts, ctx)
         end
         for _, position in ipairs(positions) do
             local cell = byKey[position.key]
-            if cell and not cell.locked and HivePlan.isEmptyType(cell.type) then
+            if canHatch and cell and not cell.locked and HivePlan.isEmptyType(cell.type) then
                 return { kind = "hatch", x = position.x, y = position.y }
             end
         end
@@ -29945,7 +29980,7 @@ return function(window)
                 note, done = AutoProgression.stepState(entry)
             end
             rows[position] = {
-                Text = Route.label(entry):gsub("^Purchase", "Buy"):gsub("ClayPlanter", " Clay Planter"):gsub("(%l)Planter", "%1 Planter"),
+                Text = Route.label(entry),
                 Note = note,
                 Color = done and "Good" or position == running and "Accent" or nil,
             }

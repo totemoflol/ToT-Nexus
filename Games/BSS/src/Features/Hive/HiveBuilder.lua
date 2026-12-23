@@ -110,7 +110,18 @@ function HiveBuilder.nextAction()
     if next(planCells) == nil and next(planCounts) == nil then
         return { kind = "blocked", reason = "the plan is empty" }
     end
-    return HivePlan.nextAction(Hive.cells(), mode, planCells, planCounts, context())
+    local ctx = context()
+    local action = HivePlan.nextAction(Hive.cells(), mode, planCells, planCounts, ctx)
+    local why = action.kind == "hatch" and HiveBuilder.noEgg()
+    if why then
+        -- no egg for the empty cells now: go on with the bees that are there
+        ctx.canHatch = false
+        action = HivePlan.nextAction(Hive.cells(), mode, planCells, planCounts, ctx)
+        if action.kind ~= "roll" then
+            return { kind = "blocked", reason = why }
+        end
+    end
+    return action
 end
 
 -- ---------------------------------------------------------------------------
@@ -124,9 +135,11 @@ function HiveBuilder.royalJellyLeft()
     return math.max(budget - used, 0)
 end
 
--- true when `price` ({ honey, materials = { { Type, Amount } } }) can be paid now
+-- true when `price` ({ honey, materials = { { Type, Amount } } }) can be paid now. A stage of the
+-- route keeps to Auto Progression's Keep Honey.
 local function affordable(price)
-    if Player.honey() < price.honey then
+    local keep = currentStage() and tonumber(Config.get("progression.keephoney")) or 0
+    if Player.honey() - keep < price.honey then
         return false
     end
     for _, material in ipairs(price.materials) do
@@ -135,6 +148,20 @@ local function affordable(price)
         end
     end
     return true
+end
+
+-- Why no Basic egg can be had now, or nil.
+function HiveBuilder.noEgg()
+    if itemCount(BASIC) >= 1 then
+        return nil
+    elseif Config.get("hive.buybasic") ~= true then
+        return "no Basic eggs (Buy Basic Eggs is off)"
+    end
+    local price = GameModules.price(BASIC, "Eggs")
+    if not price then
+        return "no Basic eggs, and the shop has none"
+    end
+    return not affordable(price) and ("saving for a Basic egg (%s honey)"):format(Util.formatNumber(price.honey)) or nil
 end
 
 local function waitForCount(name, above, seconds)

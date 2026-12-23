@@ -777,6 +777,7 @@ function SCENES.route()
     SIM.check("the item after the missing ones is bought", SIM.logged("Purchasing PlasticPlanter") ~= nil)
     SIM.check("no override while the grinder is off", FarmState.override() == nil)
     SIM.check("no Royal Jelly without a budget", (world.rolls or 0) == 0 and Builder.status():find("Budget") ~= nil)
+    SIM.check("no trip to the hive for it", runs["Hive builder"] == nil)
     SIM.settings("progression.grind=true")
     play(25)
     local field, source = FarmState.override()
@@ -786,6 +787,21 @@ function SCENES.route()
     world.stats.Eggs.Strawberry = 99999
     play(25)
     SIM.check("enough: back to the chosen field", FarmState.override() == nil)
+
+    -- an empty cell of the stage without an egg to be had: no trip, the bees that are there are rolled
+    SIM.settings("progression.keephoney=1000000000000000")
+    world.stats.Eggs.Basic = 0
+    local empty
+    for _, cell in ipairs(SIM.require("Game/Hive").emptyCells()) do
+        empty = ("%d,%d"):format(cell.x, cell.y)
+        break
+    end
+    if empty then
+        AP.editRoute(function(route)
+            route[4].Cells[empty] = "PreciseBee"
+        end)
+    end
+    SIM.check("an egg that cannot be paid is known at once", empty ~= nil and Builder.noEgg() ~= nil and Builder.nextAction().kind == "roll")
 
     -- the stage the bee count has reached is rolled, the Hive tab's plan is left alone
     config.set("hive.plancells", { ["5,1"] = "TadpoleBee" })

@@ -603,7 +603,7 @@ return function(window)
                 note, done = AutoProgression.stepState(entry)
             end
             rows[position] = {
-                Text = Route.label(entry):gsub("^Purchase", "Buy"):gsub("ClayPlanter", " Clay Planter"):gsub("(%l)Planter", "%1 Planter"),
+                Text = Route.label(entry),
                 Note = note,
                 Color = done and "Good" or position == running and "Accent" or nil,
             }
