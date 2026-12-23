@@ -74,10 +74,10 @@ local LOG_AGAIN = 600 -- seconds before the same line (whatever its numbers) is 
 local lastLogged = {} -- the text without its numbers -> os.clock()
 local warnedTypes = {}
 local UNDO_STEPS = 20
-local undo = {} -- { route, name } before the last edits
+local undo = {} -- { route, name, grind } before the last edits
 
 local function remember()
-    table.insert(undo, { route = Util.deepCopy(Config.get("progression.route") or {}), name = Config.get("progression.preset") })
+    table.insert(undo, { route = Util.deepCopy(Config.get("progression.route") or {}), name = Config.get("progression.preset"), grind = Config.get("progression.grind") })
     if #undo > UNDO_STEPS then
         table.remove(undo, 1)
     end
@@ -150,6 +150,9 @@ function AutoProgression.undoEdit()
     local before = table.remove(undo)
     if not before then
         return false
+    end
+    if before.name ~= Config.get("progression.preset") then
+        Config.set("progression.grind", before.grind) -- choosing a colour had switched it on
     end
     Config.set("progression.preset", before.name)
     Config.set("progression.route", before.route)
@@ -653,7 +656,9 @@ end
 -- How far a step is: a short text and true when it is done. For the route editor's loop.
 function AutoProgression.stepState(step)
     local data = Route.dataList(step.Data)
-    if step.Type == "Purchase" then
+    if #data == 0 and step.Type ~= "Present" then
+        return "empty", false
+    elseif step.Type == "Purchase" then
         local done = 0
         for _, item in ipairs(data) do
             done += AutoProgression.itemState(item) ~= "open" and 1 or 0

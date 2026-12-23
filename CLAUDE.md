@@ -1613,7 +1613,9 @@ switch, Hive Colour (Blue / Red / White / Any) and Goal, which write the whole r
 the built-in route "Balanced"), Your Route in plain words (`Route.label`), Next Goal, Bees; the rest is closed under More Options and
 Save And Share. Pressing a step opens it (`progression.openstep`, local, 0 = overview): only that step's controls, and for a hive step
 its grid on the right. New control `Section:AddChoice` (`UI/Controls/Choice.lua`). Undo also brings the colour back. White goes for
-the Gummyballer (10T honey, read live); its Starter and Mid Game hives are our own mix. Offline: scenes `route`, `routeui`.
+the Gummyballer (10T honey, read live); its Starter and Mid Game hives are our own mix. Offline: scenes `route`, `routeui`. Live
+(BJDHC1, build 3576de3): loads in 2.7 s, White and Red chosen by their buttons, a hive step opened and closed, Undo back to the
+owner's own 7 steps, no errors; the look on screen was only seen in the drawn preview.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
