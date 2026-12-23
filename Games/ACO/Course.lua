@@ -651,4 +651,6 @@ function Course.walk(route, alive)
     return true
 end
 
+Course.parts = { newMap = newMap, column = column, stepTo = stepTo, fits = fits, search = search } -- for tests
+
 return Course
