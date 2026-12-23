@@ -2276,6 +2276,30 @@ local function arcIsFree(map, body, from, to, seconds, launch)
     return nil
 end
 
+-- A straight way from one point to another, or one that rises `height` over its middle part; `ramp` is the share
+-- of the way the rise takes (0: straight up first, where a trap stands right before the point).
+local function glide(from, to, height, ramp)
+    if height == 0 then
+        return { from, to }
+    end
+    local up = Vector3.new(0, height, 0)
+    return { from, from:Lerp(to, ramp) + up, from:Lerp(to, 1 - ramp) + up, to }
+end
+
+local function glideIsFree(map, points)
+    for index = 2, #points do
+        local from, way = points[index - 1], points[index] - points[index - 1]
+        for along = 0, 1, 1 / math.max(math.ceil(way.Magnitude), 1) do
+            -- the whole body, feet included, and a little below them
+            local place = CFrame.new(from + way * along + Vector3.new(0, 2.2, 0))
+            if #workspace:GetPartBoundsInBox(place, Vector3.new(BODY.X, 5.6, BODY.Z), map.deadly) > 0 then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 -- Search ---------------------------------------------------------------------------------------------
 
 local function push(heap, item)
@@ -2586,15 +2610,14 @@ function Course.plan(index, body, from)
         end
         table.insert(route, { at = Vector3.new(into.X, from.Y, into.Z), leap = true })
     end
-    -- where a straight glide across a gap would touch a trap, the arc that was checked is flown instead
+    -- where a straight glide across a gap would touch a trap it is lifted, as little as possible
     for _, step in ipairs(route) do
         if step.jump then
-            local way = step.at - step.jump
-            for along = 0, 1, 1 / math.max(math.ceil(way.Magnitude / 1.5), 1) do
-                local place = CFrame.new(step.jump + way * along + Vector3.new(0, 0.7 + BODY.Y / 2, 0))
-                if #workspace:GetPartBoundsInBox(place, BODY, map.deadly) > 0 then
-                    step.over = true
-                    break
+            for _, ramp in ipairs({ 0.25, 0 }) do
+                for _, height in ipairs({ 0, 1.5, 3, 4.5, 6, 8, 10 }) do
+                    if not step.lift and glideIsFree(map, glide(step.jump, step.at, height, ramp)) then
+                        step.lift, step.ramp = height, ramp
+                    end
                 end
             end
         end
@@ -2743,9 +2766,12 @@ local function trace(route, from, stand)
     local points = { from }
     for _, step in ipairs(route.steps) do
         local arc = step.arc
-        if step.jump and not step.over then
-            table.insert(points, step.jump + lift)
-        elseif step.jump and arc then
+        if step.jump and step.lift then
+            local way = glide(step.jump, step.at, step.lift, step.ramp)
+            for index = 1, #way - 1 do
+                table.insert(points, way[index] + lift)
+            end
+        elseif step.jump and arc then -- no glide is free: the arc that was checked
             local way = flat(step.at - step.jump)
             local length = math.max(way.Magnitude, 0.01)
             table.insert(points, step.jump + lift)
@@ -2837,7 +2863,8 @@ function Course.fly(route, speed, atLeast, alive)
             facing = flat(ahead).Unit
         end
         root.CFrame = CFrame.lookAt(place, place + facing)
-        root.AssemblyLinearVelocity = ahead.Magnitude > 0.05 and ahead.Unit * speed or Vector3.zero
+        -- plus what gravity takes away until the next frame
+        root.AssemblyLinearVelocity = (ahead.Magnitude > 0.05 and ahead.Unit * speed or Vector3.zero) + Vector3.new(0, workspace.Gravity * dt / 2, 0)
         root.AssemblyAngularVelocity = Vector3.zero
     end
     if finish and done then

@@ -103,11 +103,15 @@ Chinese-made; all names in the game (modules, tags, remotes, tables) are Chinese
   payback first, cheaper things only when they bring the goal closer. Upgrades (`玩家科技.升级`) are only sold in the room you are in, from
   anywhere in it. A chest costs 60 / 120 / 300 / 600 s of clone income, so Open Chests is off by default. It calls game modules in its own
   threads and leaves plain values in `brain.info`; the tabs only read those.
-Tested live (Borxtzz, Delta, 113f26d, Walk and the first panel): Room 1 in 14.3 s and Room 2 in 18.3 s, both on the first full run and accepted
-by the server; the autopilot for 47 s: 2 runs, 0 failed, income 250 -> 1672 a second, travel between rooms, 20+ purchases.
-Offline (`run.py cloneobby`, a small copy of the game): Walk and Tween, buying, unlocking, the time floor, 10 FPS, closing, saved settings.
-NOT seen live: Tween at all, the new window there, unlocking Room 3 by itself, Rooms 3 to 8, a fall and the retry, gear / rewards / chests
-through the switches, the start through the hub.
+Tested live 2026-12-23 (Borxtzz, Delta): the window with the badge, one text cut off (fixed); Tween at 40 studs/s with the old arcs: Room 2 in
+8.5 s, Room 3 in 13.2 s, about 8 runs; the straight glide (56db9e6), the owner turned the speed up while it ran: Room 3 in 4.7 s, Room 2 in
+3.8 s, all accepted by the server, no frame over 0.054 s; income 2,422 -> 95,075 a second in about 10 minutes; trips, buying, unlocking Room 3 (the
+first build, by itself). Walk in Room 3: died at the first gap (setting Humanoid.Jump alone is lost now and then, ChangeState fixes it), then 22.3 s.
+Then the client dropped off the bridge; why is not known (kick, crash or closed).
+Routes are planned for all 8 rooms (4 to 7 with the longer jumps), only 1 to 3 were run.
+Offline (`run.py cloneobby`, a small copy of the game with a trap bar): Walk and Tween, buying, unlocking, the time floor, 10 FPS, closing, settings.
+NOT seen live: the low lift over a trap (before it was the full arc, at z -205 in Room 2), Rooms 4 to 8, gear / rewards / chests through the
+switches, the start through the hub.
 
 ## The badge (2026-12-23, owner)
 

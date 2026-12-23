@@ -37,6 +37,10 @@ for index = 1, 2 do
     part(ground, "A", x, 98, -45, 12, 4, 16) -- 7 studs of nothing before it
     part(ground, "B", x, 100, -62, 12, 10, 14) -- 5 up behind a narrow gap
     part(ground, "C", x, 98, -90, 12, 4, 26)
+    local trap = mk("Model", { Name = "陷阱" }, model) -- a low bar right across C
+    trap:SetAttribute("Kill", true)
+    tags:AddTag(trap, "陷阱")
+    local bar = part(trap, "Bar", x, 101, -84, 12, 2, 1, nil, false)
     local walls = mk("Folder", { Name = "围墙" }, model)
     part(walls, "Left", x - 50, 120, -40, 4, 60, 200)
     part(walls, "Right", x + 50, 120, -40, 4, 60, 200)
@@ -48,7 +52,7 @@ for index = 1, 2 do
     local last = mk("Folder", { Name = "终点" }, model)
     local checkpoint = part(last, "终点检查点", x, 108, -92, 20, 16, 3, "终点检查点", false)
     local finish = part(last, "终点区域", x, 108, -99, 20, 16, 6, "终点区域", false)
-    rooms[tostring(1000 + index)] = { x = x, start = start, checkpoint = checkpoint, finish = finish, spawn = Vector3.new(x, 103, 15) }
+    rooms[tostring(1000 + index)] = { x = x, start = start, checkpoint = checkpoint, finish = finish, bar = bar, spawn = Vector3.new(x, 103, 15) }
 end
 
 -- tables
@@ -224,8 +228,8 @@ game:GetService("RunService").Heartbeat:Connect(function(dt)
         change(wallet + TechTable["10" .. current:sub(4) .. "-1"]["等级数据"][levels["10" .. current:sub(4) .. "-1"]]["加成值"])
         spawnIn(current)
         before = nil
-    elseif at.Y < 80 then -- fell
-        SIM.print(("fell at %.1f, last floor %s"):format(at.Z, tostring(grounded)))
+    elseif at.Y < 80 or math.abs(at.Z - room.bar.Position.Z) < 1 and at.Y - 3 < 102 then -- fell, or touched the bar
+        SIM.print(("died at %.1f, last floor %s"):format(at.Z, tostring(grounded)))
         race, died = nil, os.clock() + 0.5
         spawnIn(current)
         before = nil
