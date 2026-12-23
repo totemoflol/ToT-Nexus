@@ -346,7 +346,7 @@ do
             hum = hr,
             target = target,
             dps = opts.dps or 12,
-            hit = 25,
+            hit = opts.hit or 25,
             speed = opts.speed or 16,
             spawner = opts.spawner,
             home = pos,

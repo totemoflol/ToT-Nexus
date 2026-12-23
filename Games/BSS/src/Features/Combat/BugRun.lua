@@ -4,9 +4,8 @@
 
     Each mob spawner has a timer (Game/Bugs.lua). When a switched-on mob's
     timer says it is ready, the character flies to the middle of its field
-    (to the spawner when it has no field) and, while the bees fight, keeps out
-    of the mob's reach, jumping (Game/Dodge.lua); the
-    fight ends when the timer starts counting again (the mob is down). Then, with Collect Drops on, it picks up the tokens lying
+    (to the spawner when it has no field) and, while the bees fight, stands
+    still there, jumping (Game/Dodge.lua); the fight ends when the timer starts counting again (the mob is down). Then, with Collect Drops on, it picks up the tokens lying
     round where the mob died. Every ready mob is done in one go before
     farming carries on.
 
@@ -326,6 +325,9 @@ local function hunt(job)
                 timeout = 3,
                 shouldContinue = beforeTheMob,
             })
+            if field and continue() then
+                MobAvoidance.flyToMiddle(field, continue, typeName)
+            end
             seenAt = os.clock()
         end
         if Player.healthShare() < HEALTH_FLEE and Player.alive() then
@@ -335,7 +337,7 @@ local function hunt(job)
             escape(job, spawner)
             return
         end
-        Dodge.step(state, threats, area) -- with none there: waiting in the middle for it to spawn
+        Dodge.stand(state, area) -- with none there: waiting in the middle for it to spawn
         task.wait(0.05)
     end
     Dodge.stop(state)

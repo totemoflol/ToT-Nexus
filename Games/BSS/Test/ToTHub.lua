@@ -3638,9 +3638,8 @@ BUNDLED_MODULES["Features/Combat/BugRun"] = function(...)
 
     Each mob spawner has a timer (Game/Bugs.lua). When a switched-on mob's
     timer says it is ready, the character flies to the middle of its field
-    (to the spawner when it has no field) and, while the bees fight, keeps out
-    of the mob's reach, jumping (Game/Dodge.lua); the
-    fight ends when the timer starts counting again (the mob is down). Then, with Collect Drops on, it picks up the tokens lying
+    (to the spawner when it has no field) and, while the bees fight, stands
+    still there, jumping (Game/Dodge.lua); the fight ends when the timer starts counting again (the mob is down). Then, with Collect Drops on, it picks up the tokens lying
     round where the mob died. Every ready mob is done in one go before
     farming carries on.
 
@@ -3960,6 +3959,9 @@ local function hunt(job)
                 timeout = 3,
                 shouldContinue = beforeTheMob,
             })
+            if field and continue() then
+                MobAvoidance.flyToMiddle(field, continue, typeName)
+            end
             seenAt = os.clock()
         end
         if Player.healthShare() < HEALTH_FLEE and Player.alive() then
@@ -3969,7 +3971,7 @@ local function hunt(job)
             escape(job, spawner)
             return
         end
-        Dodge.step(state, threats, area) -- with none there: waiting in the middle for it to spawn
+        Dodge.stand(state, area) -- with none there: waiting in the middle for it to spawn
         task.wait(0.05)
     end
     Dodge.stop(state)
@@ -4348,13 +4350,13 @@ BUNDLED_MODULES["Features/Combat/MobAvoidance"] = function(...)
 --[[
     Features/Combat/MobAvoidance.lua
     `combat.avoidmobs`: a bug in the field being farmed. The farmer stops
-    farming and fights it: the bees do the killing while the character keeps
-    out of its reach, jumping (Game/Dodge.lua). If the bug wins (health under
+    farming and fights it: the bees do the killing while the character stands
+    still in the middle of the field, jumping (Game/Dodge.lua). If the bug wins (health under
     FLEE_HEALTH, or still alive after GIVE_UP while it chases), the character
     flies to a safer field and this one is left for a while (Safety.flee).
 
-    A fight starts by flying to the middle of the field (or the spot by it that no
-    mob is near), over any mob in the way, so the character never ends up inside one.
+    A fight starts by flying to the middle of the field (or right
+    beside it when a mob stands there), over any mob in the way, so the character never ends up inside one.
 
     Only the field bugs (Game/Bugs.lua types) count: one that is chasing the
     player, or one standing inside the field. Bosses, the Vicious Bee and the
@@ -4497,7 +4499,7 @@ local function healthOf(threats)
 end
 
 --[[
-    Flies to the middle of `field`, or the spot by it that no mob is near, going up
+    Flies to the middle of `field`, or right beside it when a mob stands there, going up
     and over when the straight way runs through one. Returns what Movement.to does.
 ]]
 function MobAvoidance.flyToMiddle(field, continue, label)
@@ -4578,7 +4580,7 @@ local function fightIn(field, continue)
     local lastLook = os.clock()
     local lastReach, lastProgress = os.clock(), os.clock()
     local health, count = healthOf(threats), #threats
-    local cornered = false -- nowhere safer to go: keep dodging
+    local cornered = false -- nowhere safer to go: keep fighting
     local last = threats[1] and threats[1].Name or "the bug"
     while #threats > 0 and continue() and Config.get("combat.avoidmobs") and Player.alive() do
         last = threats[1].Name
@@ -4599,7 +4601,7 @@ local function fightIn(field, continue)
                 last, TOO_STRONG_SECONDS // 60))
             break
         end
-        Dodge.step(state, positions(threats), area)
+        Dodge.stand(state, area)
         task.wait(0.05)
         if os.clock() - lastLook >= CHECK_EVERY then
             lastLook = os.clock()
@@ -20520,11 +20522,9 @@ end
 BUNDLED_MODULES["Game/Dodge"] = function(...)
 --[[
     Game/Dodge.lua
-    Keeping out of a mob's reach while the bees kill it. Standing still and
-    jumping was still hit (seen on a Ladybug: about once a second), and walking
-    to the middle of the field could walk into the mob. So, while a mob is near:
-    step to the spot round the character that is farthest from every mob, stays
-    in the area and does not pass close to one. Jump every JUMP_EVERY seconds meanwhile.
+    Where and how a fight with field mobs is held: the character flies to the middle of the field,
+    stands still there and jumps every JUMP_EVERY seconds while the bees fight (owner: no running
+    about). It walks only when it has been pushed off its spot.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -20535,19 +20535,14 @@ local Player = require("Game/Player")
 
 local Dodge = {}
 
-Dodge.NEAR = 26 -- a mob closer than this (flat) is moved away from...
-Dodge.CLEAR = 30 -- a spot this far from every mob is safe to fly to
-Dodge.STOP = 34 -- ...until every mob is this far
-Dodge.CENTRE_RADIUS = 22 -- (18 and less leave no room to dodge: hit every second in simulation) a fight in a field stays this close to its middle: a mob despawns once the player leaves the field
+Dodge.NEAR = 26 -- a mob closer than this (flat) has been met
+Dodge.CLEAR = 8 -- a spot this far from every mob can be landed on without ending up inside one
+Dodge.CENTRE_RADIUS = 22 -- a fight in a field belongs this close to its middle: a mob despawns once the player leaves the field
 Dodge.JUMP_EVERY = 2 -- seconds: jumping on every landing kept the mobs from coming close and the bees from fighting (owner)
-local STEP = 16 -- studs to the spot chosen each tick
 local DIRECTIONS = 16
-local OUTSIDE = 6 -- score lost per stud outside the area
-local BACK_PASS = 14 -- studs from a mob the way back to the middle may pass
-local HOME = 4 -- this close to the middle is in the middle
-local PASS = 10 -- a way that comes this close to a mob is not taken
-local FAR_ENOUGH = 40 -- farther than this from every mob is no better
-local CENTRE_PULL = 0.05 -- per stud from the middle: a tie-break only (more pinned it near the mob in simulation)
+local LANDED = 16 -- this close to the middle at the start of a fight is the spot to stand on
+local PUSHED = 7 -- studs off the spot before the character walks back to it...
+local HOME = 2 -- ...until it is this close
 
 local function length(x, z)
     return math.sqrt(x * x + z * z)
@@ -20559,41 +20554,6 @@ local function toSegment(px, pz, ax, az, bx, bz)
     local squared = abx * abx + abz * abz
     local t = squared > 0 and math.clamp(((px - ax) * abx + (pz - az) * abz) / squared, 0, 1) or 0
     return length(px - (ax + abx * t), pz - (az + abz * t))
-end
-
---[[
-    The spot to step to from (meX, meZ). `mobs` = { { x, z }, ... }; `area` =
-    { x, z (its middle), outside(x, z) -> studs outside it }; lastX, lastZ =
-    the direction taken before, or nil. Returns x, z, directionX, directionZ.
-]]
-function Dodge.pick(meX, meZ, mobs, area, lastX, lastZ)
-    local nearest = math.huge
-    for _, mob in ipairs(mobs) do
-        nearest = math.min(nearest, length(meX - mob.x, meZ - mob.z))
-    end
-    local bestX, bestZ, bestDX, bestDZ, bestScore
-    for index = 0, DIRECTIONS - 1 do
-        local angle = index / DIRECTIONS * 2 * math.pi
-        local dx, dz = math.cos(angle), math.sin(angle)
-        local x, z = meX + dx * STEP, meZ + dz * STEP
-        local closest, pass = math.huge, math.huge
-        for _, mob in ipairs(mobs) do
-            closest = math.min(closest, length(x - mob.x, z - mob.z))
-            pass = math.min(pass, toSegment(mob.x, mob.z, meX, meZ, x, z))
-        end
-        local score = math.min(closest, FAR_ENOUGH)
-        if pass < math.min(PASS, nearest - 0.5) then
-            score -= 100 + (PASS - pass) -- the way runs into it
-        end
-        score -= OUTSIDE * area.outside(x, z) + CENTRE_PULL * length(x - area.x, z - area.z)
-        if lastX then
-            score += 3 * (dx * lastX + dz * lastZ) -- no dithering
-        end
-        if not bestScore or score > bestScore then
-            bestX, bestZ, bestDX, bestDZ, bestScore = x, z, dx, dz, score
-        end
-    end
-    return bestX, bestZ, bestDX, bestDZ
 end
 
 -- True when a straight line from `from` to `to` passes within `radius` of a mob (on the ground plane).
@@ -20685,34 +20645,26 @@ function Dodge.jump()
 end
 
 --[[
-    One tick of a fight: steps away from the mobs at `positions` when one is
-    near, else goes back to the middle of `area` and stands there; jumps every JUMP_EVERY. `state` is a table kept between ticks.
+    One tick of a fight in `area`: stands still and jumps every JUMP_EVERY. The spot is where the
+    flight ended (the middle of the area, or right beside it when a mob stood there); only when the
+    character is pushed off it does it walk back. `state` is a table kept between ticks.
 ]]
-function Dodge.step(state, positions, area)
+function Dodge.stand(state, area)
     local humanoid, root = Player.humanoid(), Player.root()
     if not (humanoid and root) then
         return
     end
     local here = root.Position
-    local mobs, nearest = {}, math.huge
-    for _, position in ipairs(positions) do
-        table.insert(mobs, { x = position.X, z = position.Z })
-        nearest = math.min(nearest, length(position.X - here.X, position.Z - here.Z))
+    if not state.x then
+        local landed = length(area.x - here.X, area.z - here.Z) <= LANDED
+        state.x, state.z = landed and here.X or area.x, landed and here.Z or area.z
     end
-    if nearest < Dodge.NEAR or (state.dx and nearest < Dodge.STOP) then
-        local x, z, dx, dz = Dodge.pick(here.X, here.Z, mobs, area, state.dx, state.dz)
-        state.moving, state.dx, state.dz = true, dx, dz
-        humanoid:MoveTo(Vector3.new(x, here.Y, z))
+    local off = length(state.x - here.X, state.z - here.Z)
+    if off > (state.moving and HOME or PUSHED) then
+        state.moving = true
+        humanoid:MoveTo(Vector3.new(state.x, here.Y, state.z))
     else
-        state.dx, state.dz = nil, nil
-        local middle = Vector3.new(area.x, here.Y, area.z)
-        if length(area.x - here.X, area.z - here.Z) > HOME and not Dodge.crosses(here, middle, positions, BACK_PASS) then
-            state.moving = true
-            humanoid:MoveTo(middle) -- back to the middle
-        elseif state.moving then
-            state.moving = false
-            humanoid:MoveTo(here) -- stop
-        end
+        Dodge.stop(state)
     end
     Dodge.jump()
 end
@@ -28547,7 +28499,7 @@ return function(window)
     -- Monsters: the field mobs, weakest first (Features/Combat/BugRun.lua hunts the switched-on
     -- ones). Beside each: how many of its spawners are ready, the time left, or the bees needed.
     local monsters = tab:AddSection("Monsters", false, false)
-    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the character flies to the middle (never into the bug), then keeps out of its reach, jumping, while the bees fight. If it wins, the character flies to a safer field and leaves this one for a while (Farming > Leave Dangerous Fields)" })
+    monsters:AddSwitch({ Text = "Avoid Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the character flies to the middle of the field (never into the bug), stands still there and jumps while the bees fight. If it wins, the character flies to a safer field and leaves this one for a while (Farming > Leave Dangerous Fields)" })
     local mobSwitches = {}
     for index = #Bugs.Types, 1, -1 do
         local typeName = Bugs.Types[index]

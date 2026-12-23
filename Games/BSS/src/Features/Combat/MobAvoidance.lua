@@ -1,13 +1,13 @@
 --[[
     Features/Combat/MobAvoidance.lua
     `combat.avoidmobs`: a bug in the field being farmed. The farmer stops
-    farming and fights it: the bees do the killing while the character keeps
-    out of its reach, jumping (Game/Dodge.lua). If the bug wins (health under
+    farming and fights it: the bees do the killing while the character stands
+    still in the middle of the field, jumping (Game/Dodge.lua). If the bug wins (health under
     FLEE_HEALTH, or still alive after GIVE_UP while it chases), the character
     flies to a safer field and this one is left for a while (Safety.flee).
 
-    A fight starts by flying to the middle of the field (or the spot by it that no
-    mob is near), over any mob in the way, so the character never ends up inside one.
+    A fight starts by flying to the middle of the field (or right
+    beside it when a mob stands there), over any mob in the way, so the character never ends up inside one.
 
     Only the field bugs (Game/Bugs.lua types) count: one that is chasing the
     player, or one standing inside the field. Bosses, the Vicious Bee and the
@@ -150,7 +150,7 @@ local function healthOf(threats)
 end
 
 --[[
-    Flies to the middle of `field`, or the spot by it that no mob is near, going up
+    Flies to the middle of `field`, or right beside it when a mob stands there, going up
     and over when the straight way runs through one. Returns what Movement.to does.
 ]]
 function MobAvoidance.flyToMiddle(field, continue, label)
@@ -231,7 +231,7 @@ local function fightIn(field, continue)
     local lastLook = os.clock()
     local lastReach, lastProgress = os.clock(), os.clock()
     local health, count = healthOf(threats), #threats
-    local cornered = false -- nowhere safer to go: keep dodging
+    local cornered = false -- nowhere safer to go: keep fighting
     local last = threats[1] and threats[1].Name or "the bug"
     while #threats > 0 and continue() and Config.get("combat.avoidmobs") and Player.alive() do
         last = threats[1].Name
@@ -252,7 +252,7 @@ local function fightIn(field, continue)
                 last, TOO_STRONG_SECONDS // 60))
             break
         end
-        Dodge.step(state, positions(threats), area)
+        Dodge.stand(state, area)
         task.wait(0.05)
         if os.clock() - lastLook >= CHECK_EVERY then
             lastLook = os.clock()
