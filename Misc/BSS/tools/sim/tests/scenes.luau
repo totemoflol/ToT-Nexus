@@ -637,6 +637,42 @@ function SCENES.mobs()
     Input.jump = jump
 end
 
+-- a mob that chases, slower and nearly as fast as the player: the fight stays round the middle
+function SCENES.centre()
+    local field = world.fields["Sunflower Field"]
+    play(8)
+    world.beeDps = 0
+    world.monster("Scorpion (Lvl 5)", Vector3.new(field[1] + 30, field[2] + 3, field[3]), { hp = 9000, speed = CHASE or 24 })
+    play(4)
+    local worst, sum, count, close, hits, health = 0, 0, 0, 0, 0, 100
+    local gap, moved, before = 0, 0, nil
+    local stop = NOW + 40
+    while NOW < stop do
+        SIM.step(1 / 30)
+        local at = world.charPos()
+        local mob = world.monsters[1]
+        if at and mob then
+            local mobAt = mob.root.p.CFrame.Position
+            local away = Vector3.new(at.X - field[1], 0, at.Z - field[3]).Magnitude
+            worst, sum, count = math.max(worst, away), sum + away, count + 1
+            gap, moved = gap + Vector3.new(at.X - mobAt.X, 0, at.Z - mobAt.Z).Magnitude, moved + (at - (before or at)).Magnitude
+            before = at
+            if Vector3.new(at.X - mobAt.X, 0, at.Z - mobAt.Z).Magnitude < 6 then
+                close += 1
+            end
+        end
+        local now = SIM.ch.hum.p.Health or 100
+        if now < health - 5 then
+            hits += 1
+        end
+        health = now
+    end
+    SIM.print(("from the middle: mean %.0f, most %.0f; from the mob: mean %.0f, within 6 studs %.1f%%; %d hits, %.0f studs/s"):format(
+        sum / count, worst, gap / count, close / count * 100, hits, moved / 40))
+    SIM.check("stays round the middle", worst <= 30)
+    SIM.check("rarely hit", hits <= 2)
+end
+
 function SCENES.noshow()
     world.noMonsters = true
     SIM.settings("combat.bugtypes.Ladybug=true")

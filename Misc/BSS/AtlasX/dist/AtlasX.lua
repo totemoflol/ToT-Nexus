@@ -3521,11 +3521,11 @@ local Bugs = require("Game/Bugs")
 local Data = require("Game/Data")
 local Dodge = require("Game/Dodge")
 local Fields = require("Game/Fields")
+local FarmState = require("Features/Farming/FarmState")
 local Hive = require("Game/Hive")
 local Tokens = require("Game/Tokens")
 local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
-local Input = require("Game/Input")
 local Player = require("Game/Player")
 
 local BugRun = {}
@@ -3786,8 +3786,9 @@ local function hunt(job)
     local started = os.clock()
     local diedNear = spawner.Position
     local seenAt, wakes, noShow = started, 0, false
-    local area = field and Dodge.fieldArea(field) or Dodge.circleArea(spawner.Position, 30)
+    local area = field and Dodge.centreArea(field) or Dodge.circleArea(spawner.Position, 30)
     local state = {}
+    FarmState.setNoConvert("bugrun", true) -- a full bag waits: the mob despawns when the player leaves (BugRun.run ends it)
     while continue() and os.clock() - started < FIGHT_CAP do
         local at = mobPosition(typeName, spawner)
         local threats = dangers(at) -- also a mob that chased the character far from its spawner
@@ -3818,14 +3819,11 @@ local function hunt(job)
             escape(job, spawner)
             return
         end
-        if #threats > 0 then
-            Dodge.step(state, threats, area)
-        else
-            Dodge.jump() -- waiting for it to spawn
-        end
+        Dodge.step(state, threats, area) -- with none there: waiting in the middle for it to spawn
         task.wait(0.05)
     end
     Dodge.stop(state)
+    FarmState.setNoConvert("bugrun", false)
 
     if diedAt(typeName, spawner) then
         return
@@ -3849,6 +3847,7 @@ end
 function BugRun.run(job)
     busy = true
     local ok, err = pcall(hunt, job)
+    FarmState.setNoConvert("bugrun", false)
     busy = false
     if not ok then
         error(err, 0)
@@ -4219,6 +4218,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
+local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local Bugs = require("Game/Bugs")
 local Dodge = require("Game/Dodge")
@@ -4402,10 +4402,20 @@ local function escape(field, name, continue)
     return true
 end
 
+-- Runs `fight` with trips to the hive held off: a mob despawns when the player leaves.
+function MobAvoidance.stay(source, fight, ...)
+    FarmState.setNoConvert(source, true)
+    local ok, problem = pcall(fight, ...)
+    FarmState.setNoConvert(source, false)
+    if not ok then
+        error(problem, 0)
+    end
+end
+
 -- Fights the bugs in `field` until none is left, they win (escape) or GIVE_UP.
 -- `continue` returns false when the caller has to stop.
-function MobAvoidance.fight(field, continue)
-    local area = Dodge.fieldArea(field)
+local function fightIn(field, continue)
+    local area = Dodge.centreArea(field)
     if not area then
         return
     end
@@ -4461,6 +4471,10 @@ function MobAvoidance.fight(field, continue)
             Safety.avoided(field) and "; farming another field for a while" or ""))
     end
     lastCheck = -math.huge
+end
+
+function MobAvoidance.fight(field, continue)
+    MobAvoidance.stay("avoidmobs", fightIn, field, continue)
 end
 
 return MobAvoidance
@@ -19270,9 +19284,12 @@ local Dodge = {}
 Dodge.NEAR = 26 -- a mob closer than this (flat) is moved away from...
 Dodge.CLEAR = 30 -- a spot this far from every mob is safe to fly to
 Dodge.STOP = 34 -- ...until every mob is this far
+Dodge.CENTRE_RADIUS = 22 -- a fight in a field stays this close to its middle: a mob despawns once the player leaves the field
 Dodge.JUMP_EVERY = 1 -- seconds: jumping on every landing kept the mobs from coming close and the bees from fighting (owner)
 local STEP = 16 -- studs to the spot chosen each tick
 local DIRECTIONS = 16
+local OUTSIDE = 6 -- score lost per stud outside the area
+local HOME = 4 -- this close to the middle is in the middle
 local PASS = 10 -- a way that comes this close to a mob is not taken
 local FAR_ENOUGH = 40 -- farther than this from every mob is no better
 local CENTRE_PULL = 0.05 -- per stud from the middle: a tie-break only (more pinned it near the mob in simulation)
@@ -19313,7 +19330,7 @@ function Dodge.pick(meX, meZ, mobs, area, lastX, lastZ)
         if pass < math.min(PASS, nearest - 0.5) then
             score -= 100 + (PASS - pass) -- the way runs into it
         end
-        score -= 2 * area.outside(x, z) + CENTRE_PULL * length(x - area.x, z - area.z)
+        score -= OUTSIDE * area.outside(x, z) + CENTRE_PULL * length(x - area.x, z - area.z)
         if lastX then
             score += 3 * (dx * lastX + dz * lastZ) -- no dithering
         end
@@ -19381,6 +19398,16 @@ function Dodge.fieldArea(field)
     }
 end
 
+-- Where a fight in `field` is held: round its middle, never outside it.
+function Dodge.centreArea(field)
+    local zone = Fields.zone(field)
+    if not zone then
+        return nil
+    end
+    local size = zone.Size
+    return Dodge.circleArea(zone.Position, math.min(size.X / 2 - 3, size.Z / 2 - 3, Dodge.CENTRE_RADIUS))
+end
+
 -- The ground within `radius` of `position` (a spawner outside every field).
 function Dodge.circleArea(position, radius)
     return {
@@ -19404,7 +19431,7 @@ end
 
 --[[
     One tick of a fight: steps away from the mobs at `positions` when one is
-    near, else stands; jumps every JUMP_EVERY either way. `state` is a table kept between ticks.
+    near, else goes back to the middle of `area` and stands there; jumps every JUMP_EVERY. `state` is a table kept between ticks.
 ]]
 function Dodge.step(state, positions, area)
     local humanoid, root = Player.humanoid(), Player.root()
@@ -19417,13 +19444,20 @@ function Dodge.step(state, positions, area)
         table.insert(mobs, { x = position.X, z = position.Z })
         nearest = math.min(nearest, length(position.X - here.X, position.Z - here.Z))
     end
-    if nearest < Dodge.NEAR or (state.moving and nearest < Dodge.STOP) then
+    if nearest < Dodge.NEAR or (state.dx and nearest < Dodge.STOP) then
         local x, z, dx, dz = Dodge.pick(here.X, here.Z, mobs, area, state.dx, state.dz)
         state.moving, state.dx, state.dz = true, dx, dz
         humanoid:MoveTo(Vector3.new(x, here.Y, z))
-    elseif state.moving then
-        state.moving, state.dx, state.dz = false, nil, nil
-        humanoid:MoveTo(here) -- stop
+    else
+        state.dx, state.dz = nil, nil
+        local middle = Vector3.new(area.x, here.Y, area.z)
+        if length(area.x - here.X, area.z - here.Z) > HOME and not Dodge.crosses(here, middle, positions, Dodge.NEAR) then
+            state.moving = true
+            humanoid:MoveTo(middle) -- back to the middle
+        elseif state.moving then
+            state.moving = false
+            humanoid:MoveTo(here) -- stop
+        end
     end
     Dodge.jump()
 end

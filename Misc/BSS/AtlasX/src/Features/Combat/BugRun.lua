@@ -37,11 +37,11 @@ local Bugs = require("Game/Bugs")
 local Data = require("Game/Data")
 local Dodge = require("Game/Dodge")
 local Fields = require("Game/Fields")
+local FarmState = require("Features/Farming/FarmState")
 local Hive = require("Game/Hive")
 local Tokens = require("Game/Tokens")
 local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
-local Input = require("Game/Input")
 local Player = require("Game/Player")
 
 local BugRun = {}
@@ -302,8 +302,9 @@ local function hunt(job)
     local started = os.clock()
     local diedNear = spawner.Position
     local seenAt, wakes, noShow = started, 0, false
-    local area = field and Dodge.fieldArea(field) or Dodge.circleArea(spawner.Position, 30)
+    local area = field and Dodge.centreArea(field) or Dodge.circleArea(spawner.Position, 30)
     local state = {}
+    FarmState.setNoConvert("bugrun", true) -- a full bag waits: the mob despawns when the player leaves (BugRun.run ends it)
     while continue() and os.clock() - started < FIGHT_CAP do
         local at = mobPosition(typeName, spawner)
         local threats = dangers(at) -- also a mob that chased the character far from its spawner
@@ -334,14 +335,11 @@ local function hunt(job)
             escape(job, spawner)
             return
         end
-        if #threats > 0 then
-            Dodge.step(state, threats, area)
-        else
-            Dodge.jump() -- waiting for it to spawn
-        end
+        Dodge.step(state, threats, area) -- with none there: waiting in the middle for it to spawn
         task.wait(0.05)
     end
     Dodge.stop(state)
+    FarmState.setNoConvert("bugrun", false)
 
     if diedAt(typeName, spawner) then
         return
@@ -365,6 +363,7 @@ end
 function BugRun.run(job)
     busy = true
     local ok, err = pcall(hunt, job)
+    FarmState.setNoConvert("bugrun", false)
     busy = false
     if not ok then
         error(err, 0)

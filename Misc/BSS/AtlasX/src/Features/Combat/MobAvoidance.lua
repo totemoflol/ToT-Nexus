@@ -21,6 +21,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
+local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local Bugs = require("Game/Bugs")
 local Dodge = require("Game/Dodge")
@@ -204,10 +205,20 @@ local function escape(field, name, continue)
     return true
 end
 
+-- Runs `fight` with trips to the hive held off: a mob despawns when the player leaves.
+function MobAvoidance.stay(source, fight, ...)
+    FarmState.setNoConvert(source, true)
+    local ok, problem = pcall(fight, ...)
+    FarmState.setNoConvert(source, false)
+    if not ok then
+        error(problem, 0)
+    end
+end
+
 -- Fights the bugs in `field` until none is left, they win (escape) or GIVE_UP.
 -- `continue` returns false when the caller has to stop.
-function MobAvoidance.fight(field, continue)
-    local area = Dodge.fieldArea(field)
+local function fightIn(field, continue)
+    local area = Dodge.centreArea(field)
     if not area then
         return
     end
@@ -263,6 +274,10 @@ function MobAvoidance.fight(field, continue)
             Safety.avoided(field) and "; farming another field for a while" or ""))
     end
     lastCheck = -math.huge
+end
+
+function MobAvoidance.fight(field, continue)
+    MobAvoidance.stay("avoidmobs", fightIn, field, continue)
 end
 
 return MobAvoidance
