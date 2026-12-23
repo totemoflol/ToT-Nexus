@@ -50,6 +50,9 @@ Everything players never load is in `Research/`. Commit-pinned addresses from be
 `Misc/BSS/AtlasX/dist/AtlasX.lua` only forwards to the new bundle: autoexecs and copies started before the move use it.
 `Research/BSS/atlas/recovery/run-loader-v3.lua` starts the untouched V3 loader, whose own addresses name the old folder.
 
+Tested live 2026-12-23 (BJDHC1, Delta, commit 2a8f199): the hub loader starts the Bee Swarm script in 2.2 s and closes its
+window; the old address starts it too. NOT run live since the move: Games/IPG, the admin panel, run-loader-v3.lua.
+
 Changed 2026-12-22: repository organised (Games/, Projects/, Archive/) and loader 2.0 written. A game script
 gets `context` (`status(text, seconds)`, `cancelled()`). The old library window (`Research/Old Loader/GeneralScripts.lua`) is
 only opened by the archived loader now. Checked offline: 14 scenarios on mocked Roblox objects (both games,
