@@ -1709,6 +1709,7 @@ Changed 2026-12-23 (owner): Progression > View Progress opens a list over the wi
 tasks green with a tick, the current one white, the next 8 grey with their price, then the goals beside the shopping (bees, hives). What
 Auto Progression buys is kept with its time in `progress.bought` (the account's cache/progression file, last 100; "Try Skipped Items Again"
 keeps it); what was owned before has no time. `AutoProgression.task()` = what the last whole pass ended with. Offline scene `progress`.
+Live (BJDHC1, test build 5c9e6cb): 18 done, Bubble Wand white (it was saving for it), nothing cut off. NOT seen live: a purchase moving up.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
