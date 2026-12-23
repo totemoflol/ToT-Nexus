@@ -1754,6 +1754,28 @@ another. Now `AutoProgression.goal()` / `task()` is the only choice: the farmer 
 Offline scene `goal` (the account's prices and items). Live (BJDHC1, test build ee80747): Next Goal shows Silver Soakers with its honey, nobody is
 sent to Sunflower Field. NOT seen live: a material goal, the Blender waiting for ten Royal Jelly, the guard being bought.
 
+Best config for the owner's alt, 2026-12-23 (owner: "make the best config for my alt right now, its a blue hive"): BJDHC1, 25 bees (about a third
+blue, average level 6.8), config "Blue Alt" in the test build's folder, autoloaded there; its old config "BJDHC1" and the stable build's are untouched.
+Measured live, pollen per second standing in the field, 55 s each (walk speed 70, Bubble Wand, Basic Sprinkler, bag 440-473k):
+- Mountain Top 2154 and 2162 (Random), 2052 (Snake); Cactus 1773; Pumpkin 1514; Pine Tree 1292 (494 with a Mantis killing it); Bamboo 1243, with a
+  booster's +100% 2171; Pineapple 777 over 174 s; Blue Flower 436. So Farm Best Field stays on "Any" and the boosters are off until the hive is bluer.
+- Ladybug / Rhino Beetle hunts took 90 s of every 5 minutes at about 350 a second: all hunts off. Quest farming for pollen and mobs off (White As
+  Snow pays 800k and costs more in lost farming); finished quests are still turned in.
+- The hive empties 4.1k pollen a second: about 2 minutes for a bag that fills in 4.
+Bugs found and fixed on the way (each with an offline scene or check: `machines`, `memory`, `mondo`, `boosted`, `badges`, test `atlas`):
+- Instant Converter: the machines on the map (1 ticket, 15 minutes each, `ToyTimes`) got a "use item" call that does nothing. Now pressed like any toy
+  (`Convert.readyMachine`), "Nearest On The Map", Keep Tickets. Live: 261k pollen -> 275k honey 3 s after the button, a ticket; later by itself.
+- Memory Match never saw its board: the 16 slots lie in a second GuiGrid and the button listens to Activated. Live: the same code run on the open
+  board, 4 tries, one pair, closed by itself. NOT seen live: a whole game started by the feature.
+- Farm Boosted Field goes before quests and badges (priority 21).
+- A setting is saved over a value of another type in the file (`putPath`): an old number kept Stay A Bit Longer on for ever.
+- Remove Decorations deleted the stump the Stump Field rests on while its snail is up (owner saw it too): the player ran about 26 studs under the
+  flowers. Solid decorations are only made invisible now. It is the only Anti Lag switch that deleted anything solid. What it has already deleted
+  comes back with a rejoin; standing on the stump was NOT seen live.
+- The Mondo Chick (from the full hour, about 15 minutes) killed the farmer on the Mountain Top twice, a 227k bag with it: `Safety.avoided` leaves that
+  field while it is up (Leave Dangerous Fields on, not hunting it). Live: Cactus meanwhile, back on the Mountain Top when it had gone.
+- A badge whose field gives next to nothing in 40 s there (visits added up) is left for 30 minutes. Live: Stump dropped after 2 visits.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

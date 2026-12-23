@@ -1219,7 +1219,6 @@ function SCENES.badges()
     SIM.check("the headline changes", (Badges.progress()) == "Badges collected" and select(2, Badges.progress()) == "15")
     -- 995 left in Pine at 20 a second: quick
     world.badges.Mushroom[3][2] = 2000000
-    step(40, "Sunflower Field", 0)
     for _ = 1, 60 do -- pollen comes in, until the farmer is sent to the quick one
         if FarmState.override() == "Pine Tree Forest" then
             break
