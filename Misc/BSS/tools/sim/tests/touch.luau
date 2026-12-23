@@ -1,0 +1,70 @@
+-- A phone or tablet: small screen, fingers only. Needs TOUCH, VIEWX and VIEWY.
+SIM.boot()
+SIM.run(4)
+local config = SIM.settings("ui.theme=" .. (THEME or "Galaxy"))
+local window = SIM.window()
+local round = window.Toggle.Button
+
+local function tap(object, wait)
+    SIM.press(object, true)
+    SIM.run(wait or 0.5)
+end
+local function openByTouch(tab, text)
+    tap(window.TabsByName[tab].Button)
+    SIM.check("the tab " .. tab .. " opens", window.SelectedTab == window.TabsByName[tab])
+    return SIM.open(tab, text)
+end
+local function overlap(a, b)
+    if not a.Visible then
+        return false
+    end
+    local p, s, q, t = a.AbsolutePosition, a.AbsoluteSize, b.AbsolutePosition, b.AbsoluteSize
+    return p.X < q.X + t.X and q.X < p.X + s.X and p.Y < q.Y + t.Y and q.Y < p.Y + s.Y
+end
+
+SIM.run(1)
+local size = window.Main.AbsoluteSize
+SIM.check("the window fits the screen", size.X <= VIEWX and size.Y <= VIEWY)
+SIM.check("the round button is off the window", not overlap(round, window.Main))
+
+local list = SIM.find(openByTouch("Farming", "Field"), function(object)
+    return object:IsA("TextButton")
+end)
+tap(list)
+tap(list)
+local switchFrame = openByTouch("Farming", "Convert Honey")
+local switch = SIM.find(switchFrame, function(object)
+    return object:IsA("TextButton") and object.Name ~= "Info"
+end) or switchFrame
+local before = config.get("convert.convertHoney")
+tap(switch)
+SIM.check("a switch turns", config.get("convert.convertHoney") ~= before)
+tap(switch)
+
+tap(round.Visible and round or SIM.named(window.TitleBar.Frame, "Hide"), 0.8)
+SIM.check("the window hides", not window.Visible)
+SIM.check("the round button is there then", round.Visible)
+tap(round, 0.8)
+SIM.check("and brings it back", window.Visible)
+
+local place = window.Main.AbsolutePosition
+SIM.drag(place.X + size.X * 0.4, place.Y + 12, place.X + size.X * 0.4 + 40, place.Y + 32, 8, true)
+SIM.run(0.5)
+SIM.check("the window moves with the finger", (window.Main.AbsolutePosition - place).Magnitude > 20)
+SIM.check("the round button is still off it", not overlap(round, window.Main))
+
+window:SetVisible(false)
+SIM.run(0.5)
+local x, y = SIM.centre(round)
+SIM.drag(x, y, VIEWX / 2, VIEWY / 2, 8, true)
+SIM.run(0.5)
+window:SetVisible(true)
+SIM.run(0.5)
+SIM.check("put somewhere by hand, it stays there", window.Toggle.Chosen == true and round.Visible)
+config.set("ui.mobilebutton", false)
+SIM.run(0.3)
+SIM.check("it can be switched off", not round.Visible)
+window:SetVisible(false)
+SIM.run(0.3)
+SIM.check("but not while it is the only way back", round.Visible)
+SIM.report()

@@ -1545,6 +1545,13 @@ A dev loader is installed in the executor workspace:
   after every change in `src/` or `Main.lua`; a rebuild of unchanged sources is byte-identical.
 - Check syntax with `luau-compile` and lint with `luau-analyze` (official Luau release, `luau-ubuntu.zip` from the
   GitHub releases). Unknown Roblox globals are expected.
+- `Misc/BSS/tools/sim/` runs the whole of Atlas X offline: `LUAU=<path to luau> python3 Misc/BSS/tools/sim/run.py --all`
+  (start, all switches, four farming sessions, 10 things that go wrong, controls, touch at 4 screen sizes, unload,
+  settings kept, broken bundle; under a minute). One test: `run.py play --pre 'MINUTES = 1'`; the names are the files in
+  `tests/`. `mock/` is Roblox (classes from the API dump, scheduler, layout, physics, services), `world.luau` a small Bee
+  Swarm with stand-ins for the game's modules. Pictures: `run.py look --pictures DIR`, then `node draw.js out.png DIR/*.json`.
+  It finds script errors, endless loops, leaks and layout mistakes. It says nothing about the real map, the server's
+  answers or kicks: call a result from it "offline", never "tested in Roblox".
 
 ## Commits
 

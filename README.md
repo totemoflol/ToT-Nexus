@@ -20,7 +20,7 @@ lists the supported ones.
 | `Loader/` | `Catalog.lua` (supported games) and `Interface.lua` (the window) |
 | `Games/<name>/` | The scripts of each game |
 | `Misc/BSS/AtlasX/` | Atlas X itself. Its address must not change. |
-| `Misc/BSS/atlas/`, `Misc/BSS/tools/` | Atlas research and the Atlas X build tools |
+| `Misc/BSS/atlas/`, `Misc/BSS/tools/` | Atlas research, the Atlas X build tools and its offline tests (`tools/sim/`) |
 | `Projects/Idle Dinosaur/` | UI and design documents of the Idle Dinosaur game |
 | `tools/` | Developer tools, and the old script library |
 | `Whitelist.lua` | Global whitelist; the admin panel writes to it here |
