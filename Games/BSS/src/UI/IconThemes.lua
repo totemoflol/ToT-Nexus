@@ -24,6 +24,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local GameModules = require("Game/GameModules")
 
 local IconThemes = {}
@@ -103,13 +104,28 @@ end
 local function beeEntry(bee)
     local types = GameModules.get("BeeTypes")
     if types and type(types.GetTypes) == "function" then
-        local ok, all = pcall(types.GetTypes)
+        local ok, all = Env.gameCall(types.GetTypes)
         local entry = ok and type(all) == "table" and all[bee]
         if type(entry) == "table" then
             return entry
         end
     end
     return nil
+end
+
+-- The game's picture of a bee type ("PreciseBee"), or nil.
+local images = {}
+function IconThemes.beeImage(beeType)
+    local bee = string.gsub(tostring(beeType), "Bee$", "")
+    if images[bee] == nil then
+        local entry = beeEntry(bee)
+        local image = entry and entry.Thumbnail
+        if type(image) ~= "string" or image == "" then
+            return nil -- perhaps later: the game's list may not be there yet
+        end
+        images[bee] = image
+    end
+    return images[bee]
 end
 
 -- The theme of icon `name`, or nil for the ToT Hub badge / an unknown name.

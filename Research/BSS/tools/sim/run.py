@@ -4,6 +4,7 @@
     run.py start                          one test (tests/start.luau), printed in full
     run.py play --pre 'MINUTES = 1'       Lua run first; the globals are named in the tests
     run.py start --dist                   dist/ToTHub.lua instead of the files in src/
+    run.py start --pre 'BETA = true'      the test build
     run.py --all                          the whole round, four at a time, ok or FAIL per test
     run.py look --pictures DIR            also writes the screens as JSON for draw.js
 
@@ -48,7 +49,7 @@ def run(test, pre='', dist=False, source=SOURCE, pictures=None):
     for folder, _, names in os.walk(source):
         for name in names:
             path = os.path.relpath(os.path.join(folder, name), source).replace(os.sep, '/')
-            if name.endswith('.lua') and (dist or not path.startswith('dist/')):
+            if name.endswith('.lua') and (dist or not path.startswith(('dist/', 'Test/'))):
                 files[RAW + 'main/Games/BSS/' + path] = read(os.path.join(source, path))
     if test == 'broken':
         url, text = previous_build()
@@ -99,7 +100,9 @@ def configs(pre='', dist=False, source=SOURCE, pictures=None):
 
 def whole_round():
     jobs = [('start', '', False), ('start', '', True), ('controls', '', False), ('controls', '', True),
-            ('unload', '', False), ('unload', '', True), ('configs', '', False)]
+            ('unload', '', False), ('unload', '', True), ('configs', '', False),
+            ('start', 'BETA = true', True), ('unload', 'BETA = true', True), ('controls', 'BETA = true', False),
+            ('beta', 'BETA = true', True)]
     jobs += [('switches', 'PART, PARTS = %d, 4' % part, False) for part in range(4)]
     farm = 'autofarm.enabled=true;autofarm.field1=Sunflower Field'
     jobs += [('play', 'SET = "%s"' % setting, False) for setting in (
@@ -113,7 +116,8 @@ def whole_round():
              for size in ((844, 390), (667, 375), (800, 450), (1180, 820))]
     jobs += [('broken', 'BREAK_AT = %s' % json.dumps(at) + more, True) for at, more in (
         ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ''),
-        ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ' NO_PREVIOUS = true'))]
+        ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ' NO_PREVIOUS = true'),
+        ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ' BETA = true'))]
     good = True
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         work = [(job, pool.submit(configs, *job[1:]) if job[0] == 'configs' else pool.submit(run, *job))

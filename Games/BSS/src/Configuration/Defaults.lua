@@ -337,6 +337,9 @@ return {
         strict = false, -- Follow Exact Positions: a cell pattern is followed cell by cell (off: only in numbers, within the pattern's cells)
         planedits = {}, -- { ["x,y"] = true }: cells the player changed on the grid (shown yellow until built)
         plancounts = {}, -- { PreciseBee = 13 }: how many of a bee are wanted (kept in step with plancells)
+        saved = {}, -- the player's own hives: name -> { ["x,y"] = "PreciseBee" }
+        savedname = "", -- the one loaded or saved last
+        ghost = false, -- Show Plan On My Hive
         comp = "Choose a comp", -- the comp last loaded in the Hive tab's Comps section (Game/HiveComps); loading never starts building
         autobuild = false, -- Auto Build Hive
         rjbudget = 0, -- the most Royal Jelly Auto Build may use in total

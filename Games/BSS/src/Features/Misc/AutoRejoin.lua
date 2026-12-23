@@ -6,6 +6,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Info = require("Configuration/Info")
 local Services = require("Core/Services")
 local Env = require("Core/Env")
 local Remotes = require("Game/Remotes")
@@ -16,7 +17,7 @@ local Binder = require("Features/Binder")
 local AutoRejoin = {}
 
 -- Loads ToT Hub again in the server rejoined (executors that keep a script across a teleport).
-local RELOAD = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/dist/ToTHub.lua"))()'
+local RELOAD = ('loadstring(game:HttpGet("%s"))()'):format(Info.Address)
 
 local RETRIES = 5
 local rejoining = false

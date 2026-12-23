@@ -133,6 +133,8 @@ do
                     cell
                 )
                 value("BoolValue", "CellLocked", n > (SIM.slots or 35), cell)
+                -- the places read in the game: column 1 on the left of whoever looks at the hive
+                value("CFrameValue", "BeeCFrame", CF(x + 7.48 - (cx - 1) * 3.74, 4.5 + (cy - 1) * 3.52 + (cx % 2 == 0 and 1.76 or 0), 345.8), cell)
                 if n % 9 == 0 then
                     mk("Decal", { Name = "GiftedCell" }, cell)
                 end
@@ -238,7 +240,7 @@ do
     local apd = toy("Ant Pass Dispenser", 125, 32, 510)
     value("IntValue", "CostAmount", 10, apd)
     for _, g in ipairs({
-        { "Badge Build Gate", { { Type = "Badges", Amount = 15 } } },
+        { "Badge Build Gate", { { Type = "Earn Badges", Amount = 15 } } },
         { "Red HQ Gate", { { Type = "Bees", Amount = 15 } } },
         { "10 Bee Gate", { { Type = "Bees", Amount = 10 } } },
         { "35 Bee Gate", { { Type = "Bees", Amount = 35 } } },
@@ -525,7 +527,7 @@ do
                 if r.Type == "Join Group" and not SIM.inGroup then
                     return false
                 end
-                if r.Type == "Badges" and (SIM.badges or 5) < r.Amount then
+                if r.Type == "Earn Badges" and W.badgeTiers() < r.Amount then
                     return false
                 end
             end
@@ -533,7 +535,7 @@ do
         end,
         Description = function(r)
             return r.Type == "Bees" and ("Have %d bees"):format(r.Amount)
-                or r.Type == "Badges" and ("Have %d badges"):format(r.Amount)
+                or r.Type == "Earn Badges" and ("Have %d badges"):format(r.Amount)
                 or "Join the group"
         end,
     })
@@ -749,26 +751,46 @@ do
     for _, r in ipairs({ "GiveQuest", "CompleteQuest", "GiveQuestFromPool", "CompleteQuestFromPool" }) do
         SIM.invoke[r] = questRemote
     end
-    W.badgeDone = false
+    -- like the game's: a count stops at its goal until the tier is collected; the tiers of all sets add up
+    W.badges = { -- set -> { zone, amount, goals of the tiers }
+        Mushroom = { "Mushroom Field", 400, { 1000, 10000 } },
+        Clover = { "Clover Field", 700, { 1000, 1000000 } },
+        Pine = { "Pine Tree Forest", 5, { 1000 } }, -- a Mantis lives there: not the first choice
+        Honey = { nil, 500, { 1000, 1000000 } },
+        ["Hive Hub"] = { "Hub Field", 0, { 10000000 } },
+    }
+    function W.badgeTiers()
+        local tiers = 0
+        for _, tier in pairs(stats.Badges) do
+            tiers += tier
+        end
+        return tiers
+    end
+    local function badgeData(n)
+        local set = W.badges[n]
+        local tier = (stats.Badges[n] or 0) + 1
+        local goal = set[3][tier]
+        return {
+            NextTier = goal and tier or nil,
+            CurrentAmount = goal and math.min(set[2], goal),
+            GoalAmount = goal,
+            Collectible = goal ~= nil and set[2] >= goal,
+            Task = { Type = set[1] and "Collect Pollen" or "Make Honey", Zone = set[1] },
+        }
+    end
     module("Badges", {
         GetSets = function()
-            return { "Mushroom Field", "Honey", "Clover Field", "Hive Hub" }
+            return W.badges
         end,
-        GetSetData = function(n)
-            local zone = FIELDS[n] and n or nil
-            return {
-                NextTier = 2,
-                CurrentAmount = 400,
-                GoalAmount = 1000,
-                Collectible = W.badgeDone and n == "Honey",
-                Task = { Type = zone and "Collect Pollen" or "Honey", Zone = zone },
-            }
-        end,
+        GetSetData = badgeData,
     })
     W.calls = {}
     local eventsModule = module("Events", {
         ClientCall = function(name, a, b)
             table.insert(W.calls, { name, a, b })
+            if name == "BadgeEvent" and a == "Collect" and not W.badgesRefused and badgeData(b).Collectible then
+                stats.Badges[b] = (stats.Badges[b] or 0) + 1
+            end
             if name == "BlenderCommand" and a == "PlaceOrder" then
                 stats.BlenderState = { Recipe = b.Recipe, Count = b.Count, StartTime = stats.PlaytimeAtLoad + NOW - 90 }
             end

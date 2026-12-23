@@ -36,7 +36,7 @@ function BeePicker.displayName(beeType)
     return name .. " Bee"
 end
 
-local function beeButton(parent, text, order, selected, onClick)
+local function beeButton(parent, text, order, kind, onClick)
     local button = Create("TextButton", {
         Name = "Choice",
         Text = "",
@@ -55,8 +55,79 @@ local function beeButton(parent, text, order, selected, onClick)
         ZIndex = 2,
         Parent = button,
     })
-    Style.button(button, label, selected and "primary" or nil)
+    Style.button(button, label, kind)
     button.MouseButton1Click:Connect(onClick)
+    return button
+end
+
+--[[
+    Every bee type by rarity, as buttons that fill `frame` (its Size and Position are the caller's):
+        local list = BeePicker.list({ Size = ..., Parent = ... }, 3, function(beeType) end)
+        list:Select("PreciseBee")      -- marks it (nil: none)
+]]
+function BeePicker.list(properties, columns, choose)
+    local list = { Buttons = {} }
+    local frame = Create("ScrollingFrame", {
+        Name = "List",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = "@Text",
+        ScrollBarImageTransparency = 0.7,
+        Position = properties.Position,
+        Size = properties.Size,
+        Parent = properties.Parent,
+    }, { Create.list(5), Create.padding(0, 8, 4, 0) })
+    list.Frame = frame
+    for index, rarity in ipairs(Data.RarityOrder) do
+        local bees = Data.BeesByRarity[rarity]
+        Create.text({
+            Name = "Rarity",
+            Text = rarity,
+            Font = Theme.Fonts.Bold,
+            TextSize = 11,
+            TextColor3 = RARITY_COLORS[rarity] or "@SubText",
+            Size = UDim2.new(1, 0, 0, 14),
+            LayoutOrder = index * 2,
+            Parent = frame,
+        })
+        local lines = math.ceil(#bees / columns)
+        local grid = Create("Frame", {
+            Name = rarity,
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, lines * (ROW + GAP) - GAP),
+            LayoutOrder = index * 2 + 1,
+            Parent = frame,
+        }, {
+            Create("UIGridLayout", {
+                CellPadding = UDim2.fromOffset(GAP, GAP),
+                CellSize = UDim2.new(1 / columns, -GAP * (columns - 1) / columns - 0.5, 0, ROW),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+            }),
+        })
+        for order, beeType in ipairs(bees) do
+            local name = string.gsub(BeePicker.displayName(beeType), " Bee$", "")
+            list.Buttons[beeType] = beeButton(grid, name, order, function()
+                return list.Selected == beeType and "primary" or nil
+            end, function()
+                choose(beeType)
+            end)
+        end
+    end
+
+    function list:Select(beeType)
+        local before = self.Selected
+        self.Selected = beeType
+        for _, changed in pairs({ before, beeType }) do
+            if self.Buttons[changed] then
+                Theme.restyle(self.Buttons[changed])
+            end
+        end
+    end
+    return list
 end
 
 function BeePicker.open(window, options)
@@ -96,53 +167,8 @@ function BeePicker.open(window, options)
             Size = UDim2.new(0.5, -14, 0, 20),
             Parent = panel,
         })
-        local list = Create("ScrollingFrame", {
-            Name = "List",
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            Position = UDim2.fromOffset(14, 38),
-            Size = UDim2.new(1, -22, 1, -38 - 48),
-            CanvasSize = UDim2.new(),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            ScrollingDirection = Enum.ScrollingDirection.Y,
-            ScrollBarThickness = 3,
-            ScrollBarImageColor3 = "@Text",
-            ScrollBarImageTransparency = 0.7,
-            Parent = panel,
-        }, { Create.list(5), Create.padding(0, 8, 4, 0) })
-        for index, rarity in ipairs(Data.RarityOrder) do
-            local bees = Data.BeesByRarity[rarity]
-            Create.text({
-                Name = "Rarity",
-                Text = rarity,
-                Font = Theme.Fonts.Bold,
-                TextSize = 11,
-                TextColor3 = RARITY_COLORS[rarity] or "@SubText",
-                Size = UDim2.new(1, 0, 0, 14),
-                LayoutOrder = index * 2,
-                Parent = list,
-            })
-            local lines = math.ceil(#bees / COLUMNS)
-            local grid = Create("Frame", {
-                Name = rarity,
-                BackgroundTransparency = 1,
-                Size = UDim2.new(1, 0, 0, lines * (ROW + GAP) - GAP),
-                LayoutOrder = index * 2 + 1,
-                Parent = list,
-            }, {
-                Create("UIGridLayout", {
-                    CellPadding = UDim2.fromOffset(GAP, GAP),
-                    CellSize = UDim2.new(1 / COLUMNS, -GAP * (COLUMNS - 1) / COLUMNS - 0.5, 0, ROW),
-                    SortOrder = Enum.SortOrder.LayoutOrder,
-                }),
-            })
-            for order, beeType in ipairs(bees) do
-                local name = string.gsub(BeePicker.displayName(beeType), " Bee$", "")
-                beeButton(grid, name, order, beeType == options.Selected, function()
-                    choose(beeType)
-                end)
-            end
-        end
+        BeePicker.list({ Position = UDim2.fromOffset(14, 38), Size = UDim2.new(1, -22, 1, -38 - 48), Parent = panel }, COLUMNS, choose)
+            :Select(options.Selected)
         local footer = Create("Frame", {
             Name = "Footer",
             BackgroundTransparency = 1,
@@ -157,10 +183,10 @@ function BeePicker.open(window, options)
                 SortOrder = Enum.SortOrder.LayoutOrder,
             }),
         })
-        beeButton(footer, options.Selected and "Remove from the plan" or "Leave it as it is", 1, false, function()
+        beeButton(footer, options.Selected and "Remove from the plan" or "Leave it as it is", 1, nil, function()
             choose(nil)
         end)
-        beeButton(footer, "Close", 2, false, function()
+        beeButton(footer, "Close", 2, nil, function()
             window:CloseOverlay()
         end)
         return panel

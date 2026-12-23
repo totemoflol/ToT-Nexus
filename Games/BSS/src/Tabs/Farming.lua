@@ -396,7 +396,7 @@ return function(window)
     badges:AddSwitch({
         Text = "Farm Badges",
         Flag = "autofarm.farmbadges",
-        Tooltip = "Collects finished badges and farms the field whose next badge is closest to done",
+        Tooltip = "Collects finished badges and always farms the field whose next badge is closest to done. Auto Progression does it by itself, without giving up your route",
     })
     local badgeStatus = badges:AddLabel({ Text = Badges.status(), Sub = true })
     tab:Loop("ui.badges", 2, function()

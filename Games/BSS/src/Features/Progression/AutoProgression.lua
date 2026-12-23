@@ -932,12 +932,12 @@ local function eventBees()
     end
 end
 
--- "Event bees: 1 of 3. Next: Cobalt (144 / 250 tickets)", for the Progression tab's loop.
+-- "1 of 3" and "Cobalt (144 / 250 tickets)" (nil: none left), for the Progression tab's loop.
 function AutoProgression.eventStatus()
     local names = RoutePresets.eventBees(Config.get("progression.preset"))
     local stats = GameModules.stats()
     if not stats then
-        return "Event bees: -"
+        return "-"
     end
     local done, nextText = 0, nil
     for _, name in ipairs(names) do
@@ -955,7 +955,7 @@ function AutoProgression.eventStatus()
             end
         end
     end
-    return ("Event bees, always on: %d of %d%s"):format(done, #names, nextText and ". Next: " .. nextText or "")
+    return ("%d of %d"):format(done, #names), nextText
 end
 
 local BSS_GROUP = 3982592 -- the Bee Swarm Simulator group (Atlas's check for "Group" codes)

@@ -21,7 +21,7 @@ local Info = require("Configuration/Info")
 
 local Patterns = {}
 
-local FOLDER = Info.Folder .. "/patterns"
+local FOLDER = Info.MainFolder .. "/patterns"
 
 local Builtin = {}
 

@@ -6,6 +6,8 @@
     Hive      the hive as it stands in the game (row 1 at the bottom). Press a cell to choose its bee:
               a change shows in yellow until the hive has it. Red = missing, green = as planned.
               "Start Building" switches Auto Build on (the same button stops it).
+              "Edit On My Hive" does the same on the real hive (UI/HiveEditor; test build only for now).
+    My Hives  the plan saved under a name, and loaded again
     Comps     ready-made hive compositions (Blue, Red, White, Mixed; Game/HiveComps). Choosing one only
               LOADS it into the grid: bees you already have keep their cells, the rest fill from the
               bottom up. Nothing is built. The list shows the plan's bees as have/need bars.
@@ -18,6 +20,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Beta = require("Configuration/Beta")
 local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Util = require("Core/Util")
@@ -29,44 +32,35 @@ local BeePicker = require("UI/BeePicker")
 local HiveGrid = require("UI/HiveGrid")
 local CompList = require("UI/CompList")
 local HiveBuilder = require("Features/Hive/HiveBuilder")
-
-local function copy(map)
-    local result = {}
-    if type(map) == "table" then
-        for key, value in pairs(map) do
-            result[key] = value
-        end
-    end
-    return result
-end
+local HiveEditor = require("UI/HiveEditor")
+local HivePlans = require("Features/Hive/HivePlans")
 
 return function(window)
     local tab = window:AddTab({ Name = "Hive", Split = true })
     local refresh -- defined below
-    local quiet = false -- several settings are being written: refresh once, after the last
-
-    local function planned()
-        return copy(Config.get("hive.plancells")), copy(Config.get("hive.planedits"))
-    end
-
-    -- The tab plans cell by cell; the counts are kept in step (export, progress list).
-    local function savePlan(cells, edits)
-        quiet = true
-        Config.set("hive.planmode", HivePlan.MODE_PATTERN)
-        Config.set("hive.plancells", cells)
-        Config.set("hive.planedits", edits or {})
-        Config.set("hive.plancounts", HivePlan.counts(cells))
-        quiet = false
-        refresh()
-    end
-
-    local function hiveCells()
-        return Hive.owned() and Hive.cells() or {}
-    end
+    local hiveCells = HivePlans.hiveCells
 
     -- Hive ----------------------------------------------------------------------------------
     local hive = tab:AddSection("Hive")
     local statusLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
+
+    if Beta.has("Hive Editor") then
+        hive:AddButton({
+            Text = "Edit On My Hive",
+            Tooltip = "Shows the plan on your real hive: tap a cell there, then a bee from the list. Farming stops and your character waits at the hive until you press Done",
+            Callback = function()
+                local ok, why = HiveEditor.open(window)
+                if not ok then
+                    window:Notify("Hive", why, 3)
+                end
+            end,
+        })
+        hive:AddSwitch({
+            Text = "Show Plan On My Hive",
+            Flag = "hive.ghost",
+            Tooltip = "The planned bees you do not have yet stand in your hive as see-through pictures. Only you see them",
+        })
+    end
 
     local grid = HiveGrid.new(hive, {
         OnSelect = function(x, y)
@@ -80,12 +74,9 @@ return function(window)
             BeePicker.open(window, {
                 Title = "Cell " .. key,
                 Note = "Now: " .. current,
-                Selected = planned()[key],
+                Selected = HivePlans.current()[key],
                 Pick = function(beeType)
-                    local cells, edits = planned()
-                    cells[key] = beeType
-                    edits[key] = beeType and true or nil
-                    savePlan(cells, edits)
+                    HivePlans.put(key, beeType)
                 end,
             })
         end,
@@ -97,16 +88,7 @@ return function(window)
         Kind = "primary",
         Tooltip = "Builds the grid with Auto Build (press again to stop): it hatches Basic eggs into empty cells and uses Royal Jelly within your budget. Set a Royal Jelly Budget under Auto Build, or it only hatches eggs. Event bees cannot be rolled. Bees of the rarity chosen in Protect Bees From and above are never replaced",
         Callback = function()
-            if Config.get("hive.autobuild") == true then
-                Config.set("hive.autobuild", false)
-                window:Notify("Hive", "Auto Build is off", 3)
-            elseif next(Config.get("hive.plancells") or {}) == nil then
-                window:Notify("Hive", "Tap a cell and pick a bee, or choose a comp first", 4)
-            else
-                Config.set("hive.autobuild", true)
-                local budget = tonumber(Config.get("hive.rjbudget")) or 0
-                window:Notify("Hive", budget > 0 and "Auto Build started" or "Auto Build started. Set a Royal Jelly Budget to let it roll", 5)
-            end
+            window:Notify("Hive", HivePlans.build(not HivePlans.building()), 5)
         end,
     })
     local actions = hive:AddRow()
@@ -114,7 +96,15 @@ return function(window)
         Text = "Copy My Hive",
         Tooltip = "Makes the bees you have now the plan, each in its cell",
         Callback = function()
-            savePlan((HivePlan.snapshot(Hive.cells())), {})
+            HivePlans.set((HivePlan.snapshot(Hive.cells())))
+        end,
+    })
+    actions:AddButton({
+        Text = "Undo",
+        Callback = function()
+            if not HivePlans.undo() then
+                window:Notify("Hive", "Nothing to undo", 2)
+            end
         end,
     })
     actions:AddButton({
@@ -123,7 +113,58 @@ return function(window)
         Confirm = "Press again",
         Tooltip = "Removes the whole plan",
         Callback = function()
-            savePlan({}, {})
+            HivePlans.set({})
+        end,
+    })
+
+    -- My Hives (right) -----------------------------------------------------------------------
+    local mine = tab:AddSection("My Hives", true)
+    local mineBox = mine:AddDropdown({
+        Text = "My Hives",
+        Wide = true,
+        Options = HivePlans.names,
+        Tooltip = "Loads a hive you saved into the grid. Nothing is built until you press Start Building",
+        Compute = {
+            Flags = { "hive.saved", "hive.savedname" },
+            Get = function()
+                return HivePlans.loaded() or "Choose"
+            end,
+            Set = function(name)
+                local paused = HivePlans.building()
+                if HivePlans.load(name) then
+                    window:Notify("Hive", ("Loaded: %s. Press Start Building to build it.%s"):format(name, paused and " Auto Build was paused." or ""), 5)
+                end
+            end,
+        },
+    })
+    local mineNote = mine:AddLabel({ Text = " ", Sub = true })
+    local nameBox
+    nameBox = mine:AddTextbox({
+        Text = "Save As",
+        Wide = true,
+        Placeholder = "Name, then Enter",
+        Tooltip = "Saves the plan on the grid under a name. The same name again replaces it. Saved hives can also be used in the steps of your route (Progression)",
+        Callback = function(text)
+            if Util.trim(text or "") == "" then
+                return
+            end
+            local ok, message = HivePlans.saveAs(text)
+            window:Notify("Hive", message, 4)
+            if ok then
+                nameBox:Set("")
+            end
+        end,
+    })
+    local deleteButton = mine:AddButton({
+        Text = "Delete This Hive",
+        Kind = "danger",
+        Confirm = "Press again",
+        Tooltip = "Deletes the saved hive chosen above. The plan on the grid stays",
+        Callback = function()
+            local name = HivePlans.loaded()
+            if name and HivePlans.delete(name) then
+                window:Notify("Hive", "Deleted " .. name, 3)
+            end
         end,
     })
 
@@ -143,7 +184,7 @@ return function(window)
         if paused then
             Config.set("hive.autobuild", false)
         end
-        savePlan(HivePlan.layout(comp.bees, hiveCells()), {})
+        HivePlans.set(HivePlan.layout(comp.bees, hiveCells()))
         window:Notify(
             "Hive",
             ("Loaded: %s. Change any cell, or press Start Building.%s"):format(comp.name, paused and " Auto Build was paused." or ""),
@@ -230,7 +271,7 @@ return function(window)
         Text = "Export Plan",
         Tooltip = "Copies the plan as text. Without clipboard access in your executor the text is put in the box below",
         Callback = function()
-            local cells = planned()
+            local cells = HivePlans.current()
             local text = Util.jsonEncode(HivePlan.toData(HivePlan.MODE_PATTERN, cells, HivePlan.counts(cells), Config.get("hive.strict") == true))
             if not text then
                 window:Notify("Hive", "Could not write the plan", 3)
@@ -259,7 +300,7 @@ return function(window)
                 return
             end
             Config.set("hive.strict", strictPlan == true)
-            savePlan(mode == HivePlan.MODE_COUNTS and HivePlan.layout(counts, hiveCells()) or cells, {})
+            HivePlans.set(mode == HivePlan.MODE_COUNTS and HivePlan.layout(counts, hiveCells()) or cells)
             importBox:Set("")
             window:Notify("Hive", "Plan imported" .. (notes and (" (" .. notes .. ")") or ""), 4)
         end,
@@ -276,19 +317,25 @@ return function(window)
             converting = true
             local counts = Config.get("hive.plancounts") or {}
             if next(counts) ~= nil then
-                savePlan(HivePlan.layout(counts, cells), {})
+                HivePlans.set(HivePlan.layout(counts, cells))
             else
                 Config.set("hive.planmode", HivePlan.MODE_PATTERN)
             end
             converting = false
         end
 
-        local planCells, edits = planned()
+        local planCells, edits = HivePlans.current()
         local counts = HivePlan.counts(planCells)
         local evaluation = HivePlan.evaluate(cells, HivePlan.MODE_PATTERN, planCells, counts, Config.get("hive.strict") == true)
         grid:Update(cells, evaluation.status, planCells, edits)
 
-        local building = Config.get("hive.autobuild") == true
+        local building = HivePlans.building()
+        local name, same = HivePlans.loaded()
+        local any = #HivePlans.names() > 0
+        mine:SetShown(mineBox.Frame, any)
+        mine:SetShown(deleteButton.Frame, name ~= nil)
+        mineNote:Set(name and (same and "This is the plan on the grid" or "Changed since. Save it again under the same name to keep that")
+            or any and "Choose one, or save the plan on the grid" or "Build a plan on the grid, then save it here")
         startButton:SetText(building and "Stop Building" or "Start Building")
         if not owned then
             statusLabel:Set("No hive claimed")
@@ -327,11 +374,10 @@ return function(window)
         )
     end
 
-    for _, flag in ipairs({ "hive.plancells", "hive.planedits", "hive.strict", "hive.rjused", "hive.comp", "hive.autobuild" }) do
+    window.Maid:Give(HivePlans.onChanged(refresh))
+    for _, flag in ipairs({ "hive.saved", "hive.savedname", "hive.rjused", "hive.rjbudget", "hive.comp", "hive.autobuild" }) do
         window.Maid:Give(Config.onChanged(flag, function()
-            if not quiet then
-                refresh()
-            end
+            refresh()
         end))
     end
     tab:Loop("ui.hive", 1.5, refresh)

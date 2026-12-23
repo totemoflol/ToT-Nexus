@@ -1,7 +1,7 @@
 -- A bundle that breaks at BREAK_AT while it starts: the build before it (Main.lua, PREVIOUS_BUILD) has
--- to run instead, with one window. NO_PREVIOUS = that one cannot be downloaded either.
+-- to run instead, with one window. BETA = true: the test build, which falls back to the stable one. NO_PREVIOUS = that one cannot be downloaded either.
 SIM.layoutEvery = 0
-local URL = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/dist/ToTHub.lua"
+local URL = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/" .. (BETA and "Test" or "dist") .. "/ToTHub.lua"
 local text = SIM.http[URL]
 local _, last = text:find(BREAK_AT, 1, true)
 SIM.http[URL] = text:sub(1, last) .. ' Instance.new("Frame").NoSuchProperty = 1 ' .. text:sub(last + 1)

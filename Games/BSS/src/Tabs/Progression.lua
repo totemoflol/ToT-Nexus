@@ -3,6 +3,7 @@
     Auto Progression (Features/Progression/) in two views.
 
     Overview   Auto Progression  the switch, Hive Colour and Goal: the route writes itself
+               Always On         badges and event bees: no steps, nothing to set
                Your Route        the steps in plain words; press one to open it
                Next Goal         what is being collected, and Farm Missing Materials
                Bees              the hive being built and the Royal Jelly it may use
@@ -26,11 +27,14 @@ local HiveGrid = require("UI/HiveGrid")
 local OrderList = require("UI/OrderList")
 local Widgets = require("UI/Widgets")
 local HiveBuilder = require("Features/Hive/HiveBuilder")
+local HivePlans = require("Features/Hive/HivePlans")
+local Badges = require("Features/Farming/Badges")
 local AutoProgression = require("Features/Progression/AutoProgression")
 local Grind = require("Features/Progression/Grind")
 local Route = require("Features/Progression/Route")
 
 local ROUTE, STEP, PRESET = "progression.route", "progression.openstep", "progression.preset"
+local ALL_JELLY = 100000 -- what the Royal Jelly Budget box goes up to
 local MATERIALS = 6 -- lines under Next Goal
 local GROUPS = { "tools", "accessories", "sprinklers", "planters", "gliders" }
 local NOT_SOLD = { ["Rage Guard"] = true, ["Bubble Guard"] = true, ["Fire Guard"] = true } -- no price in the game
@@ -194,6 +198,23 @@ return function(window)
             end,
         },
     })
+    local jellyBox = main:AddChoice({
+        Text = "Royal Jelly For Bees",
+        Options = { "None", "500", "2000", "All" },
+        Tooltip = "How much Royal Jelly may be used to roll the bees of your route's hives, counted from now. None = it only hatches eggs. Crafting needs Royal Jelly too. An exact number goes under Bees",
+        Compute = {
+            Flags = { "hive.rjbudget" },
+            Get = function()
+                local budget = tonumber(Config.get("hive.rjbudget")) or 0
+                return budget <= 0 and "None" or budget >= ALL_JELLY and "All" or tostring(budget)
+            end,
+            Set = function(choice)
+                Config.set("hive.rjbudget", choice == "All" and ALL_JELLY or tonumber(choice) or 0)
+                HiveBuilder.resetUsed()
+            end,
+        },
+    })
+    local jellyNote = main:AddLabel({ Text = "Your hive is not rolled yet: choose how much Royal Jelly it may use", Sub = true })
     local savedBox = main:AddDropdown({
         Text = "My Routes",
         Wide = true,
@@ -207,6 +228,11 @@ return function(window)
             Set = load,
         },
     })
+
+    -- not steps: they run by themselves whenever Auto Progression is on
+    local always = tab:AddSection("Always On")
+    local alwaysLines = Widgets.lines(always, 2)
+    local badgeNote = always:AddLabel({ Text = "Badges are collected and farmed along the way", Sub = true })
 
     local routeCard = tab:AddSection("Your Route")
     local routeNote = routeCard:AddLabel({ Text = "Tap a step to change it", Sub = true })
@@ -262,7 +288,6 @@ return function(window)
 
     local bees = tab:AddSection("Bees", true)
     local hiveStatus = bees:AddLabel({ Text = "-", Sub = true })
-    local eventStatus = bees:AddLabel({ Text = "-", Sub = true })
     bees:AddSwitch({
         Text = "Build The Hive",
         Flag = "progression.buildhive",
@@ -486,14 +511,17 @@ return function(window)
         return comp and HivePlan.layout(comp.bees, Hive.owned() and Hive.cells() or {}) or {}
     end
     only("Hive", card:AddDropdown({
-        Text = "Ready-Made Hive",
+        Text = "Hive",
         Wide = true,
-        Options = HiveComps.names(),
-        Tooltip = "Fills the hive. Then tap single cells to change them",
+        Options = function() -- the player's own first
+            local names = HivePlans.names()
+            return table.move(HiveComps.names(), 1, #HiveComps.names(), #names + 1, names)
+        end,
+        Tooltip = "Fills the hive: one you saved in the Hive tab, or a ready-made one. Then tap single cells to change them",
         Compute = bound("Hive", "", function(step)
-            return step.Cells and "Your own" or tostring(step.Data)
+            return tostring(step.Data)
         end, function(step, name)
-            step.Data, step.Cells = name, nil
+            step.Data, step.Cells = name, HivePlans.cells(name)
         end),
     }))
     only("Hive", card:AddButton({
@@ -599,7 +627,7 @@ return function(window)
     -- `live`: also what is read from the game (only from the loop, never while the tabs are built)
     local function draw(live)
         local step, index, route = opened()
-        for _, section in ipairs({ main, routeCard }) do
+        for _, section in ipairs({ main, always, routeCard }) do
             show(section, step == nil)
         end
         show(card, step ~= nil)
@@ -626,6 +654,12 @@ return function(window)
             list:Set(rows, nil)
             local color = shownColor()
             main:SetShown(goalBox.Frame, color ~= nil and #RoutePresets.goals(color) > 1)
+            local hives = false
+            for _, entry in ipairs(route) do
+                hives = hives or entry.Type == "Hive"
+            end
+            main:SetShown(jellyBox.Frame, hives)
+            main:SetShown(jellyNote.Frame, hives and (tonumber(Config.get("hive.rjbudget")) or 0) <= 0)
             main:SetShown(savedBox.Frame, #AutoProgression.savedNames() > 0)
             share:SetShown(deleteButton.Frame, table.find(AutoProgression.savedNames(), Config.get(PRESET)) ~= nil)
             routeNote:Set(string.find(AutoProgression.presetLabel(), "(changed)", 1, true) and "Changed by you. Save it under Save And Share"
@@ -682,7 +716,10 @@ return function(window)
         local done, total = AutoProgression.itemProgress()
         meter:Set(total > 0 and done / total or 0, ("%d of %d"):format(done, total))
         hiveStatus:Set(hiveText())
-        eventStatus:Set(AutoProgression.eventStatus())
+        local badges, count, doing = Badges.progress()
+        local events, nextBee = AutoProgression.eventStatus()
+        alwaysLines:Set({ { badges or "Badges", count or "-" }, { "Event bees", events } })
+        badgeNote:Set((doing or "Badges are collected and farmed along the way") .. (nextBee and "\nNext event bee: " .. nextBee or ""))
         local result = Grind.look()
         goal:Set(result and Data.itemLabel(result.item) or "No materials needed", result and "Accent" or "Good", "")
         local shown = {}
@@ -699,7 +736,7 @@ return function(window)
     end
 
     draw(false)
-    for _, flag in ipairs({ ROUTE, STEP, PRESET, "progression.saved" }) do
+    for _, flag in ipairs({ ROUTE, STEP, PRESET, "progression.saved", "hive.rjbudget" }) do
         window.Maid:Give(Config.onChanged(flag, function()
             refresh()
         end))

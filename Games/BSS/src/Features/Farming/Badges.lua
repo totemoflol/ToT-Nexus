@@ -20,49 +20,58 @@
     zone name is a workspace.FlowerZones part, e.g. "Stump Field").
 
     ToT Hub flow (Atlas keeps this logic in its protected part, so this is
-    ToT Hub's own design):
-      * every UPDATE_INTERVAL seconds: collect every finished badge, then pick
-        the field badge with the least pollen still to collect and send
-        Autofarm there through FarmState (priority below quests and sprouts);
-      * fields the game keeps throwing the character out of (too few bees, see
-        Movement) are skipped until the lock ends;
-      * with no field badge left the override is cleared and Autofarm returns
-        to the Farming tab's fields.
+    ToT Hub's own design), every UPDATE_INTERVAL seconds while Auto Progression
+    or Farm Badges is on:
+      * every finished badge is collected;
+      * a field is picked whose next badge takes the least pollen, and Autofarm is
+        sent there through FarmState. Fields the hive has too few bees for, or that
+        keep throwing the character out or killing it, are passed over.
+          Farm Badges on               always
+          Auto Progression, Blender    always, until the Badge Build Gate opens (the tiers of all
+          still behind its gate        sets together reach what the gate asks for, 15)
+          Auto Progression otherwise   only a badge that is done within QUICK_MINUTES at the pace
+                                       pollen comes in now, so the route's fields stay the rule
+        and with Auto Progression only while something is being farmed anyway.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
+local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
 local Movement = require("Game/Movement")
+local Toys = require("Game/Toys")
 
 local Badges = {}
 
 local SOURCE = "badges"
-local OVERRIDE_PRIORITY = 15 -- quests use 20, sprouts 40
+local PRIORITY = 15 -- quests use 20, sprouts 40, the material grinder 12
+local GATE = "Badge Build Gate" -- the Blender's
+local GATE_TIERS = 15 -- what it asks for, when the game does not say
 local UPDATE_INTERVAL = 8 -- seconds between scans
 local COLLECT_SPACING = 0.6 -- seconds between two collect calls
-local CONFIRM_WAIT = 1.2 -- seconds to wait for the server to raise the tier
+local CONFIRM_SECONDS = 4 -- the server raises the tier within this
 local FAIL_BACKOFF = 120 -- seconds before a badge that did not collect is tried again
+local QUICK_MINUTES = 15 -- a badge "along the way" takes at most this long...
+local QUICK_STAY = 30 -- ...and is left when it turns out to need longer than this
+local STUMP_BEES = 25 -- its snail is too much for a smaller hive
+local PACE_KEEP = 0.7 -- how much of the measured pace is carried over to the next scan
 
 local current = nil -- { name, field, remaining } while a field badge is being farmed
 local statusText = "Farm Badges is off"
 local collecting = false
 local retryAt = {} -- badge name -> os.clock() after which it may be collected again
-
-local function stats()
-    local cache = GameModules.get("ClientStatCache")
-    if not cache or type(cache.Get) ~= "function" then
-        return nil
-    end
-    local ok, value = pcall(cache.Get, cache)
-    return ok and type(value) == "table" and value or nil
-end
+local pace, lastSeen, lastAt = nil, {}, nil -- pollen per second, from the badges' own counts
+local state = nil -- what the last scan found: { tiers, need (nil once the gate is open), left }
 
 local function tierOf(playerStats, name)
     local owned = playerStats and playerStats.Badges
@@ -76,8 +85,9 @@ local function scan(playerStats)
         return nil, "Badges module unavailable"
     end
     local found = {}
-    for name in pairs(badges.GetSets()) do
-        local ok, data = pcall(badges.GetSetData, name, playerStats)
+    local okSets, sets = Env.gameCall(badges.GetSets)
+    for name in pairs(okSets and sets or {}) do
+        local ok, data = Env.gameCall(badges.GetSetData, name, playerStats)
         if ok and type(data) == "table" and data.NextTier then
             found[#found + 1] = { name = name, data = data }
         end
@@ -87,18 +97,21 @@ end
 
 local function collect(name)
     local events = GameModules.get("Events")
-    local playerStats = stats()
+    local playerStats = GameModules.stats()
     if not events or type(events.ClientCall) ~= "function" or not playerStats then
         return false
     end
     local before = tierOf(playerStats, name)
-    local ok, err = pcall(events.ClientCall, "BadgeEvent", "Collect", name)
+    local ok, err = Env.gameCall(events.ClientCall, "BadgeEvent", "Collect", name)
     if not ok then
         Logger.warn("[Badge FAIL] " .. name .. ": " .. tostring(err))
         return false
     end
-    task.wait(CONFIRM_WAIT)
-    local after = tierOf(stats(), name)
+    local after = before
+    Util.waitFor(function()
+        after = tierOf(GameModules.stats(), name)
+        return after > before
+    end, CONFIRM_SECONDS, 0.2)
     if after > before then
         Logger.success(("[Badge OK] collected %s badge, tier %d"):format(name, after))
         return true
@@ -118,18 +131,48 @@ local function collectReady(list)
     end
 end
 
--- The unfinished field badge with the least pollen still to collect.
+local function pollenTask(entry)
+    local work = entry.data.Task
+    return work and work.Type == "Collect Pollen" and work.Zone or nil
+end
+
+-- Pollen per second since the last scan, from the counts of the field badges (a finished one stands still).
+local function measure(list)
+    local now, gained = os.clock(), 0
+    for _, entry in ipairs(list) do
+        local amount = pollenTask(entry) and tonumber(entry.data.CurrentAmount)
+        if amount then
+            local before = lastSeen[entry.name]
+            -- a count stops at its goal and jumps on once the tier is collected: that is no gain
+            if before and before.tier == entry.data.NextTier then
+                gained += math.max(amount - before.amount, 0)
+            end
+            lastSeen[entry.name] = { amount = amount, tier = entry.data.NextTier }
+        end
+    end
+    if lastAt and now > lastAt then
+        local rate = gained / (now - lastAt)
+        pace = pace and pace * PACE_KEEP + rate * (1 - PACE_KEEP) or rate
+    end
+    lastAt = now
+end
+
+-- The unfinished field badge with the least pollen still to collect; the one being farmed is finished first.
 local function pickField(list)
+    local bees = Hive.beeCount()
     local best
     for _, entry in ipairs(list) do
-        local task_ = entry.data.Task
-        local zone = task_ and task_.Type == "Collect Pollen" and task_.Zone
-        if zone and not entry.data.Collectible and Fields.farmable(zone) then
+        local zone = pollenTask(entry)
+        local info = zone and Data.FieldInfo[zone]
+        local ready = info and info.bees <= bees and (zone ~= "Stump Field" or bees >= STUMP_BEES)
+        if ready and not entry.data.Collectible and Fields.farmable(zone) and not Safety.avoided(zone) then
             local remaining = (entry.data.GoalAmount or 0) - (entry.data.CurrentAmount or 0)
-            local center = Fields.center(zone)
-            if remaining > 0 and center and not Movement.isBlocked(center) then
-                if not best or remaining < best.remaining then
-                    best = { name = entry.name, field = zone, remaining = remaining }
+            if remaining > 0 and not Movement.isBlocked(Fields.center(zone)) then
+                local pick = { name = entry.name, field = zone, remaining = remaining }
+                if current and current.name == entry.name then
+                    return pick
+                elseif not best or remaining < best.remaining then
+                    best = pick
                 end
             end
         end
@@ -137,14 +180,47 @@ local function pickField(list)
     return best
 end
 
+local gateNeeds = nil
+-- Tiers the Blender's gate asks for, or nil once it is open.
+local function gateNeed()
+    if not Toys.gateReason(GATE) then
+        return nil
+    end
+    if not gateNeeds then
+        local gates = workspace:FindFirstChild("Gates")
+        local module = gates and gates:FindFirstChild(GATE) and gates[GATE]:FindFirstChild("Requirements")
+        local ok, list = Env.gameCall(require, module)
+        for _, requirement in ipairs(ok and type(list) == "table" and list or {}) do
+            if type(requirement) == "table" and requirement.Type == "Earn Badges" and not requirement.Set and not requirement.Tier then
+                gateNeeds = tonumber(requirement.Amount)
+            end
+        end
+        gateNeeds = gateNeeds or GATE_TIERS
+    end
+    return gateNeeds
+end
+
+-- Whether Autofarm may be sent to `pick` now.
+local function wanted(pick, need)
+    if Config.get("autofarm.farmbadges") then
+        return true
+    elseif not (Config.get("autofarm.enabled") or FarmState.override(SOURCE)) then
+        return false -- nothing is being farmed: badges do not start it
+    elseif need then
+        return true
+    end
+    local limit = current and current.name == pick.name and QUICK_STAY or QUICK_MINUTES
+    return pace ~= nil and pace > 0 and pick.remaining / pace <= limit * 60
+end
+
 local function setCurrent(pick)
     if pick then
-        FarmState.setOverride(SOURCE, pick.field, OVERRIDE_PRIORITY, "Badge: " .. pick.name)
+        FarmState.setOverride(SOURCE, pick.field, PRIORITY, "Badge: " .. pick.name)
     else
         FarmState.clearOverride(SOURCE)
     end
     if (pick and pick.name) ~= (current and current.name) and pick then
-        Logger.info(("Farm Badges: %s badge in %s"):format(pick.name, pick.field))
+        Logger.info(("Badges: farming %s for the %s badge"):format(pick.field, pick.name))
     end
     current = pick
 end
@@ -155,7 +231,7 @@ function Badges.update()
     end
     collecting = true
     local ok, err = pcall(function()
-        local playerStats = stats()
+        local playerStats = GameModules.stats()
         if not playerStats then
             statusText = "Badges: player stats unavailable"
             return
@@ -167,39 +243,67 @@ function Badges.update()
             return
         end
         collectReady(list)
-        local pick = pickField(list)
-        setCurrent(pick)
-        if pick then
-            statusText = ("%s badge: %s"):format(pick.name, pick.field)
-        else
-            statusText = "No field badge left to farm"
+        measure(list)
+        local tiers = 0
+        for _, tier in pairs((GameModules.stats() or playerStats).Badges or {}) do
+            tiers += tonumber(tier) or 0
         end
+        local need = gateNeed()
+        local pick = pickField(list)
+        if pick and not wanted(pick, need) then
+            pick = nil
+        end
+        setCurrent(pick)
+        state = { tiers = tiers, need = need, left = #list }
+        statusText = pick and ("%s badge: %s pollen left in %s"):format(pick.name, Util.formatNumber(pick.remaining), pick.field)
+            or #list == 0 and "Every badge is collected"
+            or "Collecting them as they finish"
     end)
     collecting = false
     if not ok then
-        Logger.warn("Farm Badges: " .. tostring(err))
+        Logger.warn("Badges: " .. tostring(err))
     end
 end
+
+local running = {} -- the switches that want it -> true
 
 -- Text for the Farming tab.
 function Badges.status()
-    if not Config.get("autofarm.farmbadges") then
-        return "Farm Badges is off"
+    return next(running) and statusText or "Farm Badges is off"
+end
+
+-- For the Progression tab: "Badges until the Blender opens", "9 of 15" and what is being done, or nil
+-- before the first scan.
+function Badges.progress()
+    if not (next(running) and state) then
+        return nil
     end
-    return statusText
+    if state.need then
+        return "Badges until the Blender opens", ("%d of %d"):format(math.min(state.tiers, state.need), state.need), statusText
+    end
+    return "Badges collected", tostring(state.tiers), statusText
 end
 
 function Badges.init()
-    Binder.toggle("autofarm.farmbadges", function()
-        statusText = "Looking for badges"
-        Logger.info("Farm Badges started")
-        TaskManager:Loop("badges", UPDATE_INTERVAL, Badges.update)
-    end, function()
-        TaskManager:Cancel("badges")
-        collecting = false -- the loop may have been cancelled in the middle of an update
-        setCurrent(nil)
-        statusText = "Farm Badges is off"
-    end)
+    for _, flag in ipairs({ "autofarm.farmbadges", "progression.enabled" }) do
+        Binder.toggle(flag, function()
+            if not next(running) then
+                statusText = "Looking for badges"
+                pace, lastAt = nil, nil
+                table.clear(lastSeen)
+                TaskManager:Loop("badges", UPDATE_INTERVAL, Badges.update)
+            end
+            running[flag] = true
+        end, function()
+            running[flag] = nil
+            if not next(running) then
+                TaskManager:Cancel("badges")
+                collecting = false -- the loop may have been cancelled in the middle of an update
+                setCurrent(nil)
+                state = nil
+            end
+        end)
+    end
 end
 
 return Badges

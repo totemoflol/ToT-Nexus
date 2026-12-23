@@ -142,11 +142,15 @@ end
     A button. Modern: "primary" is the accent gradient, "danger" a red tint, anything else a quiet
     fill. Classic: every button is Atlas's blue one. `label` is the TextLabel (or the button
     itself) that shows the text; give primary buttons their own label (see paintAccent). `mark` is
-    a "?" on the button, if any.
+    a "?" on the button, if any. `kind` may be a function: Theme.restyle(button) asks it again.
 ]]
-function Style.button(button, label, kind, mark)
+function Style.button(button, label, kindOrAsk, mark)
     local over = false
     Theme.style(button, function(_, style, colors)
+        local kind = kindOrAsk
+        if type(kind) == "function" then
+            kind = kind()
+        end
         local text = colors.Text
         if style ~= "Modern" then
             Style.plain(button)

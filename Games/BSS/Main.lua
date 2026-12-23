@@ -17,6 +17,8 @@
         }
     dist/ToTHub.lua is this file with every module embedded (built by
     Research/BSS/tools/atlasx_build.py); it ignores Source and needs no extra downloads.
+    Test/ToTHub.lua is the test build: the same, with the features of Configuration/Beta.lua and its
+    own settings folder. When it does not start, the stable build runs instead.
 
     How modules work
         Every file in src/ is a module. The loader below runs it with its own
@@ -50,8 +52,8 @@ local MAX_PARALLEL_DOWNLOADS = 8
 local DOWNLOAD_TIMEOUT_SECONDS = 60 -- whole remote prefetch, all modules
 local STALE_LOAD_SECONDS = 120 -- a load older than this may be taken over
 local ENTRY_MODULE = "Loading/Bootstrap"
--- A build that has been in use, by commit: raised once a newer one has proved itself in the game.
-local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/5cacdfea255dd45ab7e6806323257db75c4fd468/Games/BSS/dist/ToTHub.lua"
+-- A build that has been in use, by commit (the test build falls back to the stable one): raised once a newer one has proved itself in the game.
+local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/4822fe9cb7fefb753699e3909a0e36389a7466e3/Games/BSS/dist/ToTHub.lua"
 
 local globals = (type(getgenv) == "function" and getgenv()) or _G
 
@@ -285,7 +287,7 @@ local function startPrevious(reason)
     if not ok or type(chunk) ~= "function" then
         return false
     end
-    notify("This version did not start, so the one before it runs. The reason is in AtlasX/start-error.txt")
+    notify("This version did not start, so the last good one runs. The reason is in AtlasX/start-error.txt")
     chunk()
     return true
 end

@@ -37,6 +37,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Defaults = require("Configuration/Defaults")
 local AtlasFormat = require("Configuration/AtlasFormat")
+local BetaStart = require("Configuration/BetaStart")
 local Info = require("Configuration/Info")
 local Util = require("Core/Util")
 local Logger = require("Core/Logger")
@@ -704,6 +705,7 @@ function Config.initialize(playerName)
             syncing = false
         end)
     end
+    BetaStart.run(playerName, AtlasFormat.parseAutoload, Config.DEFAULT_NAME)
     local name = Config.getAutoload(playerName)
     if not name then
         local old = not Config.exists(Config.DEFAULT_NAME) and Config.exists(OLD_DEFAULT_NAME)

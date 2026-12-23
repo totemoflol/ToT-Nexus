@@ -53,6 +53,7 @@ return {
     "Features/Hive/Mutations",
     "Features/Hive/Beequips",
     "Features/Hive/HiveBuilder",
+    "Features/Hive/HiveEditor",
     "Features/Hive/BasicBees",
     "Features/Misc/AntiAfk",
     "Features/Misc/NavWarmup",

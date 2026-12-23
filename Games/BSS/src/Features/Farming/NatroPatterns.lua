@@ -23,7 +23,7 @@ local Patterns = require("Features/Farming/Patterns")
 
 local NatroPatterns = {}
 
-NatroPatterns.FOLDER = Info.Folder .. "/patterns/natro"
+NatroPatterns.FOLDER = Info.MainFolder .. "/patterns/natro"
 
 local MAX_POINTS = 400
 local MAX_STEPS = 20000

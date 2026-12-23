@@ -3,7 +3,8 @@
     Helpers for the tests.
 
         SIM.boot()                      starts Atlas X the way the executor does; from the bundle when
-                                        DIST is set, from the files in src/ otherwise
+                                        DIST is set, from the files in src/ otherwise; the test build
+                                        when BETA is set
         SIM.require("Game/Movement")    a module of the running Atlas X
         SIM.settings("a.b=true;c.d=Text")   changes settings, returns the ConfigManager
         SIM.open("Farming", "Field")    opens the tab and the folder of a control, returns its frame
@@ -28,6 +29,10 @@ do
     end
     expose("src/Loading/Bootstrap.lua")
     expose("dist/ToTHub.lua", 'BUNDLED_MODULES["Loading/Bootstrap"]')
+    expose("Test/ToTHub.lua", 'BUNDLED_MODULES["Loading/Bootstrap"]')
+    if BETA then
+        SIM.http[BASE .. "src/Configuration/Channel.lua"] = 'return "beta"'
+    end
 
     function SIM.logged(text)
         for _, entry in ipairs(LOGS) do
@@ -39,7 +44,7 @@ do
     end
 
     function SIM.boot(limit)
-        local file = DIST and "dist/ToTHub.lua" or "Main.lua"
+        local file = DIST and (BETA and "Test/ToTHub.lua" or "dist/ToTHub.lua") or "Main.lua"
         local chunk, problem = loadstring(SIM.http[BASE .. file], "=AtlasX/" .. file)
         if not chunk then
             error(problem)

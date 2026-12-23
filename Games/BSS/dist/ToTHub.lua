@@ -18,6 +18,8 @@
         }
     dist/ToTHub.lua is this file with every module embedded (built by
     Research/BSS/tools/atlasx_build.py); it ignores Source and needs no extra downloads.
+    Test/ToTHub.lua is the test build: the same, with the features of Configuration/Beta.lua and its
+    own settings folder. When it does not start, the stable build runs instead.
 
     How modules work
         Every file in src/ is a module. The loader below runs it with its own
@@ -628,6 +630,86 @@ end
 
 return AtlasFormat
 end
+BUNDLED_MODULES["Configuration/Beta"] = function(...)
+--[[
+    Configuration/Beta.lua
+    Features only the test build (Games/BSS/Test/ToTHub.lua) has. A feature that has proved itself
+    is taken off the list; then every build has it.
+
+        if Beta.has("Hive Editor") then ... end
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Info = require("Configuration/Info")
+
+local Beta = {}
+
+Beta.ONLY = {
+    ["Hive Editor"] = true, -- planning on the real hive (Features/Hive/HiveEditor)
+}
+
+function Beta.has(feature)
+    return Info.Beta or not Beta.ONLY[feature]
+end
+
+return Beta
+end
+BUNDLED_MODULES["Configuration/BetaStart"] = function(...)
+--[[
+    Configuration/BetaStart.lua
+    The test build's first start for a player: copies the config the stable build loads for them, and
+    its notes about planters, dispensers and used codes, into the test build's own folder. After that
+    the two builds never touch each other's files.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local FileSystem = require("Core/FileSystem")
+local Info = require("Configuration/Info")
+local Logger = require("Core/Logger")
+
+local BetaStart = {}
+
+local CACHES = { "planters", "toys", "progression", "memorymatch" }
+
+local function copy(path)
+    local target = Info.Folder .. "/" .. path
+    if FileSystem.exists(target) then
+        return false
+    end
+    local ok, text = FileSystem.read(Info.MainFolder .. "/" .. path)
+    return ok and FileSystem.write(target, text, false) == true
+end
+
+-- `parse(text)` gives the config name in an autoload file; `default` is used without one.
+function BetaStart.run(playerName, parse, default)
+    local autoload = "autoload-" .. playerName .. ".json"
+    if not Info.Beta or FileSystem.exists(Info.Folder .. "/" .. autoload) then
+        return
+    end
+    local ok, text = FileSystem.read(Info.MainFolder .. "/" .. autoload)
+    local name = ok and parse(text) or default
+    if copy("configs/" .. name .. ".json") or copy("configs/Atlas X.json") then -- (its first name)
+        Logger.info("Test build: started with a copy of your config " .. name)
+    end
+    copy(autoload)
+    for _, cache in ipairs(CACHES) do
+        copy(("cache/%s-%s.json"):format(cache, playerName))
+    end
+end
+
+return BetaStart
+end
+BUNDLED_MODULES["Configuration/Channel"] = function(...)
+--[[
+    Configuration/Channel.lua
+    Which build this is: "stable" (dist/ToTHub.lua) or "beta" (Test/ToTHub.lua). Both are made from the
+    same src/; Research/BSS/tools/atlasx_build.py puts "beta" here for the second one.
+]]
+
+return "stable"
+end
 BUNDLED_MODULES["Configuration/ConfigManager"] = function(...)
 --[[
     Configuration/ConfigManager.lua
@@ -668,6 +750,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Defaults = require("Configuration/Defaults")
 local AtlasFormat = require("Configuration/AtlasFormat")
+local BetaStart = require("Configuration/BetaStart")
 local Info = require("Configuration/Info")
 local Util = require("Core/Util")
 local Logger = require("Core/Logger")
@@ -1335,6 +1418,7 @@ function Config.initialize(playerName)
             syncing = false
         end)
     end
+    BetaStart.run(playerName, AtlasFormat.parseAutoload, Config.DEFAULT_NAME)
     local name = Config.getAutoload(playerName)
     if not name then
         local old = not Config.exists(Config.DEFAULT_NAME) and Config.exists(OLD_DEFAULT_NAME)
@@ -1720,6 +1804,9 @@ return {
         strict = false, -- Follow Exact Positions: a cell pattern is followed cell by cell (off: only in numbers, within the pattern's cells)
         planedits = {}, -- { ["x,y"] = true }: cells the player changed on the grid (shown yellow until built)
         plancounts = {}, -- { PreciseBee = 13 }: how many of a bee are wanted (kept in step with plancells)
+        saved = {}, -- the player's own hives: name -> { ["x,y"] = "PreciseBee" }
+        savedname = "", -- the one loaded or saved last
+        ghost = false, -- Show Plan On My Hive
         comp = "Choose a comp", -- the comp last loaded in the Hive tab's Comps section (Game/HiveComps); loading never starts building
         autobuild = false, -- Auto Build Hive
         rjbudget = 0, -- the most Royal Jelly Auto Build may use in total
@@ -1847,11 +1934,23 @@ BUNDLED_MODULES["Configuration/Info"] = function(...)
     Project identity. Change the version here when you publish an update.
 ]]
 
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local BETA = require("Configuration/Channel") == "beta"
+local ROOT = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/"
+
 return {
     Name = "ToT Hub",
-    Version = "1.0.0",
-    -- Folder (inside the executor workspace) used for configs, patterns and caches.
-    Folder = "AtlasX",
+    Version = BETA and "1.0.0 BETA" or "1.0.0",
+    -- the test build (Games/BSS/Test); what only it has: Configuration/Beta.lua
+    Beta = BETA,
+    -- Folder (inside the executor workspace) used for configs and caches. The test build has its own,
+    -- so it can never spoil the real settings (Configuration/BetaStart.lua fills it once).
+    Folder = BETA and "AtlasXBeta" or "AtlasX",
+    -- The stable build's folder: also holds the player's own pattern files, for both builds.
+    MainFolder = "AtlasX",
+    -- Where this build is downloaded from (Auto Rejoin starts it again).
+    Address = ROOT .. (BETA and "Test/ToTHub.lua" or "dist/ToTHub.lua"),
     -- Game the feature set targets (Bee Swarm Simulator place id).
     PlaceIds = { 1537690962 },
 }
@@ -6270,49 +6369,58 @@ BUNDLED_MODULES["Features/Farming/Badges"] = function(...)
     zone name is a workspace.FlowerZones part, e.g. "Stump Field").
 
     ToT Hub flow (Atlas keeps this logic in its protected part, so this is
-    ToT Hub's own design):
-      * every UPDATE_INTERVAL seconds: collect every finished badge, then pick
-        the field badge with the least pollen still to collect and send
-        Autofarm there through FarmState (priority below quests and sprouts);
-      * fields the game keeps throwing the character out of (too few bees, see
-        Movement) are skipped until the lock ends;
-      * with no field badge left the override is cleared and Autofarm returns
-        to the Farming tab's fields.
+    ToT Hub's own design), every UPDATE_INTERVAL seconds while Auto Progression
+    or Farm Badges is on:
+      * every finished badge is collected;
+      * a field is picked whose next badge takes the least pollen, and Autofarm is
+        sent there through FarmState. Fields the hive has too few bees for, or that
+        keep throwing the character out or killing it, are passed over.
+          Farm Badges on               always
+          Auto Progression, Blender    always, until the Badge Build Gate opens (the tiers of all
+          still behind its gate        sets together reach what the gate asks for, 15)
+          Auto Progression otherwise   only a badge that is done within QUICK_MINUTES at the pace
+                                       pollen comes in now, so the route's fields stay the rule
+        and with Auto Progression only while something is being farmed anyway.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
+local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
 local Movement = require("Game/Movement")
+local Toys = require("Game/Toys")
 
 local Badges = {}
 
 local SOURCE = "badges"
-local OVERRIDE_PRIORITY = 15 -- quests use 20, sprouts 40
+local PRIORITY = 15 -- quests use 20, sprouts 40, the material grinder 12
+local GATE = "Badge Build Gate" -- the Blender's
+local GATE_TIERS = 15 -- what it asks for, when the game does not say
 local UPDATE_INTERVAL = 8 -- seconds between scans
 local COLLECT_SPACING = 0.6 -- seconds between two collect calls
-local CONFIRM_WAIT = 1.2 -- seconds to wait for the server to raise the tier
+local CONFIRM_SECONDS = 4 -- the server raises the tier within this
 local FAIL_BACKOFF = 120 -- seconds before a badge that did not collect is tried again
+local QUICK_MINUTES = 15 -- a badge "along the way" takes at most this long...
+local QUICK_STAY = 30 -- ...and is left when it turns out to need longer than this
+local STUMP_BEES = 25 -- its snail is too much for a smaller hive
+local PACE_KEEP = 0.7 -- how much of the measured pace is carried over to the next scan
 
 local current = nil -- { name, field, remaining } while a field badge is being farmed
 local statusText = "Farm Badges is off"
 local collecting = false
 local retryAt = {} -- badge name -> os.clock() after which it may be collected again
-
-local function stats()
-    local cache = GameModules.get("ClientStatCache")
-    if not cache or type(cache.Get) ~= "function" then
-        return nil
-    end
-    local ok, value = pcall(cache.Get, cache)
-    return ok and type(value) == "table" and value or nil
-end
+local pace, lastSeen, lastAt = nil, {}, nil -- pollen per second, from the badges' own counts
+local state = nil -- what the last scan found: { tiers, need (nil once the gate is open), left }
 
 local function tierOf(playerStats, name)
     local owned = playerStats and playerStats.Badges
@@ -6326,8 +6434,9 @@ local function scan(playerStats)
         return nil, "Badges module unavailable"
     end
     local found = {}
-    for name in pairs(badges.GetSets()) do
-        local ok, data = pcall(badges.GetSetData, name, playerStats)
+    local okSets, sets = Env.gameCall(badges.GetSets)
+    for name in pairs(okSets and sets or {}) do
+        local ok, data = Env.gameCall(badges.GetSetData, name, playerStats)
         if ok and type(data) == "table" and data.NextTier then
             found[#found + 1] = { name = name, data = data }
         end
@@ -6337,18 +6446,21 @@ end
 
 local function collect(name)
     local events = GameModules.get("Events")
-    local playerStats = stats()
+    local playerStats = GameModules.stats()
     if not events or type(events.ClientCall) ~= "function" or not playerStats then
         return false
     end
     local before = tierOf(playerStats, name)
-    local ok, err = pcall(events.ClientCall, "BadgeEvent", "Collect", name)
+    local ok, err = Env.gameCall(events.ClientCall, "BadgeEvent", "Collect", name)
     if not ok then
         Logger.warn("[Badge FAIL] " .. name .. ": " .. tostring(err))
         return false
     end
-    task.wait(CONFIRM_WAIT)
-    local after = tierOf(stats(), name)
+    local after = before
+    Util.waitFor(function()
+        after = tierOf(GameModules.stats(), name)
+        return after > before
+    end, CONFIRM_SECONDS, 0.2)
     if after > before then
         Logger.success(("[Badge OK] collected %s badge, tier %d"):format(name, after))
         return true
@@ -6368,18 +6480,48 @@ local function collectReady(list)
     end
 end
 
--- The unfinished field badge with the least pollen still to collect.
+local function pollenTask(entry)
+    local work = entry.data.Task
+    return work and work.Type == "Collect Pollen" and work.Zone or nil
+end
+
+-- Pollen per second since the last scan, from the counts of the field badges (a finished one stands still).
+local function measure(list)
+    local now, gained = os.clock(), 0
+    for _, entry in ipairs(list) do
+        local amount = pollenTask(entry) and tonumber(entry.data.CurrentAmount)
+        if amount then
+            local before = lastSeen[entry.name]
+            -- a count stops at its goal and jumps on once the tier is collected: that is no gain
+            if before and before.tier == entry.data.NextTier then
+                gained += math.max(amount - before.amount, 0)
+            end
+            lastSeen[entry.name] = { amount = amount, tier = entry.data.NextTier }
+        end
+    end
+    if lastAt and now > lastAt then
+        local rate = gained / (now - lastAt)
+        pace = pace and pace * PACE_KEEP + rate * (1 - PACE_KEEP) or rate
+    end
+    lastAt = now
+end
+
+-- The unfinished field badge with the least pollen still to collect; the one being farmed is finished first.
 local function pickField(list)
+    local bees = Hive.beeCount()
     local best
     for _, entry in ipairs(list) do
-        local task_ = entry.data.Task
-        local zone = task_ and task_.Type == "Collect Pollen" and task_.Zone
-        if zone and not entry.data.Collectible and Fields.farmable(zone) then
+        local zone = pollenTask(entry)
+        local info = zone and Data.FieldInfo[zone]
+        local ready = info and info.bees <= bees and (zone ~= "Stump Field" or bees >= STUMP_BEES)
+        if ready and not entry.data.Collectible and Fields.farmable(zone) and not Safety.avoided(zone) then
             local remaining = (entry.data.GoalAmount or 0) - (entry.data.CurrentAmount or 0)
-            local center = Fields.center(zone)
-            if remaining > 0 and center and not Movement.isBlocked(center) then
-                if not best or remaining < best.remaining then
-                    best = { name = entry.name, field = zone, remaining = remaining }
+            if remaining > 0 and not Movement.isBlocked(Fields.center(zone)) then
+                local pick = { name = entry.name, field = zone, remaining = remaining }
+                if current and current.name == entry.name then
+                    return pick
+                elseif not best or remaining < best.remaining then
+                    best = pick
                 end
             end
         end
@@ -6387,14 +6529,47 @@ local function pickField(list)
     return best
 end
 
+local gateNeeds = nil
+-- Tiers the Blender's gate asks for, or nil once it is open.
+local function gateNeed()
+    if not Toys.gateReason(GATE) then
+        return nil
+    end
+    if not gateNeeds then
+        local gates = workspace:FindFirstChild("Gates")
+        local module = gates and gates:FindFirstChild(GATE) and gates[GATE]:FindFirstChild("Requirements")
+        local ok, list = Env.gameCall(require, module)
+        for _, requirement in ipairs(ok and type(list) == "table" and list or {}) do
+            if type(requirement) == "table" and requirement.Type == "Earn Badges" and not requirement.Set and not requirement.Tier then
+                gateNeeds = tonumber(requirement.Amount)
+            end
+        end
+        gateNeeds = gateNeeds or GATE_TIERS
+    end
+    return gateNeeds
+end
+
+-- Whether Autofarm may be sent to `pick` now.
+local function wanted(pick, need)
+    if Config.get("autofarm.farmbadges") then
+        return true
+    elseif not (Config.get("autofarm.enabled") or FarmState.override(SOURCE)) then
+        return false -- nothing is being farmed: badges do not start it
+    elseif need then
+        return true
+    end
+    local limit = current and current.name == pick.name and QUICK_STAY or QUICK_MINUTES
+    return pace ~= nil and pace > 0 and pick.remaining / pace <= limit * 60
+end
+
 local function setCurrent(pick)
     if pick then
-        FarmState.setOverride(SOURCE, pick.field, OVERRIDE_PRIORITY, "Badge: " .. pick.name)
+        FarmState.setOverride(SOURCE, pick.field, PRIORITY, "Badge: " .. pick.name)
     else
         FarmState.clearOverride(SOURCE)
     end
     if (pick and pick.name) ~= (current and current.name) and pick then
-        Logger.info(("Farm Badges: %s badge in %s"):format(pick.name, pick.field))
+        Logger.info(("Badges: farming %s for the %s badge"):format(pick.field, pick.name))
     end
     current = pick
 end
@@ -6405,7 +6580,7 @@ function Badges.update()
     end
     collecting = true
     local ok, err = pcall(function()
-        local playerStats = stats()
+        local playerStats = GameModules.stats()
         if not playerStats then
             statusText = "Badges: player stats unavailable"
             return
@@ -6417,39 +6592,67 @@ function Badges.update()
             return
         end
         collectReady(list)
-        local pick = pickField(list)
-        setCurrent(pick)
-        if pick then
-            statusText = ("%s badge: %s"):format(pick.name, pick.field)
-        else
-            statusText = "No field badge left to farm"
+        measure(list)
+        local tiers = 0
+        for _, tier in pairs((GameModules.stats() or playerStats).Badges or {}) do
+            tiers += tonumber(tier) or 0
         end
+        local need = gateNeed()
+        local pick = pickField(list)
+        if pick and not wanted(pick, need) then
+            pick = nil
+        end
+        setCurrent(pick)
+        state = { tiers = tiers, need = need, left = #list }
+        statusText = pick and ("%s badge: %s pollen left in %s"):format(pick.name, Util.formatNumber(pick.remaining), pick.field)
+            or #list == 0 and "Every badge is collected"
+            or "Collecting them as they finish"
     end)
     collecting = false
     if not ok then
-        Logger.warn("Farm Badges: " .. tostring(err))
+        Logger.warn("Badges: " .. tostring(err))
     end
 end
+
+local running = {} -- the switches that want it -> true
 
 -- Text for the Farming tab.
 function Badges.status()
-    if not Config.get("autofarm.farmbadges") then
-        return "Farm Badges is off"
+    return next(running) and statusText or "Farm Badges is off"
+end
+
+-- For the Progression tab: "Badges until the Blender opens", "9 of 15" and what is being done, or nil
+-- before the first scan.
+function Badges.progress()
+    if not (next(running) and state) then
+        return nil
     end
-    return statusText
+    if state.need then
+        return "Badges until the Blender opens", ("%d of %d"):format(math.min(state.tiers, state.need), state.need), statusText
+    end
+    return "Badges collected", tostring(state.tiers), statusText
 end
 
 function Badges.init()
-    Binder.toggle("autofarm.farmbadges", function()
-        statusText = "Looking for badges"
-        Logger.info("Farm Badges started")
-        TaskManager:Loop("badges", UPDATE_INTERVAL, Badges.update)
-    end, function()
-        TaskManager:Cancel("badges")
-        collecting = false -- the loop may have been cancelled in the middle of an update
-        setCurrent(nil)
-        statusText = "Farm Badges is off"
-    end)
+    for _, flag in ipairs({ "autofarm.farmbadges", "progression.enabled" }) do
+        Binder.toggle(flag, function()
+            if not next(running) then
+                statusText = "Looking for badges"
+                pace, lastAt = nil, nil
+                table.clear(lastSeen)
+                TaskManager:Loop("badges", UPDATE_INTERVAL, Badges.update)
+            end
+            running[flag] = true
+        end, function()
+            running[flag] = nil
+            if not next(running) then
+                TaskManager:Cancel("badges")
+                collecting = false -- the loop may have been cancelled in the middle of an update
+                setCurrent(nil)
+                state = nil
+            end
+        end)
+    end
 end
 
 return Badges
@@ -7833,7 +8036,7 @@ local Patterns = require("Features/Farming/Patterns")
 
 local NatroPatterns = {}
 
-NatroPatterns.FOLDER = Info.Folder .. "/patterns/natro"
+NatroPatterns.FOLDER = Info.MainFolder .. "/patterns/natro"
 
 local MAX_POINTS = 400
 local MAX_STEPS = 20000
@@ -8120,7 +8323,7 @@ local Info = require("Configuration/Info")
 
 local Patterns = {}
 
-local FOLDER = Info.Folder .. "/patterns"
+local FOLDER = Info.MainFolder .. "/patterns"
 
 local Builtin = {}
 
@@ -10544,6 +10747,350 @@ end
 
 return HiveBuilder
 end
+BUNDLED_MODULES["Features/Hive/HiveEditor"] = function(...)
+--[[
+    Features/Hive/HiveEditor.lua
+    The world's side of planning on the real hive (the screen is UI/HiveEditor):
+
+        HiveEditor.hold(true)    everything that moves the character stops and it goes to the hive,
+                                 where nothing attacks it, until hold(false). Settings stay as they are.
+        hive.ghost               Show Plan On My Hive: the bees still missing stand in their cells as
+                                 see-through pictures, for whoever walks up to the hive
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Env = require("Core/Env")
+local TaskManager = require("Core/TaskManager")
+local Binder = require("Features/Binder")
+local HivePlans = require("Features/Hive/HivePlans")
+local Runner = require("Features/Runner")
+local HiveSpace = require("Game/HiveSpace")
+local Movement = require("Game/Movement")
+local Player = require("Game/Player")
+local HiveOverlay = require("UI/HiveOverlay")
+
+local HiveEditor = {}
+
+local PRIORITY = 300 -- above everything
+local NEAR = 14 -- studs from the hive's pad
+local PIXELS = 24 -- per stud, on the preview
+local SEEN_FROM = 130 -- studs
+local GHOST_EVERY = 2 -- s
+
+local held = false
+
+function HiveEditor.hold(on)
+    held = on == true
+end
+
+function HiveEditor.held()
+    return held
+end
+
+local function stay(job)
+    local home, position = Player.hivePosition(), Player.position()
+    if home and position and (home - position).Magnitude > NEAR then
+        Movement.to(home, {
+            tolerance = 6,
+            label = "the hive",
+            shouldContinue = function()
+                return Runner.shouldContinue(job)
+            end,
+        })
+    end
+    Runner.setStatus("Editing the hive")
+    while Runner.shouldContinue(job) do
+        task.wait(0.25)
+    end
+end
+
+-- The preview in the world -------------------------------------------------------------------------
+
+local ghost = nil -- { hive's middle, part, gui, overlay }
+
+local function removeGhost()
+    if ghost then
+        ghost.Gui:Destroy()
+        ghost.Part:Destroy()
+        ghost = nil
+    end
+end
+
+local function updateGhost()
+    local wall = HiveSpace.read()
+    if not wall or held then
+        return removeGhost()
+    end
+    if not (ghost and ghost.Part.Parent and ghost.Center == wall.center) then
+        removeGhost()
+        local part = Instance.new("Part")
+        part.Name = "HivePlan"
+        part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch, part.CastShadow = true, false, false, false, false
+        part.Transparency = 1
+        part.Size = Vector3.new(wall.width, wall.height, 0.05)
+        part.CFrame = CFrame.lookAt(wall.center, wall.center + wall.normal)
+        part.Parent = workspace.CurrentCamera -- only on this screen, and no obstacle for the route planner
+        local gui = Instance.new("SurfaceGui")
+        gui.Name = "AtlasXHivePlan"
+        gui.Adornee = part
+        gui.Face = Enum.NormalId.Front
+        gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+        gui.PixelsPerStud = PIXELS
+        gui.LightInfluence = 0
+        gui.MaxDistance = SEEN_FROM
+        gui.ResetOnSpawn = false
+        Env.protectGui(gui)
+        gui.Parent = Env.guiParent()
+        ghost = {
+            Center = wall.center,
+            Part = part,
+            Gui = gui,
+            Overlay = HiveOverlay.new(gui, wall, { CellHeight = wall.cellHeight * PIXELS }),
+        }
+    end
+    ghost.Overlay:Update((HivePlans.view()))
+end
+
+function HiveEditor.init()
+    Runner.register({
+        Name = "Hive Editor",
+        Priority = PRIORITY,
+        TripPauseMax = 0, -- if it cannot get there it stays where it is
+        Ready = HiveEditor.held,
+        Run = stay,
+    })
+    Binder.toggle("hive.ghost", function()
+        TaskManager:Loop("hive.ghost", GHOST_EVERY, updateGhost)
+    end, function()
+        TaskManager:Cancel("hive.ghost")
+        removeGhost()
+    end, { automation = false })
+    HivePlans.onChanged(function()
+        if ghost then -- a change shows at once
+            updateGhost()
+        end
+    end)
+end
+
+return HiveEditor
+end
+BUNDLED_MODULES["Features/Hive/HivePlans"] = function(...)
+--[[
+    Features/Hive/HivePlans.lua
+    The hive the player wants, shared by everything that shows or changes it (Hive tab, Hive Editor),
+    and the hives they saved by name.
+
+        HivePlans.current()            -- cells, edits (copies): { ["x,y"] = "PreciseBee" }, { ["x,y"] = true }
+        HivePlans.put("3,4", "RadBee") -- one cell (nil: not planned); a change the player made
+        HivePlans.set(cells, edits)    -- the whole plan
+        HivePlans.undo()
+        HivePlans.view()               -- how every cell stands against the plan, for drawing
+        HivePlans.saveAs(name), load(name), delete(name), names(), cells(name)
+        HivePlans.build(true)          -- Auto Build on / off; returns what to tell the player
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Util = require("Core/Util")
+local Hive = require("Game/Hive")
+local HiveComps = require("Game/HiveComps")
+local HivePlan = require("Game/HivePlan")
+
+local HivePlans = {}
+
+local MAX_NAME, MAX_SAVED, UNDO_STEPS = 30, 40, 30
+local listeners = {}
+local undo = {} -- { cells, edits } before the last changes
+local writing = false -- several settings are being written: the listeners hear of it once
+
+local function tell()
+    if not writing then
+        for _, listener in ipairs(listeners) do
+            task.spawn(listener)
+        end
+    end
+end
+
+-- fn() after every change of the plan, whoever made it. Returns a connection.
+function HivePlans.onChanged(fn)
+    table.insert(listeners, fn)
+    return {
+        Disconnect = function()
+            local index = table.find(listeners, fn)
+            if index then
+                table.remove(listeners, index)
+            end
+        end,
+    }
+end
+for _, flag in ipairs({ "hive.plancells", "hive.planedits", "hive.strict" }) do
+    Config.onChanged(flag, tell)
+end
+
+local function map(value)
+    return type(value) == "table" and table.clone(value) or {}
+end
+
+function HivePlans.current()
+    return map(Config.get("hive.plancells")), map(Config.get("hive.planedits"))
+end
+
+function HivePlans.hiveCells()
+    return Hive.owned() and Hive.cells() or {}
+end
+
+-- The plan is kept cell by cell; the counts are kept in step (export, progress list).
+local function write(cells, edits)
+    writing = true
+    Config.set("hive.planmode", HivePlan.MODE_PATTERN)
+    Config.set("hive.plancells", cells)
+    Config.set("hive.planedits", edits)
+    Config.set("hive.plancounts", HivePlan.counts(cells))
+    writing = false
+    tell()
+end
+
+function HivePlans.set(cells, edits)
+    table.insert(undo, { HivePlans.current() })
+    if #undo > UNDO_STEPS then
+        table.remove(undo, 1)
+    end
+    write(cells, edits or {})
+end
+
+function HivePlans.put(key, beeType)
+    local cells, edits = HivePlans.current()
+    if cells[key] == beeType then
+        return
+    end
+    cells[key] = beeType
+    edits[key] = beeType and true or nil
+    HivePlans.set(cells, edits)
+end
+
+function HivePlans.undo()
+    local before = table.remove(undo)
+    if before then
+        write(before[1], before[2])
+    end
+    return before ~= nil
+end
+
+-- { ["x,y"] = { state, bee, cell } } (states: HivePlan.cellView) and the numbers of HivePlan.evaluate.
+function HivePlans.view()
+    local cells = HivePlans.hiveCells()
+    local plan, edits = HivePlans.current()
+    local result = HivePlan.evaluate(cells, HivePlan.MODE_PATTERN, plan, HivePlan.counts(plan), Config.get("hive.strict") == true)
+    local byKey, views = {}, {}
+    for _, cell in ipairs(cells) do
+        if cell.x and cell.y then
+            byKey[HivePlan.key(cell.x, cell.y)] = cell
+        end
+    end
+    for key, status in pairs(result.status) do
+        local state, bee = HivePlan.cellView(byKey[key], status, plan[key], edits[key])
+        views[key] = { state = state, bee = bee, planned = plan[key], cell = byKey[key] }
+    end
+    return views, result
+end
+
+-- Saved hives -------------------------------------------------------------------------------------
+
+local function saved()
+    return map(Config.get("hive.saved"))
+end
+
+function HivePlans.names()
+    local names = {}
+    for name in pairs(saved()) do
+        table.insert(names, name)
+    end
+    table.sort(names)
+    return names
+end
+
+-- The cells of a saved hive (a copy), or nil.
+function HivePlans.cells(name)
+    local cells = saved()[name]
+    return type(cells) == "table" and table.clone(cells) or nil
+end
+
+-- The saved hive the plan came from and whether it still is that one, or nil.
+function HivePlans.loaded()
+    local name = Config.get("hive.savedname")
+    local cells = HivePlans.cells(name)
+    if not cells then
+        return nil
+    end
+    return name, Util.valuesEqual(cells, (HivePlans.current()))
+end
+
+-- Returns ok, message.
+function HivePlans.saveAs(name)
+    name = Util.trim(tostring(name or ""))
+    local cells = HivePlans.current()
+    local all = saved()
+    if next(cells) == nil then
+        return false, "The plan is empty. Choose some bees first"
+    elseif name == "" or #name > MAX_NAME then
+        return false, ("Give the hive a name (%d letters at most)"):format(MAX_NAME)
+    elseif HiveComps.get(name) then
+        return false, name .. " is a ready-made hive. Choose another name"
+    elseif not all[name] and #HivePlans.names() >= MAX_SAVED then
+        return false, "Too many saved hives. Delete one first"
+    end
+    all[name] = cells
+    Config.set("hive.saved", all)
+    Config.set("hive.savedname", name)
+    return true, "Saved as " .. name
+end
+
+-- Makes a saved hive the plan. A running Auto Build is paused, as with a ready-made hive: nothing is
+-- rolled for a plan the player has not looked at yet. Returns false when there is no such hive.
+function HivePlans.load(name)
+    local cells = HivePlans.cells(name)
+    if not cells then
+        return false
+    end
+    Config.set("hive.autobuild", false)
+    HivePlans.set(cells)
+    Config.set("hive.savedname", name)
+    return true
+end
+
+function HivePlans.delete(name)
+    local all = saved()
+    if not all[name] then
+        return false
+    end
+    all[name] = nil
+    Config.set("hive.saved", all)
+    Config.set("hive.savedname", "")
+    return true
+end
+
+-- Building ----------------------------------------------------------------------------------------
+
+function HivePlans.building()
+    return Config.get("hive.autobuild") == true
+end
+
+function HivePlans.build(on)
+    if not on then
+        Config.set("hive.autobuild", false)
+        return "Auto Build is off"
+    elseif next((HivePlans.current())) == nil then
+        return "The plan is empty. Choose some bees first"
+    end
+    Config.set("hive.autobuild", true)
+    local budget = tonumber(Config.get("hive.rjbudget")) or 0
+    return budget > 0 and "Auto Build started" or "Auto Build started. It only hatches eggs until you set a Royal Jelly Budget"
+end
+
+return HivePlans
+end
 BUNDLED_MODULES["Features/Hive/HiveSlots"] = function(...)
 --[[
     Features/Hive/HiveSlots.lua
@@ -11473,6 +12020,7 @@ BUNDLED_MODULES["Features/Misc/AutoRejoin"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Info = require("Configuration/Info")
 local Services = require("Core/Services")
 local Env = require("Core/Env")
 local Remotes = require("Game/Remotes")
@@ -11483,7 +12031,7 @@ local Binder = require("Features/Binder")
 local AutoRejoin = {}
 
 -- Loads ToT Hub again in the server rejoined (executors that keep a script across a teleport).
-local RELOAD = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/dist/ToTHub.lua"))()'
+local RELOAD = ('loadstring(game:HttpGet("%s"))()'):format(Info.Address)
 
 local RETRIES = 5
 local rejoining = false
@@ -14479,12 +15027,12 @@ local function eventBees()
     end
 end
 
--- "Event bees: 1 of 3. Next: Cobalt (144 / 250 tickets)", for the Progression tab's loop.
+-- "1 of 3" and "Cobalt (144 / 250 tickets)" (nil: none left), for the Progression tab's loop.
 function AutoProgression.eventStatus()
     local names = RoutePresets.eventBees(Config.get("progression.preset"))
     local stats = GameModules.stats()
     if not stats then
-        return "Event bees: -"
+        return "-"
     end
     local done, nextText = 0, nil
     for _, name in ipairs(names) do
@@ -14502,7 +15050,7 @@ function AutoProgression.eventStatus()
             end
         end
     end
-    return ("Event bees, always on: %d of %d%s"):format(done, #names, nextText and ". Next: " .. nextText or "")
+    return ("%d of %d"):format(done, #names), nextText
 end
 
 local BSS_GROUP = 3982592 -- the Bee Swarm Simulator group (Atlas's check for "Group" codes)
@@ -16637,6 +17185,7 @@ return {
     "Features/Hive/Mutations",
     "Features/Hive/Beequips",
     "Features/Hive/HiveBuilder",
+    "Features/Hive/HiveEditor",
     "Features/Hive/BasicBees",
     "Features/Misc/AntiAfk",
     "Features/Misc/NavWarmup",
@@ -22421,6 +22970,92 @@ function HivePlan.shortName(beeType, length)
 end
 
 return HivePlan
+end
+BUNDLED_MODULES["Game/HiveSpace"] = function(...)
+--[[
+    Game/HiveSpace.lua
+    Where the player's hive stands in the world, as a flat wall seen from the front:
+
+        local wall = HiveSpace.read()      -- nil without a hive
+        wall.center                        -- its middle, just in front of the cells
+        wall.normal, wall.right            -- towards whoever looks at it; to their right
+        wall.width, wall.height            -- studs, the outer cells included
+        wall.cells["3,4"]                  -- { x, y } 0-1 from the left and from the top (a cell's middle)
+        wall.cellWidth, wall.cellHeight    -- studs
+
+    From the BeeCFrame every cell has, locked ones too (seen in the game: columns 3.74 studs apart,
+    rows 3.52, columns 2 and 4 half a cell higher; the front of the cells is 1.7 studs before it).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Hive = require("Game/Hive")
+local HivePlan = require("Game/HivePlan")
+
+local HiveSpace = {}
+
+local FRONT = 1.75 -- studs from the bees' places to the front of the cells
+local EDGE = 0.12 -- of a cell's size, left free between two cells
+
+function HiveSpace.read()
+    local hive = Hive.owned()
+    local spawn = hive and hive:FindFirstChild("SpawnPos")
+    local places, sum, count = {}, Vector3.zero, 0
+    for _, cell in ipairs(hive and Hive.cells() or {}) do
+        local place = cell.x and cell.y and cell.instance:FindFirstChild("BeeCFrame")
+        if place then
+            local position = place.Value.Position
+            places[HivePlan.key(cell.x, cell.y)] = position
+            sum += position
+            count += 1
+        end
+    end
+    local first, last, above = places["1,1"], places[HivePlan.key(HivePlan.COLUMNS, 1)], places["1,2"]
+    if not (spawn and first and last and above) then
+        return nil
+    end
+    local along = Vector3.new(last.X - first.X, 0, last.Z - first.Z)
+    local cellWidth, cellHeight = along.Magnitude / (HivePlan.COLUMNS - 1), above.Y - first.Y
+    if cellWidth < 0.5 or cellHeight < 0.5 then
+        return nil
+    end
+    local middle = sum / count
+    local normal = along.Unit:Cross(Vector3.yAxis)
+    if normal:Dot(spawn.Value.Position - middle) < 0 then
+        normal = -normal
+    end
+    local right = Vector3.yAxis:Cross(normal)
+
+    local minX, maxX, minY, maxY = math.huge, -math.huge, math.huge, -math.huge
+    local flat = {}
+    for key, position in pairs(places) do
+        local offset = position - middle
+        local x, y = offset:Dot(right), offset.Y
+        flat[key] = { x = x, y = y }
+        minX, maxX = math.min(minX, x), math.max(maxX, x)
+        minY, maxY = math.min(minY, y), math.max(maxY, y)
+    end
+    local width, height = maxX - minX + cellWidth, maxY - minY + cellHeight
+    local wall = {
+        normal = normal,
+        right = right,
+        width = width,
+        height = height,
+        cellWidth = cellWidth * (1 - EDGE),
+        cellHeight = cellHeight * (1 - EDGE),
+        center = middle + right * ((minX + maxX) / 2) + Vector3.yAxis * ((minY + maxY) / 2) + normal * FRONT,
+        cells = {},
+    }
+    for key, place in pairs(flat) do
+        wall.cells[key] = {
+            x = (place.x - minX + cellWidth / 2) / width,
+            y = (maxY - place.y + cellHeight / 2) / height,
+        }
+    end
+    return wall
+end
+
+return HiveSpace
 end
 BUNDLED_MODULES["Game/Input"] = function(...)
 --[[
@@ -28939,7 +29574,7 @@ return function(window)
     badges:AddSwitch({
         Text = "Farm Badges",
         Flag = "autofarm.farmbadges",
-        Tooltip = "Collects finished badges and farms the field whose next badge is closest to done",
+        Tooltip = "Collects finished badges and always farms the field whose next badge is closest to done. Auto Progression does it by itself, without giving up your route",
     })
     local badgeStatus = badges:AddLabel({ Text = Badges.status(), Sub = true })
     tab:Loop("ui.badges", 2, function()
@@ -28958,6 +29593,8 @@ BUNDLED_MODULES["Tabs/Hive"] = function(...)
     Hive      the hive as it stands in the game (row 1 at the bottom). Press a cell to choose its bee:
               a change shows in yellow until the hive has it. Red = missing, green = as planned.
               "Start Building" switches Auto Build on (the same button stops it).
+              "Edit On My Hive" does the same on the real hive (UI/HiveEditor; test build only for now).
+    My Hives  the plan saved under a name, and loaded again
     Comps     ready-made hive compositions (Blue, Red, White, Mixed; Game/HiveComps). Choosing one only
               LOADS it into the grid: bees you already have keep their cells, the rest fill from the
               bottom up. Nothing is built. The list shows the plan's bees as have/need bars.
@@ -28970,6 +29607,7 @@ BUNDLED_MODULES["Tabs/Hive"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Beta = require("Configuration/Beta")
 local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Util = require("Core/Util")
@@ -28981,44 +29619,35 @@ local BeePicker = require("UI/BeePicker")
 local HiveGrid = require("UI/HiveGrid")
 local CompList = require("UI/CompList")
 local HiveBuilder = require("Features/Hive/HiveBuilder")
-
-local function copy(map)
-    local result = {}
-    if type(map) == "table" then
-        for key, value in pairs(map) do
-            result[key] = value
-        end
-    end
-    return result
-end
+local HiveEditor = require("UI/HiveEditor")
+local HivePlans = require("Features/Hive/HivePlans")
 
 return function(window)
     local tab = window:AddTab({ Name = "Hive", Split = true })
     local refresh -- defined below
-    local quiet = false -- several settings are being written: refresh once, after the last
-
-    local function planned()
-        return copy(Config.get("hive.plancells")), copy(Config.get("hive.planedits"))
-    end
-
-    -- The tab plans cell by cell; the counts are kept in step (export, progress list).
-    local function savePlan(cells, edits)
-        quiet = true
-        Config.set("hive.planmode", HivePlan.MODE_PATTERN)
-        Config.set("hive.plancells", cells)
-        Config.set("hive.planedits", edits or {})
-        Config.set("hive.plancounts", HivePlan.counts(cells))
-        quiet = false
-        refresh()
-    end
-
-    local function hiveCells()
-        return Hive.owned() and Hive.cells() or {}
-    end
+    local hiveCells = HivePlans.hiveCells
 
     -- Hive ----------------------------------------------------------------------------------
     local hive = tab:AddSection("Hive")
     local statusLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
+
+    if Beta.has("Hive Editor") then
+        hive:AddButton({
+            Text = "Edit On My Hive",
+            Tooltip = "Shows the plan on your real hive: tap a cell there, then a bee from the list. Farming stops and your character waits at the hive until you press Done",
+            Callback = function()
+                local ok, why = HiveEditor.open(window)
+                if not ok then
+                    window:Notify("Hive", why, 3)
+                end
+            end,
+        })
+        hive:AddSwitch({
+            Text = "Show Plan On My Hive",
+            Flag = "hive.ghost",
+            Tooltip = "The planned bees you do not have yet stand in your hive as see-through pictures. Only you see them",
+        })
+    end
 
     local grid = HiveGrid.new(hive, {
         OnSelect = function(x, y)
@@ -29032,12 +29661,9 @@ return function(window)
             BeePicker.open(window, {
                 Title = "Cell " .. key,
                 Note = "Now: " .. current,
-                Selected = planned()[key],
+                Selected = HivePlans.current()[key],
                 Pick = function(beeType)
-                    local cells, edits = planned()
-                    cells[key] = beeType
-                    edits[key] = beeType and true or nil
-                    savePlan(cells, edits)
+                    HivePlans.put(key, beeType)
                 end,
             })
         end,
@@ -29049,16 +29675,7 @@ return function(window)
         Kind = "primary",
         Tooltip = "Builds the grid with Auto Build (press again to stop): it hatches Basic eggs into empty cells and uses Royal Jelly within your budget. Set a Royal Jelly Budget under Auto Build, or it only hatches eggs. Event bees cannot be rolled. Bees of the rarity chosen in Protect Bees From and above are never replaced",
         Callback = function()
-            if Config.get("hive.autobuild") == true then
-                Config.set("hive.autobuild", false)
-                window:Notify("Hive", "Auto Build is off", 3)
-            elseif next(Config.get("hive.plancells") or {}) == nil then
-                window:Notify("Hive", "Tap a cell and pick a bee, or choose a comp first", 4)
-            else
-                Config.set("hive.autobuild", true)
-                local budget = tonumber(Config.get("hive.rjbudget")) or 0
-                window:Notify("Hive", budget > 0 and "Auto Build started" or "Auto Build started. Set a Royal Jelly Budget to let it roll", 5)
-            end
+            window:Notify("Hive", HivePlans.build(not HivePlans.building()), 5)
         end,
     })
     local actions = hive:AddRow()
@@ -29066,7 +29683,15 @@ return function(window)
         Text = "Copy My Hive",
         Tooltip = "Makes the bees you have now the plan, each in its cell",
         Callback = function()
-            savePlan((HivePlan.snapshot(Hive.cells())), {})
+            HivePlans.set((HivePlan.snapshot(Hive.cells())))
+        end,
+    })
+    actions:AddButton({
+        Text = "Undo",
+        Callback = function()
+            if not HivePlans.undo() then
+                window:Notify("Hive", "Nothing to undo", 2)
+            end
         end,
     })
     actions:AddButton({
@@ -29075,7 +29700,58 @@ return function(window)
         Confirm = "Press again",
         Tooltip = "Removes the whole plan",
         Callback = function()
-            savePlan({}, {})
+            HivePlans.set({})
+        end,
+    })
+
+    -- My Hives (right) -----------------------------------------------------------------------
+    local mine = tab:AddSection("My Hives", true)
+    local mineBox = mine:AddDropdown({
+        Text = "My Hives",
+        Wide = true,
+        Options = HivePlans.names,
+        Tooltip = "Loads a hive you saved into the grid. Nothing is built until you press Start Building",
+        Compute = {
+            Flags = { "hive.saved", "hive.savedname" },
+            Get = function()
+                return HivePlans.loaded() or "Choose"
+            end,
+            Set = function(name)
+                local paused = HivePlans.building()
+                if HivePlans.load(name) then
+                    window:Notify("Hive", ("Loaded: %s. Press Start Building to build it.%s"):format(name, paused and " Auto Build was paused." or ""), 5)
+                end
+            end,
+        },
+    })
+    local mineNote = mine:AddLabel({ Text = " ", Sub = true })
+    local nameBox
+    nameBox = mine:AddTextbox({
+        Text = "Save As",
+        Wide = true,
+        Placeholder = "Name, then Enter",
+        Tooltip = "Saves the plan on the grid under a name. The same name again replaces it. Saved hives can also be used in the steps of your route (Progression)",
+        Callback = function(text)
+            if Util.trim(text or "") == "" then
+                return
+            end
+            local ok, message = HivePlans.saveAs(text)
+            window:Notify("Hive", message, 4)
+            if ok then
+                nameBox:Set("")
+            end
+        end,
+    })
+    local deleteButton = mine:AddButton({
+        Text = "Delete This Hive",
+        Kind = "danger",
+        Confirm = "Press again",
+        Tooltip = "Deletes the saved hive chosen above. The plan on the grid stays",
+        Callback = function()
+            local name = HivePlans.loaded()
+            if name and HivePlans.delete(name) then
+                window:Notify("Hive", "Deleted " .. name, 3)
+            end
         end,
     })
 
@@ -29095,7 +29771,7 @@ return function(window)
         if paused then
             Config.set("hive.autobuild", false)
         end
-        savePlan(HivePlan.layout(comp.bees, hiveCells()), {})
+        HivePlans.set(HivePlan.layout(comp.bees, hiveCells()))
         window:Notify(
             "Hive",
             ("Loaded: %s. Change any cell, or press Start Building.%s"):format(comp.name, paused and " Auto Build was paused." or ""),
@@ -29182,7 +29858,7 @@ return function(window)
         Text = "Export Plan",
         Tooltip = "Copies the plan as text. Without clipboard access in your executor the text is put in the box below",
         Callback = function()
-            local cells = planned()
+            local cells = HivePlans.current()
             local text = Util.jsonEncode(HivePlan.toData(HivePlan.MODE_PATTERN, cells, HivePlan.counts(cells), Config.get("hive.strict") == true))
             if not text then
                 window:Notify("Hive", "Could not write the plan", 3)
@@ -29211,7 +29887,7 @@ return function(window)
                 return
             end
             Config.set("hive.strict", strictPlan == true)
-            savePlan(mode == HivePlan.MODE_COUNTS and HivePlan.layout(counts, hiveCells()) or cells, {})
+            HivePlans.set(mode == HivePlan.MODE_COUNTS and HivePlan.layout(counts, hiveCells()) or cells)
             importBox:Set("")
             window:Notify("Hive", "Plan imported" .. (notes and (" (" .. notes .. ")") or ""), 4)
         end,
@@ -29228,19 +29904,25 @@ return function(window)
             converting = true
             local counts = Config.get("hive.plancounts") or {}
             if next(counts) ~= nil then
-                savePlan(HivePlan.layout(counts, cells), {})
+                HivePlans.set(HivePlan.layout(counts, cells))
             else
                 Config.set("hive.planmode", HivePlan.MODE_PATTERN)
             end
             converting = false
         end
 
-        local planCells, edits = planned()
+        local planCells, edits = HivePlans.current()
         local counts = HivePlan.counts(planCells)
         local evaluation = HivePlan.evaluate(cells, HivePlan.MODE_PATTERN, planCells, counts, Config.get("hive.strict") == true)
         grid:Update(cells, evaluation.status, planCells, edits)
 
-        local building = Config.get("hive.autobuild") == true
+        local building = HivePlans.building()
+        local name, same = HivePlans.loaded()
+        local any = #HivePlans.names() > 0
+        mine:SetShown(mineBox.Frame, any)
+        mine:SetShown(deleteButton.Frame, name ~= nil)
+        mineNote:Set(name and (same and "This is the plan on the grid" or "Changed since. Save it again under the same name to keep that")
+            or any and "Choose one, or save the plan on the grid" or "Build a plan on the grid, then save it here")
         startButton:SetText(building and "Stop Building" or "Start Building")
         if not owned then
             statusLabel:Set("No hive claimed")
@@ -29279,11 +29961,10 @@ return function(window)
         )
     end
 
-    for _, flag in ipairs({ "hive.plancells", "hive.planedits", "hive.strict", "hive.rjused", "hive.comp", "hive.autobuild" }) do
+    window.Maid:Give(HivePlans.onChanged(refresh))
+    for _, flag in ipairs({ "hive.saved", "hive.savedname", "hive.rjused", "hive.rjbudget", "hive.comp", "hive.autobuild" }) do
         window.Maid:Give(Config.onChanged(flag, function()
-            if not quiet then
-                refresh()
-            end
+            refresh()
         end))
     end
     tab:Loop("ui.hive", 1.5, refresh)
@@ -29547,6 +30228,7 @@ BUNDLED_MODULES["Tabs/Progression"] = function(...)
     Auto Progression (Features/Progression/) in two views.
 
     Overview   Auto Progression  the switch, Hive Colour and Goal: the route writes itself
+               Always On         badges and event bees: no steps, nothing to set
                Your Route        the steps in plain words; press one to open it
                Next Goal         what is being collected, and Farm Missing Materials
                Bees              the hive being built and the Royal Jelly it may use
@@ -29570,11 +30252,14 @@ local HiveGrid = require("UI/HiveGrid")
 local OrderList = require("UI/OrderList")
 local Widgets = require("UI/Widgets")
 local HiveBuilder = require("Features/Hive/HiveBuilder")
+local HivePlans = require("Features/Hive/HivePlans")
+local Badges = require("Features/Farming/Badges")
 local AutoProgression = require("Features/Progression/AutoProgression")
 local Grind = require("Features/Progression/Grind")
 local Route = require("Features/Progression/Route")
 
 local ROUTE, STEP, PRESET = "progression.route", "progression.openstep", "progression.preset"
+local ALL_JELLY = 100000 -- what the Royal Jelly Budget box goes up to
 local MATERIALS = 6 -- lines under Next Goal
 local GROUPS = { "tools", "accessories", "sprinklers", "planters", "gliders" }
 local NOT_SOLD = { ["Rage Guard"] = true, ["Bubble Guard"] = true, ["Fire Guard"] = true } -- no price in the game
@@ -29738,6 +30423,23 @@ return function(window)
             end,
         },
     })
+    local jellyBox = main:AddChoice({
+        Text = "Royal Jelly For Bees",
+        Options = { "None", "500", "2000", "All" },
+        Tooltip = "How much Royal Jelly may be used to roll the bees of your route's hives, counted from now. None = it only hatches eggs. Crafting needs Royal Jelly too. An exact number goes under Bees",
+        Compute = {
+            Flags = { "hive.rjbudget" },
+            Get = function()
+                local budget = tonumber(Config.get("hive.rjbudget")) or 0
+                return budget <= 0 and "None" or budget >= ALL_JELLY and "All" or tostring(budget)
+            end,
+            Set = function(choice)
+                Config.set("hive.rjbudget", choice == "All" and ALL_JELLY or tonumber(choice) or 0)
+                HiveBuilder.resetUsed()
+            end,
+        },
+    })
+    local jellyNote = main:AddLabel({ Text = "Your hive is not rolled yet: choose how much Royal Jelly it may use", Sub = true })
     local savedBox = main:AddDropdown({
         Text = "My Routes",
         Wide = true,
@@ -29751,6 +30453,11 @@ return function(window)
             Set = load,
         },
     })
+
+    -- not steps: they run by themselves whenever Auto Progression is on
+    local always = tab:AddSection("Always On")
+    local alwaysLines = Widgets.lines(always, 2)
+    local badgeNote = always:AddLabel({ Text = "Badges are collected and farmed along the way", Sub = true })
 
     local routeCard = tab:AddSection("Your Route")
     local routeNote = routeCard:AddLabel({ Text = "Tap a step to change it", Sub = true })
@@ -29806,7 +30513,6 @@ return function(window)
 
     local bees = tab:AddSection("Bees", true)
     local hiveStatus = bees:AddLabel({ Text = "-", Sub = true })
-    local eventStatus = bees:AddLabel({ Text = "-", Sub = true })
     bees:AddSwitch({
         Text = "Build The Hive",
         Flag = "progression.buildhive",
@@ -30030,14 +30736,17 @@ return function(window)
         return comp and HivePlan.layout(comp.bees, Hive.owned() and Hive.cells() or {}) or {}
     end
     only("Hive", card:AddDropdown({
-        Text = "Ready-Made Hive",
+        Text = "Hive",
         Wide = true,
-        Options = HiveComps.names(),
-        Tooltip = "Fills the hive. Then tap single cells to change them",
+        Options = function() -- the player's own first
+            local names = HivePlans.names()
+            return table.move(HiveComps.names(), 1, #HiveComps.names(), #names + 1, names)
+        end,
+        Tooltip = "Fills the hive: one you saved in the Hive tab, or a ready-made one. Then tap single cells to change them",
         Compute = bound("Hive", "", function(step)
-            return step.Cells and "Your own" or tostring(step.Data)
+            return tostring(step.Data)
         end, function(step, name)
-            step.Data, step.Cells = name, nil
+            step.Data, step.Cells = name, HivePlans.cells(name)
         end),
     }))
     only("Hive", card:AddButton({
@@ -30143,7 +30852,7 @@ return function(window)
     -- `live`: also what is read from the game (only from the loop, never while the tabs are built)
     local function draw(live)
         local step, index, route = opened()
-        for _, section in ipairs({ main, routeCard }) do
+        for _, section in ipairs({ main, always, routeCard }) do
             show(section, step == nil)
         end
         show(card, step ~= nil)
@@ -30170,6 +30879,12 @@ return function(window)
             list:Set(rows, nil)
             local color = shownColor()
             main:SetShown(goalBox.Frame, color ~= nil and #RoutePresets.goals(color) > 1)
+            local hives = false
+            for _, entry in ipairs(route) do
+                hives = hives or entry.Type == "Hive"
+            end
+            main:SetShown(jellyBox.Frame, hives)
+            main:SetShown(jellyNote.Frame, hives and (tonumber(Config.get("hive.rjbudget")) or 0) <= 0)
             main:SetShown(savedBox.Frame, #AutoProgression.savedNames() > 0)
             share:SetShown(deleteButton.Frame, table.find(AutoProgression.savedNames(), Config.get(PRESET)) ~= nil)
             routeNote:Set(string.find(AutoProgression.presetLabel(), "(changed)", 1, true) and "Changed by you. Save it under Save And Share"
@@ -30226,7 +30941,10 @@ return function(window)
         local done, total = AutoProgression.itemProgress()
         meter:Set(total > 0 and done / total or 0, ("%d of %d"):format(done, total))
         hiveStatus:Set(hiveText())
-        eventStatus:Set(AutoProgression.eventStatus())
+        local badges, count, doing = Badges.progress()
+        local events, nextBee = AutoProgression.eventStatus()
+        alwaysLines:Set({ { badges or "Badges", count or "-" }, { "Event bees", events } })
+        badgeNote:Set((doing or "Badges are collected and farmed along the way") .. (nextBee and "\nNext event bee: " .. nextBee or ""))
         local result = Grind.look()
         goal:Set(result and Data.itemLabel(result.item) or "No materials needed", result and "Accent" or "Good", "")
         local shown = {}
@@ -30243,7 +30961,7 @@ return function(window)
     end
 
     draw(false)
-    for _, flag in ipairs({ ROUTE, STEP, PRESET, "progression.saved" }) do
+    for _, flag in ipairs({ ROUTE, STEP, PRESET, "progression.saved", "hive.rjbudget" }) do
         window.Maid:Give(Config.onChanged(flag, function()
             refresh()
         end))
@@ -31960,7 +32678,7 @@ function BeePicker.displayName(beeType)
     return name .. " Bee"
 end
 
-local function beeButton(parent, text, order, selected, onClick)
+local function beeButton(parent, text, order, kind, onClick)
     local button = Create("TextButton", {
         Name = "Choice",
         Text = "",
@@ -31979,8 +32697,79 @@ local function beeButton(parent, text, order, selected, onClick)
         ZIndex = 2,
         Parent = button,
     })
-    Style.button(button, label, selected and "primary" or nil)
+    Style.button(button, label, kind)
     button.MouseButton1Click:Connect(onClick)
+    return button
+end
+
+--[[
+    Every bee type by rarity, as buttons that fill `frame` (its Size and Position are the caller's):
+        local list = BeePicker.list({ Size = ..., Parent = ... }, 3, function(beeType) end)
+        list:Select("PreciseBee")      -- marks it (nil: none)
+]]
+function BeePicker.list(properties, columns, choose)
+    local list = { Buttons = {} }
+    local frame = Create("ScrollingFrame", {
+        Name = "List",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = "@Text",
+        ScrollBarImageTransparency = 0.7,
+        Position = properties.Position,
+        Size = properties.Size,
+        Parent = properties.Parent,
+    }, { Create.list(5), Create.padding(0, 8, 4, 0) })
+    list.Frame = frame
+    for index, rarity in ipairs(Data.RarityOrder) do
+        local bees = Data.BeesByRarity[rarity]
+        Create.text({
+            Name = "Rarity",
+            Text = rarity,
+            Font = Theme.Fonts.Bold,
+            TextSize = 11,
+            TextColor3 = RARITY_COLORS[rarity] or "@SubText",
+            Size = UDim2.new(1, 0, 0, 14),
+            LayoutOrder = index * 2,
+            Parent = frame,
+        })
+        local lines = math.ceil(#bees / columns)
+        local grid = Create("Frame", {
+            Name = rarity,
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, lines * (ROW + GAP) - GAP),
+            LayoutOrder = index * 2 + 1,
+            Parent = frame,
+        }, {
+            Create("UIGridLayout", {
+                CellPadding = UDim2.fromOffset(GAP, GAP),
+                CellSize = UDim2.new(1 / columns, -GAP * (columns - 1) / columns - 0.5, 0, ROW),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+            }),
+        })
+        for order, beeType in ipairs(bees) do
+            local name = string.gsub(BeePicker.displayName(beeType), " Bee$", "")
+            list.Buttons[beeType] = beeButton(grid, name, order, function()
+                return list.Selected == beeType and "primary" or nil
+            end, function()
+                choose(beeType)
+            end)
+        end
+    end
+
+    function list:Select(beeType)
+        local before = self.Selected
+        self.Selected = beeType
+        for _, changed in pairs({ before, beeType }) do
+            if self.Buttons[changed] then
+                Theme.restyle(self.Buttons[changed])
+            end
+        end
+    end
+    return list
 end
 
 function BeePicker.open(window, options)
@@ -32020,53 +32809,8 @@ function BeePicker.open(window, options)
             Size = UDim2.new(0.5, -14, 0, 20),
             Parent = panel,
         })
-        local list = Create("ScrollingFrame", {
-            Name = "List",
-            BackgroundTransparency = 1,
-            BorderSizePixel = 0,
-            Position = UDim2.fromOffset(14, 38),
-            Size = UDim2.new(1, -22, 1, -38 - 48),
-            CanvasSize = UDim2.new(),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            ScrollingDirection = Enum.ScrollingDirection.Y,
-            ScrollBarThickness = 3,
-            ScrollBarImageColor3 = "@Text",
-            ScrollBarImageTransparency = 0.7,
-            Parent = panel,
-        }, { Create.list(5), Create.padding(0, 8, 4, 0) })
-        for index, rarity in ipairs(Data.RarityOrder) do
-            local bees = Data.BeesByRarity[rarity]
-            Create.text({
-                Name = "Rarity",
-                Text = rarity,
-                Font = Theme.Fonts.Bold,
-                TextSize = 11,
-                TextColor3 = RARITY_COLORS[rarity] or "@SubText",
-                Size = UDim2.new(1, 0, 0, 14),
-                LayoutOrder = index * 2,
-                Parent = list,
-            })
-            local lines = math.ceil(#bees / COLUMNS)
-            local grid = Create("Frame", {
-                Name = rarity,
-                BackgroundTransparency = 1,
-                Size = UDim2.new(1, 0, 0, lines * (ROW + GAP) - GAP),
-                LayoutOrder = index * 2 + 1,
-                Parent = list,
-            }, {
-                Create("UIGridLayout", {
-                    CellPadding = UDim2.fromOffset(GAP, GAP),
-                    CellSize = UDim2.new(1 / COLUMNS, -GAP * (COLUMNS - 1) / COLUMNS - 0.5, 0, ROW),
-                    SortOrder = Enum.SortOrder.LayoutOrder,
-                }),
-            })
-            for order, beeType in ipairs(bees) do
-                local name = string.gsub(BeePicker.displayName(beeType), " Bee$", "")
-                beeButton(grid, name, order, beeType == options.Selected, function()
-                    choose(beeType)
-                end)
-            end
-        end
+        BeePicker.list({ Position = UDim2.fromOffset(14, 38), Size = UDim2.new(1, -22, 1, -38 - 48), Parent = panel }, COLUMNS, choose)
+            :Select(options.Selected)
         local footer = Create("Frame", {
             Name = "Footer",
             BackgroundTransparency = 1,
@@ -32081,10 +32825,10 @@ function BeePicker.open(window, options)
                 SortOrder = Enum.SortOrder.LayoutOrder,
             }),
         })
-        beeButton(footer, options.Selected and "Remove from the plan" or "Leave it as it is", 1, false, function()
+        beeButton(footer, options.Selected and "Remove from the plan" or "Leave it as it is", 1, nil, function()
             choose(nil)
         end)
-        beeButton(footer, "Close", 2, false, function()
+        beeButton(footer, "Close", 2, nil, function()
             window:CloseOverlay()
         end)
         return panel
@@ -35296,6 +36040,358 @@ end
 
 return Drag
 end
+BUNDLED_MODULES["UI/HiveEditor"] = function(...)
+--[[
+    UI/HiveEditor.lua
+    Planning on the real hive: the camera stands in front of it, every cell is a button right where the
+    cell is, and a panel on the right lists the bees by rarity. Tap a cell, tap a bee. It changes the
+    same plan as the Hive tab (Features/Hive/HivePlans), so both always show the same.
+
+        HiveEditor.open(window)     -- false when the player has no hive
+        HiveEditor.close()
+
+    The buttons lie on the screen, not in the world: the camera looks straight at the hive, so a flat
+    frame of the right size covers it exactly. A see-through sheet behind them keeps every other tap
+    from the game (its own hive menu, walking).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local BeePicker = require("UI/BeePicker")
+local Create = require("UI/Create")
+local Env = require("Core/Env")
+local HiveOverlay = require("UI/HiveOverlay")
+local HivePlan = require("Game/HivePlan")
+local HivePlans = require("Features/Hive/HivePlans")
+local HiveSpace = require("Game/HiveSpace")
+local Services = require("Core/Services")
+local Style = require("UI/Style")
+local TaskManager = require("Core/TaskManager")
+local Theme = require("UI/Theme")
+local World = require("Features/Hive/HiveEditor")
+
+local HiveEditor = {}
+
+local ORDER = 52 -- above the window's three layers
+local MARGIN = 10 -- px around the panel
+local PANEL_SHARE, PANEL_MIN, PANEL_MAX = 0.36, 236, 330 -- of the screen's width; px
+local ROOM = 1.08 -- free space round the hive
+local REFRESH = 1 -- s
+local MESSAGE = 4 -- s
+local ROW, GAP, PAD = 28, 6, 12
+
+local session = nil
+
+local function button(parent, name, text, kind, place, size, onClick)
+    local frame = Create("TextButton", {
+        Name = name,
+        Text = "",
+        AutoButtonColor = false,
+        Position = place,
+        Size = size,
+        Parent = parent,
+    }, { Create.corner(8) })
+    local label = Create.text({
+        Name = "Label",
+        Text = text,
+        Font = Theme.Fonts.Bold,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 2,
+        Parent = frame,
+    })
+    Style.button(frame, label, kind)
+    frame.MouseButton1Click:Connect(onClick)
+    return frame, label
+end
+
+-- A message under the title for a moment (the window's own messages could lie behind the panel).
+local function say(text)
+    session.Message, session.MessageUntil = text, os.clock() + MESSAGE
+    session.Refresh()
+end
+
+-- Panel -------------------------------------------------------------------------------------------
+
+local function select(key)
+    session.Selected = key
+    session.Overlay:Select(key)
+    session.Refresh()
+end
+
+local function buildPanel(gui)
+    local panel = Create("Frame", {
+        Name = "Panel",
+        Active = true,
+        BackgroundColor3 = "@Section",
+        BackgroundTransparency = 0.04,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -MARGIN, 0, MARGIN),
+        Parent = gui,
+    }, { Create.corner(12) })
+    Style.edge(panel, 0.86)
+    session.Panel = panel
+    local function line(name, y, height, properties)
+        properties.Name = name
+        properties.Position = UDim2.fromOffset(PAD, y)
+        properties.Size = UDim2.new(1, -2 * PAD, 0, height)
+        properties.TextTruncate = properties.TextWrapped and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd
+        properties.Parent = panel
+        return Create.text(properties)
+    end
+    line("Title", 9, 18, { Text = "Hive Editor", Font = Theme.Fonts.Bold, TextSize = 15 })
+    session.Status = line("Status", 26, 26, { Text = "", TextSize = 11, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+
+    -- name and Save
+    local top = 56
+    local box = Create("Frame", {
+        Name = "SaveAs",
+        BackgroundColor3 = "@Control",
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(PAD, top),
+        Size = UDim2.new(1, -2 * PAD - 64 - GAP, 0, ROW),
+        Parent = panel,
+    }, { Create.corner(8) })
+    session.Name = Create("TextBox", {
+        Name = "Input",
+        BackgroundTransparency = 1,
+        ClearTextOnFocus = false,
+        ClipsDescendants = true,
+        Font = Theme.Fonts.Regular,
+        PlaceholderText = "Name this hive",
+        PlaceholderColor3 = "@Disabled",
+        Text = HivePlans.loaded() or "",
+        TextColor3 = "@Text",
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Size = UDim2.fromScale(1, 1),
+        Parent = box,
+    }, { Create.padding(0, 8, 0, 9) })
+    button(panel, "Save", "Save", nil, UDim2.new(1, -PAD - 64, 0, top), UDim2.fromOffset(64, ROW), function()
+        local _, message = HivePlans.saveAs(session.Name.Text)
+        say(message)
+    end)
+
+    -- the chosen cell and its bees
+    top += ROW + GAP + 2
+    local footer = 2 * ROW + 2 * GAP + PAD
+    session.CellTitle = line("Cell", top, 16, { Text = "", Font = Theme.Fonts.Bold, TextSize = 12 })
+    session.Hint = line("Hint", top + 20, 96, {
+        Text = "Tap a cell on your hive, then tap the bee you want there.\n\nGreen edge: you have it.\nSee-through bee: planned, still missing.\nGrey: slot not unlocked yet.",
+        TextSize = 12,
+        TextColor3 = "@Hint",
+        TextWrapped = true,
+        TextYAlignment = Enum.TextYAlignment.Top,
+    })
+    session.List = BeePicker.list({
+        Position = UDim2.fromOffset(PAD, top + 20),
+        Size = UDim2.new(1, -PAD - 4, 1, -(top + 20) - footer - GAP),
+        Parent = panel,
+    }, 3, function(beeType)
+        local key = session.Selected
+        if key then
+            -- the marked bee again: take it out of the plan
+            HivePlans.put(key, session.List.Selected ~= beeType and beeType or nil)
+        end
+    end)
+
+    -- buttons
+    local third, half = UDim2.new(1 / 3, -(2 * PAD + 2 * GAP) / 3, 0, ROW), UDim2.new(0.5, -PAD - GAP / 2, 0, ROW)
+    local function at(share, index, up)
+        return UDim2.new(share.X.Scale * index, PAD + (share.X.Offset + GAP) * index, 1, -PAD - ROW * up - GAP * (up - 1))
+    end
+    button(panel, "Undo", "Undo", nil, at(third, 0, 2), third, function()
+        if not HivePlans.undo() then
+            say("Nothing to undo")
+        end
+    end)
+    button(panel, "Copy", "Copy Mine", nil, at(third, 1, 2), third, function()
+        HivePlans.set((HivePlan.snapshot(HivePlans.hiveCells())))
+        say("The bees you have now are the plan. Undo brings the old one back")
+    end)
+    button(panel, "Clear", "Clear", "danger", at(third, 2, 2), third, function()
+        HivePlans.set({})
+        say("The plan is empty. Undo brings it back")
+    end)
+    local _, buildLabel = button(panel, "Build", "Build", "primary", at(half, 0, 1), half, function()
+        say(HivePlans.build(not HivePlans.building()))
+    end)
+    session.BuildLabel = buildLabel
+    button(panel, "Done", "Done", nil, at(half, 1, 1), half, function()
+        HiveEditor.close()
+    end)
+end
+
+local function refresh()
+    local views, result = HivePlans.view()
+    session.Overlay:Update(views)
+    local message = session.Message and os.clock() < session.MessageUntil and session.Message or nil
+    session.Status.TextColor3 = Theme.Colors[message and "Accent" or "Hint"]
+    session.Status.Text = message
+        or result.wantedTotal > 0
+            and ("%d of %d planned bees ready"):format(result.matchedTotal, result.wantedTotal)
+        or "No bees planned yet"
+    session.BuildLabel.Text = HivePlans.building() and "Stop Building" or "Build"
+    local key = session.Selected
+    local view = key and views[key]
+    session.Hint.Visible = view == nil
+    session.List.Frame.Visible = view ~= nil
+    if view then
+        local cell = view.cell
+        local now = (not cell or cell.locked) and "locked"
+            or HivePlan.isEmptyType(cell.type) and "empty"
+            or BeePicker.displayName(cell.type) .. (cell.gifted and " (gifted)" or "")
+        session.CellTitle.Text = ("Cell %s, now: %s"):format(key, now)
+        session.List:Select(view.planned)
+    else
+        session.CellTitle.Text = ""
+    end
+end
+
+-- Camera and places ----------------------------------------------------------------------------------
+
+-- Places the camera, the cells and the panel for the size the screen has now.
+local function arrange()
+    local wall, screen = session.Wall, session.Gui.AbsoluteSize
+    local camera = workspace.CurrentCamera
+    if screen.X < 1 or screen.Y < 1 then
+        return
+    end
+    local panel = math.clamp(screen.X * PANEL_SHARE, PANEL_MIN, PANEL_MAX)
+    local free = screen.X - panel - MARGIN
+    local pixels = math.min(screen.Y / (wall.height * ROOM), free / (wall.width * ROOM)) -- per stud
+    local distance = screen.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2) * pixels)
+    local aside = wall.right * ((screen.X - free) / 2 / pixels) -- the hive stands in the middle of what the panel leaves free
+    local eye = wall.center + wall.normal * distance + aside
+    session.View = CFrame.lookAt(eye, eye - wall.normal)
+    session.Panel.Size = UDim2.fromOffset(panel, screen.Y - 2 * MARGIN)
+
+    if session.Pixels ~= pixels then
+        session.Pixels = pixels
+        if session.Canvas then
+            session.Canvas:Destroy()
+        end
+        session.Canvas = Create("Frame", {
+            Name = "Hive",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Size = UDim2.fromOffset(wall.width * pixels, wall.height * pixels),
+            Parent = session.Gui,
+        })
+        session.Overlay = HiveOverlay.new(session.Canvas, wall, { CellHeight = wall.cellHeight * pixels, OnPress = select })
+        session.Overlay.Selected = session.Selected
+    end
+    session.Canvas.Position = UDim2.fromOffset(free / 2, screen.Y / 2)
+end
+
+function HiveEditor.isOpen()
+    return session ~= nil
+end
+
+function HiveEditor.close()
+    local old = session
+    if not old then
+        return
+    end
+    session = nil
+    TaskManager:Cancel("hiveeditor")
+    for _, connection in ipairs(old.Connections) do
+        connection:Disconnect()
+    end
+    World.hold(false)
+    old.Gui:Destroy()
+    workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
+    old.Window:SetVisible(true)
+end
+
+-- Opens it. Returns false and the reason when that is not possible.
+function HiveEditor.open(window)
+    if session then
+        return true
+    end
+    local wall = HiveSpace.read()
+    if not wall then
+        return false, "Claim a hive first"
+    end
+    local gui = Create("ScreenGui", {
+        Name = "AtlasXHiveEditor",
+        ResetOnSpawn = false,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        IgnoreGuiInset = true,
+        DisplayOrder = ORDER,
+    })
+    Env.protectGui(gui)
+    gui.Parent = Env.guiParent()
+    Create("TextButton", { -- the sheet that keeps taps from the game
+        Name = "Sheet",
+        Active = true,
+        AutoButtonColor = false,
+        BackgroundTransparency = 1,
+        Text = "",
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 0,
+        Parent = gui,
+    })
+    session = {
+        Window = window,
+        Gui = gui,
+        Wall = wall,
+        Refresh = refresh,
+        Connections = {},
+    }
+    window:SetVisible(false)
+    window.Toggle.Button.Visible = false -- it would lie on the hive
+    buildPanel(gui)
+    arrange()
+    refresh()
+    World.hold(true)
+
+    local mine = session
+    table.insert(session.Connections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+        if session == mine then
+            arrange()
+            refresh()
+        end
+    end))
+    table.insert(session.Connections, HivePlans.onChanged(function()
+        if session == mine then
+            refresh()
+        end
+    end))
+    -- every frame: the game takes the camera back when the character respawns
+    table.insert(session.Connections, Services.RunService.RenderStepped:Connect(function()
+        local camera = workspace.CurrentCamera
+        if camera.CameraType ~= Enum.CameraType.Scriptable then
+            camera.CameraType = Enum.CameraType.Scriptable
+        end
+        if session == mine then
+            camera.CFrame = mine.View
+        end
+    end))
+    TaskManager:Loop("hiveeditor", REFRESH, function()
+        if session ~= mine then
+            return false
+        end
+        if window.Visible or not HiveSpace.read() then -- opened with its key, or the hive is gone
+            HiveEditor.close()
+            return false
+        end
+        refresh()
+        return nil
+    end)
+    if not HiveEditor.Watched then
+        HiveEditor.Watched = true
+        window.Maid:Give(HiveEditor.close) -- unload: the camera goes back
+    end
+    return true
+end
+
+return HiveEditor
+end
 BUNDLED_MODULES["UI/HiveGrid"] = function(...)
 --[[
     UI/HiveGrid.lua
@@ -35439,6 +36535,149 @@ end
 
 return HiveGrid
 end
+BUNDLED_MODULES["UI/HiveOverlay"] = function(...)
+--[[
+    UI/HiveOverlay.lua
+    The plan drawn over the real hive, cell on cell: a see-through bee where one is still missing, a
+    green edge where it is there already. `parent` is something exactly as large as the hive's front
+    (Game/HiveSpace): a frame on the screen (Hive Editor) or a SurfaceGui in the world (preview).
+
+        local overlay = HiveOverlay.new(parent, wall, { CellHeight = 40, OnPress = function(key) end })
+        overlay:Update(HivePlans.view())     -- OnPress nil: only what is missing is shown
+        overlay:Select("3,4")
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Create = require("UI/Create")
+local HivePlan = require("Game/HivePlan")
+local IconThemes = require("UI/IconThemes")
+local Theme = require("UI/Theme")
+
+local HiveOverlay = {}
+HiveOverlay.__index = HiveOverlay
+
+local DARK = Color3.fromRGB(12, 12, 16)
+local GREY = Color3.fromRGB(70, 70, 78)
+local WHITE = Color3.new(1, 1, 1)
+local NAME_SHARE = 0.27 -- of the cell's height
+local MIN_NAME = 8 -- px; smaller names are left out, the picture says it
+
+function HiveOverlay.new(parent, wall, options)
+    local self = setmetatable({ Cells = {}, Press = options.OnPress }, HiveOverlay)
+    local nameSize = math.floor(math.min(options.CellHeight * NAME_SHARE, 18))
+    for key, place in pairs(wall.cells) do
+        local cell = Create("TextButton", {
+            Name = "Cell_" .. key,
+            Active = self.Press ~= nil,
+            AutoButtonColor = false,
+            BorderSizePixel = 0,
+            BackgroundColor3 = DARK,
+            BackgroundTransparency = 1,
+            Text = "",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(place.x, place.y),
+            Size = UDim2.fromScale(wall.cellWidth / wall.width, wall.cellHeight / wall.height),
+            Parent = parent,
+        }, { Create("UICorner", { CornerRadius = UDim.new(0.22, 0) }) })
+        local entry = {
+            Button = cell,
+            Edge = Create("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Transparency = 1, Parent = cell }),
+            Ghost = Create("ImageLabel", {
+                Name = "Ghost",
+                BackgroundTransparency = 1,
+                ScaleType = Enum.ScaleType.Fit,
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, nameSize >= MIN_NAME and 0.42 or 0.5),
+                Size = UDim2.fromScale(0.86, 0.86),
+                Visible = false,
+                Parent = cell,
+            }),
+            Label = Create("TextLabel", {
+                Name = "Bee",
+                BackgroundTransparency = 1,
+                Font = Theme.Fonts.Bold,
+                TextSize = math.max(nameSize, MIN_NAME),
+                TextColor3 = WHITE,
+                TextStrokeColor3 = DARK,
+                TextStrokeTransparency = 0.3,
+                Text = "",
+                AnchorPoint = Vector2.new(0.5, 1),
+                Position = UDim2.new(0.5, 0, 1, -1),
+                Size = UDim2.new(1, 0, 0, math.max(nameSize, MIN_NAME) + 2),
+                Parent = cell,
+            }),
+            Names = nameSize >= MIN_NAME,
+        }
+        self.Cells[key] = entry
+        if self.Press then
+            cell.MouseButton1Click:Connect(function()
+                self.Press(key)
+            end)
+        end
+    end
+    return self
+end
+
+-- background transparency, edge colour and transparency, ghost transparency (nil: no ghost)
+local function look(view, colors, editing)
+    local state, bee = view.state, view.bee
+    if state == "done" then
+        return 1, colors.Good, editing and 0 or 1
+    elseif state == "changed" or (state == "missing" and bee) then
+        return 0.35, state == "changed" and colors.Caution or colors.Bad, 0, 0.25
+    elseif state == "locked" and bee then
+        return 0.45, GREY, 0.2, 0.6
+    elseif not editing then
+        return 1, WHITE, 1
+    elseif state == "locked" then
+        return 0.5, GREY, 0.6
+    end
+    return state == "missing" and 0.65 or 1, WHITE, 0.65 -- empty, or a bee the plan does not mention
+end
+
+function HiveOverlay:_draw(key)
+    local entry, view = self.Cells[key], self.Views and self.Views[key]
+    if not view then
+        return
+    end
+    local colors = Theme.Colors
+    local background, edge, edgeTransparency, ghost = look(view, colors, self.Press ~= nil)
+    local selected = self.Selected == key
+    entry.Button.BackgroundColor3 = view.state == "locked" and GREY or DARK
+    entry.Button.BackgroundTransparency = background
+    entry.Edge.Color = selected and colors.Accent or edge
+    entry.Edge.Transparency = selected and 0 or edgeTransparency
+    entry.Edge.Thickness = selected and 3 or 1.5
+    local image = ghost and IconThemes.beeImage(view.bee) or nil
+    entry.Ghost.Visible = image ~= nil
+    if image then
+        entry.Ghost.Image = image
+        entry.Ghost.ImageTransparency = ghost
+    end
+    entry.Label.Text = ghost and (entry.Names or not image) and HivePlan.shortName(view.bee, 9) or ""
+    entry.Label.TextTransparency = view.state == "locked" and 0.4 or 0
+end
+
+function HiveOverlay:Update(views)
+    self.Views = views
+    for key in pairs(self.Cells) do
+        self:_draw(key)
+    end
+end
+
+function HiveOverlay:Select(key)
+    local before = self.Selected
+    self.Selected = key
+    for _, changed in pairs({ before, key }) do
+        if self.Cells[changed] then
+            self:_draw(changed)
+        end
+    end
+end
+
+return HiveOverlay
+end
 BUNDLED_MODULES["UI/IconThemes"] = function(...)
 --[[
     UI/IconThemes.lua
@@ -35466,6 +36705,7 @@ BUNDLED_MODULES["UI/IconThemes"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local GameModules = require("Game/GameModules")
 
 local IconThemes = {}
@@ -35545,13 +36785,28 @@ end
 local function beeEntry(bee)
     local types = GameModules.get("BeeTypes")
     if types and type(types.GetTypes) == "function" then
-        local ok, all = pcall(types.GetTypes)
+        local ok, all = Env.gameCall(types.GetTypes)
         local entry = ok and type(all) == "table" and all[bee]
         if type(entry) == "table" then
             return entry
         end
     end
     return nil
+end
+
+-- The game's picture of a bee type ("PreciseBee"), or nil.
+local images = {}
+function IconThemes.beeImage(beeType)
+    local bee = string.gsub(tostring(beeType), "Bee$", "")
+    if images[bee] == nil then
+        local entry = beeEntry(bee)
+        local image = entry and entry.Thumbnail
+        if type(image) ~= "string" or image == "" then
+            return nil -- perhaps later: the game's list may not be there yet
+        end
+        images[bee] = image
+    end
+    return images[bee]
 end
 
 -- The theme of icon `name`, or nil for the ToT Hub badge / an unknown name.
@@ -38071,11 +39326,15 @@ end
     A button. Modern: "primary" is the accent gradient, "danger" a red tint, anything else a quiet
     fill. Classic: every button is Atlas's blue one. `label` is the TextLabel (or the button
     itself) that shows the text; give primary buttons their own label (see paintAccent). `mark` is
-    a "?" on the button, if any.
+    a "?" on the button, if any. `kind` may be a function: Theme.restyle(button) asks it again.
 ]]
-function Style.button(button, label, kind, mark)
+function Style.button(button, label, kindOrAsk, mark)
     local over = false
     Theme.style(button, function(_, style, colors)
+        local kind = kindOrAsk
+        if type(kind) == "function" then
+            kind = kind()
+        end
         local text = colors.Text
         if style ~= "Modern" then
             Style.plain(button)
@@ -39922,8 +41181,8 @@ local MAX_PARALLEL_DOWNLOADS = 8
 local DOWNLOAD_TIMEOUT_SECONDS = 60 -- whole remote prefetch, all modules
 local STALE_LOAD_SECONDS = 120 -- a load older than this may be taken over
 local ENTRY_MODULE = "Loading/Bootstrap"
--- A build that has been in use, by commit: raised once a newer one has proved itself in the game.
-local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/5cacdfea255dd45ab7e6806323257db75c4fd468/Games/BSS/dist/ToTHub.lua"
+-- A build that has been in use, by commit (the test build falls back to the stable one): raised once a newer one has proved itself in the game.
+local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/4822fe9cb7fefb753699e3909a0e36389a7466e3/Games/BSS/dist/ToTHub.lua"
 
 local globals = (type(getgenv) == "function" and getgenv()) or _G
 
@@ -40157,7 +41416,7 @@ local function startPrevious(reason)
     if not ok or type(chunk) ~= "function" then
         return false
     end
-    notify("This version did not start, so the one before it runs. The reason is in AtlasX/start-error.txt")
+    notify("This version did not start, so the last good one runs. The reason is in AtlasX/start-error.txt")
     chunk()
     return true
 end

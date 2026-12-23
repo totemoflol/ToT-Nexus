@@ -132,7 +132,7 @@ end
 -- a finished Blender order while Auto Progression is off
 function SCENES.blender()
     world.stats.BlenderState = { Recipe = "BlueExtract", Count = 1, StartTime = -9000 }
-    SIM.badges = 20
+    world.stats.Badges = { Old = 20 }
     play(60)
     SIM.check("the order is left alone", #world.calls == 0)
 end
@@ -715,6 +715,7 @@ function SCENES.route()
     local FarmState = SIM.require("Features/Farming/FarmState")
     local Builder = SIM.require("Features/Hive/HiveBuilder")
     local config = SIM.settings("hive.rjbudget=0")
+    table.clear(world.badges) -- they would take the field from the grinder
     local names = {}
     for _, color in ipairs({ "Blue", "Red", "White" }) do
         for _, goal in ipairs(RoutePresets.goals(color)) do
@@ -868,8 +869,11 @@ function SCENES.events()
     end
     SIM.check("the claimer is visited as a job of its own", visited)
     SIM.check("too few tickets: nothing tried, the route goes on", not table.find(bought, "CobaltBee") and table.find(bought, "PlasticPlanter") ~= nil)
+    local function nextBee()
+        return tostring(select(2, AP.eventStatus()))
+    end
     SIM.print(AP.eventStatus())
-    SIM.check("the tab says what is next", AP.eventStatus():find("Cobalt (144 / 250 tickets)", 1, true) ~= nil)
+    SIM.check("the tab says what is next", nextBee():find("Cobalt (144 / 250 tickets)", 1, true) ~= nil)
     world.stats.Eggs.Ticket = 300
     play(40)
     local tries = 0
@@ -880,9 +884,204 @@ function SCENES.events()
     refuse = false
     play(50)
     SIM.check("bought and hatched later", world.stats.Purchases.Eggs.CobaltBee == 1 and SIM.logged("hatched the Cobalt Bee") ~= nil)
-    SIM.check("counted", AP.eventStatus():find("2 of 3", 1, true) ~= nil)
+    SIM.check("counted", AP.eventStatus() == "2 of 3")
     AP.loadPreset("Red - Dark Scythe")
-    SIM.check("Red looks for the Crimson Bee", AP.eventStatus():find("Crimson", 1, true) ~= nil)
+    SIM.check("Red looks for the Crimson Bee", nextBee():find("Crimson", 1, true) ~= nil)
+end
+
+-- badges with Auto Progression: always collected; farmed until the Blender's gate opens, then only quick ones
+function SCENES.badges()
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    local Badges = SIM.require("Features/Farming/Badges")
+    local Toys = SIM.require("Game/Toys")
+    world.stats.Badges = { Old = 12 }
+    world.badges.Honey[2] = 1200
+    local function step(seconds, field, perSecond)
+        for _ = 1, seconds do
+            SIM.run(1)
+            for _, set in pairs(world.badges) do
+                if field and set[1] == field then
+                    set[2] += perSecond
+                end
+            end
+        end
+    end
+    SIM.settings("progression.interval=60;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.enabled=true")
+    step(10)
+    SIM.check("the finished one is collected", world.stats.Badges.Honey == 1)
+    local field, source = FarmState.override()
+    SIM.check("Blender locked: the closest badge's field", field == "Clover Field" and source == "badges")
+    step(9)
+    SIM.print(Badges.progress())
+    SIM.check("the count to the gate is shown", select(2, Badges.progress()) == "13 of 15")
+    step(40, "Clover Field", 20)
+    SIM.check("done, collected, the next one", world.stats.Badges.Clover == 1 and (FarmState.override()) == "Mushroom Field")
+    step(60, "Mushroom Field", 20)
+    SIM.check("collected too", world.stats.Badges.Mushroom == 1 and world.badgeTiers() == 15)
+    SIM.check("the gate is open", Toys.gateReason("Badge Build Gate") == nil)
+    SIM.check("the headline changes", (Badges.progress()) == "Badges collected" and select(2, Badges.progress()) == "15")
+    -- 995 left in Pine at 20 a second: quick
+    world.badges.Mushroom[3][2] = 2000000
+    step(40, "Sunflower Field", 0)
+    step(60, "Mushroom Field", 20)
+    SIM.check("a quick one along the way", (FarmState.override()) == "Pine Tree Forest")
+    step(80, "Pine Tree Forest", 20)
+    SIM.check("collected as well", world.stats.Badges.Pine == 1)
+    step(30, "Mushroom Field", 20)
+    SIM.check("millions left are not quick: the route's field again", FarmState.override() == nil)
+
+    SIM.settings("autofarm.enabled=false")
+    world.badges.Pine = { "Pine Tree Forest", 5, { 1, 1000 } }
+    step(20, "Mushroom Field", 20)
+    SIM.check("badges do not start farming", FarmState.override() == nil)
+    SIM.settings("autofarm.enabled=true")
+    step(20, "Mushroom Field", 20)
+    SIM.check("quick again", (FarmState.override()) == "Pine Tree Forest")
+    SIM.settings("progression.enabled=false")
+    step(2)
+    SIM.check("off with Auto Progression", FarmState.override() == nil and Badges.progress() == nil)
+
+    -- a badge the server will not give is not asked for in every scan
+    world.badges.Honey[2] = 5000000
+    world.badgesRefused = true
+    local before = #world.calls
+    SIM.settings("autofarm.farmbadges=true")
+    step(60)
+    local asked = 0
+    for index = before + 1, #world.calls do
+        asked += world.calls[index][1] == "BadgeEvent" and 1 or 0
+    end
+    SIM.check("asked once in a minute", asked == 1)
+    SIM.check("Farm Badges by itself always farms one", FarmState.override() ~= nil)
+end
+
+-- planning on the real hive (test build), saving the plan by name, and the Royal Jelly choice
+function SCENES.hiveeditor()
+    local HivePlans = SIM.require("Features/Hive/HivePlans")
+    local HiveSpace = SIM.require("Game/HiveSpace")
+    local World = SIM.require("Features/Hive/HiveEditor")
+    local Editor = SIM.require("UI/HiveEditor")
+    local Runner = SIM.require("Features/Runner")
+    local config = SIM.settings("ui.animations=false;ui.theme=ToT")
+    local window = SIM.window()
+    SIM.layoutEvery = 1
+    SIM.run(8)
+    SIM.check("farming before", Runner.current() ~= nil and Runner.current().Name == "Autofarm")
+
+    local wall = HiveSpace.read()
+    local first, last = wall.cells["1,1"], wall.cells["5,10"]
+    SIM.check("seen from the front, column 1 is on the left and row 1 at the bottom", first.x < last.x and first.y > last.y)
+    SIM.check("it faces the player's pad", wall.normal.Z < -0.99)
+    SIM.check("all cells", wall.cells["2,10"].y < wall.cells["1,10"].y and math.abs(wall.height - 36.96) < 0.1)
+
+    window.TabsByName.Hive:Select()
+    SIM.run(1)
+    local open = SIM.find(window.TabsByName.Hive.Frame, function(object)
+        return object.Name == "Label" and object.Text == "Edit On My Hive"
+    end)
+    SIM.check("the button is in the Hive tab", open ~= nil)
+    SIM.press(open.Parent)
+    SIM.run(6)
+    local gui
+    for _, child in ipairs(gethui():GetChildren()) do
+        gui = child.Name == "AtlasXHiveEditor" and child or gui
+    end
+    SIM.check("open, the window is away", Editor.isOpen() and gui ~= nil and not window.Visible)
+    local camera = workspace.CurrentCamera
+    SIM.check("the camera looks at the hive", camera.CameraType == Enum.CameraType.Scriptable and camera.CFrame.LookVector.Z > 0.99)
+    SIM.check("the character waits at the hive", Runner.current().Name == "Hive Editor" and (world.charPos() - Vector3.new(world.hiveX, 5.9, 331)).Magnitude < 14)
+
+    -- every button lies on its cell: the cell's place in the world, seen through the camera
+    local screen, tan = gui.AbsoluteSize, math.tan(math.rad(camera.FieldOfView) / 2)
+    local worst, bar = 0, -gui.AbsolutePosition.Y -- places are told from below the top bar
+    for key in pairs(wall.cells) do
+        local place = world.hives[3].inst.Cells["C" .. key].BeeCFrame.Value.Position + wall.normal * 1.75
+        local seen = camera.CFrame:PointToObjectSpace(place)
+        local x = screen.X / 2 + seen.X / -seen.Z / tan * screen.Y / 2
+        local y = screen.Y / 2 - seen.Y / -seen.Z / tan * screen.Y / 2
+        local bx, by = SIM.centre(SIM.named(gui, "Cell_" .. key))
+        worst = math.max(worst, math.abs(bx - x), math.abs(by + bar - y))
+    end
+    SIM.check(("the buttons lie on the cells (%.2f px off at most)"):format(worst), worst < 1.5)
+    local panel = SIM.named(gui, "Panel")
+    local hive = SIM.named(gui, "Hive")
+    SIM.check("hive and panel do not overlap", hive.AbsolutePosition.X + hive.AbsoluteSize.X <= panel.AbsolutePosition.X)
+    SIM.check("all on the screen", hive.AbsolutePosition.X >= 0 and hive.AbsolutePosition.Y + bar >= 0 and hive.AbsolutePosition.Y + bar + hive.AbsoluteSize.Y <= screen.Y)
+    if SNAP then SIM.snap("editor0") end
+
+    local function bee(name)
+        return SIM.find(panel, function(object)
+            return object.Name == "Label" and object.Text == name and object.Parent.Name == "Choice"
+        end).Parent
+    end
+    local function tap(object)
+        SIM.press(object, TOUCH)
+        SIM.run(0.3)
+    end
+    tap(SIM.named(gui, "Cell_3,4"))
+    tap(bee("Hasty"))
+    SIM.check("tap a cell, tap a bee", HivePlans.current()["3,4"] == "HastyBee" and config.get("hive.plancells")["3,4"] == "HastyBee")
+    SIM.check("its ghost shows", SIM.named(gui, "Cell_3,4").Ghost.Visible)
+    tap(SIM.named(gui, "Cell_5,10"))
+    tap(bee("Looker"))
+    SIM.check("a locked slot can be planned", HivePlans.current()["5,10"] == "LookerBee")
+    tap(SIM.named(gui, "Cell_1,1"))
+    SIM.check("the cell says what is there", SIM.named(panel, "Cell").Text == "Cell 1,1, now: Basic Bee")
+    if SNAP then SIM.snap("editor1") end
+    tap(bee("Cool"))
+    tap(bee("Cool"))
+    SIM.check("the same bee again takes it out", HivePlans.current()["1,1"] == nil)
+    tap(SIM.named(panel, "Undo"))
+    SIM.check("undo", HivePlans.current()["1,1"] == "CoolBee")
+    tap(SIM.named(panel, "Clear"))
+    SIM.check("clear", next((HivePlans.current())) == nil)
+    tap(SIM.named(panel, "Undo"))
+    SIM.check("undone", HivePlans.current()["3,4"] == "HastyBee")
+
+    panel.SaveAs.Input.Text = "My Test"
+    tap(SIM.named(panel, "Save"))
+    SIM.check("saved by name", table.find(HivePlans.names(), "My Test") ~= nil)
+    tap(SIM.named(panel, "Build"))
+    SIM.check("build", config.get("hive.autobuild") == true and SIM.named(panel, "Build").Label.Text == "Stop Building")
+    SIM.check("nothing is rolled while editing", (world.rolls or 0) == 0)
+
+    -- the character dies: the game takes the camera back, the editor keeps it
+    camera.CameraType = Enum.CameraType.Custom
+    SIM.run(0.2)
+    SIM.check("the camera stays", camera.CameraType == Enum.CameraType.Scriptable)
+
+    tap(SIM.named(panel, "Done"))
+    SIM.run(3)
+    SIM.check("done: window, camera and farming are back", window.Visible and camera.CameraType == Enum.CameraType.Custom and not Editor.isOpen() and not World.held())
+    SIM.run(6)
+    SIM.check("not held any more", Runner.current() ~= nil and Runner.current().Name ~= "Hive Editor")
+
+    -- saved hives
+    config.set("hive.autobuild", false)
+    HivePlans.set({ ["1,1"] = "RadBee" })
+    local name, same = HivePlans.loaded()
+    SIM.check("it says the plan changed", name == "My Test" and same == false)
+    config.set("hive.autobuild", true)
+    SIM.check("loaded, and nothing is built by itself", HivePlans.load("My Test") and HivePlans.current()["3,4"] == "HastyBee" and config.get("hive.autobuild") == false)
+    SIM.check("no name, no save", HivePlans.saveAs("  ") == false and HivePlans.saveAs("Blue - Starter") == false)
+    SIM.check("deleted, the plan stays", HivePlans.delete("My Test") and #HivePlans.names() == 0 and HivePlans.current()["3,4"] == "HastyBee")
+
+    -- the preview in the world
+    config.set("hive.ghost", true)
+    SIM.run(3)
+    local preview = SIM.named(gethui(), "AtlasXHivePlan")
+    SIM.check("the preview hangs on the hive", preview ~= nil and preview.Adornee ~= nil and preview.Adornee.CanCollide == false)
+    SIM.check("it shows what is missing and nothing else", SIM.named(preview, "Cell_3,4").Ghost.Visible and not SIM.named(preview, "Cell_2,2").Ghost.Visible)
+    config.set("hive.ghost", false)
+    SIM.run(1)
+    SIM.check("and goes away", SIM.named(gethui(), "AtlasXHivePlan") == nil)
+
+    -- opened again and unloaded in the middle of it
+    Editor.open(window)
+    SIM.run(1)
+    getgenv().AtlasX.Unload()
+    SIM.run(1)
+    SIM.check("unloading gives the camera back", camera.CameraType == Enum.CameraType.Custom and SIM.named(gethui(), "AtlasXHiveEditor") == nil)
 end
 
 -- the game's code takes rights from the calling thread: they are given back, so the tabs go on drawing
@@ -961,7 +1160,7 @@ function SCENES.routeui()
         return config.get("progression.openstep")
     end
 
-    SIM.check("the overview first", cards() == "Auto Progression, Your Route, Next Goal, Bees, More Options, Save And Share")
+    SIM.check("the overview first", cards() == "Auto Progression, Always On, Your Route, Next Goal, Bees, More Options, Save And Share")
     press(find(page, "Choice_Blue", "Blue"))
     SIM.check("Blue writes the route", config.get("progression.preset") == "Blue - Tide Popper" and #AP.route() == 10)
     press(find(page, "Choice_Any", "Any"))
@@ -1032,6 +1231,10 @@ function SCENES.routeui()
     SIM.check("undone while open: the overview", cards():find("Your Route") ~= nil)
 end
 
+if SCENE == "hiveeditor" then
+    BETA = true
+    SIM.http["https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/src/Configuration/Channel.lua"] = 'return "beta"'
+end
 SIM.boot()
 SIM.run(3)
 SIM.settings("autofarm.enabled=true;autofarm.field1=Sunflower Field")
