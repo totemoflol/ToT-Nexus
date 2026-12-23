@@ -17,6 +17,7 @@ Games/
   BSS/                  Bee Swarm Simulator
     Loader.lua            what the hub runs
     dist/ToTHub.lua       the finished script in one file (generated)
+    Test/ToTHub.lua       the same with the beta features and its own settings (generated)
     Main.lua, src/        its source
     Hive Monitor/
   IPG/                  Idle Potato Game (MainScript.lua is what the hub runs)

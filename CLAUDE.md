@@ -23,8 +23,8 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
   that behaves the same. Do not copy the code. Where the behaviour lives
   only in the protected part, make a best guess and tell the owner it is
   one.
-- `Games/BSS/` holds **only Lua**: `Loader.lua`, `Main.lua`, `dist/ToTHub.lua`
-  and `src/` (`Hive Monitor/` is the one exception). Put no notes, docs or research files in it.
+- `Games/BSS/` holds **only Lua**: `Loader.lua`, `Main.lua`, `dist/ToTHub.lua`, `Test/ToTHub.lua`
+  (the test build) and `src/` (`Hive Monitor/` is the one exception). Put no notes, docs or research files in it.
 - Do not put model names or identifiers in repo files or commits.
 
 ## Name (2026-12-23, owner)
@@ -1628,6 +1628,27 @@ Also fixed (seen live when the script started with the Progression tab open; it 
 thread with identity 2, and everything it draws after that fails with "lacking capability Plugin". Calls into game modules go through
 `Env.gameCall` and `TaskManager:Loop` calls `Env.restoreRights` before each pass (scene `rights`). Use `gameCall` for new ones.
 
+Changed 2026-12-23 (owner: badges in Auto Progression, always there and not editable; plan the hive on the real hive; a test folder):
+- Test build `Games/BSS/Test/ToTHub.lua` ("v1.0.0 BETA"): the same `src/`, only `Configuration/Channel.lua` differs. Features listed in
+  `Configuration/Beta.lua` (`Beta.has(name)`) exist only there; take one off the list to release it. Own folder `AtlasXBeta/`, filled once
+  from the stable build's config and notes (`BetaStart.lua`). When it fails to start, the stable build runs. Start it with
+  `loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/Test/ToTHub.lua"))()`.
+  Offline: `run.py start --pre 'BETA = true'`. `PREVIOUS_BUILD` of the stable build is 4822fe9.
+- Badges (`Features/Farming/Badges.lua`) run whenever Auto Progression or Farm Badges is on. Collected always. Farmed (priority 15, above the
+  grinder's 12): always until the Blender's gate opens (15 tiers, all sets added up, read from the game), after that only a badge that takes
+  15 min at most at the pace pollen comes in. With Auto Progression they never start farming by themselves. No Stump Field under 25 bees.
+  Progression tab: card Always On (badges, event bees), nothing to set. Offline scene `badges`.
+- `Features/Hive/HivePlans.lua` holds the plan (Hive tab and Hive Editor), undo and My Hives (`hive.saved`); saved hives are also offered in
+  the route's hive steps. Progression > Royal Jelly For Bees (None / 500 / 2000 / All) sets `hive.rjbudget`, counted from then.
+- Hive Editor (test build): `UI/HiveEditor.lua` + `Features/Hive/HiveEditor.lua` (Runner job, 300: the character waits at the hive).
+  The camera looks straight at the hive (`Game/HiveSpace.lua`), so flat buttons on the screen lie on the real cells; a sheet behind them keeps
+  taps from the game. The game writes CameraType back to Custom every frame; the editor's RenderStepped comes later and its view is the one
+  drawn. Show Plan On My Hive (`hive.ghost`): a SurfaceGui on the hive. Offline scene `hiveeditor`.
+Live (BJDHC1, Delta, build ce982f2): 12 badges collected (8 -> 20 tiers, 156 -> 231 tickets), the gate opened and the first Blender order was
+placed; Dandelion Field farmed for its badge; the test build copied the config and left the stable file as it was; the editor's buttons at
+most 1.1 px off the cells, real mouse presses on cells, bees, Undo, Save and Done, farming went on afterwards, no errors. NOT seen: how it
+looks on the screen, a finger on a real phone, the preview from close by, a badge finished by farming, a saved hive being built.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
@@ -1678,7 +1699,7 @@ A dev loader is installed in the executor workspace:
 
 ## Build and tests
 
-- `python3 Research/BSS/tools/atlasx_build.py Games/BSS` writes `src/Manifest.lua` and `dist/ToTHub.lua`. Run it
+- `python3 Research/BSS/tools/atlasx_build.py Games/BSS` writes `src/Manifest.lua`, `dist/ToTHub.lua` and `Test/ToTHub.lua`. Run it
   after every change in `src/` or `Main.lua`; a rebuild of unchanged sources is byte-identical.
 - Check syntax with `luau-compile` and lint with `luau-analyze` (official Luau release, `luau-ubuntu.zip` from the
   GitHub releases). Unknown Roblox globals are expected.
