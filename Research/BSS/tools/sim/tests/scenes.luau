@@ -928,7 +928,7 @@ function SCENES.mondo()
     play(15)
     SIM.check("its field is farmed", (FarmState.override()) == "Clover Field")
     play(170)
-    SIM.check("nothing counted: dropped", FarmState.override() == nil and SIM.logged("gives nothing towards its badge") ~= nil)
+    SIM.check("nothing counted: dropped, and not tried again and again", FarmState.override() == nil and SIM.logged("gives next to nothing towards its badge") ~= nil)
 
     -- Remove Decorations
     local decorations = workspace.Decorations

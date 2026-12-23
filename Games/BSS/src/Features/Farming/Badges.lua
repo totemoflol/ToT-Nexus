@@ -65,8 +65,8 @@ local FAIL_BACKOFF = 120 -- seconds before a badge that did not collect is tried
 local QUICK_MINUTES = 15 -- a badge "along the way" takes at most this long...
 local QUICK_STAY = 30 -- ...and is left when it turns out to need longer than this
 local STUMP_BEES = 25 -- its snail is too much for a smaller hive
-local STALL_SECONDS = 60 -- this long in the field without the count moving...
-local STALL_REST = 1800 -- ...and the badge is left alone for so long
+local CHECK_SECONDS = 40 -- after this long in the field, visits added up, the badge must be coming along...
+local STALL_REST = 1800 -- ...or it is left alone for so long
 local PACE_KEEP = 0.7 -- how much of the measured pace is carried over to the next scan
 
 local current = nil -- { name, field, remaining } while a field badge is being farmed
@@ -74,7 +74,7 @@ local statusText = "Farm Badges is off"
 local collecting = false
 local retryAt = {} -- badge name -> os.clock() after which it may be collected again
 local pace, lastSeen, lastAt = nil, {}, nil -- pollen per second, from the badges' own counts
-local watched = nil -- { name, remaining, idle = seconds in the field without progress }
+local onSite = {} -- badge name -> { remaining, seconds in its field since }
 local stalled = {} -- badge name -> os.clock() until which it is left alone
 local state = nil -- what the last scan found: { tiers, need (nil once the gate is open), left }
 
@@ -185,27 +185,30 @@ local function pickField(list)
     return best
 end
 
--- Notes a badge whose field gives nothing (seen live: the Stump Field with its floor gone). True when
--- `pick`, the one being farmed, has to be dropped.
-local function stalls(pick)
-    if not (current and pick and current.name == pick.name) then
-        watched = nil
+-- True when `pick`, the badge being farmed, has to be dropped: its field gives (next to) nothing. Seen
+-- live: under the Stump Field, whose floor was gone, the pace fell, the farmer left, the pace came back
+-- elsewhere and it went there again, every 40 seconds.
+local function stalls(pick, need)
+    if not (pick and current and current.name == pick.name and Fields.at(Player.position()) == pick.field) then
         return false
     end
-    if not watched or watched.name ~= pick.name or pick.remaining < watched.remaining then
-        watched = { name = pick.name, remaining = pick.remaining, idle = 0 }
+    local visit = onSite[pick.name]
+    if not visit then
+        onSite[pick.name] = { remaining = pick.remaining, seconds = 0 }
         return false
     end
-    local position = Player.position()
-    if position and Fields.at(position) == pick.field then
-        watched.idle += UPDATE_INTERVAL
+    visit.seconds += UPDATE_INTERVAL
+    if visit.seconds < CHECK_SECONDS then
+        return false
     end
-    if watched.idle < STALL_SECONDS then
+    onSite[pick.name] = nil -- looked at again after as long
+    local rate = (visit.remaining - pick.remaining) / visit.seconds
+    local always = need ~= nil or Config.get("autofarm.farmbadges") == true
+    if rate > 0 and (always or pick.remaining / rate <= QUICK_STAY * 60) then
         return false
     end
     stalled[pick.name] = os.clock() + STALL_REST
-    watched = nil
-    Logger.warn(("Badges: %s gives nothing towards its badge; leaving it for %d minutes"):format(pick.field, STALL_REST // 60))
+    Logger.warn(("Badges: %s gives next to nothing towards its badge; leaving it for %d minutes"):format(pick.field, STALL_REST // 60))
     return true
 end
 
@@ -279,7 +282,7 @@ function Badges.update()
         end
         local need = gateNeed()
         local pick = pickField(list)
-        if stalls(pick) then
+        if stalls(pick, need) then
             pick = pickField(list)
         end
         if pick and not wanted(pick, need) then
