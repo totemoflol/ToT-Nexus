@@ -245,7 +245,7 @@ local function brink(map, floor, direction)
     local out = 0
     for ahead = 0.4, 2, 0.4 do
         local hit = workspace:Raycast(floor.at + direction * ahead + Vector3.new(0, 2, 0), Vector3.new(0, -3, 0), map.cast)
-        if not hit or math.abs(hit.Position.Y - floor.at.Y) > 0.6 + floor.tilt * ahead then
+        if not hit or math.abs(hit.Position.Y - floor.at.Y) > 0.6 + floor.tilt * ahead or not fits(map, hit.Position, floor.tilt * BODY.X / 2) then
             break
         end
         out = ahead
@@ -253,20 +253,30 @@ local function brink(map, floor, direction)
     return direction * out
 end
 
+-- Is the way through the air free? Either at full speed from the take-off, or first up along a wall and then over it.
 local function arcIsFree(map, body, from, to, seconds)
-    local flat = to - from
-    -- the character flies at full speed and then drops onto the spot
-    local length = Vector3.new(flat.X, 0, flat.Z).Magnitude
-    local arrival = math.min(length / body.speed, seconds)
-    for share = 0.12, 0.95, 0.14 do
-        local t = seconds * share
-        local along = math.min(t / arrival, 1)
-        local y = from.Y + body.launch * t - body.gravity * t * t / 2
-        if not fits(map, Vector3.new(from.X + flat.X * along, math.max(y, math.min(from.Y, to.Y)), from.Z + flat.Z * along)) then
-            return false
+    local way = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+    local length = way.Magnitude
+    local rise = to.Y - from.Y
+    local up = rise > 0 and 2 * body.launch / body.gravity - seconds or 0 -- when the feet first reach the landing's height
+    for _, wait in ipairs(rise > 1 and { 0, up } or { 0 }) do
+        if length <= (seconds - wait) * body.speed * REACH + 0.5 then
+            local free = true
+            for share = 0.12, 0.95, 0.12 do
+                local t = seconds * share
+                local along = math.clamp((t - wait) * body.speed / math.max(length, 0.01), 0, 1)
+                local y = from.Y + body.launch * t - body.gravity * t * t / 2
+                if not fits(map, Vector3.new(from.X + way.X * along, math.max(y, math.min(from.Y, to.Y)), from.Z + way.Z * along)) then
+                    free = false
+                    break
+                end
+            end
+            if free then
+                return true
+            end
         end
     end
-    return true
+    return false
 end
 
 -- Search ---------------------------------------------------------------------------------------------
