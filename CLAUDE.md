@@ -1705,6 +1705,11 @@ the hive trip hold are unchanged. Do not bring the dodging back. Live (BJDHC1, t
 Ladybugs, level 1 to 5) in 6-14 s each, a level 4 Mantis close by for 6 s, no hit, hardly a step. NOT seen live: Scorpion, Spider, Werewolf. Offline scene
 `centre`; in the offline game a mob that hits for 25 every second does win against a character that stands still.
 
+Changed 2026-12-23 (owner): Progression > View Progress opens a list over the window (`UI/Checklist.lua`, `Features/Progression/Timeline.lua`): done
+tasks green with a tick, the current one white, the next 8 grey with their price, then the goals beside the shopping (bees, hives). What
+Auto Progression buys is kept with its time in `progress.bought` (the account's cache/progression file, last 100; "Try Skipped Items Again"
+keeps it); what was owned before has no time. `AutoProgression.task()` = what the last whole pass ended with. Offline scene `progress`.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

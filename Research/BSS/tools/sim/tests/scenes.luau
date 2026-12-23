@@ -1238,6 +1238,104 @@ function SCENES.routeui()
     SIM.check("undone while open: the overview", cards():find("Your Route") ~= nil)
 end
 
+-- View Progress: done green with a tick, the current one white, the next few grey
+function SCENES.progress()
+    local AP = SIM.require("Features/Progression/AutoProgression")
+    local Theme = SIM.require("UI/Theme")
+    local config = SIM.settings("ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.skipworse=false")
+    table.clear(world.badges)
+    world.stats.Accessories = { "Pouch", "Jar" }
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        if action == "Purchase" and package.Category == "Accessory" then
+            table.insert(world.stats.Accessories, package.Type)
+        end
+        return true
+    end
+    config.set("progression.route", {
+        { Type = "Purchase", Data = { "Jar", "Backpack", "Basic Boots", "Propeller Hat", "Beekeeper's Mask", "Pulsar", "Honey Dipper",
+            "Scissors", "Super-Scooper", "Electro-Magnet", "Vacuum", "Rake", "Silver Soakers", "Basic Sprinkler" } },
+        { Type = "Bees", Data = 50 },
+        { Type = "Hive", Data = "Blue - Starter", Bees = 1 },
+        { Type = "Hive", Data = "Blue - Mid Game", Bees = 49 },
+    })
+    local tab = SIM.window().TabsByName.Progression
+    SIM.layoutEvery = 1
+    tab:Select()
+    SIM.run(4)
+    local function open()
+        for _, item in ipairs(tab.Frame:GetDescendants()) do
+            if item.Name == "Label" and item.Text == "View Progress" then
+                SIM.press(item.Parent)
+                SIM.run(0.5)
+            end
+        end
+    end
+    local function read()
+        local panel = SIM.window().Main:FindFirstChild("Checklist", true)
+        local rows = {}
+        for _, row in ipairs(panel and panel.List:GetChildren() or {}) do
+            if row.Name == "Task" then
+                table.insert(rows, row)
+            end
+        end
+        table.sort(rows, function(a, b)
+            return a.Position.Y.Offset < b.Position.Y.Offset
+        end)
+        local list = {}
+        for index, row in ipairs(rows) do
+            local color = row.Label.TextColor3
+            list[index] = {
+                text = row.Label.Text,
+                note = row.Note.Text,
+                tick = row.Tick.Text ~= "",
+                color = color == Theme.Colors.Good and "green" or color == Theme.Colors.Text and "white" or color == Theme.Colors.Disabled and "grey" or "other",
+            }
+            SIM.print(("%-5s %s %s | %s"):format(list[index].color, list[index].tick and "v" or " ", row.Label.Text, row.Note.Text))
+        end
+        return list, panel
+    end
+    local function at(list, text)
+        for index, row in ipairs(list) do
+            if row.text == text then
+                return index, row
+            end
+        end
+    end
+    open()
+    local list, panel = read()
+    SIM.check("it opens while the switch is off", panel ~= nil and panel.Status.Text:find("off") ~= nil)
+    SIM.check("what is owned is green with a tick", list[1].text == "Jar" and list[1].color == "green" and list[1].tick)
+    local first = at(list, "Backpack")
+    SIM.check("the first one open is white", list[first].color == "white" and not list[first].tick and list[first - 1].color == "green")
+    SIM.check("the next is grey, with its price", list[first + 1].color == "grey" and list[first + 1].note:find("honey") ~= nil)
+    SIM.check("only the next few", at(list, "and 3 more after that") ~= nil and at(list, "Basic Sprinkler") == nil)
+    SIM.check("bees and hives beside it", at(list, "At the same time") ~= nil and at(list, "Grow to 50 bees") ~= nil and at(list, "Hive: Blue - Mid Game") ~= nil)
+
+    SIM.settings("progression.enabled=true")
+    SIM.run(40)
+    list, panel = read()
+    SIM.print(panel.Counter.Text .. " / " .. panel.Status.Text)
+    local jar, backpack, boots, mask = at(list, "Jar"), at(list, "Backpack"), at(list, "Basic Boots"), at(list, "Beekeeper's Mask")
+    SIM.check("bought ones moved up, in order, while it was open", jar < backpack and backpack < boots and boots < mask and list[boots].color == "green")
+    SIM.check("it says when", list[boots].note:find("ago") ~= nil or list[boots].note == "just now")
+    SIM.check("what it saves for is white, and only that", list[mask].color == "white" and #AP.bought() == 3)
+    local whites = 0
+    for _, row in ipairs(list) do
+        whites += row.color == "white" and 1 or 0
+    end
+    SIM.check("one white line", whites == 1)
+    SIM.check("the line on top says it too", panel.Status.Text:find("Saving for Beekeeper's Mask", 1, true) ~= nil)
+    if PICTURE then
+        SIM.snap("progress")
+    end
+    local count = #AP.bought()
+    AP.resetProgress()
+    SIM.check("Try Skipped Items Again keeps the list", #AP.bought() == count)
+    SIM.press(panel.Close)
+    SIM.run(4)
+    SIM.check("closed", SIM.window().Main:FindFirstChild("Checklist", true) == nil)
+end
+
 SIM.boot()
 SIM.run(3)
 SIM.settings("autofarm.enabled=true;autofarm.field1=Sunflower Field")

@@ -69,8 +69,12 @@ local FIELD_PRIORITY = 10 -- below quest farming
 local MAIN_PLACE_ID = 1537690962 -- Atlas redeems route codes only here
 local PROBE_CATEGORIES = { "Accessory", "Collector", "Sprinkler", "Parachute", "Eggs" }
 
-local progress = { skipped = {}, attempts = {}, codes = {} }
+-- bought: { { name, at = os.time() } }, what it paid for, oldest first (for View Progress)
+local progress = { skipped = {}, attempts = {}, codes = {}, bought = {} }
+local BOUGHT_KEPT = 100
 local statusText = "Off"
+local workItem = nil -- the item purchaseStep stopped at
+local workingOn = nil -- { step = index, item = name or nil }: what the last whole pass ended with
 local currentIndex = nil
 local LOG_AGAIN = 600 -- seconds before the same line (whatever its numbers) is logged again
 local lastLogged = {} -- the text without its numbers -> os.clock()
@@ -269,7 +273,7 @@ end
 local function loadProgress()
     local ok, content = FileSystem.read(progressPath())
     local decoded = ok and Util.jsonDecode(content) or nil
-    progress = { skipped = {}, attempts = {}, codes = {} }
+    progress = { skipped = {}, attempts = {}, codes = {}, bought = {} }
     if type(decoded) == "table" then
         for key in pairs(progress) do
             if type(decoded[key]) == "table" then
@@ -280,10 +284,28 @@ local function loadProgress()
 end
 
 function AutoProgression.resetProgress()
-    progress = { skipped = {}, attempts = {}, codes = {} }
+    progress = { skipped = {}, attempts = {}, codes = {}, bought = progress.bought }
     saveProgress()
     table.clear(lastLogged)
     Logger.info("Auto Progression: progress reset")
+end
+
+local function rememberBought(name)
+    local list = progress.bought
+    for index = #list, 1, -1 do
+        if list[index].name == name then
+            table.remove(list, index) -- bought again (a planter that was used up): only the last time counts
+        end
+    end
+    table.insert(list, { name = name, at = os.time() })
+    if #list > BOUGHT_KEPT then
+        table.remove(list, 1)
+    end
+end
+
+-- What Auto Progression bought on this account, oldest first: { { name, at = os.time() } }.
+function AutoProgression.bought()
+    return progress.bought
 end
 
 -- Items ------------------------------------------------------------------
@@ -529,6 +551,7 @@ local function buyItem(item, category)
         Logger.success("Auto Progression: bought " .. item)
         setStatus("Bought " .. item)
         progress.attempts[item] = nil
+        rememberBought(item)
         saveProgress()
         if wornBefore and wornBefore ~= "" then
             if Config.get("progression.equip") and AutoProgression.isUpgrade(name, category, wornBefore) then
@@ -557,12 +580,13 @@ end
 local craftRequested = false -- one Blender order per cycle, the first item's
 
 local function purchaseStep(step)
+    workItem = nil
     if step.Bees and Hive.beeCount() < step.Bees then
         setStatus(("Waiting for %d bees"):format(step.Bees))
         return "wait"
     end
     local stats = GameModules.stats()
-    local pending = nil -- first "Missing ..." message of this step
+    local pending, pendingItem = nil, nil -- first "Missing ..." message of this step, and its item
     for _, item in ipairs(Route.dataList(step.Data)) do
         if not progress.skipped[item] then
             local category = AutoProgression.category(item)
@@ -591,8 +615,9 @@ local function purchaseStep(step)
                     saveProgress()
                     Logger.warn(("Auto Progression: %s is not sold in a shop that can be used; skipped"):format(item))
                 elseif result == "missing" then
-                    pending = pending or message
+                    pending, pendingItem = pending or message, pendingItem or item
                 elseif result ~= "done" then
+                    workItem = item
                     return result -- "busy", "wait"
                 end
             end
@@ -600,6 +625,7 @@ local function purchaseStep(step)
     end
     if pending then
         -- Everything buyable in this step is owned; the rest needs materials.
+        workItem = pendingItem
         setStatus(pending)
         logOnce(pending)
         return step.Continue and "later" or "wait"
@@ -654,6 +680,23 @@ function AutoProgression.itemState(item)
         return "owned"
     end
     return settled(stats, item, category) and "better" or "open"
+end
+
+-- What the shop asks for a route item (GameModules.price), or nil.
+function AutoProgression.itemPrice(item)
+    local category = AutoProgression.category(item)
+    return category and GameModules.price(gameName(item, category), category)
+end
+
+-- What it is working on: { step = index, item = name or nil }, nil while it is off or the route is
+-- complete. The last whole pass counts: currentStep() runs through the route during one.
+function AutoProgression.task()
+    return Config.get("progression.enabled") and workingOn or nil
+end
+
+-- The last thing it said about that, without the step: "Saving for Glider (1.2M / 5M honey)".
+function AutoProgression.doing()
+    return (string.gsub(statusText, "^Auto Progression %((.-)%): ", "%1: "))
 end
 
 -- How far a step is: a short text and true when it is done. For the route editor's loop.
@@ -816,6 +859,8 @@ local function beesStep(step)
     task.wait(1.5)
     if Hive.unlockedCount() > owned then
         Logger.success("Auto Progression: bought hive slot " .. (owned + 1))
+        rememberBought("Hive slot " .. (owned + 1))
+        saveProgress()
         return "busy"
     end
     setStatus("Waiting for honey for hive slot " .. (owned + 1))
@@ -1022,7 +1067,7 @@ function AutoProgression.cycle()
     local bees = Hive.beeCount()
     local field = nil
     local beesIndex, beesStatus = nil, nil -- the bee goal still being worked on
-    local laterIndex, laterStatus = nil, nil -- the first "Continue" step that lacks materials
+    local laterIndex, laterStatus, laterItem = nil, nil, nil -- the first "Continue" step that lacks materials
     craftRequested = false
     eventBees()
     for index, step in ipairs(route) do
@@ -1032,7 +1077,7 @@ function AutoProgression.cycle()
             result = purchaseStep(step)
             if result == "later" then
                 if not laterIndex then
-                    laterIndex, laterStatus = index, statusText
+                    laterIndex, laterStatus, laterItem = index, statusText, workItem
                 end
                 result = "done"
             end
@@ -1064,6 +1109,7 @@ function AutoProgression.cycle()
                 Logger.info("Auto Progression: farming " .. field)
                 Config.setLocal("autofarm.field1", field) -- this account's own
             end
+            workingOn = { step = index, item = step.Type == "Purchase" and workItem or nil }
             return index
         end
     end
@@ -1073,15 +1119,17 @@ function AutoProgression.cycle()
     end
     if laterIndex then
         currentIndex = laterIndex
+        workingOn = { step = laterIndex, item = laterItem }
         setStatus(laterStatus)
         return laterIndex
     end
     if beesIndex then
         currentIndex = beesIndex
+        workingOn = { step = beesIndex }
         setStatus(beesStatus)
         return beesIndex
     end
-    currentIndex = nil
+    currentIndex, workingOn = nil, nil
     setStatus("Route complete")
     return nil
 end
@@ -1144,7 +1192,7 @@ function AutoProgression.init()
     Config.onChanged("progression.route", function()
         table.clear(lastLogged)
         stageAt = -math.huge
-        currentIndex = nil
+        currentIndex, workingOn = nil, nil
         neededAt = -math.huge
     end)
 end

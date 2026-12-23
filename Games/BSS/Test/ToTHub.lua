@@ -14166,8 +14166,12 @@ local FIELD_PRIORITY = 10 -- below quest farming
 local MAIN_PLACE_ID = 1537690962 -- Atlas redeems route codes only here
 local PROBE_CATEGORIES = { "Accessory", "Collector", "Sprinkler", "Parachute", "Eggs" }
 
-local progress = { skipped = {}, attempts = {}, codes = {} }
+-- bought: { { name, at = os.time() } }, what it paid for, oldest first (for View Progress)
+local progress = { skipped = {}, attempts = {}, codes = {}, bought = {} }
+local BOUGHT_KEPT = 100
 local statusText = "Off"
+local workItem = nil -- the item purchaseStep stopped at
+local workingOn = nil -- { step = index, item = name or nil }: what the last whole pass ended with
 local currentIndex = nil
 local LOG_AGAIN = 600 -- seconds before the same line (whatever its numbers) is logged again
 local lastLogged = {} -- the text without its numbers -> os.clock()
@@ -14366,7 +14370,7 @@ end
 local function loadProgress()
     local ok, content = FileSystem.read(progressPath())
     local decoded = ok and Util.jsonDecode(content) or nil
-    progress = { skipped = {}, attempts = {}, codes = {} }
+    progress = { skipped = {}, attempts = {}, codes = {}, bought = {} }
     if type(decoded) == "table" then
         for key in pairs(progress) do
             if type(decoded[key]) == "table" then
@@ -14377,10 +14381,28 @@ local function loadProgress()
 end
 
 function AutoProgression.resetProgress()
-    progress = { skipped = {}, attempts = {}, codes = {} }
+    progress = { skipped = {}, attempts = {}, codes = {}, bought = progress.bought }
     saveProgress()
     table.clear(lastLogged)
     Logger.info("Auto Progression: progress reset")
+end
+
+local function rememberBought(name)
+    local list = progress.bought
+    for index = #list, 1, -1 do
+        if list[index].name == name then
+            table.remove(list, index) -- bought again (a planter that was used up): only the last time counts
+        end
+    end
+    table.insert(list, { name = name, at = os.time() })
+    if #list > BOUGHT_KEPT then
+        table.remove(list, 1)
+    end
+end
+
+-- What Auto Progression bought on this account, oldest first: { { name, at = os.time() } }.
+function AutoProgression.bought()
+    return progress.bought
 end
 
 -- Items ------------------------------------------------------------------
@@ -14626,6 +14648,7 @@ local function buyItem(item, category)
         Logger.success("Auto Progression: bought " .. item)
         setStatus("Bought " .. item)
         progress.attempts[item] = nil
+        rememberBought(item)
         saveProgress()
         if wornBefore and wornBefore ~= "" then
             if Config.get("progression.equip") and AutoProgression.isUpgrade(name, category, wornBefore) then
@@ -14654,12 +14677,13 @@ end
 local craftRequested = false -- one Blender order per cycle, the first item's
 
 local function purchaseStep(step)
+    workItem = nil
     if step.Bees and Hive.beeCount() < step.Bees then
         setStatus(("Waiting for %d bees"):format(step.Bees))
         return "wait"
     end
     local stats = GameModules.stats()
-    local pending = nil -- first "Missing ..." message of this step
+    local pending, pendingItem = nil, nil -- first "Missing ..." message of this step, and its item
     for _, item in ipairs(Route.dataList(step.Data)) do
         if not progress.skipped[item] then
             local category = AutoProgression.category(item)
@@ -14688,8 +14712,9 @@ local function purchaseStep(step)
                     saveProgress()
                     Logger.warn(("Auto Progression: %s is not sold in a shop that can be used; skipped"):format(item))
                 elseif result == "missing" then
-                    pending = pending or message
+                    pending, pendingItem = pending or message, pendingItem or item
                 elseif result ~= "done" then
+                    workItem = item
                     return result -- "busy", "wait"
                 end
             end
@@ -14697,6 +14722,7 @@ local function purchaseStep(step)
     end
     if pending then
         -- Everything buyable in this step is owned; the rest needs materials.
+        workItem = pendingItem
         setStatus(pending)
         logOnce(pending)
         return step.Continue and "later" or "wait"
@@ -14751,6 +14777,23 @@ function AutoProgression.itemState(item)
         return "owned"
     end
     return settled(stats, item, category) and "better" or "open"
+end
+
+-- What the shop asks for a route item (GameModules.price), or nil.
+function AutoProgression.itemPrice(item)
+    local category = AutoProgression.category(item)
+    return category and GameModules.price(gameName(item, category), category)
+end
+
+-- What it is working on: { step = index, item = name or nil }, nil while it is off or the route is
+-- complete. The last whole pass counts: currentStep() runs through the route during one.
+function AutoProgression.task()
+    return Config.get("progression.enabled") and workingOn or nil
+end
+
+-- The last thing it said about that, without the step: "Saving for Glider (1.2M / 5M honey)".
+function AutoProgression.doing()
+    return (string.gsub(statusText, "^Auto Progression %((.-)%): ", "%1: "))
 end
 
 -- How far a step is: a short text and true when it is done. For the route editor's loop.
@@ -14913,6 +14956,8 @@ local function beesStep(step)
     task.wait(1.5)
     if Hive.unlockedCount() > owned then
         Logger.success("Auto Progression: bought hive slot " .. (owned + 1))
+        rememberBought("Hive slot " .. (owned + 1))
+        saveProgress()
         return "busy"
     end
     setStatus("Waiting for honey for hive slot " .. (owned + 1))
@@ -15119,7 +15164,7 @@ function AutoProgression.cycle()
     local bees = Hive.beeCount()
     local field = nil
     local beesIndex, beesStatus = nil, nil -- the bee goal still being worked on
-    local laterIndex, laterStatus = nil, nil -- the first "Continue" step that lacks materials
+    local laterIndex, laterStatus, laterItem = nil, nil, nil -- the first "Continue" step that lacks materials
     craftRequested = false
     eventBees()
     for index, step in ipairs(route) do
@@ -15129,7 +15174,7 @@ function AutoProgression.cycle()
             result = purchaseStep(step)
             if result == "later" then
                 if not laterIndex then
-                    laterIndex, laterStatus = index, statusText
+                    laterIndex, laterStatus, laterItem = index, statusText, workItem
                 end
                 result = "done"
             end
@@ -15161,6 +15206,7 @@ function AutoProgression.cycle()
                 Logger.info("Auto Progression: farming " .. field)
                 Config.setLocal("autofarm.field1", field) -- this account's own
             end
+            workingOn = { step = index, item = step.Type == "Purchase" and workItem or nil }
             return index
         end
     end
@@ -15170,15 +15216,17 @@ function AutoProgression.cycle()
     end
     if laterIndex then
         currentIndex = laterIndex
+        workingOn = { step = laterIndex, item = laterItem }
         setStatus(laterStatus)
         return laterIndex
     end
     if beesIndex then
         currentIndex = beesIndex
+        workingOn = { step = beesIndex }
         setStatus(beesStatus)
         return beesIndex
     end
-    currentIndex = nil
+    currentIndex, workingOn = nil, nil
     setStatus("Route complete")
     return nil
 end
@@ -15241,7 +15289,7 @@ function AutoProgression.init()
     Config.onChanged("progression.route", function()
         table.clear(lastLogged)
         stageAt = -math.huge
-        currentIndex = nil
+        currentIndex, workingOn = nil, nil
         neededAt = -math.huge
     end)
 end
@@ -15963,6 +16011,182 @@ function Route.label(step)
 end
 
 return Route
+end
+BUNDLED_MODULES["Features/Progression/Timeline"] = function(...)
+--[[
+    Features/Progression/Timeline.lua
+    The route as one list of tasks for View Progress (Progression tab): what is done, what is being
+    worked on, the next few, and the goals that go on beside the shopping (bees, hives).
+
+        local view = Timeline.build()
+        view.Rows      { { Text, Note, State = "done" / "now" / "next" / "head" }, ... }
+        view.Done, view.Left    how many tasks
+
+    Done: first what was there already, in the order of the route, then what Auto Progression
+    bought, oldest first. It asks the game's modules: call it from a loop or a press, never while
+    the tabs are built.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Util = require("Core/Util")
+local Data = require("Game/Data")
+local Hive = require("Game/Hive")
+local AutoProgression = require("Features/Progression/AutoProgression")
+local Route = require("Features/Progression/Route")
+
+local Timeline = {}
+
+local NEXT = 8 -- tasks shown after the current one
+local NOTES = { better = "have better", skipped = "skipped" }
+
+local function itemName(item)
+    return (string.gsub(Data.itemLabel(item), "(%l)Bee$", "%1 Bee"))
+end
+
+local function ago(at)
+    local seconds = math.max(os.time() - (tonumber(at) or 0), 0)
+    if seconds < 60 then
+        return "just now"
+    elseif seconds < 3600 then
+        return ("%dm ago"):format(seconds // 60)
+    elseif seconds < 86400 then
+        return ("%dh ago"):format(seconds // 3600)
+    end
+    return ("%dd ago"):format(seconds // 86400)
+end
+
+local function priceText(item)
+    local price = AutoProgression.itemPrice(item)
+    if not price then
+        return ""
+    end
+    local honey = price.honey > 0 and Util.formatNumber(price.honey) .. " honey" or nil
+    return #price.materials == 0 and (honey or "") or honey and honey .. " + materials" or "materials"
+end
+
+local function fromBees(step)
+    local bees = tonumber(step.Bees) or 0
+    return Hive.beeCount() < bees and ("from %d bees"):format(bees) or nil
+end
+
+function Timeline.build()
+    local route, working = AutoProgression.route(), AutoProgression.task()
+    local done, open, beside = {}, {}, {}
+    local seen = {} -- item -> true: listed once, also when two steps name it
+    local stillOpen = {} -- item names not owned now (a planter bought before and used up since)
+    local now = nil -- the entry being worked on
+    local _, stageIndex = Route.stageFor(route, Hive.beeCount())
+    local nextStage, beeGoal = nil, nil
+
+    local bought = {}
+    for _, entry in ipairs(AutoProgression.bought()) do
+        bought[entry.name] = entry
+    end
+
+    for index, step in ipairs(route) do
+        local mine = working ~= nil and working.step == index
+        if step.Type == "Purchase" then
+            for _, item in ipairs(Route.dataList(step.Data)) do
+                if not seen[item] then
+                    seen[item] = true
+                    local state = AutoProgression.itemState(item)
+                    if state == "open" then
+                        stillOpen[item] = true
+                        local entry = { Text = itemName(item), Item = item, Wait = fromBees(step) }
+                        table.insert(open, entry)
+                        if mine and (working.item == item or working.item == nil and not now) then
+                            now = entry
+                        end
+                    elseif state == "skipped" then
+                        table.insert(done, { Text = itemName(item), Note = NOTES.skipped, State = "next" })
+                    elseif not (state == "owned" and bought[item]) then -- else it comes with the bought ones
+                        table.insert(done, { Text = itemName(item), Note = NOTES[state] or "", State = "done" })
+                    end
+                end
+            end
+        elseif step.Type == "Codes" then
+            local note, finished = AutoProgression.stepState(step)
+            if finished then
+                table.insert(done, { Text = Route.label(step), Note = "", State = "done" })
+            elseif not step.Group and #Route.dataList(step.Data) > 0 then
+                local entry = { Text = Route.label(step), Note = fromBees(step) or note }
+                table.insert(open, entry)
+                now = mine and entry or now
+            end
+        elseif step.Type == "Bees" then
+            local note, finished = AutoProgression.stepState(step)
+            if finished then
+                table.insert(done, { Text = Route.label(step), Note = "", State = "done" })
+            elseif not beeGoal then
+                beeGoal = { Text = Route.label(step), Note = note }
+                table.insert(beside, beeGoal)
+                now = mine and beeGoal or now
+            end
+        elseif step.Type == "Hive" then
+            -- the stage being built and the one after it; earlier ones were replaced by it
+            local note, finished = AutoProgression.stepState(step)
+            if index == stageIndex and finished then
+                table.insert(done, { Text = "Hive: " .. tostring(step.Data), Note = "", State = "done" })
+            elseif index == stageIndex then
+                table.insert(beside, { Text = "Hive: " .. tostring(step.Data), Note = note })
+            elseif (tonumber(step.Bees) or 0) > Hive.beeCount() and not nextStage then
+                nextStage = true
+                table.insert(beside, { Text = "Hive: " .. tostring(step.Data), Note = note })
+            end
+        end
+    end
+
+    for _, entry in ipairs(AutoProgression.bought()) do
+        if not stillOpen[entry.name] then
+            table.insert(done, { Text = itemName(entry.name), Note = ago(entry.at), State = "done" })
+        end
+    end
+
+    -- switched off, or between two passes: the first one open is what comes now
+    now = now or open[1] or beside[1]
+    local rows, finished = done, 0
+    for _, row in ipairs(done) do
+        finished += row.State == "done" and 1 or 0
+    end
+    local function add(entry, state)
+        table.insert(rows, {
+            Text = entry.Text,
+            Note = entry.Wait or entry.Note or entry.Item and priceText(entry.Item) or "",
+            State = state,
+        })
+    end
+    if now then
+        add(now, "now")
+    end
+    local shown, more = 0, 0
+    for _, entry in ipairs(open) do
+        if entry ~= now then
+            if shown < NEXT then
+                shown += 1
+                add(entry, "next")
+            else
+                more += 1
+            end
+        end
+    end
+    if more > 0 then
+        table.insert(rows, { Text = ("and %d more after that"):format(more), Note = "", State = "next" })
+    end
+    local headed = false
+    for _, entry in ipairs(beside) do
+        if entry ~= now then
+            if not headed then
+                headed = true
+                table.insert(rows, { Text = "At the same time", Note = "", State = "head" })
+            end
+            add(entry, "next")
+        end
+    end
+    return { Rows = rows, Done = finished, Left = #open + #beside }
+end
+
+return Timeline
 end
 BUNDLED_MODULES["Features/Quests/AntChallenge"] = function(...)
 --[[
@@ -30179,7 +30403,8 @@ BUNDLED_MODULES["Tabs/Progression"] = function(...)
     Tabs/Progression.lua
     Auto Progression (Features/Progression/) in two views.
 
-    Overview   Auto Progression  the switch, Hive Colour and Goal: the route writes itself
+    Overview   Auto Progression  the switch, Hive Colour and Goal: the route writes itself; View Progress
+                                 lists what is done, what comes now and what comes next
                Always On         badges and event bees: no steps, nothing to set
                Your Route        the steps in plain words; press one to open it
                Next Goal         what is being collected, and Farm Missing Materials
@@ -30200,6 +30425,7 @@ local HiveComps = require("Game/HiveComps")
 local HivePlan = require("Game/HivePlan")
 local RoutePresets = require("Game/RoutePresets")
 local BeePicker = require("UI/BeePicker")
+local Checklist = require("UI/Checklist")
 local HiveGrid = require("UI/HiveGrid")
 local OrderList = require("UI/OrderList")
 local Widgets = require("UI/Widgets")
@@ -30209,6 +30435,7 @@ local Badges = require("Features/Farming/Badges")
 local AutoProgression = require("Features/Progression/AutoProgression")
 local Grind = require("Features/Progression/Grind")
 local Route = require("Features/Progression/Route")
+local Timeline = require("Features/Progression/Timeline")
 
 local ROUTE, STEP, PRESET = "progression.route", "progression.openstep", "progression.preset"
 local ALL_JELLY = 100000 -- what the Royal Jelly Budget box goes up to
@@ -30332,6 +30559,24 @@ return function(window)
     })
     local status = main:AddLabel({ Text = AutoProgression.status(), Sub = true })
     local meter = Widgets.meter(main, "Items")
+    local checklist = nil -- View Progress while it is open
+    local function showProgress()
+        if checklist then
+            local view = Timeline.build()
+            checklist:Set(view.Rows, ("%d done, %d to go"):format(view.Done, view.Left),
+                Config.get("progression.enabled") and AutoProgression.doing() or "Auto Progression is off. This is what it would do")
+        end
+    end
+    main:AddButton({
+        Text = "View Progress",
+        Tooltip = "What it has bought, what it is working on and what comes next",
+        Callback = function()
+            checklist = Checklist.open(window, "Progress", function()
+                checklist = nil
+            end)
+            showProgress()
+        end,
+    })
 
     -- loads the route of a colour and goal, or one the player saved
     local function load(name)
@@ -30909,6 +31154,7 @@ return function(window)
             end
         end
         lines:Set(shown)
+        showProgress()
     end
 
     draw(false)
@@ -32984,6 +33230,207 @@ function Branch.group(section)
 end
 
 return Branch
+end
+BUNDLED_MODULES["UI/Checklist"] = function(...)
+--[[
+    UI/Checklist.lua
+    A read-only list of tasks in a panel over the window: done ones green with a tick, the current
+    one white, the rest grey. It opens at the current one; what is done is above it.
+
+        local list = Checklist.open(window, "Progress", function() ... closed ... end)
+        list:Set({
+            { Text = "Backpack", Note = "2h ago", State = "done" },
+            { Text = "Glider", Note = "5M honey", State = "now" },
+            { Text = "Bubble Mask", State = "next" },
+            { Text = "At the same time", State = "head" },      -- a small title
+        }, "6 done, 47 to go", "Saving for Glider (1.2M / 5M honey)")
+
+    Set only touches what changed, so it can be called every few seconds.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Create = require("UI/Create")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local Checklist = {}
+
+local ROW = 22
+local TICK = 20 -- px in front of the text
+local NOTE = 0.42 -- share of the row for the note
+local ABOVE = 3 -- rows left above the current one when it opens
+local COLORS = { done = "Good", now = "Text", next = "Disabled", head = "Hint" }
+
+local function makeRow(parent, index)
+    local frame = Create("Frame", {
+        Name = "Task",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(0, (index - 1) * ROW),
+        Size = UDim2.new(1, -8, 0, ROW),
+        Parent = parent,
+    })
+    local function text(name, properties)
+        properties.Name = name
+        properties.Text = ""
+        properties.TextSize = 13
+        properties.TextTruncate = Enum.TextTruncate.AtEnd
+        properties.Parent = frame
+        return Create.text(properties)
+    end
+    return {
+        Frame = frame,
+        Tick = text("Tick", { Size = UDim2.new(0, TICK - 4, 1, 0) }),
+        Label = text("Label", {}),
+        Note = text("Note", {
+            TextXAlignment = Enum.TextXAlignment.Right,
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.fromScale(1, 0),
+        }),
+    }
+end
+
+local function setText(label, text)
+    if label.Text ~= text then
+        label.Text = text
+    end
+end
+
+function Checklist.open(window, title, onClose)
+    local list = { Rows = {} }
+    local counter, status, scroll
+    window:OpenOverlay(function(overlay)
+        local panel = Create("Frame", {
+            Name = "Checklist",
+            Active = true, -- a press on it must not close it
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(0, 420, 0.88, 0),
+            BackgroundColor3 = "@Section",
+            BorderSizePixel = 0,
+            Parent = overlay,
+        }, { Create.corner("CardCorner") })
+        Style.edge(panel, 0.88)
+        Create.text({
+            Name = "Title",
+            Text = title,
+            Font = Theme.Fonts.Bold,
+            TextSize = 15,
+            Position = UDim2.fromOffset(14, 10),
+            Size = UDim2.new(0.5, -14, 0, 20),
+            Parent = panel,
+        })
+        counter = Create.text({
+            Name = "Counter",
+            Text = "",
+            TextSize = 12,
+            TextColor3 = "@Hint",
+            TextXAlignment = Enum.TextXAlignment.Right,
+            Position = UDim2.new(0.5, 0, 0, 10),
+            Size = UDim2.new(0.5, -14, 0, 20),
+            Parent = panel,
+        })
+        status = Create.text({
+            Name = "Status",
+            Text = "",
+            TextSize = 12,
+            TextColor3 = "@Hint",
+            TextWrapped = true,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            Position = UDim2.fromOffset(14, 32),
+            Size = UDim2.new(1, -28, 0, 30),
+            Parent = panel,
+        })
+        scroll = Create("ScrollingFrame", {
+            Name = "List",
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            CanvasSize = UDim2.new(),
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            ScrollBarThickness = 3,
+            ScrollBarImageColor3 = "@Text",
+            ScrollBarImageTransparency = 0.7,
+            Position = UDim2.fromOffset(14, 68),
+            Size = UDim2.new(1, -22, 1, -68 - 46),
+            Parent = panel,
+        })
+        local close = Create("TextButton", {
+            Name = "Close",
+            Text = "",
+            AutoButtonColor = false,
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, 14, 1, -12),
+            Size = UDim2.new(1, -28, 0, 26),
+            Parent = panel,
+        }, { Create.corner("Corner") })
+        Style.button(close, Create.text({
+            Name = "Label",
+            Text = "Close",
+            TextXAlignment = Enum.TextXAlignment.Center,
+            Size = UDim2.fromScale(1, 1),
+            ZIndex = 2,
+            Parent = close,
+        }))
+        close.MouseButton1Click:Connect(function()
+            window:CloseOverlay()
+        end)
+        return panel
+    end, onClose)
+
+    local opened = false
+    function list:Set(rows, countText, statusText)
+        if not scroll.Parent then
+            return
+        end
+        setText(counter, countText)
+        setText(status, statusText)
+        for index = #rows + 1, #self.Rows do
+            self.Rows[index].Frame:Destroy()
+            self.Rows[index] = nil
+        end
+        local current = nil
+        for index, data in ipairs(rows) do
+            local row = self.Rows[index]
+            if not row then
+                row = makeRow(scroll, index)
+                self.Rows[index] = row
+            end
+            setText(row.Label, data.Text)
+            setText(row.Note, data.Note or "")
+            if row.State ~= data.State then
+                row.State = data.State
+                local color, now = COLORS[data.State], data.State == "now"
+                row.Tick.Text = data.State == "done" and Theme.CheckMark or ""
+                row.Label.Font = now and Theme.Fonts.Bold or Theme.Fonts.Regular
+                row.Label.TextSize = data.State == "head" and 11 or 13
+                Theme.bind(row.Tick, "TextColor3", color)
+                Theme.bind(row.Label, "TextColor3", color)
+                Theme.bind(row.Note, "TextColor3", now and "Text" or "Disabled")
+            end
+            local left, share = data.State == "head" and 0 or TICK, (data.Note or "") ~= "" and NOTE or 0
+            if row.Left ~= left or row.Share ~= share then
+                row.Left, row.Share = left, share
+                row.Label.Position = UDim2.fromOffset(left, 0)
+                row.Label.Size = UDim2.new(1 - share, -left - 4, 1, 0)
+                row.Note.Size = UDim2.fromScale(share, 1)
+            end
+            current = data.State == "now" and index or current
+        end
+        scroll.CanvasSize = UDim2.fromOffset(0, #rows * ROW)
+        if not opened then
+            opened = true
+            local top = math.max(0, ((current or #rows + 1) - 1 - ABOVE) * ROW)
+            scroll.CanvasPosition = Vector2.new(0, top)
+            task.defer(function() -- the canvas has its size only after the next layout
+                scroll.CanvasPosition = Vector2.new(0, top)
+            end)
+        end
+    end
+    return list
+end
+
+return Checklist
 end
 BUNDLED_MODULES["UI/Chrome"] = function(...)
 --[[

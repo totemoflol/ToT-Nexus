@@ -2,7 +2,8 @@
     Tabs/Progression.lua
     Auto Progression (Features/Progression/) in two views.
 
-    Overview   Auto Progression  the switch, Hive Colour and Goal: the route writes itself
+    Overview   Auto Progression  the switch, Hive Colour and Goal: the route writes itself; View Progress
+                                 lists what is done, what comes now and what comes next
                Always On         badges and event bees: no steps, nothing to set
                Your Route        the steps in plain words; press one to open it
                Next Goal         what is being collected, and Farm Missing Materials
@@ -23,6 +24,7 @@ local HiveComps = require("Game/HiveComps")
 local HivePlan = require("Game/HivePlan")
 local RoutePresets = require("Game/RoutePresets")
 local BeePicker = require("UI/BeePicker")
+local Checklist = require("UI/Checklist")
 local HiveGrid = require("UI/HiveGrid")
 local OrderList = require("UI/OrderList")
 local Widgets = require("UI/Widgets")
@@ -32,6 +34,7 @@ local Badges = require("Features/Farming/Badges")
 local AutoProgression = require("Features/Progression/AutoProgression")
 local Grind = require("Features/Progression/Grind")
 local Route = require("Features/Progression/Route")
+local Timeline = require("Features/Progression/Timeline")
 
 local ROUTE, STEP, PRESET = "progression.route", "progression.openstep", "progression.preset"
 local ALL_JELLY = 100000 -- what the Royal Jelly Budget box goes up to
@@ -155,6 +158,24 @@ return function(window)
     })
     local status = main:AddLabel({ Text = AutoProgression.status(), Sub = true })
     local meter = Widgets.meter(main, "Items")
+    local checklist = nil -- View Progress while it is open
+    local function showProgress()
+        if checklist then
+            local view = Timeline.build()
+            checklist:Set(view.Rows, ("%d done, %d to go"):format(view.Done, view.Left),
+                Config.get("progression.enabled") and AutoProgression.doing() or "Auto Progression is off. This is what it would do")
+        end
+    end
+    main:AddButton({
+        Text = "View Progress",
+        Tooltip = "What it has bought, what it is working on and what comes next",
+        Callback = function()
+            checklist = Checklist.open(window, "Progress", function()
+                checklist = nil
+            end)
+            showProgress()
+        end,
+    })
 
     -- loads the route of a colour and goal, or one the player saved
     local function load(name)
@@ -732,6 +753,7 @@ return function(window)
             end
         end
         lines:Set(shown)
+        showProgress()
     end
 
     draw(false)
