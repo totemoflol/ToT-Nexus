@@ -51,7 +51,7 @@ local DOWNLOAD_TIMEOUT_SECONDS = 60 -- whole remote prefetch, all modules
 local STALE_LOAD_SECONDS = 120 -- a load older than this may be taken over
 local ENTRY_MODULE = "Loading/Bootstrap"
 -- A build that has been in use, by commit: raised once a newer one has proved itself in the game.
-local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/a9083e0caf7a708c18ab90cb3ce12ad4e846b662/Misc/BSS/AtlasX/dist/AtlasX.lua"
+local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/5cacdfea255dd45ab7e6806323257db75c4fd468/Games/BSS/dist/ToTHub.lua"
 
 local globals = (type(getgenv) == "function" and getgenv()) or _G
 

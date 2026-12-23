@@ -1603,7 +1603,10 @@ materials; roll bees with a hive to customise): Progression tab rebuilt.
   (an extract = 50 fruit + 10 Royal Jelly, a Swirled Wax 3333 and a Caustic Wax 5252 Royal Jelly), bee colours (BeeTypes ColorType),
   and Blueberries in Pine Tree Forest, Pineapples in Pineapple Patch, Strawberries in Strawberry Field. Guesses: the other fruit
   fields, "planters, quests" for the rest. The Starter comps and Red Mid Game are our own mix.
-Offline scenes `route` and `routeui`.
+Offline scenes `route` and `routeui`. Live (BJDHC1, 22 bees, build 5cacdfe, spending locked with Keep Honey, config put back): loads in
+2.9 s, Blue chosen through the dropdown, item and bee counts right (6/15), Up / Undo, the grinder farmed Sunflower Seeds in Sunflower
+Field (92 -> 95 in 55 s) for the Candy Planter; no trip to the hive without an egg. NOT seen live: a stage rolling with Royal Jelly, a
+purchase from the presets, crafting (the Blender needs 15 badges there), Red, the look on screen. `PREVIOUS_BUILD` is 5cacdfe.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
