@@ -1336,6 +1336,90 @@ function SCENES.progress()
     SIM.check("closed", SIM.window().Main:FindFirstChild("Checklist", true) == nil)
 end
 
+-- Anti Honeystorm and Remove Honey Tokens: a stand-in for the game's CollectiblesAnimator
+function SCENES.honeystorm()
+    local HONEY, OTHER = "rbxassetid://1472135114", "rbxassetid://1629649299"
+    local parts, nextId, collected = {}, 0, 0
+    local module = {}
+    module.Spawn = function(data)
+        parts[data.ID] = SIM.require("Core/Services") and world.mk("Part", { Name = "C", Position = data.Pos, Size = Vector3.new(3, 3, 0.4),
+            Anchored = true, CanCollide = false }, workspace.Collectibles)
+        world.mk("Decal", { Name = "FrontDecal", Texture = data.Icon }, parts[data.ID])
+    end
+    module.Destroy = function(id)
+        if parts[id] then
+            parts[id]:Destroy()
+            parts[id] = nil
+        end
+    end
+    module.AnimateCollect = function(data)
+        collected += parts[data.ID] and 1 or 0
+        module.Destroy(data.ID)
+    end
+    local spawn = module.Spawn
+    world.module("CollectiblesAnimator", module)
+    world.noTokens = true
+    local names = {}
+    for name in pairs(world.fields) do
+        table.insert(names, name)
+    end
+    table.sort(names)
+    local function drop(field, icon)
+        local at = world.fields[field]
+        nextId += 1
+        module.Spawn({ ID = nextId, Icon = icon, Dur = 20, SpawnTime = NOW,
+            Pos = Vector3.new(at[1] + (math.random() - 0.5) * at[4], at[2] + 3, at[3] + (math.random() - 0.5) * at[5]) })
+        return nextId
+    end
+    local function drawn(icon) -- not made invisible either
+        local count = 0
+        for _, part in ipairs(workspace.Collectibles:GetChildren()) do
+            local decal = part:FindFirstChild("FrontDecal")
+            count += decal and decal.Texture == icon and part.LocalTransparencyModifier < 1 and 1 or 0
+        end
+        return count
+    end
+    local lighting = SIM.service("Lighting")
+    lighting.FogEnd, lighting.FogStart = 2200, 110
+
+    SIM.settings("antilag.honeystorm=true")
+    SIM.run(1)
+    SIM.check("no fog", lighting.FogEnd == math.huge)
+    for _ = 1, 30 do -- a sprout: much honey in one field
+        drop("Sunflower Field", HONEY)
+        SIM.run(0.1)
+    end
+    SIM.check("a sprout is no storm", drawn(HONEY) == 30 and SIM.logged("Honeystorm:") == nil)
+    lighting.FogEnd = 300 -- the storm's fog
+    SIM.check("the storm's fog neither", lighting.FogEnd == math.huge)
+    for index = 1, 400 do
+        drop(names[index % #names + 1], HONEY)
+        if index % 10 == 0 then
+            SIM.run(0.1)
+        end
+    end
+    local other = drop("Sunflower Field", OTHER)
+    SIM.run(1)
+    SIM.check(("%d honey tokens left in the storm"):format(drawn(HONEY)), drawn(HONEY) == 0)
+    SIM.check("other tokens stay", drawn(OTHER) == 1 and parts[other] ~= nil)
+    SIM.check("it says so, with the fog", SIM.logged("fog from 300 studs") ~= nil)
+    module.AnimateCollect({ ID = 200 })
+    SIM.check("a token that was not drawn can be collected", collected == 0)
+    SIM.run(20)
+    SIM.check("over after a while", SIM.logged("Honeystorm: over") ~= nil)
+    drop("Sunflower Field", HONEY)
+    SIM.check("honey is drawn again", drawn(HONEY) == 1)
+    lighting.FogEnd = 2600
+
+    SIM.settings("antilag.removehoney=true")
+    SIM.run(1)
+    drop("Clover Field", HONEY)
+    SIM.check("never drawn with the other switch", drawn(HONEY) == 0)
+    SIM.settings("antilag.removehoney=false;antilag.honeystorm=false")
+    drop("Clover Field", HONEY)
+    SIM.check("off: honey, fog and the game's own code are back", drawn(HONEY) == 1 and lighting.FogEnd == 2600 and module.Spawn == spawn)
+end
+
 SIM.boot()
 SIM.run(3)
 SIM.settings("autofarm.enabled=true;autofarm.field1=Sunflower Field")

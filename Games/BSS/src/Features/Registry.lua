@@ -59,6 +59,7 @@ return {
     "Features/Misc/NavWarmup",
     "Features/Misc/PlayerMods",
     "Features/Misc/Performance",
+    "Features/Misc/Honeystorm",
     "Features/Misc/Lite",
     "Features/Misc/Anonymous",
     "Features/Misc/SafeTriggers",

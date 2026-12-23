@@ -53,6 +53,7 @@ local Tokens = {}
 -- The picture on a plain honey token: the game's own honey icon
 -- (ReplicatedStorage.ItemPackages.Honey.HoneyIcon). Power tokens use other pictures.
 local HONEY_TOKEN_DECAL = "rbxassetid://1472135114"
+Tokens.HONEY_DECAL = HONEY_TOKEN_DECAL -- Features/Misc/Honeystorm
 
 local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atlas] handler 217
 

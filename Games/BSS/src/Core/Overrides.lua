@@ -104,6 +104,12 @@ function Overrides.set(owner, object, property, value)
     return true
 end
 
+-- The game's own value of a held property (nil when nobody holds it).
+function Overrides.original(object, property)
+    local entry = find(object, property)
+    return entry and entry.original
+end
+
 -- Lets go of everything `owner` holds.
 function Overrides.release(owner)
     for index = #entries, 1, -1 do

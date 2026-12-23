@@ -66,6 +66,7 @@ return {
     "Features/Misc/AutoRejoin",
     "Features/Misc/Codes",
     "Features/Misc/FollowPlayer",
+    "Features/Misc/Honeystorm",
     "Features/Misc/Lite",
     "Features/Misc/NavWarmup",
     "Features/Misc/Performance",

@@ -455,6 +455,8 @@ return {
         hidefuzz = false, -- ToT Hub: destroy fuzz bombs (permanent until rejoin)
         hideduped = false, -- Atlas "Hide Duped Tokens": duped tokens drawn invisible (until rejoin)
         hideprecise = false, -- Atlas "precise": Precise marks are not drawn
+        honeystorm = false, -- ToT Hub: no fog, and no honey tokens while a Honeystorm runs
+        removehoney = false, -- ToT Hub: plain honey tokens are never drawn
         disable3d = false, -- Atlas "Disable 3D Rendering"
         hideplayers = false, -- Atlas "Hide Other Players"
         hidebssui = false, -- Atlas "Hide BSS UI"
