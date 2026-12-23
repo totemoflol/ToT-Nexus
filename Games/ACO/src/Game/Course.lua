@@ -645,6 +645,12 @@ local function flat(vector)
     return Vector3.new(vector.X, 0, vector.Z)
 end
 
+-- Setting Jump alone is lost now and then: the game's own controls write it again every frame.
+local function leap(humanoid)
+    humanoid.Jump = true
+    humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+end
+
 -- alive(): false calls the walk off.
 function Course.walk(route, alive)
     local character = Players.LocalPlayer.Character
@@ -672,7 +678,7 @@ function Course.walk(route, alive)
             while going() and os.clock() < limit do
                 humanoid:MoveTo(target + ahead * 6)
                 if not workspace:Raycast(root.Position + ahead * 1.2, Vector3.new(0, -5, 0), cast) then
-                    humanoid.Jump = true
+                    leap(humanoid)
                     break
                 end
                 RunService.Heartbeat:Wait()
@@ -680,10 +686,9 @@ function Course.walk(route, alive)
             target += ahead * 6
         end
         if step.jump and not step.fall and before then
-            humanoid.Jump = true
+            leap(humanoid)
             local wait = os.clock() + 0.3
             while going() and humanoid.FloorMaterial ~= Enum.Material.Air and os.clock() < wait do
-                humanoid.Jump = true
                 humanoid:MoveTo(target + (target - start).Unit)
                 RunService.Heartbeat:Wait()
             end
@@ -718,7 +723,7 @@ function Course.walk(route, alive)
                     return false, "stuck"
                 end
                 nudged = true
-                humanoid.Jump = true
+                leap(humanoid)
                 limit = os.clock() + 1.2
             end
             humanoid:MoveTo(aim)

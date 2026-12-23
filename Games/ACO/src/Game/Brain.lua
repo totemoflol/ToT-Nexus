@@ -573,6 +573,9 @@ return function(settings)
             if onCourse or done then
                 info.status = "Running " .. title(room) .. (try > 1 and " (again)" or "")
                 done, why = follow(route, room)
+                if not done and Rooms.isClientDeathInProgress() then
+                    why = "fell"
+                end
             end
             if done or not running or not settings.run or not mine() then
                 break
