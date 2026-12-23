@@ -50,6 +50,9 @@ local Route = require("Features/Progression/Route")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
+local HiveComps = require("Game/HiveComps")
+local HivePlan = require("Game/HivePlan")
+local RoutePresets = require("Game/RoutePresets")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
 local Player = require("Game/Player")
@@ -70,6 +73,8 @@ local currentIndex = nil
 local LOG_AGAIN = 600 -- seconds before the same line (whatever its numbers) is logged again
 local lastLogged = {} -- the text without its numbers -> os.clock()
 local warnedTypes = {}
+local UNDO_STEPS = 20
+local undo = {} -- the routes before the last edits
 
 -- Route helpers ----------------------------------------------------------
 
@@ -103,6 +108,7 @@ function AutoProgression.importRoute(text)
     if problem then
         return false, "Invalid route data (" .. problem .. ")"
     end
+    table.insert(undo, Util.deepCopy(Config.get("progression.route") or {}))
     Config.set("progression.route", route)
     AutoProgression.resetProgress() -- Atlas: cache.time = nil
     Logger.info("Auto Progression: route imported (" .. #route .. " steps)")
@@ -117,6 +123,117 @@ end
 -- Atlas "reset route": toys.route = false (built-in route).
 function AutoProgression.resetRoute()
     Config.set("progression.route", {})
+end
+
+-- Route editor (Progression tab) -----------------------------------------------
+
+-- `change(route)` edits a copy of the route in use; returning false drops the edit.
+function AutoProgression.editRoute(change)
+    local before = Util.deepCopy(Config.get("progression.route") or {})
+    local route = Util.deepCopy(AutoProgression.route())
+    if change(route) == false or #route == 0 then
+        return false
+    end
+    table.insert(undo, before)
+    if #undo > UNDO_STEPS then
+        table.remove(undo, 1)
+    end
+    Config.set("progression.route", route)
+    return true
+end
+
+function AutoProgression.undoEdit()
+    local before = table.remove(undo)
+    if not before then
+        return false
+    end
+    Config.set("progression.route", before)
+    return true
+end
+
+-- The presets and the player's own routes, by name.
+function AutoProgression.presetNames()
+    local names = RoutePresets.names()
+    local own = {}
+    for name in pairs(Config.get("progression.saved") or {}) do
+        table.insert(own, name)
+    end
+    table.sort(own)
+    return table.move(own, 1, #own, #names + 1, names)
+end
+
+local function presetRoute(name)
+    local saved = (Config.get("progression.saved") or {})[name]
+    if saved then
+        return Route.normalize(saved), "Your own route"
+    end
+    return RoutePresets.get(name)
+end
+
+-- The name of the route in use, with "(changed)" once it was edited.
+function AutoProgression.presetLabel()
+    local name = tostring(Config.get("progression.preset"))
+    local route = presetRoute(name)
+    local same = route and Util.valuesEqual(route, Config.get("progression.route") or {})
+    return same and name or name .. " (changed)"
+end
+
+-- Loads a preset or a saved route (Undo brings the old one back). What is owned already is
+-- passed over, so the progress stays. Returns its note, or nil when there is no such route.
+function AutoProgression.loadPreset(name)
+    local route, note = presetRoute(name)
+    if not route then
+        return nil
+    end
+    table.insert(undo, Util.deepCopy(Config.get("progression.route") or {}))
+    Config.set("progression.preset", name)
+    Config.set("progression.route", route)
+    if #route > 0 and not (Config.get("progression.saved") or {})[name] then
+        Config.set("progression.grind", true) -- Blue and Red live from their materials
+    end
+    return note
+end
+
+-- Saves the route in use under `name`. Returns ok, message.
+function AutoProgression.savePreset(name)
+    name = Util.trim(tostring(name or ""))
+    if name == "" or #name > 40 then
+        return false, "Give the route a name (40 letters at most)"
+    elseif RoutePresets.get(name) then
+        return false, name .. " is a built-in preset; choose another name"
+    end
+    local saved = Util.deepCopy(Config.get("progression.saved") or {})
+    saved[name] = Util.deepCopy(AutoProgression.route())
+    Config.set("progression.saved", saved)
+    Config.set("progression.preset", name)
+    return true, "Saved as " .. name
+end
+
+function AutoProgression.deletePreset(name)
+    local saved = Util.deepCopy(Config.get("progression.saved") or {})
+    if not saved[name] then
+        return false
+    end
+    saved[name] = nil
+    Config.set("progression.saved", saved)
+    Config.set("progression.preset", RoutePresets.BUILT_IN)
+    return true
+end
+
+-- Hive stages --------------------------------------------------------------------
+
+local STAGE_SECONDS = 2 -- the Hive builder asks many times a second
+local stageAt, stage = -math.huge, nil
+
+-- The hive stage the Hive builder works towards now, or nil.
+function AutoProgression.hiveStage()
+    if not (Config.get("progression.enabled") and Config.get("progression.buildhive")) then
+        return nil
+    end
+    if os.clock() - stageAt >= STAGE_SECONDS then
+        stageAt, stage = os.clock(), (Route.stageFor(AutoProgression.route(), Hive.beeCount()))
+    end
+    return stage
 end
 
 -- Saved progress -------------------------------------------------------------
@@ -420,6 +537,8 @@ local function buyItem(item, category)
     return "busy"
 end
 
+local craftRequested = false -- one Blender order per cycle, the first item's
+
 local function purchaseStep(step)
     if step.Bees and Hive.beeCount() < step.Bees then
         setStatus(("Waiting for %d bees"):format(step.Bees))
@@ -427,7 +546,6 @@ local function purchaseStep(step)
     end
     local stats = GameModules.stats()
     local pending = nil -- first "Missing ..." message of this step
-    local craftRequested = false -- one Blender order per cycle
     for _, item in ipairs(Route.dataList(step.Data)) do
         if not progress.skipped[item] then
             local category = AutoProgression.category(item)
@@ -467,9 +585,99 @@ local function purchaseStep(step)
         -- Everything buyable in this step is owned; the rest needs materials.
         setStatus(pending)
         logOnce(pending)
-        return "wait"
+        return step.Continue and "later" or "wait"
     end
     return "done"
+end
+
+-- true when the route has nothing left to do about `item`: owned, skipped, or no better than what is worn
+local function settled(stats, item, category)
+    return progress.skipped[item] == true or AutoProgression.owns(stats, item, category) == true
+        or (Config.get("progression.skipworse") and AutoProgression.isNoBetter(gameName(item, category), category)) or false
+end
+
+--[[
+    The items the route is short of materials for, in route order: { { item, materials = { Type =
+    amount the item costs } } }. Steps that wait for more bees are left out.
+]]
+function AutoProgression.shortItems()
+    local stats = GameModules.stats()
+    local list = {}
+    if type(stats) ~= "table" then
+        return list
+    end
+    for _, step in ipairs(AutoProgression.route()) do
+        if step.Type == "Purchase" and Hive.beeCount() >= (tonumber(step.Bees) or 0) then
+            for _, item in ipairs(Route.dataList(step.Data)) do
+                local category = AutoProgression.category(item)
+                local price = category and not settled(stats, item, category) and GameModules.price(gameName(item, category), category)
+                if price and #missingMaterials(price) > 0 then
+                    local materials = {}
+                    for _, material in ipairs(price.materials) do
+                        materials[material.Type] = (materials[material.Type] or 0) + material.Amount
+                    end
+                    table.insert(list, { item = item, materials = materials })
+                end
+            end
+        end
+    end
+    return list
+end
+
+-- "owned", "skipped", "better" (something as good is worn) or "open", for the route editor.
+function AutoProgression.itemState(item)
+    if progress.skipped[item] then
+        return "skipped"
+    end
+    local category = AutoProgression.category(item)
+    local stats = category and GameModules.stats()
+    if not stats then
+        return "open"
+    elseif AutoProgression.owns(stats, item, category) then
+        return "owned"
+    end
+    return settled(stats, item, category) and "better" or "open"
+end
+
+-- How far a step is: a short text and true when it is done. For the route editor's loop.
+function AutoProgression.stepState(step)
+    local data = Route.dataList(step.Data)
+    if step.Type == "Purchase" then
+        local done = 0
+        for _, item in ipairs(data) do
+            done += AutoProgression.itemState(item) ~= "open" and 1 or 0
+        end
+        return ("%d/%d"):format(done, #data), done == #data
+    elseif step.Type == "Bees" then
+        local bees, target = Hive.beeCount(), tonumber(step.Data) or 0
+        return ("%d/%d"):format(math.min(bees, target), target), bees >= target
+    elseif step.Type == "Field" then
+        local field = AutoProgression.fieldFor(step, Hive.beeCount())
+        return field and (field:gsub(" Field$", "")) or "-", false
+    elseif step.Type == "Hive" then
+        if Hive.beeCount() < (tonumber(step.Bees) or 0) then
+            return ("from %d bees"):format(step.Bees), false
+        end
+        local cells = Hive.owned() and Hive.cells() or {}
+        local owned = HivePlan.evaluate(cells, HivePlan.MODE_COUNTS, {}, {}).owned
+        local comp = HiveComps.get(step.Data)
+        local bees = type(step.Cells) == "table" and HivePlan.counts(step.Cells) or comp and comp.bees or {}
+        local have, need = HiveComps.progress({ bees = bees }, owned)
+        return ("%d/%d bees"):format(have, need), need > 0 and have >= need
+    elseif step.Type == "Codes" then
+        local used = 0
+        for _, code in ipairs(data) do
+            used += progress.codes[tostring(code)] and 1 or 0
+        end
+        return ("%d/%d"):format(used, #data), used == #data
+    elseif step.Type == "Event Bee" then
+        return tostring(#data), false
+    end
+    return "not run", false
+end
+
+function AutoProgression.currentStep()
+    return Config.get("progression.enabled") and currentIndex or nil
 end
 
 local NEEDED_SECONDS = 30
@@ -752,11 +960,19 @@ function AutoProgression.cycle()
     local bees = Hive.beeCount()
     local field = nil
     local beesIndex, beesStatus = nil, nil -- the bee goal still being worked on
+    local laterIndex, laterStatus = nil, nil -- the first "Continue" step that lacks materials
+    craftRequested = false
     for index, step in ipairs(route) do
         currentIndex = index
         local result
         if step.Type == "Purchase" then
             result = purchaseStep(step)
+            if result == "later" then
+                if not laterIndex then
+                    laterIndex, laterStatus = index, statusText
+                end
+                result = "done"
+            end
         elseif step.Type == "Bees" then
             if not beesIndex then -- one bee goal per pass
                 local progressMade = beesStep(step)
@@ -772,6 +988,8 @@ function AutoProgression.cycle()
             result = codesStep(step)
         elseif step.Type == "Event Bee" then
             result = eventBeeStep(step)
+        elseif step.Type == "Hive" then
+            result = "done" -- the Hive builder does it (AutoProgression.hiveStage)
         else
             if not warnedTypes[step.Type] then
                 warnedTypes[step.Type] = true
@@ -791,6 +1009,11 @@ function AutoProgression.cycle()
     if field and Config.get("autofarm.field1") ~= field then
         Logger.info("Auto Progression: farming " .. field)
         Config.setLocal("autofarm.field1", field) -- this account's own
+    end
+    if laterIndex then
+        currentIndex = laterIndex
+        setStatus(laterStatus)
+        return laterIndex
     end
     if beesIndex then
         currentIndex = beesIndex
@@ -848,6 +1071,7 @@ function AutoProgression.init()
     Config.onChanged("progression.fieldcolor", updateField)
     Config.onChanged("progression.route", function()
         table.clear(lastLogged)
+        stageAt = -math.huge
         currentIndex = nil
         neededAt = -math.huge
     end)

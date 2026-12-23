@@ -445,6 +445,16 @@ function Data.planterId(item)
     return nil
 end
 
+-- The name to show for a route item ("Blue ClayPlanter" -> "Blue Clay Planter").
+function Data.itemLabel(item)
+    for name, id in pairs(Data.PlanterIds) do
+        if id == item then
+            return name
+        end
+    end
+    return item
+end
+
 -- Category of a route item from the table above, or nil.
 function Data.progressionCategory(item)
     if Data.planterId(item) then

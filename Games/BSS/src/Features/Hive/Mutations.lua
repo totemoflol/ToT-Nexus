@@ -19,6 +19,7 @@ local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
+local HiveBuilder = require("Features/Hive/HiveBuilder")
 local Remotes = require("Game/Remotes")
 local Notify = require("UI/Notify")
 
@@ -74,8 +75,8 @@ local function step()
     local food = Config.get("hive.mutatefood")
     if Util.countSet(wanted) == 0 then
         return finish("Tick at least one mutation first")
-    elseif Config.get("hive.roller") == true or Config.get("hive.autobuild") == true then
-        return finish("Switch the bee roller and Auto Build Hive off first")
+    elseif Config.get("hive.roller") == true or HiveBuilder.enabled() then
+        return finish("Switch the bee roller, Auto Build Hive and Build Hive Stages off first")
     end
     local cell = Hive.cellAt(x, y)
     if not cell or cell.locked or Hive.isEmptyType(cell.type) then

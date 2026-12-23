@@ -1586,6 +1586,25 @@ Changed 2026-12-23 (owner): Auto Progression moved from a folder of the Toys tab
 Quests): Auto Progression, Route, Field, Bees. Same flags, so saved settings stay. "Only What Progression Needs" stays with
 the dispensers. Offline round clean; not seen in Roblox.
 
+Changed 2026-12-23 (owner: players customise their route easily; Blue / Red presets up to Tide Popper / Dark Scythe; grind the
+materials; roll bees with a hive to customise): Progression tab rebuilt.
+- Route editor (`Tabs/Progression.lua`, `UI/OrderList.lua`): steps in a list (Up / Down / Remove / Add Step / Undo), the chosen
+  step's controls under it. `AutoProgression.editRoute(fn)` edits a copy; an unedited route stays {} = `Data.DefaultRoute`.
+  Presets in `Game/RoutePresets.lua`, own routes in `progression.saved` (name -> route).
+- New in the route format: step "Hive" (`Data` = a comp name, or `Cells` = its own cells; `Bees` = from when) and
+  `Continue = true` on a Purchase step (lacking materials does not hold up later steps; old routes behave as before).
+- Hive: ONE builder. The Hive tab's Auto Build plan goes first, else the stage the bee count has reached
+  (`AutoProgression.hiveStage`, `HiveBuilder.stagePlan`); a stage never changes the Hive tab's plan. Budget, protection and Buy
+  Royal Jelly are the same settings in both tabs. Budget 0 = only eggs. No trip to the hive any more when nothing can be rolled.
+- `Features/Progression/Grind.lua` (progression.grind): the first route item short of something a field drops, broken down
+  through the Blender recipes; FarmState override "grind" (12), its tokens first (`FarmState.grindTokens`), needed dispensers.
+- Read live (BJDHC1): costs (Tide Popper 2.5T honey, 1500 Blue Extract, 150 Stinger, 150 Tropical Drink, 75 Swirled Wax, 50 Super
+  Smoothie, 3 Comforting Vial; Dark Scythe the same with 1500 Red Extract, 100 Hard Wax, 50 Caustic Wax, 3 Invigorating Vial), recipes
+  (an extract = 50 fruit + 10 Royal Jelly, a Swirled Wax 3333 and a Caustic Wax 5252 Royal Jelly), bee colours (BeeTypes ColorType),
+  and Blueberries in Pine Tree Forest, Pineapples in Pineapple Patch, Strawberries in Strawberry Field. Guesses: the other fruit
+  fields, "planters, quests" for the rest. The Starter comps and Red Mid Game are our own mix.
+Offline scenes `route` and `routeui`.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

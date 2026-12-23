@@ -705,6 +705,162 @@ function SCENES.robo()
     SIM.check("goes after the Cogmower", (at - part.Position).Magnitude < 10)
 end
 
+-- the route presets, the editor, the grinder and a hive stage of Auto Progression
+function SCENES.route()
+    local AP = SIM.require("Features/Progression/AutoProgression")
+    local Route = SIM.require("Features/Progression/Route")
+    local RoutePresets = SIM.require("Game/RoutePresets")
+    local HiveComps = SIM.require("Game/HiveComps")
+    local Data = SIM.require("Game/Data")
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    local Builder = SIM.require("Features/Hive/HiveBuilder")
+    local config = SIM.settings("hive.rjbudget=0")
+    for _, preset in ipairs(RoutePresets.list) do
+        local route = RoutePresets.get(preset.name)
+        SIM.check(preset.name .. " is valid", Route.validate(route) == nil)
+        for _, step in ipairs(route) do
+            if step.Type == "Hive" then
+                SIM.check(step.Data .. " exists", HiveComps.get(step.Data) ~= nil)
+            elseif step.Type == "Purchase" then
+                for _, item in ipairs(step.Data) do
+                    SIM.check(item .. " has a category", Data.progressionCategory(item) ~= nil)
+                end
+            elseif step.Type == "Field" then
+                for _, field in ipairs(step.Data) do
+                    SIM.check(field .. " is a field", Data.FieldInfo[field] ~= nil)
+                end
+            end
+        end
+    end
+
+    -- the editor
+    AP.loadPreset("Red - Dark Scythe")
+    local count = #AP.route()
+    SIM.check("its grinder is on", config.get("progression.grind") == true)
+    SIM.settings("progression.grind=false")
+    SIM.check("the preset is shown", AP.presetLabel() == "Red - Dark Scythe")
+    AP.editRoute(function(route)
+        table.insert(route, 2, Route.newStep("Purchase"))
+    end)
+    SIM.check("a step more, marked changed", #AP.route() == count + 1 and AP.presetLabel():find("changed") ~= nil)
+    SIM.check("an empty step is valid", Route.validate(AP.route()) == nil)
+    SIM.check("undo", AP.undoEdit() and #AP.route() == count and AP.presetLabel() == "Red - Dark Scythe")
+    SIM.check("the last step stays", AP.editRoute(function(route)
+        table.clear(route)
+    end) == false and #AP.route() == count)
+    SIM.check("no overwriting a preset", AP.savePreset("Red - Dark Scythe") == false)
+    AP.savePreset("Mine")
+    AP.loadPreset("Balanced")
+    SIM.check("balanced is the built-in route", AP.route() == Data.DefaultRoute)
+    AP.loadPreset("Mine")
+    SIM.check("the saved route comes back", #AP.route() == count and AP.presetLabel() == "Mine")
+    local text = AP.exportRoute()
+    SIM.check("export and import", (AP.importRoute(text)) == true and #AP.route() == count)
+    SIM.check("deleted", AP.deletePreset("Mine") and not table.find(AP.presetNames(), "Mine"))
+
+    -- materials: what a step lacks does not hold up the next, and the field that drops it is farmed
+    local honey = function(n)
+        return { Category = "Honey", Amount = n }
+    end
+    world.prices.Accessory["Fire Mask"] = { honey(100), { Type = "SpiritPetal", Category = "Eggs", Amount = 1 } }
+    world.prices.Collector["Dark Scythe"] = { honey(1e13), { Type = "Strawberry", Category = "Eggs", Amount = 99999 } }
+    world.prices.Eggs.PlasticPlanter = 10
+    config.set("progression.route", {
+        { Type = "Purchase", Data = { "Fire Mask" }, Craft = true, Continue = true },
+        { Type = "Purchase", Data = { "Dark Scythe" }, Continue = true },
+        { Type = "Purchase", Data = { "PlasticPlanter" } },
+        { Type = "Hive", Data = "Test", Bees = 5, Cells = { ["1,1"] = "PreciseBee", ["2,1"] = "PreciseBee" } },
+        { Type = "Hive", Data = "Red - Starter", Bees = 49 },
+    })
+    SIM.settings("progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;hive.protect=Mythic;toys.enabled=true;progression.enabled=true")
+    play(40)
+    SIM.check("the item after the missing ones is bought", SIM.logged("Purchasing PlasticPlanter") ~= nil)
+    SIM.check("no override while the grinder is off", FarmState.override() == nil)
+    SIM.check("no Royal Jelly without a budget", (world.rolls or 0) == 0 and Builder.status():find("Budget") ~= nil)
+    SIM.settings("progression.grind=true")
+    play(25)
+    local field, source = FarmState.override()
+    SIM.check("Strawberry Field is farmed", field == "Strawberry Field" and source == "grind")
+    SIM.check("its tokens go first", FarmState.grindTokens.Strawberry == true)
+    SIM.check("its dispenser is claimed", SIM.require("Features/Progression/Grind").dispensers["Strawberry Dispenser"] == true)
+    world.stats.Eggs.Strawberry = 99999
+    play(25)
+    SIM.check("enough: back to the chosen field", FarmState.override() == nil)
+
+    -- the stage the bee count has reached is rolled, the Hive tab's plan is left alone
+    config.set("hive.plancells", { ["5,1"] = "TadpoleBee" })
+    SIM.settings("hive.rjbudget=12")
+    play(90)
+    local cells = SIM.require("Game/Hive")
+    SIM.check("rolled within the budget", (world.rolls or 0) > 0 and world.rolls <= 12)
+    SIM.check("towards the stage", cells.cellAt(1, 1).type == "PreciseBee" or cells.cellAt(2, 1).type == "PreciseBee")
+    SIM.check("the Hive tab's plan is untouched", config.get("hive.plancells")["5,1"] == "TadpoleBee")
+end
+
+-- the same through the controls of the tab
+function SCENES.routeui()
+    local AP = SIM.require("Features/Progression/AutoProgression")
+    local config = SIM.settings("ui.animations=false")
+    local tab = SIM.window().TabsByName.Progression
+    SIM.layoutEvery = 1
+    tab:Select()
+    SIM.run(4)
+    local function press(button) -- scrolled into view first
+        for _ = 1, 2 do
+            local parent = button.Parent
+            while parent do
+                if parent:IsA("ScrollingFrame") then
+                    local down = button.AbsolutePosition.Y - parent.AbsolutePosition.Y - parent.AbsoluteSize.Y / 2
+                    parent.CanvasPosition = Vector2.new(0, math.max(0, parent.CanvasPosition.Y + down))
+                    SIM.run(0.1)
+                end
+                parent = parent.Parent
+            end
+        end
+        SIM.press(button)
+        SIM.run(0.5)
+    end
+    AP.loadPreset("Blue - Tide Popper")
+    config.setLocal("progression.editstep", 8)
+    SIM.run(4)
+    local shown = {}
+    for _, entry in ipairs(SIM.window().Controls) do
+        if entry.Section.Name == "Edit Step" and entry.Frame.Visible then
+            table.insert(shown, entry.Text)
+        end
+    end
+    SIM.print("shown: " .. table.concat(shown, ", "))
+    SIM.check("the controls of a purchase", table.find(shown, "items") ~= nil and table.find(shown, "codes") == nil)
+    local function find(root, name, text)
+        for _, child in ipairs(root:GetDescendants()) do
+            if child.Name == name then
+                for _, label in ipairs(child:GetDescendants()) do
+                    if label.Name == "Label" and label.Text == text then
+                        return child
+                    end
+                end
+            end
+        end
+        return nil
+    end
+    local page = tab.Frame
+    local before = AP.route()[8].Data
+    press(find(page, "Row", "Vacuum"))
+    local ups = {}
+    for _, child in ipairs(page:GetDescendants()) do
+        if child.Name == "Label" and child.Text == "Up" then
+            table.insert(ups, child.Parent)
+        end
+    end
+    press(ups[2])
+    SIM.check("Vacuum moved up", before[3] == "Vacuum" and AP.route()[8].Data[2] == "Vacuum")
+    press(ups[1])
+    SIM.check("the step moved up", AP.route()[7].Type == "Purchase" and config.get("progression.editstep") == 7)
+    AP.undoEdit()
+    AP.undoEdit()
+    SIM.check("both undone", AP.route()[8].Data[3] == "Vacuum")
+end
+
 SIM.boot()
 SIM.run(3)
 SIM.settings("autofarm.enabled=true;autofarm.field1=Sunflower Field")

@@ -27,6 +27,7 @@ local Player = require("Game/Player")
 local Toys = require("Game/Toys")
 local Hive = require("Game/Hive")
 local AutoProgression = require("Features/Progression/AutoProgression")
+local Grind = require("Features/Progression/Grind")
 
 local Dispensers = {}
 
@@ -77,6 +78,11 @@ local function selectedToys()
     end
     for _, name in ipairs(Util.setToList(Config.get("toys.list"))) do
         table.insert(list, name)
+    end
+    for name in pairs(Grind.dispensers) do -- Farm Missing Materials needs what they give
+        if not table.find(list, name) then
+            table.insert(list, name)
+        end
     end
     if Config.get("toys.usebooster") then
         for _, name in ipairs(Util.setToList(Config.get("toys.boosters"))) do

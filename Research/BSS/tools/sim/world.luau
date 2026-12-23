@@ -493,11 +493,14 @@ do
         HiveSlot = { ["Hive Slot"] = 200000 },
         Planter = { PlasticPlanter = 100000 },
     }
+    W.prices = PRICES
     module("ItemPackages", {
         Honey = { HoneyIcon = "rbxassetid://1472135114" },
         GetCost = function(p)
             local v = PRICES[p.Category] and PRICES[p.Category][p.Type]
-            if v then
+            if type(v) == "table" then
+                return v -- honey and materials
+            elseif v then
                 return { Category = "Honey", Amount = v }
             end
             error("no price for " .. tostring(p.Type))

@@ -23,6 +23,9 @@ local noConvert = {} -- source -> true
 FarmState.questKinds = {} -- kind -> true
 FarmState.questTokens = {} -- token name -> true
 
+-- Token names (Game/TokenKinds) Auto Progression is short of (Features/Progression/Grind).
+FarmState.grindTokens = {} -- token name -> true
+
 -- Target kinds that make a running star grow (Features/Farming/Stars).
 FarmState.starKinds = {} -- kind -> true
 

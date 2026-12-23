@@ -45,6 +45,7 @@ return {
     "Features/Farming/CoconutCrab",
     "Features/Progression/Blender",
     "Features/Progression/AutoProgression",
+    "Features/Progression/Grind",
     "Features/Misc/AutoItems",
     "Features/Hive/HiveSlots",
     "Features/Hive/EggHatcher",

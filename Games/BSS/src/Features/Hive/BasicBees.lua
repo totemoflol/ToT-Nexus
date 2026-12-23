@@ -145,6 +145,7 @@ end
 
 local function enabled()
     return Config.get("progression.enabled") == true and Config.get("hive.autobuild") ~= true
+        and not HiveBuilder.rolling() -- it replaces the weakest bees itself
 end
 
 local function ready()

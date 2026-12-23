@@ -12,6 +12,10 @@
     It works in short batches as a Runner job, so the farmer goes back to farming in between and the
     hive is built "over time".
 
+    Two plans can be built, the first that applies:
+        the Hive tab's grid, while Auto Build is on (hive.autobuild)
+        the hive stage Auto Progression has reached (progression.buildhive), which never changes the grid
+
     Budget: hive.rjbudget is the most Royal Jelly the builder may use in total; hive.rjused counts
     what it has used (Reset on the Hive tab). With Buy Royal Jelly on it buys more when it has none,
     but ONLY when the game's own price list (ItemPackages.GetCost) offers "RoyalJelly" for honey or
@@ -30,9 +34,11 @@ local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local Runner = require("Features/Runner")
+local AutoProgression = require("Features/Progression/AutoProgression")
 local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
+local HiveComps = require("Game/HiveComps")
 local HivePlan = require("Game/HivePlan")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
@@ -67,7 +73,24 @@ end
 -- ---------------------------------------------------------------------------
 -- the plan and the next action
 
+-- mode, cells, counts of a route's hive stage.
+function HiveBuilder.stagePlan(stage)
+    if type(stage.Cells) == "table" then
+        return HivePlan.MODE_PATTERN, stage.Cells, HivePlan.counts(stage.Cells)
+    end
+    local comp = HiveComps.get(stage.Data)
+    return HivePlan.MODE_COUNTS, {}, comp and comp.bees or {}
+end
+
+local function currentStage()
+    return Config.get("hive.autobuild") ~= true and AutoProgression.hiveStage() or nil
+end
+
 local function planParts()
+    local stage = currentStage()
+    if stage then
+        return HiveBuilder.stagePlan(stage)
+    end
     return Config.get("hive.planmode"), Config.get("hive.plancells") or {}, Config.get("hive.plancounts") or {}
 end
 
@@ -78,7 +101,7 @@ local function context()
         end,
         protectRank = HivePlan.protectRank(Config.get("hive.protect")),
         protectGifted = true,
-        strict = Config.get("hive.strict") == true,
+        strict = Config.get("hive.strict") == true and currentStage() == nil,
     }
 end
 
@@ -264,7 +287,24 @@ local function goToHive(job)
 end
 
 local function enabled()
-    return Config.get("hive.autobuild") == true
+    return Config.get("hive.autobuild") == true or currentStage() ~= nil
+end
+HiveBuilder.enabled = enabled
+
+-- true while Royal Jelly is being used towards a plan
+function HiveBuilder.rolling()
+    return enabled() and lastAction ~= nil and lastAction.kind == "roll"
+end
+
+-- Why no Royal Jelly can be used now (looked at before the trip to the hive), or nil.
+local function noJelly()
+    if HiveBuilder.royalJellyLeft() < 1 then
+        return (tonumber(Config.get("hive.rjbudget")) or 0) <= 0 and "set a Royal Jelly Budget to let it roll bees"
+            or "the Royal Jelly budget is used up"
+    elseif itemCount(ROYAL_JELLY) < 1 and Config.get("hive.buyrj") ~= true then
+        return "no Royal Jelly (Buy Royal Jelly is off)"
+    end
+    return nil
 end
 
 local function ready()
@@ -274,6 +314,10 @@ local function ready()
     if os.clock() - lastCheck >= CHECK_EVERY then
         lastCheck = os.clock()
         lastAction = HiveBuilder.nextAction()
+        local why = lastAction.kind == "roll" and noJelly()
+        if why then
+            lastAction = { kind = "blocked", reason = why }
+        end
         if lastAction.kind == "done" then
             statusText = "the hive matches the plan"
             nextAt = os.clock() + DONE_PAUSE
@@ -350,7 +394,7 @@ function HiveBuilder.init()
         statusText = "Off"
     end)
     -- a changed plan or setting is looked at again at once
-    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.strict", "hive.protect", "hive.rjbudget" }) do
+    for _, flag in ipairs({ "hive.planmode", "hive.plancells", "hive.plancounts", "hive.strict", "hive.protect", "hive.rjbudget", "hive.buyrj", "progression.route", "progression.buildhive", "progression.enabled" }) do
         Config.onChanged(flag, function()
             nextAt = 0
             lastCheck = -math.huge

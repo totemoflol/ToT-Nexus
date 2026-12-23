@@ -20,6 +20,14 @@
             Atlas event steps (event bees, Beesmas presents). ToT Hub keeps
             them in the route but does not run them.
 
+    ToT Hub's own:
+        { "Type": "Hive", "Data": "Blue - Mid Game", "Bees": 25 }
+            a hive stage: from that many bees the Hive builder works towards this comp
+            (Game/HiveComps). With "Cells": { "x,y": "PreciseBee" } the stage has its own cells.
+            Stages run alongside the route wherever they stand in it; the last one reached counts.
+        "Continue": true on a Purchase step
+            items that only lack materials do not hold up the steps after it
+
     "Data" may be one value or a list (Atlas: type(Data) == "table" and Data
     or { Data }). Atlas walks the route in order every cycle; ToT Hub does
     the same and stops at the first step that still has work to do.
@@ -37,6 +45,7 @@ Route.KNOWN_TYPES = {
     Codes = true,
     ["Event Bee"] = true,
     Present = true,
+    Hive = true,
 }
 
 -- Atlas: type(step.Data) == "table" and step.Data or { step.Data }
@@ -114,6 +123,16 @@ function Route.validate(route)
         if (step.Type == "Purchase" or step.Type == "Field") and (step.Data == nil or not isStringList(step.Data)) then
             return ("step %d: %s needs a name or a list of names"):format(index, step.Type)
         end
+        if step.Type == "Hive" then
+            if type(step.Data) ~= "string" then
+                return ("step %d: Hive needs a comp name"):format(index)
+            end
+            for key, bee in pairs(type(step.Cells) == "table" and step.Cells or {}) do
+                if type(key) ~= "string" or type(bee) ~= "string" then
+                    return ("step %d: Cells must name a bee per cell"):format(index)
+                end
+            end
+        end
         if step.Bees ~= nil and type(step.Bees) ~= "number" then
             return ("step %d: Bees must be a number"):format(index)
         end
@@ -121,12 +140,60 @@ function Route.validate(route)
     return nil
 end
 
+-- What the route editor calls each kind of step, in the order of its list.
+Route.KINDS = {
+    { Type = "Purchase", Name = "Buy Items" },
+    { Type = "Hive", Name = "Hive Stage" },
+    { Type = "Field", Name = "Farm Fields" },
+    { Type = "Bees", Name = "Bee Goal" },
+    { Type = "Event Bee", Name = "Event Bees" },
+    { Type = "Codes", Name = "Codes" },
+}
+
+function Route.kindName(kind)
+    for _, entry in ipairs(Route.KINDS) do
+        if entry.Type == kind then
+            return entry.Name
+        end
+    end
+    return tostring(kind)
+end
+
+-- An empty step for the editor.
+function Route.newStep(kind, bees)
+    if kind == "Purchase" then
+        return { Type = kind, Data = {}, Craft = true, Continue = true }
+    elseif kind == "Bees" then
+        return { Type = kind, Data = 50 }
+    elseif kind == "Hive" then
+        return { Type = kind, Data = "My Hive", Bees = bees or 0, Cells = {} }
+    end
+    return { Type = kind, Data = {} }
+end
+
+-- The hive stage for `bees` bees: the one that asks for the most of those reached (a later step
+-- wins a tie). Returns its step and index, or nil.
+function Route.stageFor(route, bees)
+    local best, bestIndex
+    for index, step in ipairs(route) do
+        local from = tonumber(step.Bees) or 0
+        if step.Type == "Hive" and from <= bees and (not best or from >= (tonumber(best.Bees) or 0)) then
+            best, bestIndex = step, index
+        end
+    end
+    return best, bestIndex
+end
+
 function Route.label(step)
     if type(step) ~= "table" then
         return "?"
     end
     local data = Route.dataList(step.Data)
-    if step.Type == "Bees" then
+    if step.Type == "Hive" then
+        return ("Hive: %s"):format(tostring(step.Data))
+    elseif #data == 0 then
+        return Route.kindName(step.Type) .. ": empty"
+    elseif step.Type == "Bees" then
         return ("Bees to %s"):format(tostring(step.Data))
     elseif step.Type == "Purchase" or step.Type == "Field" or step.Type == "Codes" then
         local shown = {}

@@ -21,7 +21,7 @@
     walks to the Blender, claims a finished order and places the wanted one.
     The order runs on the server while the character goes back to farming.
     A material whose own ingredients are short is made from its ingredients
-    first (Glitter needs MagicBean, SoftWax needs Oil ...), up to DEPTH levels.
+    first (Swirled Wax -> Purple Potion -> Red Extract ...), up to DEPTH levels.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -36,7 +36,7 @@ local Notify = require("UI/Notify")
 
 local Blender = {}
 
-local DEPTH = 3 -- levels of ingredients made from other ingredients
+local DEPTH = 6 -- levels of ingredients made from other ingredients
 local MAX_COUNT = 100 -- units per order
 local ARRIVE_TOLERANCE = 6
 
@@ -117,7 +117,7 @@ local function plan(stats, material, amount, depth)
 end
 
 --[[
-    What `required` ({ Type = amount }) is short of, as a set ({ Type = true }):
+    What `required` ({ Type = amount }) is short of, as { Type = amount missing }:
     the materials not on hand and, for craftable ones, what their recipes are
     short of in turn (DEPTH levels).
 ]]
@@ -130,7 +130,7 @@ function Blender.shortages(required, stats)
         if amount <= used then
             return
         end
-        short[material] = true
+        short[material] = (short[material] or 0) + amount - used
         local info = depth < DEPTH and recipe(material)
         for _, ingredient in ipairs(info and info.Ingredients or {}) do
             take(ingredient.Type, (amount - used) * (tonumber(ingredient.Amount) or 1), depth + 1)
@@ -140,6 +140,10 @@ function Blender.shortages(required, stats)
         take(material, amount, 1)
     end
     return short
+end
+
+function Blender.craftable(material)
+    return recipe(material) ~= nil
 end
 
 --[[

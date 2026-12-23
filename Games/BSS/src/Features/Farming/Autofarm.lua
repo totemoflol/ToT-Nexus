@@ -86,6 +86,9 @@ local prioritySignature = nil
 local function updatePriority()
     local selected = Config.get("autofarm.prioritytokens")
     local chosen = table.clone(FarmState.questTokens)
+    for name in pairs(FarmState.grindTokens) do
+        chosen[name] = true
+    end
     for name, on in pairs(type(selected) == "table" and selected or {}) do
         if on == true then
             chosen[name] = true
