@@ -621,6 +621,29 @@ function SCENES.alone()
     SIM.check("flies there", math.abs(world.charPos().X - field[1] - 20) < 4)
 end
 
+-- one jump a second in a fight; a spawner whose mob is gone does not hold the farmer
+function SCENES.mobs()
+    world.monster("Ladybug (Lvl 1)", Vector3.new(world.fields["Sunflower Field"][1], world.fields["Sunflower Field"][2] + 3, world.fields["Sunflower Field"][3]), { hp = 9000, still = true })
+    local Input = SIM.require("Game/Input")
+    local jump, jumps = Input.jump, 0
+    Input.jump = function()
+        jumps += 1
+        return jump()
+    end
+    play(5)
+    jumps = 0
+    play(10)
+    SIM.check(("%d jumps in 10 s"):format(jumps), jumps >= 7 and jumps <= 11)
+    Input.jump = jump
+end
+
+function SCENES.noshow()
+    world.noMonsters = true
+    SIM.settings("combat.bugtypes.Ladybug=true")
+    play(100)
+    SIM.check("gives the empty spawner up", SIM.logged("no Ladybug came out") ~= nil)
+end
+
 function SCENES.robo()
     local Robo = SIM.require("Features/Combat/RoboChallenge")
     SIM.settings("rbc.mask=Honey Mask;rbc.tool=Vacuum")

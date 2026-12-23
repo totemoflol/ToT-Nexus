@@ -49,7 +49,8 @@ local BugRun = {}
 local RETRY_AFTER = 90
 local TOO_STRONG_RETRY = 1800 -- s; for a mob that killed the player or forced a retreat
 local FIGHT_CAP = 300 -- s; safety only, not a setting
-local SPAWN_WAIT = 5 -- s without a mob before stepping onto the spawner to wake it
+local SPAWN_WAIT = 5 -- s without a mob before stepping onto the spawner to wake it...
+local WAKE_TRIES = 3 -- ...this often in a row; then the spawner waits RETRY_AFTER
 local HEALTH_START = 0.8 -- a fight begins only with this share of health
 local HEALTH_FLEE = 0.4 -- ...and is left below this one
 local LOOT_RADIUS = 30 -- studs round where the mob died
@@ -300,7 +301,7 @@ local function hunt(job)
     Logger.info("Monsters: fighting " .. typeName)
     local started = os.clock()
     local diedNear = spawner.Position
-    local woke = false
+    local seenAt, wakes, noShow = started, 0, false
     local area = field and Dodge.fieldArea(field) or Dodge.circleArea(spawner.Position, 30)
     local state = {}
     while continue() and os.clock() - started < FIGHT_CAP do
@@ -308,8 +309,14 @@ local function hunt(job)
         local threats = dangers(at) -- also a mob that chased the character far from its spawner
         if at then
             diedNear = at
-        elseif #threats == 0 and not woke and os.clock() - started > SPAWN_WAIT then
-            woke = true
+            seenAt, wakes = os.clock(), 0
+        elseif #threats == 0 and os.clock() - seenAt > SPAWN_WAIT then
+            -- not out yet, or gone again: it despawns when the player gets too far away
+            if wakes >= WAKE_TRIES then
+                noShow = true
+                break
+            end
+            wakes += 1
             met = false
             Movement.to(spawner.Position + Vector3.new(0, 3, 0), {
                 mode = "Walk",
@@ -318,6 +325,7 @@ local function hunt(job)
                 timeout = 3,
                 shouldContinue = beforeTheMob,
             })
+            seenAt = os.clock()
         end
         if Player.healthShare() < HEALTH_FLEE and Player.alive() then
             Dodge.stop(state)
@@ -345,6 +353,9 @@ local function hunt(job)
             Runner.setStatus("Monsters: picking up what " .. typeName .. " dropped")
             collectDrops(job, diedNear)
         end
+    elseif noShow then
+        Logger.info(("Monsters: no %s came out at %s; trying again in %d s"):format(typeName, spawner.Name, RETRY_AFTER))
+        retryAt[spawner.Name] = os.clock() + RETRY_AFTER
     elseif os.clock() - started >= FIGHT_CAP then
         Logger.warn(typeName .. " did not go down in " .. FIGHT_CAP .. " s; trying again later")
         retryAt[spawner.Name] = os.clock() + RETRY_AFTER

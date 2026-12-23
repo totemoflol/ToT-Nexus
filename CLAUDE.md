@@ -1526,6 +1526,15 @@ worst frame 0.053 s, no errors, settings put back. NOT seen live, because the ac
 something: a roll, a purchase, a deletion, a vial, a mutation, the sticker boost, Stick Bug, Commando platform, a star, a
 boosted field, an RBC round, planter cycles, a collector swap, a real Natro file.
 
+Changed 2026-12-23 (owner: mob avoidance must not spam jump, about once a second, else the mobs cannot come close and the
+bees do not attack): `Dodge.jump()`, one jump per `Dodge.JUMP_EVERY` (1 s), for Avoid Mobs and Kill <mob>. Live (BJDHC1, 19
+bees, build 0d6f3e1): 63 jumps in a 68 s fight with a level 7 Werewolf, killed without a hit; Rhino Beetles and Ladybugs
+too. Measured: the bees do damage to mobs 24-36 studs from the player, hardly any beyond. Letting them closer (NEAR / STOP
+14 / 20 instead of 26 / 34, switched every 6 s on two Scorpions) was no faster (7-9 against 10-11 hp/s) and got the player
+hit, so the distances stay. Found there: when a mob despawned mid-fight (the player got 68 studs away) Kill <mob> waited at
+the empty spawner for up to 300 s. Now it steps onto the spawner after each 5 s without a mob, and after 3 times leaves it
+for 90 s. Offline scenes `mobs` and `noshow`.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
