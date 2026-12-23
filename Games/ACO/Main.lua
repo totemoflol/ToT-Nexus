@@ -1241,6 +1241,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local OVERHEAD = 3.5 -- s between two runs
+local TRIP = 5 -- s, to another room and back
 local GUESS = 18 -- s, a run through a room that is not known yet
 local LOBBY = "0"
 local RECORD_MARGIN = 1.25 -- a Tween run takes at least this many times the world record
@@ -1559,7 +1560,10 @@ return function(settings)
         task.wait(0.8)
         waitFor(function() -- the game drops the character in from above
             local _, humanoid = body()
+            local model = Course.room(room)
+            local middle = model and model:FindFirstChild("定位器")
             return humanoid ~= nil and humanoid.FloorMaterial ~= Enum.Material.Air
+                and (not middle or (humanoid.RootPart.Position - middle.Position).Magnitude < 60)
         end, 3)
         return there
     end
@@ -1857,7 +1861,10 @@ return function(settings)
         if settings.upgrade then
             shop()
             local offer = choose()
-            if offer and not offer.unlock and offer.room ~= Rooms.getCurrentRoomIndex() and enter(offer.room) then
+            -- a trip costs about TRIP seconds of income
+            if offer and not offer.unlock and offer.room ~= Rooms.getCurrentRoomIndex()
+                and offer.gain * 600 > info.perSecond * TRIP and enter(offer.room) then
+                buy(offer)
                 shop()
             end
         end
@@ -1938,7 +1945,7 @@ return function(settings)
             info.perSecond, info.goal = total(), nil
         end
         local goal = info.goal
-        info.goalText = goal and ("%s, %s"):format(goal.name, title(goal.room)) or nil
+        info.goalText = goal and (goal.unlock and "Unlock " .. goal.name or ("%s, %s"):format(goal.name, title(goal.room))) or nil
         info.goalPrice = goal and goal.price or nil
     end)
     loop(5, function()
