@@ -141,7 +141,9 @@ Data.UsableItems = {
     "Moon Charm",
 }
 
-Data.InstantConverters = { "Micro-Converter", "Instant Converter", "Instant Converter B", "Instant Converter C" }
+Data.ConverterMachines = { "Instant Converter", "Instant Converter B", "Instant Converter C" } -- workspace.Toys
+Data.NEAREST_CONVERTER = "Nearest On The Map"
+Data.InstantConverters = { "Micro-Converter", Data.NEAREST_CONVERTER, table.unpack(Data.ConverterMachines) }
 
 Data.Masks = { "None", "Honey Mask", "Demon Mask", "Diamond Mask", "Gummy Mask", "Fire Mask", "Bubble Mask" }
 

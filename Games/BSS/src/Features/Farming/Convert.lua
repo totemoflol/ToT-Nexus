@@ -6,7 +6,7 @@
     Flow (same as Atlas):
       1. Bag reaches convert.convertHoneyAt % (and, with Wait Before Converting on,
          timeToWait seconds later: Atlas's switch + seconds are one feature).
-      2. Optional instant converter (PlayerActivesCommand).
+      2. Optional instant converter: an item (PlayerActivesCommand) or a machine on the map.
       3. Otherwise travel to the hive (LocalPlayer.SpawnPos), read the
          Activate button and press E when it says "Make Honey".
       4. Wait until pollen is 0, then optionally wait for the hive balloon.
@@ -19,8 +19,9 @@
       convertHoney          master switch (off: only the hive balloon, if on)
       alwaysConvertBalloon  empty the hive balloon on every trip
       convert6xBubbleBloat  empty the hive balloon while Bubble Bloat is x6
-      convertField          use the instant converter from the field; off
-                            walks to a converter toy (Instant Converter ...)
+      instantType           the Micro-Converter item, a machine on the map (1 ticket, 15 min
+                            each) or the nearest one that is ready (Convert.readyMachine)
+      keeptickets           the machines leave this many tickets
       coconut / coconutAt   use a Coconut item at that bag % (a separate loop,
                             Convert.coconutStep; Autofarm catches the coconut)
       resetWhenConverting   respawn (Health = 0) when more than 9 studs from
@@ -42,6 +43,8 @@ local Hive = require("Game/Hive")
 local Input = require("Game/Input")
 local Movement = require("Game/Movement")
 local Remotes = require("Game/Remotes")
+local Data = require("Game/Data")
+local Toys = require("Game/Toys")
 
 local Convert = {}
 
@@ -87,52 +90,58 @@ local function wearMask(name)
     end
 end
 
--- Instant converters that are toys stand somewhere on the map (workspace.Toys[name].Platform);
--- Atlas goes within 20 studs of one unless Convert In Field is on. Items such as the
--- Micro-Converter have no platform and work anywhere.
-local TOY_REACH = 12
+-- Instant Converter: an item (Micro-Converter, works anywhere) or one of the machines on the map
+-- (workspace.Toys: 1 ticket, 15 minutes each, used like any toy: stand there and press Activate).
+local function bagEmptied(before, job)
+    local deadline = os.clock() + 3
+    while os.clock() < deadline and Runner.shouldContinue(job) do
+        if Player.pollen() < before * 0.5 then
+            return true
+        end
+        task.wait(0.25)
+    end
+    return false
+end
 
-local function approachConverterToy(converter, job)
-    if Config.get("convert.convertField") == true then
-        return true
+-- The nearest machine that can be used now, of all or only `name`; nil when there is none.
+function Convert.readyMachine(name)
+    local tickets = GameModules.itemCount("Ticket")
+    local best, bestDistance = nil, math.huge
+    for _, machine in ipairs(Data.ConverterMachines) do
+        local position = (name == Data.NEAREST_CONVERTER or name == machine) and Toys.platformPosition(machine)
+        if position and not Movement.isBlocked(position) then
+            local cost = Toys.get(machine):FindFirstChild("CostAmount")
+            local price = cost and tonumber(cost.Value) or 1
+            local distance = Movement.distanceTo(position)
+            if distance < bestDistance and tickets - price >= (tonumber(Config.get("convert.keeptickets")) or 0)
+                and Toys.cooldownLeft(machine) <= 0 and not Toys.blockedReason(machine) then
+                best, bestDistance = machine, distance
+            end
+        end
     end
-    local toys = workspace:FindFirstChild("Toys")
-    local toy = toys and toys:FindFirstChild(converter)
-    local platform = toy and toy:FindFirstChild("Platform")
-    if not platform or not platform:IsA("BasePart") then
-        return true
-    end
-    if Movement.distanceTo(platform.Position) <= TOY_REACH then
-        return true
-    end
-    Runner.setStatus("Walking to the " .. converter)
-    local ok = Movement.to(platform.Position + Vector3.new(0, 3, 0), {
-        tolerance = TOY_REACH - 4,
-        label = converter,
-        shouldContinue = function()
-            return Runner.shouldContinue(job)
-        end,
-    })
-    return ok == true
+    return best
 end
 
 local function tryInstantConverter(job)
     local converter = Config.get("convert.instantType")
-    if not approachConverterToy(converter, job) then
-        return false
-    end
     local before = Player.pollen()
-    local ok = Remotes.useItem(converter)
-    if not ok then
+    if converter == Data.NEAREST_CONVERTER or table.find(Data.ConverterMachines, converter) then
+        converter = Convert.readyMachine(converter)
+        if not converter then
+            return false -- cooling down or no tickets to spare: the hive
+        end
+        Runner.setStatus("Going to the " .. converter)
+        if not Toys.activate(converter, function()
+            return Runner.shouldContinue(job)
+        end) then
+            return false
+        end
+    elseif GameModules.itemCount(converter) < 1 or not Remotes.useItem(converter) then
         return false
     end
-    local deadline = os.clock() + 3
-    while os.clock() < deadline and Runner.shouldContinue(job) do
-        if Player.pollen() < before * 0.5 then
-            Logger.info("Converted with " .. converter)
-            return true
-        end
-        task.wait(0.25)
+    if bagEmptied(before, job) then
+        Logger.info("Converted with the " .. converter)
+        return true
     end
     return false
 end

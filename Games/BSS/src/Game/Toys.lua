@@ -95,6 +95,19 @@ function Toys.get(name)
     return toys and toys:FindFirstChild(name)
 end
 
+-- Seconds until the player can use `name` again, by the game's own count (0 = now, or not known).
+function Toys.cooldownLeft(name)
+    local toy = Toys.get(name)
+    local cooldown = toy and toy:FindFirstChild("Cooldown")
+    local stats = GameModules.stats()
+    local times = stats and stats.ToyTimes
+    local last = type(times) == "table" and tonumber(times[name])
+    if not (cooldown and cooldown:IsA("ValueBase") and last) then
+        return 0
+    end
+    return math.max(last + (tonumber(cooldown.Value) or 0) - workspace:GetServerTimeNow(), 0)
+end
+
 function Toys.exists(name)
     return Toys.get(name) ~= nil
 end

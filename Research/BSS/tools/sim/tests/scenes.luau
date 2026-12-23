@@ -895,6 +895,54 @@ function SCENES.events()
     SIM.check("Red looks for the Crimson Bee", nextBee():find("Crimson", 1, true) ~= nil)
 end
 
+-- Instant Converter: the machines on the map (1 ticket, 15 minutes each) are pressed like any toy
+function SCENES.machines()
+    local config = SIM.settings("convert.instantType=Nearest On The Map;convert.instantToggle=true;convert.waitBeforeConverting=false;convert.keeptickets=5")
+    table.clear(world.badges)
+    world.noMonsters = true
+    local field = world.fields["Sunflower Field"]
+    local eggs, used = world.stats.Eggs, {}
+    world.stats.ToyTimes = {}
+    for index, name in ipairs({ "Instant Converter", "Instant Converter B" }) do
+        local toy = world.toy(name, field[1] + 60 * index, field[2] + 2, field[3])
+        world.mk("NumberValue", { Name = "Cooldown", Value = 900 }, toy)
+        world.mk("IntValue", { Name = "CostAmount", Value = 1 }, toy)
+    end
+    local key = SIM.onKey
+    SIM.onKey = function(name, down)
+        local before = table.clone(world.toyDone)
+        key(name, down)
+        for toy, count in pairs(world.toyDone) do
+            if count ~= before[toy] and toy:find("Instant Converter", 1, true) then
+                table.insert(used, toy)
+                eggs.Ticket -= 1
+                world.stats.ToyTimes[toy] = workspace:GetServerTimeNow()
+                game:GetService("Players").LocalPlayer.CoreStats.Pollen.Value = 0
+            end
+        end
+    end
+    local core = game:GetService("Players").LocalPlayer.CoreStats
+    local function fill()
+        core.Pollen.Value = core.Capacity.Value
+        play(25)
+    end
+    eggs.Ticket = 8
+    play(8)
+    fill()
+    SIM.print(table.concat(used, ", "), eggs.Ticket)
+    SIM.check("the nearest one, a ticket", #used == 1 and used[1]:find("Instant Converter", 1, true) ~= nil and eggs.Ticket == 7)
+    SIM.check("counted as a conversion", SIM.logged("Converted with the Instant Converter") ~= nil)
+    fill()
+    SIM.check("that one cools down: the other", #used == 2 and used[2] ~= used[1])
+    fill()
+    SIM.check("none is ready: the hive, no ticket", #used == 2 and eggs.Ticket == 6 and core.Pollen.Value < core.Capacity.Value)
+    play(40)
+    world.stats.ToyTimes = {}
+    eggs.Ticket = 5
+    fill()
+    SIM.check("tickets to keep are kept", #used == 2 and eggs.Ticket == 5)
+end
+
 -- one goal at a time: what is farmed, Next Goal and View Progress are the same item (seen live 2026-12-23:
 -- seeds were farmed for the Blue Clay Planter, which also needs 95 Honeysuckle, while honey was saved for
 -- the Silver Soakers, and the Blender used up every Royal Jelly the Elite Blue Guard was waiting for)

@@ -91,7 +91,7 @@ return {
         convertHoney = true, -- master switch: convert pollen at all (Atlas default.json: true)
         alwaysConvertBalloon = false, -- empty the hive balloon on every trip, whatever it holds
         convert6xBubbleBloat = false, -- empty the hive balloon while Bubble Bloat is at x6
-        convertField = false, -- use an instant converter from the field instead of going to it
+        convertField = false, -- unused (the machines only work beside them); kept so config files keep Atlas's key
         coconut = false, -- use a Coconut item when the bag reaches coconutAt (and catch it)
         coconutAt = 85, -- ...this % full (Atlas default.json: 85)
         resetWhenConverting = false, -- respawn to get to the hive instead of walking
@@ -103,7 +103,8 @@ return {
         autoHoneyMask = false, -- wear Honey Mask while converting
         defaultMask = "None", -- mask to put back after converting / fighting
         instantToggle = false, -- use an instant converter instead of walking to the hive
-        instantType = "Micro-Converter",
+        instantType = "Micro-Converter", -- or a machine on the map / the nearest one (Game/Data.InstantConverters)
+        keeptickets = 0, -- the machines cost a ticket each and leave this many
         standInPrecise = false, -- Precise Convert: stand in the purple targets (Atlas default true). Off: most kick reports had it on
         standInPreciseAt = 75, -- ...once the bag is this % full (Atlas default.json: 75)
     },
