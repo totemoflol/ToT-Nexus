@@ -1386,7 +1386,7 @@ file text and the settings it holds as last seen. `Config.sync()` (every 15 s, a
 changed applies only the settings that differ from what was last seen, telling only those listeners; so a tab's save no longer undoes another's
 change. Per tab, never taken over: ui.lasttab, ui.folders, hive.rjused, sprouts.left (restarts when sprouts.amount changes). `Config.setLocal`
 (Auto Progression's autofarm.field1) applies in that tab only and leaves the file's value. Tabs must use the same config and the same executor
-workspace folder. Offline: two-instance simulation, 13 checks.
+workspace folder. Offline: two-instance simulation, 13 checks. (Every 5 s and for both builds since 2026-12-24, see "All accounts in step".)
 
 Changed 2026-12-22 (seen live: a level 4 Mantis and level 5 Rhino Beetle in Pineapple Patch killed an 11-bee account every few seconds, and Bug
 Run on Rhino Beetles held it for minutes and killed it): `Features/Farming/Safety.lua` (`autofarm.leavedanger`, default on, Farming tab "Leave
@@ -1681,8 +1681,8 @@ thread with identity 2, and everything it draws after that fails with "lacking c
 
 Changed 2026-12-23 (owner: badges in Auto Progression, always there and not editable; plan the hive on the real hive; a test folder):
 - Test build `Games/BSS/Test/ToTHub.lua` ("v1.0.0 BETA"): the same `src/`, only `Configuration/Channel.lua` differs. Features listed in
-  `Configuration/Beta.lua` (`Beta.has(name)`) exist only there; take one off the list to release it. Own folder `AtlasXBeta/`, filled once
-  from the stable build's config and notes (`BetaStart.lua`). When it fails to start, the stable build runs. Start it with
+  `Configuration/Beta.lua` (`Beta.has(name)`) exist only there; take one off the list to release it. Configs are shared with the stable build
+  since 2026-12-24; its folder `AtlasXBeta/` only holds its notes. When it fails to start, the stable build runs. Start it with
   `loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/Test/ToTHub.lua"))()`.
   Offline: `run.py start --pre 'BETA = true'`. `PREVIOUS_BUILD` of the stable build is 4822fe9.
 - Badges (`Features/Farming/Badges.lua`) run whenever Auto Progression or Farm Badges is on. Collected always. Farmed (priority 15, above the
@@ -1844,6 +1844,24 @@ on the screen, a phone.
   undo each other. Offline scene `hiveeditor` (also at 640 x 360 to 1280 x 720, 390 x 844), full round 75 ok. Live (BJDHC1, test build b07a5d9, real
   mouse presses too): 28 faces -> 0 with 28 cells left; Buoyant over Ninja and out again: no old face came back; all back when closed; off again
   when reopened. The setting was put back to off. NOT seen: how it looks on the screen, a finger.
+
+All accounts in step, one loader, 2026-12-24 (owner: "if i edit the config on one, it all updates after awhile like 10s"; "make it so the loader determines
+whether the beta or the normal is loaded"):
+- Both builds use `AtlasX/configs` and `AtlasX/autoload-<player>.json`. `Config.sync` looks every 5 s (a read costs 0.02 ms on the owner's device), the
+  save waits 1.5 s: an edit is everywhere after 7 s at most. The autoload file is what an account uses: Load, Save As and a rename write it (Load did not
+  last over a restart before), and an account follows when another one changes it (Autoload For Username). A new account (no autoload, no session file)
+  starts with `AtlasX/last-config.txt`. `BetaStart.lua` moves the test build's old configs over once (`AtlasXBeta/configs-moved.json`).
+- Not shared (`OWN`, `ACTIONS` in ConfigManager, kept in `AtlasX/cache/own-<player>.json`): the window's places and tab, counters, and the switches that roll
+  away, use up or delete something: Auto Build, bee roller, hatching, mutations, amulet rolls, deleting stickers and beequips. One press may not do that on
+  every account. Put a new switch of that kind into ACTIONS. Auto Build goes off when another account loads a whole other hive (`HivePlans`, onSynced).
+- A feature that gives up on one account uses `Config.setLocal`, else it is off for everybody.
+- `Games/BSS/Loader.lua` picks the build: `TESTERS` (user ids, BJDHC1) get the beta, everybody else the normal one; a beta that cannot be used falls back.
+- Only accounts whose executors use the same workspace folder can be in step: another device cannot see the files.
+Offline: `accounts` (41 checks, several copies of the config modules on the same files; notices five broken versions), `loader` (the real Loader.lua, three
+cases), `beta`; settings of the build before read the same (282). `play` allows one death: a Mantis wins in about one session of six, with the old code too.
+Live (BJDHC1, test build 6af101a): "Blue Alt" moved over, 358 settings the same, no old file touched; a made-up normal-build account in the same client
+started on Blue Alt, edits arrived after 2.5 to 5.0 s in both directions, a config chosen for it from the other one after 4.3 s; its files are deleted again.
+The owner's alts (TOTBALT1 to 4) run in another folder: nothing of them is in this device's. NOT seen live: two real clients, the loader.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
