@@ -1,0 +1,174 @@
+--[[
+    Game/Facility.lua
+    Everything the script reads from Flee the Facility, in one place. Read live on 2026-12-24 (place 893973440,
+    map "Arctic Station by CodedAbyss") and from the game's own client scripts (Character.LocalPlayerScript,
+    PlayerGui.ScreenGui.LocalGuiScript):
+
+      ReplicatedStorage   GameStatus (text), GameTimer (s), ComputersLeft, IsGameActive, CurrentPower (beast power
+                          name), PowerActive, CurrentMap (ObjectValue -> the map model in workspace)
+      Player.TempPlayerStatsModule   one value per stat: IsBeast, Captured, Escaped, Ragdoll, IsCrawling, OnTrigger,
+                          ActionInput, ActionProgress, TimingGoalPosition ...
+      map children        ComputerTable (a model: Screen part, ComputerTrigger1-3), ExitDoor (Light part, Door,
+                          ExitDoorTrigger while closed), FreezePod (a model named after the frozen player inside,
+                          PodTrigger while empty). Prefab* models are templates and are left out.
+
+    A computer's state is its screen colour: the prefab's blue = not hacked (measured), green = hacked (seen on the
+    computers that were done while ComputersLeft was 0; the change itself was not watched). Anything else is "other".
+    An exit's light is green (0, 1, 0) once it is open (seen with its trigger gone); other colours: closed.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Facility = {}
+
+Facility.SCREEN_UNHACKED = Color3.new(0.0509804, 0.411765, 0.67451)
+Facility.SCREEN_HACKED = Color3.new(0.156863, 0.498039, 0.278431)
+Facility.LIGHT_OPEN = Color3.new(0, 1, 0)
+local TOLERANCE = 0.06
+local STATS = "TempPlayerStatsModule"
+
+local function near(a, b)
+    return math.abs(a.R - b.R) < TOLERANCE and math.abs(a.G - b.G) < TOLERANCE and math.abs(a.B - b.B) < TOLERANCE
+end
+
+-- "unhacked", "hacked" or "other" for a screen colour.
+function Facility.screenState(color)
+    if near(color, Facility.SCREEN_UNHACKED) then
+        return "unhacked"
+    elseif near(color, Facility.SCREEN_HACKED) then
+        return "hacked"
+    end
+    return "other"
+end
+
+local function value(parent, name)
+    local object = parent and parent:FindFirstChild(name)
+    if object and object:IsA("ValueBase") then
+        return object.Value
+    end
+    return nil
+end
+
+-- The round: { status, timer, computersLeft, active, power, powerActive }; fields are nil when not there.
+function Facility.round()
+    return {
+        status = value(ReplicatedStorage, "GameStatus"),
+        timer = value(ReplicatedStorage, "GameTimer"),
+        computersLeft = value(ReplicatedStorage, "ComputersLeft"),
+        active = value(ReplicatedStorage, "IsGameActive"),
+        power = value(ReplicatedStorage, "CurrentPower"),
+        powerActive = value(ReplicatedStorage, "PowerActive"),
+    }
+end
+
+-- The map of the round, while it is in the workspace.
+function Facility.map()
+    local map = value(ReplicatedStorage, "CurrentMap")
+    if typeof(map) == "Instance" and map.Parent then
+        return map
+    end
+    return nil
+end
+
+-- One of a player's stats (TempPlayerStatsModule), or nil.
+function Facility.stat(player, name)
+    return value(player:FindFirstChild(STATS), name)
+end
+
+function Facility.isBeast(player)
+    return Facility.stat(player, "IsBeast") == true
+end
+
+-- The beast of the round, or nil.
+function Facility.beast()
+    for _, player in ipairs(Players:GetPlayers()) do
+        if Facility.isBeast(player) then
+            return player
+        end
+    end
+    return nil
+end
+
+-- The character's root part while it is alive in the world, or nil.
+function Facility.root(player)
+    local character = player.Character
+    return character and character:FindFirstChild("HumanoidRootPart"), character
+end
+
+-- The computers of the map: { model, screen, state }.
+function Facility.computers(map)
+    local list = {}
+    if not map then
+        return list
+    end
+    for _, child in ipairs(map:GetChildren()) do
+        if child.Name == "ComputerTable" and child:IsA("Model") then
+            local screen = child:FindFirstChild("Screen")
+            if screen and screen:IsA("BasePart") then
+                table.insert(list, { model = child, screen = screen, state = Facility.screenState(screen.Color) })
+            end
+        end
+    end
+    return list
+end
+
+-- The exits: { model, part, open }.
+function Facility.exits(map)
+    local list = {}
+    if not map then
+        return list
+    end
+    for _, child in ipairs(map:GetChildren()) do
+        if child.Name == "ExitDoor" and child:IsA("Model") then
+            local light = child:FindFirstChild("Light")
+            local part = (light and light:IsA("BasePart") and light) or child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart")
+            if part then
+                local open = light ~= nil and light:IsA("BasePart") and near(light.Color, Facility.LIGHT_OPEN)
+                table.insert(list, { model = child, part = part, open = open })
+            end
+        end
+    end
+    return list
+end
+
+-- The freeze pods: { model, part, frozen = player or nil }.
+function Facility.pods(map)
+    local list = {}
+    if not map then
+        return list
+    end
+    for _, child in ipairs(map:GetChildren()) do
+        if child.Name == "FreezePod" and child:IsA("Model") then
+            local part = child:FindFirstChild("PodRoof") or child:FindFirstChild("Center") or child:FindFirstChildWhichIsA("BasePart")
+            if part and part:IsA("BasePart") then
+                local frozen
+                for _, inside in ipairs(child:GetChildren()) do
+                    if inside:IsA("Model") then
+                        local player = Players:FindFirstChild(inside.Name)
+                        if player and player:IsA("Player") and Facility.stat(player, "Captured") == true then
+                            frozen = player
+                        end
+                    end
+                end
+                table.insert(list, { model = child, part = part, frozen = frozen })
+            end
+        end
+    end
+    return list
+end
+
+-- The game's timing check on the screen: { circle, base, pin } while it is there.
+function Facility.timing(player)
+    local gui = player:FindFirstChildOfClass("PlayerGui")
+    local screen = gui and gui:FindFirstChild("ScreenGui")
+    local circle = screen and screen:FindFirstChild("TimingCircle")
+    local base = circle and circle:FindFirstChild("TimingBase")
+    local pin = circle and circle:FindFirstChild("TimingPin")
+    if base and pin and circle:IsA("GuiObject") then
+        return { circle = circle, base = base, pin = pin }
+    end
+    return nil
+end
+
+return Facility

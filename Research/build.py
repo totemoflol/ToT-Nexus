@@ -2,6 +2,7 @@
 """Builds the scripts of the smaller games, each into the one file its players load.
 
     python3 Research/build.py ACO          Games/ACO/Main.lua and Games/ACO/Version.lua
+    python3 Research/build.py FTF          Games/FTF/Main.lua and Games/FTF/Version.lua
     python3 Research/build.py IPG          Games/IPG/MainScript.lua and Games/IPG/Version.lua
     python3 Research/build.py --check      writes nothing; says which are not made from the sources as they are
 
@@ -27,6 +28,7 @@ MARKER = 'local MODULES = nil -- @@MODULES@@'
 VERSION = 'Configuration/Version'
 GAMES = {
     'ACO': {'title': 'AFK Clone Obby', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Autopilot', 'Tabs/Settings']},
+    'FTF': {'title': 'Flee the Facility', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Visuals', 'Tabs/Survivor', 'Tabs/Settings']},
     'IPG': {'title': 'Idle Potato Game', 'file': 'MainScript.lua', 'modules': [
         VERSION, 'Loading/VersionWatch', 'gamedata', 'lib', 'SellTab', 'AutoTab', 'RebirthTab', 'MiscTab', 'ShopTab', 'BoostsTab',
         'SmartMacro', 'MacroTab']},
