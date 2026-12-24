@@ -20,7 +20,7 @@ local HivePlan = require("Game/HivePlan")
 
 local HiveSpace = {}
 
-local FRONT = 1.75 -- studs from the bees' places to the front of the cells
+HiveSpace.FRONT = 1.75 -- studs from the bees' places to the front of the cells
 local EDGE = 0.12 -- of a cell's size, left free between two cells
 
 function HiveSpace.read()
@@ -69,7 +69,7 @@ function HiveSpace.read()
         height = height,
         cellWidth = cellWidth * (1 - EDGE),
         cellHeight = cellHeight * (1 - EDGE),
-        center = middle + right * ((minX + maxX) / 2) + Vector3.yAxis * ((minY + maxY) / 2) + normal * FRONT,
+        center = middle + right * ((minX + maxX) / 2) + Vector3.yAxis * ((minY + maxY) / 2) + normal * HiveSpace.FRONT,
         cells = {},
     }
     for key, place in pairs(flat) do

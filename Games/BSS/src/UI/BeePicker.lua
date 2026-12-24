@@ -1,6 +1,7 @@
 --[[
     UI/BeePicker.lua
-    Picks one bee for a hive cell: every bee type by rarity, in a panel over the window.
+    Picks one bee for a hive cell: every bee type by rarity, each with its honeycomb cell in small, in a
+    panel over the window.
 
         BeePicker.open(window, {
             Title = "Cell 3,4",
@@ -13,6 +14,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local BeeLook = require("Game/BeeLook")
 local Create = require("UI/Create")
 local Data = require("Game/Data")
 local Style = require("UI/Style")
@@ -22,6 +24,7 @@ local BeePicker = {}
 
 local COLUMNS = 4
 local ROW, GAP = 24, 4
+local ICON = 18
 local RARITY_COLORS = {
     Common = Color3.fromRGB(214, 180, 134),
     Rare = Color3.fromRGB(203, 213, 225),
@@ -58,6 +61,31 @@ local function beeButton(parent, text, order, kind, onClick)
     Style.button(button, label, kind)
     button.MouseButton1Click:Connect(onClick)
     return button
+end
+
+-- The bee's honeycomb cell, small, at the left end of its button.
+local function addCell(button, beeType)
+    local look = BeeLook.of(beeType)
+    if not look then
+        return
+    end
+    Create("ImageLabel", {
+        Name = "Cell",
+        Image = look.Symbol,
+        ImageColor3 = look.Tint,
+        BackgroundColor3 = look.Plate,
+        BorderSizePixel = 0,
+        ScaleType = Enum.ScaleType.Fit,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 4, 0.5, 0),
+        Size = UDim2.fromOffset(ICON, ICON),
+        ZIndex = 2,
+        Parent = button,
+    }, { Create.corner(5), Create("UIStroke", { Color = BeeLook.Rim, Thickness = 1 }) })
+    local label = button.Label
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Position = UDim2.fromOffset(ICON + 9, 0)
+    label.Size = UDim2.new(1, -ICON - 11, 1, 0)
 end
 
 --[[
@@ -115,6 +143,7 @@ function BeePicker.list(properties, columns, choose)
             end, function()
                 choose(beeType)
             end)
+            addCell(list.Buttons[beeType], beeType)
         end
     end
 

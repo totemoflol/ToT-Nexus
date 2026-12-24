@@ -161,6 +161,14 @@ do
                 if n % 9 == 0 then
                     mk("Decal", { Name = "GiftedCell" }, cell)
                 end
+                if h == OWN and n <= (SIM.bees or 30) then -- what a bee's cell is made of; an empty slot has none of it
+                    local bx, by = x + 7.48 - (cx - 1) * 3.74, 4.5 + (cy - 1) * 3.52 + (cx % 2 == 0 and 1.76 or 0)
+                    local still = { CanCollide = false, Color = Color3.fromRGB(220, 221, 228) }
+                    box("Cell", bx, by, 345.3, 5.25, 3.71, 2.37, cell, still)
+                    box("Backplate", bx, by, 346.09, 4.73, 3.36, 0.25, cell, still)
+                    mk("Decal", { Name = "Decal", Texture = "rbxassetid://1", Color3 = Color3.fromRGB(20, 20, 23) }, (box("Faceplate", bx, by, 345.55, 3, 3, 1, cell, still)))
+                    mk("SurfaceGui", { Name = "SurfaceGui" }, (box("LevelPart", bx - 1.5, by, 344.3, 1.8, 1.8, 0.05, cell, still)))
+                end
             end
         end
         local display = folder("Display", hive)
@@ -715,6 +723,9 @@ do
     }) do
         TYPES[n] = {
             Thumbnail = "rbxassetid://" .. (3000000 + i),
+            FaceOutline = "rbxassetid://" .. (4000000 + i),
+            RarityColor3 = Color3.fromRGB(245, 208, 16),
+            ColorType = i % 3 == 0 and "Blue" or i % 3 == 1 and "Red" or "Colorless",
             BodyColor = Color3.fromRGB((i * 37) % 255, (i * 91) % 255, (i * 53) % 255),
             FaceColor = Color3.fromRGB(20, 20, 20),
             ColorType3 = Color3.fromRGB(200, 180, 60),

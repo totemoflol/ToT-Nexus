@@ -11464,8 +11464,8 @@ BUNDLED_MODULES["Features/Hive/HiveEditor"] = function(...)
 
         HiveEditor.hold(true)    everything that moves the character stops and it goes to the hive,
                                  where nothing attacks it, until hold(false). Settings stay as they are.
-        hive.ghost               Show Plan On My Hive: the bees still missing stand in their cells as
-                                 see-through pictures, for whoever walks up to the hive
+        hive.ghost               Show Plan On My Hive: the bees still missing stand in the hive as
+                                 honeycomb cells, for whoever walks up to it
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -11475,6 +11475,7 @@ local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local HivePlans = require("Features/Hive/HivePlans")
 local Runner = require("Features/Runner")
+local HiveCells = require("Game/HiveCells")
 local HiveSpace = require("Game/HiveSpace")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
@@ -11517,12 +11518,15 @@ end
 
 -- The preview in the world -------------------------------------------------------------------------
 
-local ghost = nil -- { hive's middle, part, gui, overlay }
+local ghost = nil -- { hive's middle, part, gui, cells, overlay }
 
 local function removeGhost()
     if ghost then
         ghost.Gui:Destroy()
         ghost.Part:Destroy()
+        if ghost.Cells then
+            ghost.Cells:Destroy()
+        end
         ghost = nil
     end
 end
@@ -11539,7 +11543,8 @@ local function updateGhost()
         part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch, part.CastShadow = true, false, false, false, false
         part.Transparency = 1
         part.Size = Vector3.new(wall.width, wall.height, 0.05)
-        part.CFrame = CFrame.lookAt(wall.center, wall.center + wall.normal)
+        local before = wall.center + wall.normal * (HiveCells.FRONT - HiveSpace.FRONT) -- its edges and names lie before the cells
+        part.CFrame = CFrame.lookAt(before, before + wall.normal)
         part.Parent = workspace.CurrentCamera -- only on this screen, and no obstacle for the route planner
         local gui = Instance.new("SurfaceGui")
         gui.Name = "AtlasXHivePlan"
@@ -11552,11 +11557,13 @@ local function updateGhost()
         gui.ResetOnSpawn = false
         Env.protectGui(gui)
         gui.Parent = Env.guiParent()
+        local cells = HiveCells.new(wall)
         ghost = {
+            Cells = cells,
             Center = wall.center,
             Part = part,
             Gui = gui,
-            Overlay = HiveOverlay.new(gui, wall, { CellHeight = wall.cellHeight * PIXELS }),
+            Overlay = HiveOverlay.new(gui, wall, { CellHeight = wall.cellHeight * PIXELS, Cells = cells }),
         }
     end
     ghost.Overlay:Update((HivePlans.view()))
@@ -21023,6 +21030,69 @@ end
 
 return BasicPlan
 end
+BUNDLED_MODULES["Game/BeeLook"] = function(...)
+--[[
+    Game/BeeLook.lua
+    How a bee looks as a honeycomb cell: the plate behind it and the sign on it.
+
+        BeeLook.of("PreciseBee")    -- { Plate = Color3, Symbol = "rbxassetid://...", Tint = Color3 } or nil
+
+    Read from the game (every bee type and the cells of a real hive, 2026-12-24): the plate has the
+    rarity's colour (BeeTypes RarityColor3), the sign is FaceOutline, tinted by the bee's colour. Cells
+    seen in a hive on this server go first (learn): that is the game's own answer.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Env = require("Core/Env")
+local GameModules = require("Game/GameModules")
+
+local BeeLook = {}
+
+BeeLook.Rim = Color3.fromRGB(255, 176, 0) -- the honeycomb round it
+
+local TINTS = {
+    Blue = Color3.fromRGB(59, 142, 209),
+    Red = Color3.fromRGB(243, 73, 45),
+    Colorless = Color3.fromRGB(20, 20, 23),
+}
+local WHITE = Color3.new(1, 1, 1)
+local OWN_COLORS = { Looker = true } -- its sign is coloured already
+
+local looks = {} -- "Precise" -> look
+
+local function short(beeType)
+    return (string.gsub(tostring(beeType), "Bee$", ""))
+end
+
+function BeeLook.learn(beeType, look)
+    looks[short(beeType)] = look
+end
+
+function BeeLook.of(beeType)
+    local bee = short(beeType)
+    if looks[bee] then
+        return looks[bee]
+    end
+    local types = GameModules.get("BeeTypes")
+    if not types or type(types.GetTypes) ~= "function" then
+        return nil -- perhaps later: the game's list may not be there yet
+    end
+    local ok, all = Env.gameCall(types.GetTypes)
+    local entry = ok and type(all) == "table" and all[bee]
+    if type(entry) ~= "table" or type(entry.FaceOutline) ~= "string" or typeof(entry.RarityColor3) ~= "Color3" then
+        return nil
+    end
+    looks[bee] = {
+        Plate = entry.RarityColor3,
+        Symbol = entry.FaceOutline,
+        Tint = OWN_COLORS[bee] and WHITE or TINTS[entry.ColorType] or TINTS.Colorless,
+    }
+    return looks[bee]
+end
+
+return BeeLook
+end
 BUNDLED_MODULES["Game/Boosts"] = function(...)
 --[[
     Game/Boosts.lua
@@ -23480,6 +23550,154 @@ end
 
 return Hive
 end
+BUNDLED_MODULES["Game/HiveCells"] = function(...)
+--[[
+    Game/HiveCells.lua
+    Real honeycomb cells in the player's hive for bees that are only planned. An empty slot holds nothing
+    at all in the game, so a cell is copied from any hive on the server (rim, plate, sign), dressed for the
+    bee (Game/BeeLook) and set into the slot, half a stud before a bee that is there already. Only this
+    screen has them.
+
+        local cells = HiveCells.new(wall)       -- wall: HiveSpace.read(); nil when no hive has a bee yet
+        cells:Show("3,4", "PreciseBee", false)  -- true: it stands there; true as third: faint
+        cells:Show("3,4", nil)                  -- away
+        cells:Destroy()
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local BeeLook = require("Game/BeeLook")
+local Hive = require("Game/Hive")
+local HivePlan = require("Game/HivePlan")
+
+local HiveCells = {}
+HiveCells.__index = HiveCells
+
+HiveCells.FRONT = 2.25 -- studs from a bee's place to just before such a cell
+
+local FORWARD = 0.5 -- studs, to cover a bee's own cell and its gifted star
+local FAINT = 0.5 -- transparency in a slot that is not unlocked
+local PARTS = { "Cell", "Backplate", "Faceplate" }
+
+local pattern = nil -- { { part, offset to the bee's place }, ... }
+local covered = {} -- level sign of a bee's own cell -> how many cells stand before it
+
+-- Finds a cell to copy and learns how the bees on this server look.
+local function readPattern()
+    local combs = workspace:FindFirstChild("Honeycombs")
+    for _, hive in ipairs(combs and combs:GetChildren() or {}) do
+        local folder = hive:FindFirstChild("Cells")
+        for _, cell in ipairs(folder and folder:GetChildren() or {}) do
+            local plate, face, place, kind = cell:FindFirstChild("Backplate"), cell:FindFirstChild("Faceplate"), cell:FindFirstChild("BeeCFrame"), cell:FindFirstChild("CellType")
+            local sign = face and face:FindFirstChildOfClass("Decal")
+            if plate and sign and place and kind and cell:FindFirstChild("Cell") then
+                BeeLook.learn(kind.Value, { Plate = plate.Color, Symbol = sign.Texture, Tint = sign.Color3 })
+                if not pattern then
+                    pattern = {}
+                    for _, name in ipairs(PARTS) do
+                        local part = cell[name]:Clone()
+                        for _, child in ipairs(part:GetChildren()) do
+                            if not (name == "Faceplate" and child:IsA("Decal")) then
+                                child:Destroy()
+                            end
+                        end
+                        part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch, part.CastShadow = true, false, false, false, false
+                        table.insert(pattern, { part, place.Value:ToObjectSpace(part.CFrame) })
+                    end
+                end
+            end
+        end
+    end
+    return pattern
+end
+
+local function cover(sign, on)
+    local count = (covered[sign] or 0) + (on and 1 or -1)
+    covered[sign] = count > 0 and count or nil
+    sign.Enabled = count <= 0
+end
+
+function HiveCells.new(wall)
+    if not readPattern() then
+        return nil
+    end
+    local self = setmetatable({ Normal = wall.normal, Shown = {}, Real = {} }, HiveCells)
+    for _, cell in ipairs(Hive.cells()) do
+        if cell.x and cell.y then
+            self.Real[HivePlan.key(cell.x, cell.y)] = cell.instance
+        end
+    end
+    self.Folder = Instance.new("Folder")
+    self.Folder.Name = "HivePlanCells"
+    self.Folder.Parent = workspace.CurrentCamera -- only on this screen, and no obstacle for the route planner
+    return self
+end
+
+local function build(self, key, look)
+    local real = self.Real[key]
+    local place = real and real:FindFirstChild("BeeCFrame")
+    if not place then
+        return nil
+    end
+    local model = Instance.new("Model")
+    model.Name = key
+    local shown = { Model = model }
+    for index, entry in ipairs(pattern) do
+        local part = entry[1]:Clone()
+        part.CFrame = place.Value * entry[2] + self.Normal * FORWARD
+        part.Parent = model
+        shown[PARTS[index]] = part
+    end
+    shown.Backplate.Color = look.Plate
+    shown.Decal = shown.Faceplate:FindFirstChildOfClass("Decal")
+    shown.Decal.Texture, shown.Decal.Color3 = look.Symbol, look.Tint
+    local level = real:FindFirstChild("LevelPart")
+    shown.Level = level and level:FindFirstChildOfClass("SurfaceGui") -- it lies before the plate: the old bee's
+    if shown.Level then
+        cover(shown.Level, true)
+    end
+    model.Parent = self.Folder
+    return shown
+end
+
+function HiveCells:Show(key, beeType, faint)
+    local shown = self.Shown[key]
+    if shown and shown.Bee ~= beeType then
+        shown.Model:Destroy()
+        if shown.Level then
+            cover(shown.Level, false)
+        end
+        shown, self.Shown[key] = nil, nil
+    end
+    if not beeType then
+        return false
+    end
+    if not shown then
+        local look = BeeLook.of(beeType)
+        shown = look and build(self, key, look)
+        if not shown then
+            return false
+        end
+        shown.Bee = beeType
+        self.Shown[key] = shown
+    end
+    if shown.Faint ~= faint then
+        shown.Faint = faint
+        local transparency = faint and FAINT or 0
+        shown.Cell.Transparency, shown.Backplate.Transparency, shown.Decal.Transparency = transparency, transparency, transparency
+    end
+    return true
+end
+
+function HiveCells:Destroy()
+    for key in pairs(self.Shown) do
+        self:Show(key, nil)
+    end
+    self.Folder:Destroy()
+end
+
+return HiveCells
+end
 BUNDLED_MODULES["Game/HiveComps"] = function(...)
 --[[
     Game/HiveComps.lua
@@ -24425,7 +24643,7 @@ local HivePlan = require("Game/HivePlan")
 
 local HiveSpace = {}
 
-local FRONT = 1.75 -- studs from the bees' places to the front of the cells
+HiveSpace.FRONT = 1.75 -- studs from the bees' places to the front of the cells
 local EDGE = 0.12 -- of a cell's size, left free between two cells
 
 function HiveSpace.read()
@@ -24474,7 +24692,7 @@ function HiveSpace.read()
         height = height,
         cellWidth = cellWidth * (1 - EDGE),
         cellHeight = cellHeight * (1 - EDGE),
-        center = middle + right * ((minX + maxX) / 2) + Vector3.yAxis * ((minY + maxY) / 2) + normal * FRONT,
+        center = middle + right * ((minX + maxX) / 2) + Vector3.yAxis * ((minY + maxY) / 2) + normal * HiveSpace.FRONT,
         cells = {},
     }
     for key, place in pairs(flat) do
@@ -31175,7 +31393,7 @@ return function(window)
         hive:AddSwitch({
             Text = "Show Plan On My Hive",
             Flag = "hive.ghost",
-            Tooltip = "The planned bees you do not have yet stand in your hive as see-through pictures. Only you see them",
+            Tooltip = "The planned bees you do not have yet stand in your hive as honeycomb cells. Only you see them",
         })
     end
 
@@ -34192,7 +34410,8 @@ end
 BUNDLED_MODULES["UI/BeePicker"] = function(...)
 --[[
     UI/BeePicker.lua
-    Picks one bee for a hive cell: every bee type by rarity, in a panel over the window.
+    Picks one bee for a hive cell: every bee type by rarity, each with its honeycomb cell in small, in a
+    panel over the window.
 
         BeePicker.open(window, {
             Title = "Cell 3,4",
@@ -34205,6 +34424,7 @@ BUNDLED_MODULES["UI/BeePicker"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local BeeLook = require("Game/BeeLook")
 local Create = require("UI/Create")
 local Data = require("Game/Data")
 local Style = require("UI/Style")
@@ -34214,6 +34434,7 @@ local BeePicker = {}
 
 local COLUMNS = 4
 local ROW, GAP = 24, 4
+local ICON = 18
 local RARITY_COLORS = {
     Common = Color3.fromRGB(214, 180, 134),
     Rare = Color3.fromRGB(203, 213, 225),
@@ -34250,6 +34471,31 @@ local function beeButton(parent, text, order, kind, onClick)
     Style.button(button, label, kind)
     button.MouseButton1Click:Connect(onClick)
     return button
+end
+
+-- The bee's honeycomb cell, small, at the left end of its button.
+local function addCell(button, beeType)
+    local look = BeeLook.of(beeType)
+    if not look then
+        return
+    end
+    Create("ImageLabel", {
+        Name = "Cell",
+        Image = look.Symbol,
+        ImageColor3 = look.Tint,
+        BackgroundColor3 = look.Plate,
+        BorderSizePixel = 0,
+        ScaleType = Enum.ScaleType.Fit,
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 4, 0.5, 0),
+        Size = UDim2.fromOffset(ICON, ICON),
+        ZIndex = 2,
+        Parent = button,
+    }, { Create.corner(5), Create("UIStroke", { Color = BeeLook.Rim, Thickness = 1 }) })
+    local label = button.Label
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Position = UDim2.fromOffset(ICON + 9, 0)
+    label.Size = UDim2.new(1, -ICON - 11, 1, 0)
 end
 
 --[[
@@ -34307,6 +34553,7 @@ function BeePicker.list(properties, columns, choose)
             end, function()
                 choose(beeType)
             end)
+            addCell(list.Buttons[beeType], beeType)
         end
     end
 
@@ -38105,6 +38352,7 @@ local BeePicker = require("UI/BeePicker")
 local Create = require("UI/Create")
 local Env = require("Core/Env")
 local HiveOverlay = require("UI/HiveOverlay")
+local HiveCells = require("Game/HiveCells")
 local HivePlan = require("Game/HivePlan")
 local HivePlans = require("Features/Hive/HivePlans")
 local HiveSpace = require("Game/HiveSpace")
@@ -38225,7 +38473,7 @@ local function buildPanel(gui)
     local footer = 2 * ROW + 2 * GAP + PAD
     session.CellTitle = line("Cell", top, 16, { Text = "", Font = Theme.Fonts.Bold, TextSize = 12 })
     session.Hint = line("Hint", top + 20, 96, {
-        Text = "Tap a cell on your hive, then tap the bee you want there.\n\nGreen edge: you have it.\nSee-through bee: planned, still missing.\nGrey: slot not unlocked yet.",
+        Text = "Tap a cell on your hive, then tap the bee you want there.\n\nGreen edge: you have it.\nRed or yellow edge: planned, still missing.\nGrey: slot not unlocked yet.",
         TextSize = 12,
         TextColor3 = "@Hint",
         TextWrapped = true,
@@ -38235,7 +38483,7 @@ local function buildPanel(gui)
         Position = UDim2.fromOffset(PAD, top + 20),
         Size = UDim2.new(1, -PAD - 4, 1, -(top + 20) - footer - GAP),
         Parent = panel,
-    }, 3, function(beeType)
+    }, 2, function(beeType)
         local key = session.Selected
         if key then
             -- the marked bee again: take it out of the plan
@@ -38326,7 +38574,7 @@ local function arrange()
             Size = UDim2.fromOffset(wall.width * pixels, wall.height * pixels),
             Parent = session.Gui,
         })
-        session.Overlay = HiveOverlay.new(session.Canvas, wall, { CellHeight = wall.cellHeight * pixels, OnPress = select })
+        session.Overlay = HiveOverlay.new(session.Canvas, wall, { CellHeight = wall.cellHeight * pixels, OnPress = select, Cells = session.Cells })
         session.Overlay.Selected = session.Selected
     end
     session.Canvas.Position = UDim2.fromOffset(free / 2, screen.Y / 2)
@@ -38348,6 +38596,9 @@ function HiveEditor.close()
     end
     World.hold(false)
     old.Gui:Destroy()
+    if old.Cells then
+        old.Cells:Destroy()
+    end
     workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
     old.Window:SetVisible(true)
 end
@@ -38384,6 +38635,7 @@ function HiveEditor.open(window)
         Window = window,
         Gui = gui,
         Wall = wall,
+        Cells = HiveCells.new(wall),
         Refresh = refresh,
         Connections = {},
     }
@@ -38582,11 +38834,15 @@ end
 BUNDLED_MODULES["UI/HiveOverlay"] = function(...)
 --[[
     UI/HiveOverlay.lua
-    The plan drawn over the real hive, cell on cell: a see-through bee where one is still missing, a
-    green edge where it is there already. `parent` is something exactly as large as the hive's front
+    The plan drawn over the real hive, cell on cell: the honeycomb cell of the planned bee where it is
+    still missing, a green edge where it is there already. `parent` is something exactly as large as the hive's front
     (Game/HiveSpace): a frame on the screen (Hive Editor) or a SurfaceGui in the world (preview).
 
-        local overlay = HiveOverlay.new(parent, wall, { CellHeight = 40, OnPress = function(key) end })
+        local overlay = HiveOverlay.new(parent, wall, {
+            CellHeight = 40,
+            OnPress = function(key) end,
+            Cells = HiveCells.new(wall),     -- the cells themselves stand in the world (the caller destroys
+        })                                   -- them); nil: drawn flat
         overlay:Update(HivePlans.view())     -- OnPress nil: only what is missing is shown
         overlay:Select("3,4")
 ]]
@@ -38595,7 +38851,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Create = require("UI/Create")
 local HivePlan = require("Game/HivePlan")
-local IconThemes = require("UI/IconThemes")
+local BeeLook = require("Game/BeeLook")
 local Theme = require("UI/Theme")
 
 local HiveOverlay = {}
@@ -38605,10 +38861,10 @@ local DARK = Color3.fromRGB(12, 12, 16)
 local GREY = Color3.fromRGB(70, 70, 78)
 local WHITE = Color3.new(1, 1, 1)
 local NAME_SHARE = 0.27 -- of the cell's height
-local MIN_NAME = 8 -- px; smaller names are left out, the picture says it
+local MIN_NAME = 8 -- px; smaller names are left out, the cell says it
 
 function HiveOverlay.new(parent, wall, options)
-    local self = setmetatable({ Cells = {}, Press = options.OnPress }, HiveOverlay)
+    local self = setmetatable({ Cells = {}, Press = options.OnPress, World = options.Cells }, HiveOverlay)
     local nameSize = math.floor(math.min(options.CellHeight * NAME_SHARE, 18))
     for key, place in pairs(wall.cells) do
         local cell = Create("TextButton", {
@@ -38633,7 +38889,7 @@ function HiveOverlay.new(parent, wall, options)
                 ScaleType = Enum.ScaleType.Fit,
                 AnchorPoint = Vector2.new(0.5, 0.5),
                 Position = UDim2.fromScale(0.5, nameSize >= MIN_NAME and 0.42 or 0.5),
-                Size = UDim2.fromScale(0.86, 0.86),
+                Size = UDim2.fromScale(0.8, 0.8),
                 Visible = false,
                 Parent = cell,
             }),
@@ -38663,15 +38919,15 @@ function HiveOverlay.new(parent, wall, options)
     return self
 end
 
--- background transparency, edge colour and transparency, ghost transparency (nil: no ghost)
+-- background transparency, edge colour and transparency, transparency of the planned cell (nil: none)
 local function look(view, colors, editing)
     local state, bee = view.state, view.bee
     if state == "done" then
         return 1, colors.Good, editing and 0 or 1
     elseif state == "changed" or (state == "missing" and bee) then
-        return 0.35, state == "changed" and colors.Caution or colors.Bad, 0, 0.25
+        return 0.1, state == "changed" and colors.Caution or colors.Bad, 0, 0
     elseif state == "locked" and bee then
-        return 0.45, GREY, 0.2, 0.6
+        return 0.6, GREY, 0.2, 0.5
     elseif not editing then
         return 1, WHITE, 1
     elseif state == "locked" then
@@ -38688,18 +38944,19 @@ function HiveOverlay:_draw(key)
     local colors = Theme.Colors
     local background, edge, edgeTransparency, ghost = look(view, colors, self.Press ~= nil)
     local selected = self.Selected == key
-    entry.Button.BackgroundColor3 = view.state == "locked" and GREY or DARK
-    entry.Button.BackgroundTransparency = background
+    local locked = view.state == "locked"
+    local standing = self.World ~= nil and self.World:Show(key, ghost and view.bee or nil, not view.cell or view.cell.locked == true)
+    local flat = ghost and not standing and BeeLook.of(view.bee) or nil
+    entry.Button.BackgroundColor3 = flat and flat.Plate or locked and GREY or DARK
+    entry.Button.BackgroundTransparency = standing and not locked and 1 or background
     entry.Edge.Color = selected and colors.Accent or edge
     entry.Edge.Transparency = selected and 0 or edgeTransparency
     entry.Edge.Thickness = selected and 3 or 1.5
-    local image = ghost and IconThemes.beeImage(view.bee) or nil
-    entry.Ghost.Visible = image ~= nil
-    if image then
-        entry.Ghost.Image = image
-        entry.Ghost.ImageTransparency = ghost
+    entry.Ghost.Visible = flat ~= nil
+    if flat then
+        entry.Ghost.Image, entry.Ghost.ImageColor3, entry.Ghost.ImageTransparency = flat.Symbol, flat.Tint, ghost
     end
-    entry.Label.Text = ghost and (entry.Names or not image) and HivePlan.shortName(view.bee, 9) or ""
+    entry.Label.Text = ghost and (entry.Names or not (standing or flat)) and HivePlan.shortName(view.bee, 9) or ""
     entry.Label.TextTransparency = view.state == "locked" and 0.4 or 0
 end
 
@@ -38837,21 +39094,6 @@ local function beeEntry(bee)
         end
     end
     return nil
-end
-
--- The game's picture of a bee type ("PreciseBee"), or nil.
-local images = {}
-function IconThemes.beeImage(beeType)
-    local bee = string.gsub(tostring(beeType), "Bee$", "")
-    if images[bee] == nil then
-        local entry = beeEntry(bee)
-        local image = entry and entry.Thumbnail
-        if type(image) ~= "string" or image == "" then
-            return nil -- perhaps later: the game's list may not be there yet
-        end
-        images[bee] = image
-    end
-    return images[bee]
 end
 
 -- The theme of icon `name`, or nil for the ToT Hub badge / an unknown name.

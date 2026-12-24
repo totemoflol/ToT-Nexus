@@ -1480,18 +1480,33 @@ function SCENES.hiveeditor()
     tap(SIM.named(gui, "Cell_3,4"))
     tap(bee("Hasty"))
     SIM.check("tap a cell, tap a bee", HivePlans.current()["3,4"] == "HastyBee" and config.get("hive.plancells")["3,4"] == "HastyBee")
-    SIM.check("its ghost shows", SIM.named(gui, "Cell_3,4").Ghost.Visible)
+    local BeeLook = SIM.require("Game/BeeLook")
+    local function standing(key)
+        local folder = camera:FindFirstChild("HivePlanCells")
+        return folder and folder:FindFirstChild(key)
+    end
+    local ownCells = SIM.require("Game/Hive").owned().Cells
+    local made, hasty = standing("3,4"), BeeLook.of("HastyBee")
+    SIM.check("its honeycomb cell stands in the slot", made ~= nil and made.Backplate.Color == hasty.Plate and made.Faceplate.Decal.Texture == hasty.Symbol
+        and made.Faceplate.Decal.Color3 == hasty.Tint and made.Cell.Transparency == 0)
+    local slot = ownCells["C3,4"].BeeCFrame.Value.Position
+    SIM.check("in its place, half a stud before it", math.abs(made.Cell.Position.X - slot.X) < 0.01 and math.abs(made.Cell.Position.Z - (345.3 - 0.5)) < 0.01)
+    SIM.check("no photo of the bee", not SIM.named(gui, "Cell_3,4").Ghost.Visible and SIM.named(gui, "Cell_3,4").BackgroundTransparency == 1)
+    SIM.check("the list shows the cells as well", bee("Hasty"):FindFirstChild("Cell") ~= nil and bee("Hasty").Cell.Image == hasty.Symbol and bee("Hasty").Cell.BackgroundColor3 == hasty.Plate)
     tap(SIM.named(gui, "Cell_5,10"))
     tap(bee("Looker"))
     SIM.check("a locked slot can be planned", HivePlans.current()["5,10"] == "LookerBee")
+    SIM.check("faint in there", standing("5,10").Cell.Transparency == 0.5)
     tap(SIM.named(gui, "Cell_1,1"))
     SIM.check("the cell says what is there", SIM.named(panel, "Cell").Text == "Cell 1,1, now: Basic Bee")
     if SNAP then SIM.snap("editor1") end
     tap(bee("Cool"))
     tap(bee("Cool"))
     SIM.check("the same bee again takes it out", HivePlans.current()["1,1"] == nil)
+    SIM.check("its cell is gone, the level of the real one is back", standing("1,1") == nil and ownCells["C1,1"].LevelPart.SurfaceGui.Enabled)
     tap(SIM.named(panel, "Undo"))
     SIM.check("undo", HivePlans.current()["1,1"] == "CoolBee")
+    SIM.check("the old bee's level is covered", standing("1,1") ~= nil and not ownCells["C1,1"].LevelPart.SurfaceGui.Enabled)
     tap(SIM.named(panel, "Clear"))
     SIM.check("clear", next((HivePlans.current())) == nil)
     tap(SIM.named(panel, "Undo"))
@@ -1511,6 +1526,7 @@ function SCENES.hiveeditor()
 
     tap(SIM.named(panel, "Done"))
     SIM.run(3)
+    SIM.check("no cell stays, every level is back", camera:FindFirstChild("HivePlanCells") == nil and ownCells["C1,1"].LevelPart.SurfaceGui.Enabled)
     SIM.check("done: window, camera and farming are back", window.Visible and camera.CameraType == Enum.CameraType.Custom and not Editor.isOpen() and not World.held())
     SIM.run(6)
     SIM.check("not held any more", Runner.current() ~= nil and Runner.current().Name ~= "Hive Editor")
@@ -1530,10 +1546,25 @@ function SCENES.hiveeditor()
     SIM.run(3)
     local preview = SIM.named(gethui(), "AtlasXHivePlan")
     SIM.check("the preview hangs on the hive", preview ~= nil and preview.Adornee ~= nil and preview.Adornee.CanCollide == false)
-    SIM.check("it shows what is missing and nothing else", SIM.named(preview, "Cell_3,4").Ghost.Visible and not SIM.named(preview, "Cell_2,2").Ghost.Visible)
+    SIM.check("it shows what is missing and nothing else", standing("3,4") ~= nil and standing("2,2") == nil)
+    SIM.check("its edges lie before the cells", preview.Adornee.Position.Z < standing("3,4").Cell.Position.Z - 2.37 / 2)
     config.set("hive.ghost", false)
     SIM.run(1)
-    SIM.check("and goes away", SIM.named(gethui(), "AtlasXHivePlan") == nil)
+    SIM.check("and goes away", SIM.named(gethui(), "AtlasXHivePlan") == nil and camera:FindFirstChild("HivePlanCells") == nil)
+
+    -- a server where no hive holds a bee yet: drawn flat, with the same plate and sign
+    for _, hive in ipairs(workspace.Honeycombs:GetChildren()) do
+        for _, cell in ipairs(hive.Cells:GetChildren()) do
+            if cell:FindFirstChild("Backplate") then
+                cell.Backplate:Destroy()
+            end
+        end
+    end
+    local HiveOverlay = SIM.require("UI/HiveOverlay")
+    local flat = HiveOverlay.new(world.mk("Frame", { Size = UDim2.fromOffset(300, 600) }, preview.Parent), wall, { CellHeight = 40 })
+    flat:Update(HivePlans.view())
+    local drawn = flat.Cells["3,4"]
+    SIM.check("without one to copy it is drawn flat", drawn.Ghost.Visible and drawn.Ghost.Image == hasty.Symbol and drawn.Ghost.ImageColor3 == hasty.Tint and drawn.Button.BackgroundColor3 == hasty.Plate)
 
     -- opened again and unloaded in the middle of it
     Editor.open(window)

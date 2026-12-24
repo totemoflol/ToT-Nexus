@@ -4,8 +4,8 @@
 
         HiveEditor.hold(true)    everything that moves the character stops and it goes to the hive,
                                  where nothing attacks it, until hold(false). Settings stay as they are.
-        hive.ghost               Show Plan On My Hive: the bees still missing stand in their cells as
-                                 see-through pictures, for whoever walks up to the hive
+        hive.ghost               Show Plan On My Hive: the bees still missing stand in the hive as
+                                 honeycomb cells, for whoever walks up to it
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -15,6 +15,7 @@ local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local HivePlans = require("Features/Hive/HivePlans")
 local Runner = require("Features/Runner")
+local HiveCells = require("Game/HiveCells")
 local HiveSpace = require("Game/HiveSpace")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
@@ -57,12 +58,15 @@ end
 
 -- The preview in the world -------------------------------------------------------------------------
 
-local ghost = nil -- { hive's middle, part, gui, overlay }
+local ghost = nil -- { hive's middle, part, gui, cells, overlay }
 
 local function removeGhost()
     if ghost then
         ghost.Gui:Destroy()
         ghost.Part:Destroy()
+        if ghost.Cells then
+            ghost.Cells:Destroy()
+        end
         ghost = nil
     end
 end
@@ -79,7 +83,8 @@ local function updateGhost()
         part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch, part.CastShadow = true, false, false, false, false
         part.Transparency = 1
         part.Size = Vector3.new(wall.width, wall.height, 0.05)
-        part.CFrame = CFrame.lookAt(wall.center, wall.center + wall.normal)
+        local before = wall.center + wall.normal * (HiveCells.FRONT - HiveSpace.FRONT) -- its edges and names lie before the cells
+        part.CFrame = CFrame.lookAt(before, before + wall.normal)
         part.Parent = workspace.CurrentCamera -- only on this screen, and no obstacle for the route planner
         local gui = Instance.new("SurfaceGui")
         gui.Name = "AtlasXHivePlan"
@@ -92,11 +97,13 @@ local function updateGhost()
         gui.ResetOnSpawn = false
         Env.protectGui(gui)
         gui.Parent = Env.guiParent()
+        local cells = HiveCells.new(wall)
         ghost = {
+            Cells = cells,
             Center = wall.center,
             Part = part,
             Gui = gui,
-            Overlay = HiveOverlay.new(gui, wall, { CellHeight = wall.cellHeight * PIXELS }),
+            Overlay = HiveOverlay.new(gui, wall, { CellHeight = wall.cellHeight * PIXELS, Cells = cells }),
         }
     end
     ghost.Overlay:Update((HivePlans.view()))

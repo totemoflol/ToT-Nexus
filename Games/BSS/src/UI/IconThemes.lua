@@ -114,21 +114,6 @@ local function beeEntry(bee)
     return nil
 end
 
--- The game's picture of a bee type ("PreciseBee"), or nil.
-local images = {}
-function IconThemes.beeImage(beeType)
-    local bee = string.gsub(tostring(beeType), "Bee$", "")
-    if images[bee] == nil then
-        local entry = beeEntry(bee)
-        local image = entry and entry.Thumbnail
-        if type(image) ~= "string" or image == "" then
-            return nil -- perhaps later: the game's list may not be there yet
-        end
-        images[bee] = image
-    end
-    return images[bee]
-end
-
 -- The theme of icon `name`, or nil for the ToT Hub badge / an unknown name.
 function IconThemes.get(name)
     local bee = IconThemes.beeOf(name)

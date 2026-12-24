@@ -58,7 +58,7 @@ return function(window)
         hive:AddSwitch({
             Text = "Show Plan On My Hive",
             Flag = "hive.ghost",
-            Tooltip = "The planned bees you do not have yet stand in your hive as see-through pictures. Only you see them",
+            Tooltip = "The planned bees you do not have yet stand in your hive as honeycomb cells. Only you see them",
         })
     end
 

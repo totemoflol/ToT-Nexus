@@ -18,6 +18,7 @@ local BeePicker = require("UI/BeePicker")
 local Create = require("UI/Create")
 local Env = require("Core/Env")
 local HiveOverlay = require("UI/HiveOverlay")
+local HiveCells = require("Game/HiveCells")
 local HivePlan = require("Game/HivePlan")
 local HivePlans = require("Features/Hive/HivePlans")
 local HiveSpace = require("Game/HiveSpace")
@@ -138,7 +139,7 @@ local function buildPanel(gui)
     local footer = 2 * ROW + 2 * GAP + PAD
     session.CellTitle = line("Cell", top, 16, { Text = "", Font = Theme.Fonts.Bold, TextSize = 12 })
     session.Hint = line("Hint", top + 20, 96, {
-        Text = "Tap a cell on your hive, then tap the bee you want there.\n\nGreen edge: you have it.\nSee-through bee: planned, still missing.\nGrey: slot not unlocked yet.",
+        Text = "Tap a cell on your hive, then tap the bee you want there.\n\nGreen edge: you have it.\nRed or yellow edge: planned, still missing.\nGrey: slot not unlocked yet.",
         TextSize = 12,
         TextColor3 = "@Hint",
         TextWrapped = true,
@@ -148,7 +149,7 @@ local function buildPanel(gui)
         Position = UDim2.fromOffset(PAD, top + 20),
         Size = UDim2.new(1, -PAD - 4, 1, -(top + 20) - footer - GAP),
         Parent = panel,
-    }, 3, function(beeType)
+    }, 2, function(beeType)
         local key = session.Selected
         if key then
             -- the marked bee again: take it out of the plan
@@ -239,7 +240,7 @@ local function arrange()
             Size = UDim2.fromOffset(wall.width * pixels, wall.height * pixels),
             Parent = session.Gui,
         })
-        session.Overlay = HiveOverlay.new(session.Canvas, wall, { CellHeight = wall.cellHeight * pixels, OnPress = select })
+        session.Overlay = HiveOverlay.new(session.Canvas, wall, { CellHeight = wall.cellHeight * pixels, OnPress = select, Cells = session.Cells })
         session.Overlay.Selected = session.Selected
     end
     session.Canvas.Position = UDim2.fromOffset(free / 2, screen.Y / 2)
@@ -261,6 +262,9 @@ function HiveEditor.close()
     end
     World.hold(false)
     old.Gui:Destroy()
+    if old.Cells then
+        old.Cells:Destroy()
+    end
     workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
     old.Window:SetVisible(true)
 end
@@ -297,6 +301,7 @@ function HiveEditor.open(window)
         Window = window,
         Gui = gui,
         Wall = wall,
+        Cells = HiveCells.new(wall),
         Refresh = refresh,
         Connections = {},
     }
