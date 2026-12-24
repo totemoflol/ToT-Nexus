@@ -17,7 +17,7 @@ local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local Util = require("Core/Util")
 
-local PLACES = { window = "ui.windowplace", button = "ui.buttonplace" }
+local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
 local TABS = { "Home", "Autopilot", "Settings" }
 
 -- What the window remembers (UI/Library.lua).

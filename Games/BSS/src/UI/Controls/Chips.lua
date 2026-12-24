@@ -4,7 +4,7 @@
     title describes all that need it.
 
         page:AddChips({
-            Text = "Go For",
+            Text = "In The Field",
             Columns = 3,
             Items = {
                 { Text = "Bubbles", Flag = "autofarm.farmbubbles" },

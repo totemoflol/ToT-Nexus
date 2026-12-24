@@ -31,7 +31,7 @@ return function(window)
     local tab = window:AddTab({ Name = "Home", Split = true })
     local number = Util.formatNumber
 
-    local status = tab:AddSection("Status")
+    local status = tab:AddCard("Status")
     local now = Widgets.headline(status)
     local tiles = Widgets.tiles(status, { { "Honey / hour", "Honey" }, { "Gained", "Conversions", "Uptime" } })
     local bag = Widgets.meter(status, "Bag")
@@ -46,11 +46,11 @@ return function(window)
     })
 
     -- what comes next: dispensers, planters, Memory Match games and bosses that are switched on
-    local upNext = tab:AddSection("Up Next")
+    local upNext = tab:AddCard("Up Next")
     local lines = Widgets.lines(upNext, UP_NEXT)
 
     -- Quick Actions ------------------------------------------------------------------------------
-    local quick = tab:AddSection("Quick Actions", true)
+    local quick = tab:AddCard("Quick Actions", true)
     -- [Atlas] "Stop Everything" is a switch (runtimeFlags.stop): it pauses everything while on and
     -- leaves every setting as it is.
     local stopSwitch = quick:AddSwitch({
@@ -94,7 +94,7 @@ return function(window)
     })
 
     -- Balance: do the bees convert as fast as the bag fills? (Features/Home/Balance.lua)
-    local balance = tab:AddSection("Balance", true)
+    local balance = tab:AddCard("Balance", true)
     local verdict = Widgets.headline(balance)
     local reason = balance:AddLabel({ Text = " ", Sub = true })
     local collecting = Widgets.meter(balance, "Collecting")

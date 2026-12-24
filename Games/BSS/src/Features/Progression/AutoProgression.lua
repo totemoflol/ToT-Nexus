@@ -1052,7 +1052,7 @@ local function beesStep(step)
         return "done"
     end
     if #Hive.emptyCells() > 0 then
-        local hatched, price = fillCells(target)
+        local _, price = fillCells(target)
         if price then
             setStatus(("Saving for a basic egg (%s honey)"):format(Util.formatNumber(price)))
             logOnce("Auto Progression: " .. statusText)

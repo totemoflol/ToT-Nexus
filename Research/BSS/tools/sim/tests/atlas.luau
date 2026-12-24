@@ -152,6 +152,11 @@ Config.load("Old One")
 SIM.check("switched off, it stays off", Config.get("convert.waitBeforeConverting") == false)
 SIM.check("a list over Atlas's false", Config.isMember("combat.wlstingers", "King Beetle") and not Config.isMember("combat.wlstingers", "Vicious Bee"))
 SIM.settings("autofarm.enabled=false")
+-- converted before ToT Hub could feed bees: Atlas's own switch is still in the file, ours stays off
+FILESYS["AtlasX/configs/Old Two.json"] = [==[{"autoquest":{"feedbees":true,"treats":true,"enabled":true},"atlasx":{"autoquest":{"farm":true}}}]==]
+Config.load("Old Two")
+SIM.check("an old converted config does not start feeding bees", Config.get("autoquest.farm") == true and Config.get("autoquest.feedbees") == false)
+Config.load("Preset 1")
 
 -- pasted
 SIM.check("an Atlas config is told by its text", Config.pastedAtlas(MINE) ~= nil)

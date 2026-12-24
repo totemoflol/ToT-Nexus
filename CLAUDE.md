@@ -1960,12 +1960,12 @@ Offline: test `update` (14 cases), scenes `cheapest` (the shop prices of the gam
 NOT seen live: all of it (the owner did not want his running script touched).
 
 Mini windows, accounts, jelly, feeding, 2026-12-24 (owner: "theres starting to have too many buttons ... like u click on a button to open a config mini ui"; not public before Christmas is
-over; Royal Jelly buying yes; levelling bees only for quests that want it; smarter materials "maybe"; an accounts tab "sure"). All of it checked OFFLINE ONLY, plus read-only looks at the game:
+over; Royal Jelly buying yes; levelling bees only for quests that want it; smarter materials "maybe"; an accounts tab "sure"). Version 1.1.0 (1.0.3 to 1.0.9 were test builds on the branch):
 - Window: 10 tabs (Home, Farming, Combat, Quests, Progression, Planters, Hive, Extras, Accounts, Settings) instead of 13; 2,650 GUI objects at the start instead of 6,400, 720 connections instead of
   1,830. Mini windows are built when first opened and lie on each other (`Window:OpenOverlay` stacks). The search box shows a list of results with the way to each and goes there. Steps of a route
   have a mini window per kind (`Tabs/Progression.lua`, `BUILD`).
-- Round button: starts at the right edge, 40% down; the window leaves room for it (`Window:_buttonRoom`) and never covers it. Saved as `ui.buttonspot`; the old places (`ui.buttonplace`) are forgotten.
-- Test build with its own number (`Test/Version.lua`): push it to `main` alone and only the testers (and copies of 1.0.2 do not) restart into it; `--release` gives the normal build the same number.
+- Round button: starts at the right edge, 40% down; the window leaves room for it (`Window:_buttonRoom`), goes to the left edge when the window is dragged there, always on top. Saved as `ui.buttonspot`; the old places (`ui.buttonplace`) are forgotten.
+- Test build with its own number (`Test/Version.lua`): pushed to `main` alone it reaches only the testers' copies (those of 1.0.2 still look at the normal build's number); `--release` gives the normal build the same number.
 - Accounts (`Features/Misc/Accounts.lua`, `Tabs/Accounts.lua`): each copy writes `AtlasX/accounts/<player>.json` every 5 s and looks into `<player>.orders.json` every 2 s. Orders: stop / go on, convert, farm in a
   field (FarmState override "accounts", 45), use a config, reload, rejoin, join a server; nothing else is ever carried out, each once, for 60 s, only when given after that copy started. Only
   accounts whose executors share a workspace folder see each other.
@@ -1977,8 +1977,12 @@ over; Royal Jelly buying yes; levelling bees only for quests that want it; smart
   `stats.Honeycomb.x5.y4.Bond` counts from the first day, `BeeStats.LvlToTotalBond(8)` = 80,000, a Treat gives 10. Star and Atomic Treats have a TreatValue too: never fed.
 - Use Materials (`Features/Misc/AutoItems.lua`): again when the buff has run out (`Buffs.GetStartTime`, `Dur`), not while a drink of its `OverriddenBy` list runs, never within its cooldown.
 - First start on a device (`UI/Setup.lua`): two questions (hive colour, gear / quests). Only when there was no config at all and no Atlas config.
-Offline: tests `panels`, `settings`, `button`, `roster`, `setup`, `update` ("other"), scenes `jelly`, `feeding`, `materials`, `routeui`. NOT seen live: all of it on a screen, a purchase of more than one jelly at once, a
+Offline: tests `panels`, `settings`, `button`, `roster`, `setup`, `update` ("other"), scenes `jelly`, `feeding`, `materials`, `routeui`.
+Live (totemoflol, Delta, build 138f6b2, as a probe beside the copy that ran, which was not touched): the 10 tabs are built in 0.77 s, 70 mini windows open and close, no text cut off, no error; the search
+takes 2 ms; the jelly, feeding and buff numbers come out right for that account (nothing was bought or fed). NOT seen live: all of it on a screen, a finger, a purchase of more than one jelly at once, a
 feeding, two real accounts, a teleport into another account's server.
+How such a probe works: load the bundle by commit hash with its last `run()` replaced by `return createRequire()`, `Library.new({ GuiName = "ToTProbe" })` and the tabs' modules with it, `window:_put` far off the screen, measure,
+then `TaskManager:CancelAll()` and `window:Destroy()` of that same `require`. Without `Bootstrap` nothing farms, saves or hooks.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
@@ -2038,7 +2042,8 @@ A dev loader is installed in the executor workspace:
   GitHub releases). Unknown Roblox globals are expected.
 - `Research/BSS/tools/sim/` runs the whole of Atlas X offline: `LUAU=<path to luau> python3 Research/BSS/tools/sim/run.py --all`
   (about 140 jobs, four at a time, some minutes: do not change `src/` meanwhile). Bundles are built in memory from the sources, as a release would write them.
-  `panels` opens every mini window and looks for cut-off texts, `settings` checks that every setting has a control the search finds. One test: `run.py play --pre 'MINUTES = 1'`; the names are the files in
+  `panels` opens every mini window and looks for cut-off texts, `settings` checks that every setting has a control the search finds, `upgrade` lets the build that is on
+  `origin/main` now update itself to this one. One test: `run.py play --pre 'MINUTES = 1'`; the names are the files in
   `tests/`. `mock/` is Roblox (classes from the API dump, scheduler, layout, physics, services), `world.luau` a small Bee
   Swarm with stand-ins for the game's modules. Pictures: `run.py look --pictures DIR`, then `node draw.js out.png DIR/*.json`.
   It finds script errors, endless loops, leaks and layout mistakes. It says nothing about the real map, the server's

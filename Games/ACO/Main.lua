@@ -33,7 +33,7 @@ local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local Util = require("Core/Util")
 
-local PLACES = { window = "ui.windowplace", button = "ui.buttonplace" }
+local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
 local TABS = { "Home", "Autopilot", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
@@ -4983,7 +4983,7 @@ MODULES["UI/Controls/Chips"] = function(...)
     title describes all that need it.
 
         page:AddChips({
-            Text = "Go For",
+            Text = "In The Field",
             Columns = 3,
             Items = {
                 { Text = "Bubbles", Flag = "autofarm.farmbubbles" },
@@ -9605,7 +9605,6 @@ Section.__index = Section
 local INFO_COLUMN = 13 -- px the "?" column adds to the right padding (Modern)
 
 local function buildHeader(self)
-    local window = self.Window
     local uicolor = Theme.atlasOverrides() -- [Atlas] _G.uicolor recolours the header
     local header = Create("TextButton", {
         Name = "TextButton",

@@ -3,7 +3,7 @@
     Collectible targets on a field.
 
     Each provider returns a list of BaseParts to walk to. Autofarm asks for
-    the providers its settings enable (Farming > Go For). Where to
+    the providers its settings enable (Farming > Field Targets). Where to
     find each kind is taken from Atlas's readable watchers (original.lua.txt
     v687, handlers 212-220):
 
@@ -274,7 +274,7 @@ Tokens.comboAmount = 0
 Tokens.ignoreHoney = false
 
 --[[
-    Precise groups (Farming > Go For > Finish Groups, autofarm.precisegroup).
+    Precise groups (Farming > Field Targets > Finish Groups, autofarm.precisegroup).
     A Precise token makes three targets within about a second of each other. The groups are told
     apart without any hook, by when each Crosshair part was first seen: a part joins the newest
     group while that has fewer than GROUP_SIZE parts and its last member was first seen no more
@@ -427,7 +427,7 @@ Tokens.Providers = {
             end
         end
         -- ... else leave targets alone while the Precision buff has time left and Precise Convert
-        -- does not need them (Game/PreciseBuff, Go For > Precise Refresh).
+        -- does not need them (Game/PreciseBuff, Field Targets > Precise Refresh).
         if PreciseBuff.skipTargets() then
             return {}
         end

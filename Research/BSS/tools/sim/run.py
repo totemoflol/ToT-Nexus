@@ -48,11 +48,22 @@ def candidates():
     return atlasx_build.candidates(SOURCE)
 
 
+@functools.lru_cache(None)
+def published():
+    """What players have now: the builds and version files on GitHub's main branch, as last fetched."""
+    found = {}
+    for path in atlasx_build.NORMAL_FILES + atlasx_build.TEST_FILES:
+        done = subprocess.run(['git', 'show', 'origin/main:Games/BSS/' + path], cwd=HERE, capture_output=True, text=True)
+        if done.returncode == 0:
+            found[path] = done.stdout
+    return found
+
+
 def run(test, pre='', dist=False, source=SOURCE, pictures=None):
     luau = os.environ.get('LUAU') or shutil.which('luau')
     if not luau:
         sys.exit('Luau was not found: set LUAU to the program (github.com/luau-lang/luau, releases)')
-    dist = dist or test == 'broken'
+    dist = dist or test in ('broken', 'upgrade')
     files = {}
     for folder, _, names in os.walk(source):
         for name in names:
@@ -68,6 +79,9 @@ def run(test, pre='', dist=False, source=SOURCE, pictures=None):
     if test == 'broken':
         url, text = previous_build()
         files[url] = text
+    if test == 'upgrade':
+        files.update({'new:' + path: text for path, text in candidates().items()})
+        files.update({RAW + 'main/Games/BSS/' + path: text for path, text in published().items()})
     parts = ['DIST = true' if dist else '', pre]
     parts += [read(os.path.join(HERE, 'mock', name + '.luau')) for name in MOCK]
     parts += ['do'] + ['SIM.http[%s] = %s' % (json.dumps(k), quote(v)) for k, v in sorted(files.items())] + ['end']
@@ -147,6 +161,7 @@ def whole_round():
         'same', 'new', 'new" BETA = "yes', 'quiet', 'busy', 'busy" FOREVER = "yes', 'typing', 'broken',
         'broken" BREAKS = "compile', 'older', 'off', 'shared', 'gone', 'offline',
         'other', 'other" BETA = "yes')]
+    jobs += [('upgrade', '', True), ('upgrade', 'BETA = true', True)]
     old = atlasx_build.stale(SOURCE, ('src/Manifest.lua',) + atlasx_build.TEST_FILES)
     good = not old
     print('%-5sthe test build is made from these sources %s' % ('FAIL' if old else 'ok', ' '.join(old)), flush=True)

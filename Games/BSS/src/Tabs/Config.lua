@@ -45,7 +45,7 @@ local LESS_LAG = {
     { Text = "Hide The Game UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; this window stays" },
     { Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = "Other players and their bees. The one you follow (Follow Player) stays" },
     { Text = "Hide Bees", Flag = "antilag.hidebees", Tooltip = "All bees, yours too: they still collect and fight, this device just does not draw them or work out where they fly" },
-    { Text = "Hide Flowers", Flag = "antilag.hideflowers", Tooltip = "Not done while Leaves (Farming > Go For) is on" },
+    { Text = "Hide Flowers", Flag = "antilag.hideflowers", Tooltip = "Not done while Leaves (Farming > Field Targets) is on" },
     { Text = "Hide Decorations", Flag = "antilag.hidedecorations", Tooltip = "Not drawn any more, but still something to stand on" },
     { Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" },
 }

@@ -48,7 +48,6 @@ Section.__index = Section
 local INFO_COLUMN = 13 -- px the "?" column adds to the right padding (Modern)
 
 local function buildHeader(self)
-    local window = self.Window
     local uicolor = Theme.atlasOverrides() -- [Atlas] _G.uicolor recolours the header
     local header = Create("TextButton", {
         Name = "TextButton",

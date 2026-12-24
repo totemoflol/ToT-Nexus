@@ -62,6 +62,41 @@ SIM.check("which is forgotten after 4 s", config.get("vars.walkspeed") == 77)
 press(reset, 0.5)
 SIM.check("the second press resets", config.get("vars.walkspeed") ~= 77)
 
+-- a box for honey: "1.5b" is as good as 1500000000
+local money = SIM.find(SIM.open("Progression", "Spend At Most"), function(object)
+    return object:IsA("TextBox")
+end)
+local function type_(text)
+    money:CaptureFocus()
+    money.Text = text
+    SIM.unfocus(true)
+    SIM.run(0.2)
+    return config.get("progression.jellylimit"), money.Text
+end
+SIM.check("it shows 1B", money.Text == "1B")
+SIM.check("1.5b", type_("1.5b") == 1.5e9 and money.Text == "1.5B")
+SIM.check("500 M", type_("500 M") == 5e8 and money.Text == "500M")
+SIM.check("plain numbers, with commas too", type_("250000") == 250000 and type_("2,000,000") == 2e6)
+SIM.check("anything else leaves it", type_("a lot") == 2e6 and type_("5 bananas") == 2e6 and money.Text == "2M")
+window:CloseOverlays()
+
+-- a feature's row: its switch switches, the rest of it opens the mini window, which has the switch as well
+local row = SIM.open("Farming", "Make Honey")
+press(SIM.named(row, "Power"))
+SIM.check("the switch of the row", config.get("convert.convertHoney") == false and #window.Layers == 0)
+press(row)
+local panel = window.OverlayPanel
+SIM.check("a press on the name opens it", #window.Layers == 1 and panel.Title.Text == "Make Honey")
+press(SIM.named(panel, "Power"))
+SIM.check("the switch in there", config.get("convert.convertHoney") == true)
+SIM.press(panel:FindFirstChild("Title")) -- a press on the panel is no press beside it
+SIM.run(0.3)
+SIM.check("it stays open", #window.Layers == 1)
+local place, size = window.Main.AbsolutePosition, window.Main.AbsoluteSize
+SIM.click(place.X + size.X - 12, place.Y + size.Y / 2)
+SIM.run(0.5)
+SIM.check("a press beside it closes it", #window.Layers == 0)
+
 -- Mini Status
 window:SetVisible(false)
 SIM.run(1)

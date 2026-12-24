@@ -217,8 +217,8 @@ return function(window)
         end,
     })
     field:AddFeature({
-        Text = "Go For",
-        Tooltip = "What the farmer walks to besides tokens",
+        Text = "Field Targets",
+        Tooltip = "What the farmer goes to besides tokens",
         Detail = Notes.on(GO_FOR),
         Wide = true,
         Settings = function(page)
