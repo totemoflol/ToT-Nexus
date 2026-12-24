@@ -1805,10 +1805,20 @@ Live (BJDHC1, test build dd636bd, 3 min): the Mondo Chick was up: Cactus Field a
 Stump left out for its snail; order shown and fitting: Mushroom 40 min, Dandelion 52, Cactus 70, so no trip. NOT seen live: a trip to a badge by the
 new order, deaths not closing a field, a lost fight. Open: what killed it on the Mountain Top twice at 11:47, with no Mondo Chick logged.
 
-Blue hives farm blue fields, 2026-12-24 (owner: "this acc and my accs are blue field, so it should do pine tree"): Farm Best Field with Field Colour
-"Any" takes the route's Hive Colour (`fieldColor` in AutoProgression.lua); `Safety.substitute` keeps the colour of the field that is left. "Blue Alt" is
-on Blue now: the owner prefers Pine Tree to the faster Mountain Top measured above, do not change it back. Offline scene `hivecolour`. Live (BJDHC1, only
-the setting, old build): Pine Tree at once, first 595 pollen a second with two Mantises (2 hits, health 66), then 1411 without them, no hit in 50 s.
+Field Choice, 2026-12-24 (owner: a dropdown at the field chooser with best blue / red / white, "maybe a versatile option that can check what bees u
+have then choose a field"; "im too early to farm full blue"): Farming > Field Choice (`autofarm.fieldchoice`, `Features/Farming/FieldChoice.lua`): The Field
+Above (field1, also what the route sets) / Best For My Bees / Best Blue, Red, White Field. Asked by `Autofarm.chosenField` when nothing overrides. It
+replaces Auto Progression's Farm Best Field and Field Colour (`progression.bestfield`, `fieldcolor` stay in Defaults, unused; `migrateBestField`).
+- `Game/FieldScore.lua` works the score out from the game's data: `FlowerZones.<field>` holds Red / White / Blue and Small / Medium / Large shares and
+  GeneralMultiplier; BeeTypes GatherAmount, GatherTime, <Colour>GatherBonus (2); BeeStats: +5% a level, gifted +50%; collector Powers; lasting PollenBonus.
+  Three numbers are ours, fitted to the seven speeds measured on BJDHC1: with its 28 bees 2791 Mountain Top, 2156 Pine Tree, 2041 Cactus, 1696 Pumpkin,
+  1338 Bamboo, 1095 Pineapple, 607 Blue Flower (measured 2160, 1350, 1800, 1514, 1243, 777, 436: only Pine Tree is too high). The step to a one-colour
+  field at about 60% bees of that colour is a guess, never measured. Changes field only for 5% more. Stump is never taken (its snail).
+- `Safety.substitute` stays colour blind: keeping the colour sent a hurt character from the Mantis in Pine Tree to the Rhino Beetle in Bamboo (offline).
+"Blue Alt" is on Best For My Bees. Offline scene `fieldchoice`. Full round 75 ok.
+Live (BJDHC1, test build 17c509d): the saved Farm Best Field became Best For My Bees; Mountain Top chosen with the reason in the tab, nothing cut off,
+2483 pollen a second over 25 s; Best Blue / Red / White picked Pine Tree, Rose, Pumpkin. NOT seen live: a hive of one colour, 35+ bees, Mountain Top
+closed by the Mondo Chick with this choice.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
