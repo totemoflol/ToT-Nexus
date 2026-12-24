@@ -10,14 +10,17 @@
     The buttons lie on the screen, not in the world: the camera looks straight at the hive, so a flat
     frame of the right size covers it exactly. A see-through sheet behind them keeps every other tap
     from the game (its own hive menu, walking). The flying bees are off the screen meanwhile: they come
-    home and hover right before the cells.
+    home and hover right before the cells. "Hide Old Faces" (hive.hidefaces) does the same to the faces of
+    the bees that are there, so only the planned ones have one. It stays that way for the next time.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local BeePicker = require("UI/BeePicker")
+local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
 local Env = require("Core/Env")
+local Hive = require("Game/Hive")
 local HiveOverlay = require("UI/HiveOverlay")
 local HiveCells = require("Game/HiveCells")
 local HivePlan = require("Game/HivePlan")
@@ -39,6 +42,7 @@ local ROOM = 1.08 -- free space round the hive
 local REFRESH = 1 -- s
 local MESSAGE = 4 -- s
 local ROW, GAP, PAD = 28, 6, 12
+local FACES = 112 -- px, the width of Hide Old Faces beside the title
 
 local session = nil
 
@@ -102,11 +106,17 @@ local function buildPanel(gui)
         properties.Parent = panel
         return Create.text(properties)
     end
-    line("Title", 9, 18, { Text = "Hive Editor", Font = Theme.Fonts.Bold, TextSize = 15 })
-    session.Status = line("Status", 26, 26, { Text = "", TextSize = 11, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+    line("Title", 9, 18, { Text = "Hive Editor", Font = Theme.Fonts.Bold, TextSize = 15 }).Size = UDim2.new(1, -2 * PAD - FACES - GAP, 0, 18)
+    local _, facesLabel = button(panel, "Faces", "", nil, UDim2.new(1, -PAD - FACES, 0, 6), UDim2.fromOffset(FACES, 24), function()
+        local hide = not Config.get("hive.hidefaces")
+        Config.set("hive.hidefaces", hide)
+        say(hide and "Only the new bees have a face now" or "Your bees have their faces back")
+    end)
+    session.FacesLabel = facesLabel
+    session.Status = line("Status", 31, 26, { Text = "", TextSize = 11, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
 
     -- name and Save
-    local top = 56
+    local top = 60
     local box = Create("Frame", {
         Name = "SaveAs",
         BackgroundColor3 = "@Control",
@@ -196,6 +206,14 @@ local function refresh()
             and ("%d of %d planned bees ready"):format(result.matchedTotal, result.wantedTotal)
         or "No bees planned yet"
     session.BuildLabel.Text = HivePlans.building() and "Stop Building" or "Build"
+    local hide = Config.get("hive.hidefaces") == true
+    session.FacesLabel.Text = hide and "Show Old Faces" or "Hide Old Faces"
+    if hide and not session.ShowFaces then
+        session.ShowFaces = HiveCells.hideFaces(session.Hive)
+    elseif not hide and session.ShowFaces then
+        session.ShowFaces()
+        session.ShowFaces = nil
+    end
     local key = session.Selected
     local view = key and views[key]
     session.Hint.Visible = view == nil
@@ -267,8 +285,11 @@ function HiveEditor.close()
     if old.Cells then
         old.Cells:Destroy()
     end
-    if old.Bees then
-        OffScreen.show(old.Bees)
+    if old.ShowBees then
+        old.ShowBees()
+    end
+    if old.ShowFaces then
+        old.ShowFaces()
     end
     workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
     old.Window:SetVisible(true)
@@ -306,14 +327,13 @@ function HiveEditor.open(window)
         Window = window,
         Gui = gui,
         Wall = wall,
+        Hive = Hive.owned(),
         Cells = HiveCells.new(wall),
-        Bees = workspace:FindFirstChild("Bees"),
         Refresh = refresh,
         Connections = {},
     }
-    if session.Bees then
-        OffScreen.hide(session.Bees)
-    end
+    local bees = workspace:FindFirstChild("Bees")
+    session.ShowBees = bees and OffScreen.hide(bees)
     window:SetVisible(false)
     window.Toggle.Button.Visible = false -- it would lie on the hive
     buildPanel(gui)

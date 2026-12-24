@@ -479,7 +479,7 @@ do
         local guis = {}
         for _, root in ipairs(GUIROOTS) do
             for i, g in ipairs(root.ch) do
-                if g.cls.isa.LayerCollector and P(g, "Enabled") then
+                if g.cls.isa.ScreenGui and P(g, "Enabled") then -- a SurfaceGui hangs in the world
                     table.insert(guis, g)
                 end
             end

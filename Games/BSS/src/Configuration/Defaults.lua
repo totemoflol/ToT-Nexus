@@ -342,6 +342,7 @@ return {
         saved = {}, -- the player's own hives: name -> { ["x,y"] = "PreciseBee" }
         savedname = "", -- the one loaded or saved last
         ghost = false, -- Show Plan On My Hive
+        hidefaces = false, -- Hive Editor: only the new bees have a face
         comp = "Choose a comp", -- the comp last loaded in the Hive tab's Comps section (Game/HiveComps); loading never starts building
         autobuild = false, -- Auto Build Hive
         rjbudget = 0, -- the most Royal Jelly Auto Build may use in total

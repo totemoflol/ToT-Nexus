@@ -10,6 +10,9 @@
                                                         -- true as fourth: faint. Returns true: it stands there
         cells:Show("3,4", nil)                          -- away, the slot's own cell is back
         cells:Destroy()
+
+        local show = HiveCells.hideFaces(hive)          -- the bees that are there lose their faces, their level and
+        show()                                          -- a gifted star with them; the plain cells stay. And back
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -25,6 +28,7 @@ HiveCells.FRONT = 2.25 -- studs from a bee's place to just before such a cell
 local FORWARD = 0.5 -- studs before the hive's own cells: a planned one stands out a little
 local FAINT = 0.5 -- transparency in a slot that is not unlocked
 local PARTS = { "Cell", "Backplate", "Faceplate" }
+local FACE = { "Faceplate", "LevelPart", "GiftedCell" } -- in a cell: everything that says which bee it is
 
 local pattern = nil -- { { part, offset to the bee's place }, ... }
 
@@ -93,7 +97,7 @@ function HiveCells:Show(key, beeType, cell, faint)
     local shown = self.Shown[key]
     if shown and (shown.Bee ~= beeType or shown.Real ~= cell) then
         shown.Model:Destroy()
-        OffScreen.show(shown.Real)
+        shown.Back()
         shown, self.Shown[key] = nil, nil
     end
     if not (beeType and cell) then
@@ -107,7 +111,7 @@ function HiveCells:Show(key, beeType, cell, faint)
         end
         shown.Bee = beeType
         self.Shown[key] = shown
-        OffScreen.hide(cell)
+        shown.Back = OffScreen.hide(cell)
     end
     if shown.Faint ~= faint then
         shown.Faint = faint
@@ -122,6 +126,17 @@ function HiveCells:Destroy()
         self:Show(key, nil)
     end
     self.Folder:Destroy()
+end
+
+function HiveCells.hideFaces(hive)
+    return OffScreen.hide(hive.Cells, function(object)
+        for _, name in ipairs(FACE) do
+            if object.Name == name or object:FindFirstAncestor(name) then
+                return true
+            end
+        end
+        return false
+    end)
 end
 
 return HiveCells

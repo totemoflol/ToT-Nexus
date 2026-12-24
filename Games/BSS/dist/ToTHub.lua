@@ -2298,6 +2298,7 @@ return {
         saved = {}, -- the player's own hives: name -> { ["x,y"] = "PreciseBee" }
         savedname = "", -- the one loaded or saved last
         ghost = false, -- Show Plan On My Hive
+        hidefaces = false, -- Hive Editor: only the new bees have a face
         comp = "Choose a comp", -- the comp last loaded in the Hive tab's Comps section (Game/HiveComps); loading never starts building
         autobuild = false, -- Auto Build Hive
         rjbudget = 0, -- the most Royal Jelly Auto Build may use in total
@@ -23563,6 +23564,9 @@ BUNDLED_MODULES["Game/HiveCells"] = function(...)
                                                         -- true as fourth: faint. Returns true: it stands there
         cells:Show("3,4", nil)                          -- away, the slot's own cell is back
         cells:Destroy()
+
+        local show = HiveCells.hideFaces(hive)          -- the bees that are there lose their faces, their level and
+        show()                                          -- a gifted star with them; the plain cells stay. And back
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -23578,6 +23582,7 @@ HiveCells.FRONT = 2.25 -- studs from a bee's place to just before such a cell
 local FORWARD = 0.5 -- studs before the hive's own cells: a planned one stands out a little
 local FAINT = 0.5 -- transparency in a slot that is not unlocked
 local PARTS = { "Cell", "Backplate", "Faceplate" }
+local FACE = { "Faceplate", "LevelPart", "GiftedCell" } -- in a cell: everything that says which bee it is
 
 local pattern = nil -- { { part, offset to the bee's place }, ... }
 
@@ -23646,7 +23651,7 @@ function HiveCells:Show(key, beeType, cell, faint)
     local shown = self.Shown[key]
     if shown and (shown.Bee ~= beeType or shown.Real ~= cell) then
         shown.Model:Destroy()
-        OffScreen.show(shown.Real)
+        shown.Back()
         shown, self.Shown[key] = nil, nil
     end
     if not (beeType and cell) then
@@ -23660,7 +23665,7 @@ function HiveCells:Show(key, beeType, cell, faint)
         end
         shown.Bee = beeType
         self.Shown[key] = shown
-        OffScreen.hide(cell)
+        shown.Back = OffScreen.hide(cell)
     end
     if shown.Faint ~= faint then
         shown.Faint = faint
@@ -23675,6 +23680,17 @@ function HiveCells:Destroy()
         self:Show(key, nil)
     end
     self.Folder:Destroy()
+end
+
+function HiveCells.hideFaces(hive)
+    return OffScreen.hide(hive.Cells, function(object)
+        for _, name in ipairs(FACE) do
+            if object.Name == name or object:FindFirstAncestor(name) then
+                return true
+            end
+        end
+        return false
+    end)
 end
 
 return HiveCells
@@ -26229,9 +26245,9 @@ BUNDLED_MODULES["Game/OffScreen"] = function(...)
     Takes something of the game off this screen for a while and gives it back exactly as it was. Nothing is
     deleted or moved, so the game's own scripts keep working with it.
 
-        OffScreen.hide(instance)     -- it, everything in it and whatever the game puts into it meanwhile;
-                                     -- counted: hidden twice, it has to be shown twice
-        OffScreen.show(instance)
+        local show = OffScreen.hide(instance)           -- it, everything in it and whatever the game puts into it meanwhile
+        local show = OffScreen.hide(instance, wanted)   -- of all that only the objects wanted(object) is true for
+        show()                                          -- as it was; what two have hidden is back when both have shown it
 ]]
 
 local OffScreen = {}
@@ -26239,76 +26255,67 @@ local OffScreen = {}
 -- everything drawn that has a LocalTransparencyModifier
 local FADING = { "BasePart", "Decal", "ParticleEmitter", "Trail", "Beam", "Fire", "Smoke", "Sparkles" }
 
-local hidden = {} -- instance -> { Count = 1, Before = { [object] = what it was }, Added, Removing }
+local hidden = {} -- object -> { Count = how many hide it, Property, Before = what it was }
 
-local function take(object, before)
-    if before[object] ~= nil then
-        return
-    end
-    if object:IsA("LayerCollector") then
-        before[object] = object.Enabled
-        object.Enabled = false
-        return
-    end
-    for _, class in ipairs(FADING) do
-        if object:IsA(class) then
-            before[object] = object.LocalTransparencyModifier
-            object.LocalTransparencyModifier = 1
-            return
-        end
-    end
-end
-
-local function give(object, before)
-    local value = before[object]
-    if value == nil then
-        return
-    end
-    before[object] = nil
-    if object:IsA("LayerCollector") then
-        object.Enabled = value
-    else
-        object.LocalTransparencyModifier = value
-    end
-end
-
-function OffScreen.hide(instance)
-    local entry = hidden[instance]
+local function take(object)
+    local entry = hidden[object]
     if entry then
         entry.Count += 1
-        return
+        return true
     end
-    local before = {}
-    hidden[instance] = {
-        Count = 1,
-        Before = before,
-        Added = instance.DescendantAdded:Connect(function(object) -- a boosted bee gets new sparkles all the time
-            take(object, before)
-        end),
-        Removing = instance.DescendantRemoving:Connect(function(object) -- the game may want it somewhere else
-            give(object, before)
-        end),
-    }
-    take(instance, before)
-    for _, object in ipairs(instance:GetDescendants()) do
-        take(object, before)
+    local property, value = nil, nil
+    if object:IsA("LayerCollector") then
+        property, value = "Enabled", false
+    else
+        for _, class in ipairs(FADING) do
+            if object:IsA(class) then
+                property, value = "LocalTransparencyModifier", 1
+                break
+            end
+        end
+    end
+    if not property then
+        return false
+    end
+    hidden[object] = { Count = 1, Property = property, Before = object[property] }
+    object[property] = value
+    return true
+end
+
+local function give(object)
+    local entry = hidden[object]
+    entry.Count -= 1
+    if entry.Count == 0 then
+        hidden[object] = nil
+        object[entry.Property] = entry.Before
     end
 end
 
-function OffScreen.show(instance)
-    local entry = hidden[instance]
-    if not entry then
-        return
+function OffScreen.hide(instance, wanted)
+    local mine = {} -- object -> true
+    local function add(object)
+        if not mine[object] and (not wanted or wanted(object)) then
+            mine[object] = take(object) or nil
+        end
     end
-    entry.Count -= 1
-    if entry.Count > 0 then
-        return
+    local function remove(object)
+        if mine[object] then
+            mine[object] = nil
+            give(object)
+        end
     end
-    hidden[instance] = nil
-    entry.Added:Disconnect()
-    entry.Removing:Disconnect()
-    for object in pairs(entry.Before) do
-        give(object, entry.Before)
+    local added = instance.DescendantAdded:Connect(add) -- a boosted bee gets new sparkles all the time
+    local removing = instance.DescendantRemoving:Connect(remove) -- the game may want it somewhere else
+    add(instance)
+    for _, object in ipairs(instance:GetDescendants()) do
+        add(object)
+    end
+    return function()
+        added:Disconnect()
+        removing:Disconnect()
+        for object in pairs(mine) do
+            remove(object)
+        end
     end
 end
 
@@ -38416,14 +38423,17 @@ BUNDLED_MODULES["UI/HiveEditor"] = function(...)
     The buttons lie on the screen, not in the world: the camera looks straight at the hive, so a flat
     frame of the right size covers it exactly. A see-through sheet behind them keeps every other tap
     from the game (its own hive menu, walking). The flying bees are off the screen meanwhile: they come
-    home and hover right before the cells.
+    home and hover right before the cells. "Hide Old Faces" (hive.hidefaces) does the same to the faces of
+    the bees that are there, so only the planned ones have one. It stays that way for the next time.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local BeePicker = require("UI/BeePicker")
+local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
 local Env = require("Core/Env")
+local Hive = require("Game/Hive")
 local HiveOverlay = require("UI/HiveOverlay")
 local HiveCells = require("Game/HiveCells")
 local HivePlan = require("Game/HivePlan")
@@ -38445,6 +38455,7 @@ local ROOM = 1.08 -- free space round the hive
 local REFRESH = 1 -- s
 local MESSAGE = 4 -- s
 local ROW, GAP, PAD = 28, 6, 12
+local FACES = 112 -- px, the width of Hide Old Faces beside the title
 
 local session = nil
 
@@ -38508,11 +38519,17 @@ local function buildPanel(gui)
         properties.Parent = panel
         return Create.text(properties)
     end
-    line("Title", 9, 18, { Text = "Hive Editor", Font = Theme.Fonts.Bold, TextSize = 15 })
-    session.Status = line("Status", 26, 26, { Text = "", TextSize = 11, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+    line("Title", 9, 18, { Text = "Hive Editor", Font = Theme.Fonts.Bold, TextSize = 15 }).Size = UDim2.new(1, -2 * PAD - FACES - GAP, 0, 18)
+    local _, facesLabel = button(panel, "Faces", "", nil, UDim2.new(1, -PAD - FACES, 0, 6), UDim2.fromOffset(FACES, 24), function()
+        local hide = not Config.get("hive.hidefaces")
+        Config.set("hive.hidefaces", hide)
+        say(hide and "Only the new bees have a face now" or "Your bees have their faces back")
+    end)
+    session.FacesLabel = facesLabel
+    session.Status = line("Status", 31, 26, { Text = "", TextSize = 11, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
 
     -- name and Save
-    local top = 56
+    local top = 60
     local box = Create("Frame", {
         Name = "SaveAs",
         BackgroundColor3 = "@Control",
@@ -38602,6 +38619,14 @@ local function refresh()
             and ("%d of %d planned bees ready"):format(result.matchedTotal, result.wantedTotal)
         or "No bees planned yet"
     session.BuildLabel.Text = HivePlans.building() and "Stop Building" or "Build"
+    local hide = Config.get("hive.hidefaces") == true
+    session.FacesLabel.Text = hide and "Show Old Faces" or "Hide Old Faces"
+    if hide and not session.ShowFaces then
+        session.ShowFaces = HiveCells.hideFaces(session.Hive)
+    elseif not hide and session.ShowFaces then
+        session.ShowFaces()
+        session.ShowFaces = nil
+    end
     local key = session.Selected
     local view = key and views[key]
     session.Hint.Visible = view == nil
@@ -38673,8 +38698,11 @@ function HiveEditor.close()
     if old.Cells then
         old.Cells:Destroy()
     end
-    if old.Bees then
-        OffScreen.show(old.Bees)
+    if old.ShowBees then
+        old.ShowBees()
+    end
+    if old.ShowFaces then
+        old.ShowFaces()
     end
     workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
     old.Window:SetVisible(true)
@@ -38712,14 +38740,13 @@ function HiveEditor.open(window)
         Window = window,
         Gui = gui,
         Wall = wall,
+        Hive = Hive.owned(),
         Cells = HiveCells.new(wall),
-        Bees = workspace:FindFirstChild("Bees"),
         Refresh = refresh,
         Connections = {},
     }
-    if session.Bees then
-        OffScreen.hide(session.Bees)
-    end
+    local bees = workspace:FindFirstChild("Bees")
+    session.ShowBees = bees and OffScreen.hide(bees)
     window:SetVisible(false)
     window.Toggle.Button.Visible = false -- it would lie on the hive
     buildPanel(gui)

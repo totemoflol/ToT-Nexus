@@ -1562,6 +1562,47 @@ function SCENES.hiveeditor()
     tap(SIM.named(panel, "Undo"))
     SIM.check("undone", HivePlans.current()["3,4"] == "HastyBee")
 
+    -- only the new bees have a face
+    local faces = SIM.named(panel, "Faces")
+    local function faceless(planned) -- rim and plate are left of every bee, nothing of those in `planned`
+        for _, cell in ipairs(ownCells:GetChildren()) do
+            if cell:FindFirstChild("Backplate") and drawn(cell) ~= (planned[cell.Name] and 0 or 2) then
+                return false
+            end
+        end
+        return true
+    end
+    SIM.check("a button for the old faces", faces.Label.Text == "Hide Old Faces")
+    tap(faces)
+    SIM.check("they are gone, the plain cells are not", faceless({ ["C1,1"] = true, ["C3,4"] = true }))
+    SIM.check("it turns them back on", faces.Label.Text == "Show Old Faces" and config.get("hive.hidefaces") == true)
+    SIM.check("the new bee has its face", standing("3,4").Faceplate.Decal.LocalTransparencyModifier == 0 and standing("3,4").Faceplate.Decal.Transparency == 0)
+    if SNAP then SIM.snap("editor2") end
+    tap(SIM.named(gui, "Cell_2,1"))
+    tap(bee("Bumble"))
+    SIM.check("a bee planned over a plain cell", standing("2,1") ~= nil and drawn(ownCells["C2,1"]) == 0)
+    tap(bee("Bumble"))
+    SIM.check("taken out again: the plain cell is back, the old face is not", standing("2,1") == nil and drawn(ownCells["C2,1"]) == 2)
+    local hatched = world.mk("Part", { Name = "Faceplate" }, ownCells["C1,7"])
+    local itsFace = world.mk("Decal", { Name = "Decal" }, hatched)
+    SIM.run(0.05)
+    SIM.check("a bee that hatches meanwhile has none either", itsFace.LocalTransparencyModifier == 1)
+    hatched:Destroy()
+
+    -- the panel on small screens
+    for _, size in ipairs({ { 640, 360 }, { 844, 390 }, { 390, 844 }, { 1180, 820 }, { 1280, 720 } }) do
+        SIM.view(size[1], size[2])
+        SIM.run(0.3)
+        local title, status, list = SIM.named(panel, "Title"), SIM.named(panel, "Status"), SIM.named(panel, "List")
+        local label = faces.Label
+        SIM.check(("%d x %d: title and button side by side, no text cut off"):format(size[1], size[2]),
+            title.AbsolutePosition.X + title.TextBounds.X <= faces.AbsolutePosition.X and label.TextBounds.X <= label.AbsoluteSize.X
+                and faces.AbsolutePosition.X + faces.AbsoluteSize.X <= panel.AbsolutePosition.X + panel.AbsoluteSize.X)
+        SIM.check("the lines below keep off it, the bees have room",
+            status.AbsolutePosition.Y >= faces.AbsolutePosition.Y + faces.AbsoluteSize.Y and status.AbsolutePosition.Y + status.AbsoluteSize.Y <= panel.SaveAs.AbsolutePosition.Y
+                and list.AbsoluteSize.Y >= 100)
+    end
+
     panel.SaveAs.Input.Text = "My Test"
     tap(SIM.named(panel, "Save"))
     SIM.check("saved by name", table.find(HivePlans.names(), "My Test") ~= nil)
@@ -1601,6 +1642,7 @@ function SCENES.hiveeditor()
     SIM.check("it shows what is missing and nothing else", standing("3,4") ~= nil and standing("2,2") == nil)
     SIM.check("its edges lie before the cells", preview.Adornee.Position.Z < standing("3,4").Cell.Position.Z - 2.37 / 2)
     SIM.check("the old bee is gone there as well", standing("1,1") ~= nil and drawn(ownCells["C1,1"]) == 0)
+    SIM.check("the others keep their faces there", drawn(ownCells["C2,1"]) == 6)
     local function layers()
         local count = 0
         for _, child in ipairs(camera:GetChildren()) do
@@ -1611,6 +1653,7 @@ function SCENES.hiveeditor()
     Editor.open(window)
     SIM.run(0.3)
     SIM.check("the editor opened over it: both for a moment", layers() == 2 and drawn(ownCells["C1,1"]) == 0)
+    SIM.check("it hides the old faces again, as it was left", drawn(ownCells["C2,1"]) == 2)
     SIM.run(3)
     SIM.check("the preview leaves, the old bee does not come back for that", layers() == 1 and drawn(ownCells["C1,1"]) == 0)
     Editor.close()
@@ -1622,11 +1665,13 @@ function SCENES.hiveeditor()
 
     -- a server where no hive holds a bee yet, nothing to copy: drawn flat, with the same plate and sign
     local HiveOverlay = SIM.require("UI/HiveOverlay")
-    local flat = HiveOverlay.new(world.mk("Frame", { Size = UDim2.fromOffset(300, 600) }, gethui()), wall, { CellHeight = 40 })
+    local paper = world.mk("ScreenGui", { Name = "Paper" }, gethui())
+    local flat = HiveOverlay.new(world.mk("Frame", { Size = UDim2.fromOffset(300, 600) }, paper), wall, { CellHeight = 40 })
     flat:Update(HivePlans.view())
     local flatCell = flat.Cells["3,4"]
     SIM.check("without one to copy it is drawn flat", flatCell.Ghost.Visible and flatCell.Ghost.Image == hasty.Symbol and flatCell.Ghost.ImageColor3 == hasty.Tint
         and flatCell.Button.BackgroundColor3 == hasty.Plate)
+    paper:Destroy()
 
     -- unloaded with the preview on and the editor open
     config.set("hive.ghost", true)
@@ -1634,6 +1679,11 @@ function SCENES.hiveeditor()
     Editor.open(window)
     SIM.run(0.5)
     SIM.check("covered", layers() == 2 and drawn(ownCells["C1,1"]) == 0 and not onScreen(first))
+    local again = SIM.named(SIM.named(gethui(), "AtlasXHiveEditor"), "Faces")
+    tap(again)
+    SIM.check("the old faces are back at a press", again.Label.Text == "Hide Old Faces" and drawn(ownCells["C2,1"]) == 6 and drawn(ownCells["C1,1"]) == 0)
+    tap(again)
+    SIM.check("and gone at the next", drawn(ownCells["C2,1"]) == 2)
     getgenv().AtlasX.Unload()
     SIM.run(1)
     SIM.check("unloading gives the camera back", camera.CameraType == Enum.CameraType.Custom and SIM.named(gethui(), "AtlasXHiveEditor") == nil)
