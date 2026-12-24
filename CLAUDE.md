@@ -1918,7 +1918,8 @@ Quest items, donations, progress bars, 2026-12-24 (owner: "below quests section 
   (`autoquest.useitems`, off by default: it uses them up): an item of the hotbar (`GameModules.active`, read from PlayerActives), one at a time while Autofarm
   stands in a field, the next only when the quest counted the last. Food (EggTypes TreatValue) is not fed (the owner put feeding off).
 - Wind Shrine: a quest gets its own item and amount (it was the item set in Extras). `WindShrineDonation` takes EggTypes keys ("CloudVial"), as the game's own
-  window sends; "Cloud Vial" was sent before, also by Give Cloud Vials. Things a quest wants go one after another; one that does not count waits.
+  window sends; "Cloud Vial" was sent before, also by Give Cloud Vials. The shrine
+  takes ONE donation an hour, whatever it is (`StatTools.GetLastCooldownTime(stats, "WindShrine")`, seen live: a second one was refused, nothing lost); no trip before.
 - Everything that needs no field (`along`) is done next to the first task with a field: tokens, items, donations, Memory Match, puffshrooms, ants.
 - A `TaskManager:Loop` step that returns false ENDS the loop: Goo Comes From "Gumdrops" had never dropped one. Wrap such a step in a function.
 - Quests > Quest Progress (`UI/QuestList.lua` on `UI/Bar.lua`, shared with the hive comps; `QuestFarming.overview`): the open quests of the chosen givers.

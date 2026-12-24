@@ -21021,7 +21021,8 @@ BUNDLED_MODULES["Features/Toys/WindShrine"] = function(...)
     donations": WindShrineDonation(item, amount) then WindShrineTrigger).
 
     A quest that wants a donation (Quests > Wind Shrine) gets exactly what it asks for; the item and
-    amount set in the tab are for the timer. The game takes its own item names ("CloudVial").
+    amount set in the tab are for the timer. The game takes its own item names ("CloudVial") and one
+    donation an hour, whatever it is: there is no trip before that hour is over.
 
     When a "Wind Shrine" object exists in workspace.NPCs or workspace.Toys
     the character walks there first; otherwise only the remotes are used.
@@ -21030,6 +21031,7 @@ BUNDLED_MODULES["Features/Toys/WindShrine"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Movement = require("Game/Movement")
@@ -21045,6 +21047,7 @@ local nextVials = 0
 local VIAL_ITEM = "CloudVial"
 local VIAL_MIN = 3 -- Atlas donates Cloud Vials once it has 3
 local VIAL_RECHECK = 300 -- seconds between two vial donations
+local REST_LOOK = 60 -- seconds between two looks at how long the shrine still rests
 local COUNT_SECONDS = 60 -- the quest shows a donation long before that
 local TRIP_WAIT = 15 -- seconds before another try when the shrine was not reached
 
@@ -21060,6 +21063,31 @@ local function shrinePosition()
         end
     end
     return nil
+end
+
+-- Seconds until the shrine takes something again; 0 too when that cannot be told.
+local function restSeconds()
+    local length = game:GetService("ReplicatedStorage"):FindFirstChild("WindShrineCooldown")
+    local module, stats = GameModules.get("StatTools"), GameModules.stats()
+    if not (length and stats and module and type(module.GetLastCooldownTime) == "function") then
+        return 0
+    end
+    local ok, last = Env.gameCall(module.GetLastCooldownTime, stats, "WindShrine")
+    if not ok or type(last) ~= "number" then
+        return 0
+    end
+    return math.max(length.Value - (workspace:GetServerTimeNow() - last), 0)
+end
+
+-- os.clock() of the next look at the shrine's hour: Ready is asked all the time.
+local restsUntil = 0
+local function takesDonation()
+    if os.clock() < restsUntil then
+        return false
+    end
+    local rest = restSeconds()
+    restsUntil = rest > 0 and os.clock() + math.min(rest + 1, REST_LOOK) or 0
+    return rest <= 0
 end
 
 -- Donates `amount` of `item` (walking to the shrine first when it can be found).
@@ -21102,7 +21130,8 @@ function WindShrine.donate(job)
     local amount = quest and quest.amount or math.max(math.floor(Config.get("toys.windshrineamount")), 1)
     local ok, why = WindShrine.donateItem(job, item, amount)
     given, givenAt = ok and quest or nil, os.clock()
-    -- a quest can want several things; after a failed trip the Runner adds its own, growing wait
+    -- a quest can want several things (the shrine's hour comes in between); after a failed trip the
+    -- Runner adds its own, growing wait
     nextDonation = os.clock() + ((why == "trip" or given) and TRIP_WAIT or wait)
     return ok
 end
@@ -21131,7 +21160,7 @@ function WindShrine.init()
         StuckWatch = true,
         Ready = function()
             return (Config.get("toys.windshrine") == true or QuestFarming.wants("windshrine"))
-                and os.clock() >= nextDonation
+                and os.clock() >= nextDonation and takesDonation()
         end,
         Run = WindShrine.donate,
     })
@@ -21140,7 +21169,7 @@ function WindShrine.init()
         Priority = 85,
         StuckWatch = true,
         Ready = function()
-            return Config.get("combat.donatevials") == true and os.clock() >= nextVials and vialCount() >= VIAL_MIN
+            return Config.get("combat.donatevials") == true and os.clock() >= nextVials and vialCount() >= VIAL_MIN and takesDonation()
         end,
         Run = WindShrine.donateVials,
     })

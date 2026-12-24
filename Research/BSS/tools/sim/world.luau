@@ -688,6 +688,12 @@ do
             return ITEMS[name]
         end,
     })
+    mk("NumberValue", { Name = "WindShrineCooldown", Value = 3600 }, game:GetService("ReplicatedStorage"))
+    module("StatTools", {
+        GetLastCooldownTime = function()
+            return W.shrineAt or 0
+        end,
+    })
     module("PlayerActives", {
         Get = function(name)
             return (name == "Cloud Vial" or name == "Field Dice") and { Name = name, Cooldown = 1 } or nil

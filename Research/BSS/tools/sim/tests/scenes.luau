@@ -2656,7 +2656,7 @@ function SCENES.questitems()
     world.quests.Other = { Name = "Other", NPC = "Bee Bear 6", Tasks = { { Type = "Collect Pollen", Zone = "Rose Field", Amount = 5 } } }
     world.progress.Sky = { { 1, 9e8, 313750000 }, { 0, 0, 3 }, { 0, 0, 10 }, { 0.5, 500, 1000 } }
     world.stats.Quests.Active = { { Name = "Sky" }, { Name = "Other" } }
-    local config = SIM.settings("ui.animations=false;autoquest.farm=true;autofarm.enabled=true;autofarm.field1=Dandelion Field;progression.enabled=false;toys.windshrineitem=Snowflake;autoquest.windshrine=false")
+    local config = SIM.settings("ui.animations=false;autoquest.farm=true;autofarm.enabled=true;autofarm.field1=Dandelion Field;progression.enabled=false;toys.windshrineitem=Snowflake;toys.windshrineinterval=5;autoquest.windshrine=false")
     config.set("autoquest.npcs", { ["Spirit Bear"] = true })
     local tab = SIM.window().TabsByName.Quests
     tab:Select()
@@ -2703,6 +2703,16 @@ function SCENES.questitems()
     world.progress.Sky[3] = { 0, 0, 10 }
     play(120)
     SIM.check("a donation that does not count is not repeated", #donated == 2 and SIM.logged("did not count the Glue") ~= nil)
+    -- the shrine takes one donation an hour
+    world.shrineAt = workspace:GetServerTimeNow() - 3500
+    shrineCounts = true
+    world.quests.Two = { Name = "Two", NPC = "Spirit Bear", Tasks = { { Type = "Donate To Wind Shrine", Item = "CloudVial", Amount = 2 } } }
+    world.progress.Two = { { 0, 0, 2 } }
+    world.stats.Quests.Active = { { Name = "Two" } }
+    play(80)
+    SIM.check("no trip while the shrine rests", #donated == 2)
+    play(330)
+    SIM.check("...and there once its hour is over", #donated >= 3 and donated[3] == "CloudVialx2")
     -- Goo Comes From: Gumdrops
     world.quests.Goo = { Name = "Goo", NPC = "Spirit Bear", Tasks = { { Type = "Collect Goo", Zone = "Dandelion Field", Amount = 1000 } } }
     world.stats.Quests.Active = { { Name = "Goo" } }
