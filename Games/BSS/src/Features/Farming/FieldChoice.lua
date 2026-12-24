@@ -7,6 +7,8 @@
                             bees, their level and colour, the collector and the lasting bonuses again and
                             again, so the field moves on as the hive grows
         Best Blue / Red / White Field   the same among the fields of one colour
+    The score is a guess: the best three are farmed in turn, three times for some minutes each, and the one
+    that makes the most honey is kept (Features/Farming/FieldTrial.lua).
     Left out: fields the hive has too few bees for, closed ones (Safety, Movement) and the Stump Field
     (its snail).
 ]]
@@ -16,6 +18,8 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Logger = require("Core/Logger")
+local Util = require("Core/Util")
+local FieldTrial = require("Features/Farming/FieldTrial")
 local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
@@ -32,7 +36,6 @@ FieldChoice.BEST = "Best For My Bees"
 FieldChoice.Options = { FieldChoice.OWN, FieldChoice.BEST, "Best Blue Field", "Best Red Field", "Best White Field" }
 
 local LOOK_SECONDS = 5
-local BETTER = 1.05 -- a field has to be this much better to be changed to: no going back and forth
 
 local lookAt, chosen, chosenMode, said = 0, nil, nil, nil
 local text = "" -- for the tab; game modules may not be asked while it is drawn
@@ -44,7 +47,8 @@ local function open(field, bees)
         and not Safety.avoided(field) and not Movement.isBlocked(centre + Vector3.new(0, 3, 0))
 end
 
--- The hive's power per colour and its bees by colour, or nil when the game's data cannot be read.
+-- The hive's power per colour, its bees by colour and what FieldTrial wants to know of it, or nil when the
+-- game's data cannot be read.
 local function readHive()
     local stats, bees = GameModules.stats(), GameModules.get("BeeTypes")
     local okTypes, types = false, nil
@@ -59,32 +63,51 @@ local function readHive()
         local ok, data = Env.gameCall(collectors.Get, stats.EquippedCollector)
         collector = ok and type(data) == "table" and data or nil
     end
-    return FieldScore.hive(stats, types, collector)
+    local levels = 0
+    for _, column in pairs(type(stats.Honeycomb) == "table" and stats.Honeycomb or {}) do
+        for _, bee in pairs(type(column) == "table" and column or {}) do
+            levels += type(bee) == "table" and tonumber(bee.Lvl) or 0
+        end
+    end
+    local power, colors = FieldScore.hive(stats, types, collector)
+    return power, colors, { bees = colors.all, levels = levels, tool = tostring(stats.EquippedCollector) }
 end
 
+local function pays(field)
+    local rate = FieldTrial.rate(field)
+    return rate and Util.formatNumber(rate)
+end
+
+-- The field, the line for the tab and the one for the log.
 local function pick(mode)
     local color = mode:match("^Best (%a+) Field$")
     local bees = Hive.beeCount()
-    local power, colors = readHive()
-    local best, bestScore, keptScore = nil, 0, nil
+    local power, colors, hive = readHive()
+    local ranked = {}
     for _, field in ipairs(power and Data.Fields or {}) do
         if open(field, bees) and (not color or Data.FieldInfo[field].color == color) then
             local score = FieldScore.of(Fields.zone(field), power) or 0
-            if score > bestScore then
-                best, bestScore = field, score
-            end
-            if field == chosen and mode == chosenMode then
-                keptScore = score
+            if score > 0 then
+                table.insert(ranked, { field = field, score = score })
             end
         end
     end
-    if keptScore and bestScore < keptScore * BETTER then
-        best = chosen
-    end
-    best = best or Safety.bestField(color, bees)
-    local hive = colors and colors.all > 0 and ("%d bees: %d blue, %d red, %d white"):format(colors.all, colors.Blue, colors.Red, colors.White)
+    table.sort(ranked, function(a, b)
+        return a.score > b.score
+    end)
+    local why = colors and colors.all > 0 and ("%d bees: %d blue, %d red, %d white"):format(colors.all, colors.Blue, colors.Red, colors.White)
         or ("%d bees"):format(bees)
-    return best, hive
+    if #ranked == 0 then
+        local field = Safety.bestField(color, bees)
+        return field, field and ("Now: %s (%s)"):format(field, why) or "No field is open to your hive", ("%s is open to your hive"):format(tostring(field))
+    end
+    local field, try, tries = FieldTrial.choose(ranked, hive)
+    if try then
+        return field, ("Trying the best fields, %d of %d: %s"):format(try, tries, field), ("trying %s, %d of %d (%s)"):format(field, try, tries, why)
+    end
+    local rate = pays(field)
+    return field, rate and ("Now: %s, about %s honey a second"):format(field, rate) or ("Now: %s (%s)"):format(field, why),
+        ("%s is the %s (%s)"):format(field, color and mode:lower() or "best field for your bees", why)
 end
 
 -- The field to farm by the setting, or nil for none.
@@ -93,16 +116,16 @@ function FieldChoice.field()
     local mode = Config.get(FieldChoice.Flag)
     if mode == FieldChoice.OWN or not table.find(FieldChoice.Options, mode) then
         chosen, chosenMode, said, text = nil, nil, nil, ""
+        FieldTrial.stop()
         return own
     end
     if os.clock() >= lookAt or mode ~= chosenMode or (chosen and Safety.avoided(chosen)) then
         lookAt = os.clock() + LOOK_SECONDS
-        local field, hive = pick(mode)
-        chosen, chosenMode = field, mode
-        text = field and ("Now: %s (%s)"):format(field, hive) or "No field is open to your hive"
-        if field and field ~= said then
-            said = field
-            Logger.info(("Autofarm: %s is the %s (%s)"):format(field, mode == FieldChoice.Options[2] and "best field for your bees" or mode:lower(), hive))
+        local field, line, news = pick(mode)
+        chosen, chosenMode, text = field, mode, line
+        if field and news ~= said then
+            said = news
+            Logger.info("Autofarm: " .. news)
         end
     end
     return chosen or own

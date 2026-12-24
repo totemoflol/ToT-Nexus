@@ -17,6 +17,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Paused = require("Configuration/Paused")
 local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
 local Runner = require("Features/Runner")
 local Patterns = require("Features/Farming/Patterns")
 local Sprinklers = require("Features/Farming/Sprinklers")
@@ -29,6 +30,7 @@ local PreciseTargets = require("Game/PreciseTargets")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local FieldChoice = require("Features/Farming/FieldChoice")
+local FieldTrial = require("Features/Farming/FieldTrial")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
 local Stand = require("Features/Farming/Stand")
@@ -672,6 +674,7 @@ function Autofarm.init()
         end,
         Run = Autofarm.run,
     })
+    TaskManager:Loop("autofarm.fieldtrial", 1, FieldTrial.step)
 
     -- Precise targets (Farm Precise, Precise Convert) are read from the world: the Crosshair parts
     -- and their colours (Tokens.preciseOpen / purpleTargets). The hook on LocalFX.ClientRun that read
