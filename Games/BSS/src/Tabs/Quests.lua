@@ -82,7 +82,6 @@ return function(window)
     farming:AddSwitch({ Text = "Pollen", Flag = "autoquest.pollen" })
     farming:AddSwitch({ Text = "Goo", Flag = "autoquest.goo" })
     farming:AddSwitch({ Text = "Mobs", Flag = "autoquest.mobs", Tooltip = "Goes to the mob's field while one is up, and farms on as usual in between" })
-    farming:AddSwitch({ Text = "Feed Bees", Flag = "autoquest.feedbees", Tooltip = "Feeds treats, seeds and fruit to one of your bees when a quest asks for it: as many as the task needs, once you have them all" })
     farming:AddSwitch({
         Text = "Ants",
         Flag = "autoquest.ants",

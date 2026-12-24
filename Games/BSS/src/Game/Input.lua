@@ -109,6 +109,11 @@ function Input.pressActivateButton(timeout)
     return Input.pressKey(Enum.KeyCode.E)
 end
 
+-- The same with a click on the button itself.
+function Input.clickActivateButton(timeout)
+    return Input.clickGui(waitForButton(timeout))
+end
+
 -- True when a GUI object and all its parents are visible.
 function Input.isShown(object)
     local current = object
@@ -196,8 +201,9 @@ function Input.dialog()
 end
 
 -- Clicks through an open NPC dialog (its ButtonOverlay)
--- until it closes or `maxClicks` is reached. Returns the number of clicks.
-function Input.advanceDialog(maxClicks)
+-- until it closes or `maxClicks` is reached, one click every `interval` seconds
+-- (0.35). Returns the number of clicks.
+function Input.advanceDialog(maxClicks, interval)
     local clicks = 0
     while clicks < (maxClicks or 20) do
         local dialog = Input.dialog()
@@ -209,7 +215,7 @@ function Input.advanceDialog(maxClicks)
             break
         end
         clicks += 1
-        task.wait(0.35)
+        task.wait(interval or 0.35)
     end
     return clicks
 end

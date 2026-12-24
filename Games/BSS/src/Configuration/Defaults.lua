@@ -189,7 +189,6 @@ return {
         whitefield = "Auto", -- field for white pollen tasks ("Auto" = best for bee count)
         redfield = "Auto",
         bluefield = "Auto",
-        feedbees = false, -- "Use Items" tasks: feed treats and fruit to a bee, as many as the task asks for
         ragetokens = false,
         blooms = false,
         windshrine = false,

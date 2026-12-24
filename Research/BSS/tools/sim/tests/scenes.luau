@@ -1717,78 +1717,46 @@ end
 SIM.boot()
 SIM.run(3)
 SIM.settings("autofarm.enabled=true;autofarm.field1=Sunflower Field")
--- a giver that wants a chat before the first quest, and a quest that asks for food
+-- quests are taken and turned in by talking, like a player does: fly there, click, skip the text
 function SCENES.chat()
-    local SAYS = 11
     world.noMonsters = true
-    world.giver = { ["Brown Bear"] = { "Dialogue", nil, "Ongoing" } }
-    world.talks = { ["Brown Bear"] = true }
+    world.chatLines = 11
+    local pool = { "Repeat Quest", "Brown Bear 2", "Start" }
+    world.giver = { ["Brown Bear"] = { "Dialogue", nil, "Ongoing", pool }, ["Black Bear"] = { "Single Quest", "Black Bear: Test", "Finish" } }
     world.pools = { ["Brown Bear 2"] = "Unqualified" }
-    local screen = game:GetService("Players").LocalPlayer.PlayerGui.ScreenGui
-    local opened, clicks, at = 0, 0, nil
-    local key = SIM.onKey
-    SIM.onKey = function(name, down)
-        local before = world.toyDone["Talk to Brown Bear"] or 0
-        key(name, down)
-        if (world.toyDone["Talk to Brown Bear"] or 0) > before then
-            opened += 1
-            at = (world.NPCs["Brown Bear"].Platform.Position - SIM.root().Position).Magnitude
-            local box = world.mk("Frame", { Name = "NPC", Size = UDim2.fromOffset(400, 120) }, screen)
-            local overlay = world.mk("TextButton", { Name = "ButtonOverlay", Size = UDim2.fromScale(1, 1), Text = "" }, box)
-            local said = 1
-            overlay.MouseButton1Click:Connect(function()
-                clicks += 1
-                said += 1
-                if said > SAYS then
-                    box:Destroy()
-                end
-            end)
-            world.giver["Brown Bear"] = { "Repeat Quest", "Brown Bear 2", "Start" } -- the game moves on as soon as it is open
+    local config = SIM.settings("autoquest.enabled=true;vars.movement=Walk")
+    config.set("autoquest.npcs", { ["Brown Bear"] = true, ["Black Bear"] = true })
+    local slowest, open = 0, nil
+    local function watch(seconds)
+        for _ = 1, seconds * 10 do
+            play(0.1)
+            open = world.chat and (open or 0) + 0.1 or nil
+            slowest = math.max(slowest, open or 0)
         end
     end
-    local config = SIM.settings("autoquest.enabled=true")
-    config.set("autoquest.npcs", { ["Brown Bear"] = true, ["Mother Bear"] = true })
-    play(60)
-    SIM.print("opened", opened, "clicks", clicks, "from", at)
-    SIM.check("the chat was had once, to the end", opened == 1 and clicks == SAYS and not screen:FindFirstChild("NPC"))
-    SIM.check("on the giver's platform", at ~= nil and at < 10)
-    SIM.check("a pool that is not open gets no call", SIM.sent.GiveQuestFromPool == nil)
+    watch(50)
+    SIM.print("chats", world.chats["Brown Bear"], world.chats["Black Bear"], "clicks", world.chatClicks, "longest", slowest)
+    SIM.check("flies there, also with Walk chosen", SIM.logged("[Tween OK] reached Brown Bear") ~= nil or SIM.logged("[Tween OK] reached Black Bear") ~= nil)
+    SIM.check("the first chat, once", world.chats["Brown Bear"] == 1 and world.giver["Brown Bear"] == pool)
+    SIM.check("a quest is turned in", world.chats["Black Bear"] == 1 and world.giver["Black Bear"][3] == "Done")
+    SIM.check("no trip while the giver has nothing", pool[3] == "Start")
+    SIM.check("11 lines are skipped fast", slowest > 0 and slowest < 2.5)
     world.pools = nil
-    play(40)
-    SIM.check("then its quest, once", SIM.sent.GiveQuestFromPool == 1 and opened == 1)
-
-    world.quests["Mother Bear: Food"] = {
-        Name = "Mother Bear: Food",
-        NPC = "Mother Bear",
-        Tasks = { { Type = "Use Items", Item = "Treat", Amount = 10 }, { Type = "Use Items", Item = "SunflowerSeed", Amount = 1 }, { Type = "Use Items", Item = "RoyalJelly", Amount = 3 } },
-    }
-    local progress = { 0.4, 0, 0 }
-    world.progress["Mother Bear: Food"] = progress
-    world.stats.Quests.Active = { { Name = "Mother Bear: Food" } }
-    local eggs, fed, counts = world.stats.Eggs, {}, false
-    eggs.Treat, eggs.SunflowerSeed = 5, 3
-    SIM.invoke.ConstructHiveCellFromEgg = function(x, y, item, amount, untilGifted)
-        table.insert(fed, ("%s x%d"):format(item, amount))
-        SIM.check("a plain feed of a bee", untilGifted == false and SIM.require("Game/Hive").cellAt(x, y).type ~= "")
-        if counts then
-            eggs[item] -= amount
-            progress[item == "Treat" and 1 or 2] = 1
-        end
-        return eggs[item], true, {}, world.stats.DiscoveredBees, 1
+    watch(40)
+    SIM.check("then its quest, once", world.chats["Brown Bear"] == 2 and pool[3] == "Active")
+    for _, name in ipairs({ "GiveQuest", "CompleteQuest", "GiveQuestFromPool", "CompleteQuestFromPool" }) do
+        SIM.check("no remote: " .. name, SIM.sent[name] == nil)
     end
-    play(40)
-    SIM.check("nothing is fed without the switch", #fed == 0)
-    SIM.settings("autoquest.farm=true;autoquest.feedbees=true")
-    play(60)
-    SIM.print(table.concat(fed, ", "))
-    SIM.check("one treat short: only the seed, and one try", #fed == 1 and fed[1] == "SunflowerSeed x1")
-    counts = true
-    eggs.Treat = 50
-    play(180)
-    SIM.print(table.concat(fed, ", "), eggs.Treat, eggs.SunflowerSeed, eggs.RoyalJelly)
-    SIM.check("what is missing, no more", eggs.Treat == 44 and eggs.SunflowerSeed == 2 and #fed == 3)
-    SIM.check("a Royal Jelly is never fed for it", not table.concat(fed):find("Royal"))
     SIM.check("back to farming", SIM.require("Features/Runner").current().Name == "Autofarm")
+    -- a chat that never opens: a few tries, longer and longer apart, and the farm goes on
+    world.openChat = function() end
+    pool[3] = "Finish"
+    play(100)
+    local tries = 0
+    for _, entry in ipairs(SIM.require("Core/Logger").recent(200)) do
+        tries += tostring(entry.Text or entry.Message or entry):find("the chat did not open", 1, true) and 1 or 0
+    end
+    SIM.check("a chat that does not open is not hammered", tries >= 1 and tries <= 2)
 end
 
 -- a task for mobs: only while one is up
@@ -1806,9 +1774,8 @@ function SCENES.mobtask()
     play(3)
     local plan = QF.pick()
     SIM.check("a mob is up: its field", plan ~= nil and plan.label:find("Rhino", 1, true) ~= nil)
-    local now = SIM.now()
     for _, spawner in pairs(world.spawners) do
-        spawner.readyAt = now + 500
+        spawner.readyAt = os.clock() + 500
     end
     play(4)
     plan = QF.pick()

@@ -1,34 +1,16 @@
 --[[
     Features/Quests/AutoQuest.lua
-    Takes and turns in quests the way the game's own NPC dialogue does.
+    Takes and turns in quests the way a player does: flies to the giver's platform, clicks the game's
+    "Talk to ..." button and clicks through the text. It sends NO remotes: the game's own dialogue
+    (PlayerGui.Camera.Controllers.NPC) does that when its text ends. Keep it that way (owner).
 
-    The game keeps a state per quest giver (ReplicatedStorage.NPCs):
-    "Start" (a quest can be taken), "Finish" (it can be turned in),
-    "Ongoing", "Cooldown", "Unready". The NPC dialogue script
-    (PlayerGui.Camera.Controllers.NPC) sends exactly one remote for a state
-    and only for "Start" and "Finish":
-        Repeat Quest   Start  -> GiveQuestFromPool     (the event's QuestPool)
-                       Finish -> CompleteQuestFromPool  (the event's QuestPool)
-        Single Quest   Start  -> GiveQuest              (the event's Quest)
-                       Finish -> CompleteQuest          (the event's Quest)
-    The pool name is NOT the bear's name (Brown Bear uses "Brown Bear 2"),
-    and some givers have no pool at all (Spirit Bear's quests are single
-    quests).
+    The game keeps a state per quest giver (ReplicatedStorage.NPCs), which is only read here to know
+    where a trip pays: "Start" (a quest can be taken), "Finish" (it can be turned in), "Ongoing",
+    "Cooldown", "Unready". Some givers want a chat before their first quest (Brown Bear, Polar Bear: a
+    "Dialogue" event). Dialogues with answers to choose from are left to the player.
 
-    Why this is careful: the server marks accounts that send pool-quest
-    calls it did not expect (stat TriedToExploitPoolQuest) and the owner's
-    account had it set; "Server error. Please rejoin." kicks followed a
-    version of this feature that fired both remotes with the bear's name
-    every few seconds. So ToT Hub now
-      - asks the game's own NPCs module what the state is and sends nothing
-        unless it is "Start" or "Finish",
-      - stands on the giver's platform first (where the dialogue opens),
-      - sends the game's own argument, once, then checks that the state
-        really changed; if it did not, that giver rests for a growing time.
-
-    Some givers want a chat before their first quest (Brown Bear, Polar Bear: the event is a
-    "Dialogue"). It is opened with the Activate key and clicked to its end like a player does; the
-    game tells the server by itself. Dialogues with answers to choose from are left to the player.
+    A version before 2026-12-16 fired the quest remotes with the bear's name every few seconds; the
+    owner's account has the stat TriedToExploitPoolQuest set (whether that did it is not known).
 
     Farming what a quest asks for is Quest Farming
     (Features/Quests/QuestFarming.lua).
@@ -43,7 +25,6 @@ local Services = require("Core/Services")
 local Runner = require("Features/Runner")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
-local Remotes = require("Game/Remotes")
 local GameModules = require("Game/GameModules")
 local Toys = require("Game/Toys")
 local Input = require("Game/Input")
@@ -55,23 +36,22 @@ local GIVER_GATES = { ["Dapper Bear"] = "Dapper Shop" }
 local gateNoted = {} -- npc -> true once the log said why it is left out
 
 local PRIORITY = 83 -- between planters (80) and the wind shrine (85)
-local ARRIVE_WITHIN = 14 -- studs from the giver's platform before a remote is sent
+local ARRIVE_WITHIN = 10 -- studs from the giver's platform: the game offers a chat up to there
 local SCAN_CACHE = 2 -- seconds a scan of the quest givers is reused
-local SETTLE_WAIT = 6 -- most seconds to wait for the server's answer to a remote
+local SETTLE_WAIT = 6 -- most seconds until the giver's state has moved on after a chat
 local MIN_REST = 60 -- seconds a giver rests after a failed attempt (doubles)
 local MAX_REST = 1800
-local MIN_BETWEEN = 20 -- seconds between two remotes for the same giver
-local TALK_SECONDS = 40 -- a chat is given up after this long
+local SKIP_EVERY = 0.08 -- seconds between two clicks on the text (the game takes one per 0.05 s)
+local MAX_CLICKS = 400 -- a chat is given up after this many
 local IDLE_CHECK = 15 -- seconds between looks at the quest givers when nothing is due
 
 local rest = {} -- npc -> { until = os.clock(), step = seconds }
-local lastSent = {} -- npc -> os.clock()
 local scanned = { at = -math.huge, list = {} }
 local nextScan = 0
 local busy = false
 
--- What the game would do for `npcName` right now: { npc, remote, argument,
--- text } or nil plus a reason. Mirrors the NPC dialogue script's updateMenu.
+-- What talking to `npcName` would do right now: { npc, text } or nil plus a reason.
+-- Mirrors the NPC dialogue script's updateMenu.
 function AutoQuest.actionFor(npcName)
     local NPCs = GameModules.get("NPCs")
     local stats = GameModules.stats()
@@ -87,13 +67,13 @@ function AutoQuest.actionFor(npcName)
     if okOverride and type(override) == "table" then
         if override.Type == "Single Quest" and type(override.Quest) == "string" then
             if overridePhase == "Start" then
-                return { npc = npcName, remote = "GiveQuest", argument = override.Quest, text = "take " .. override.Quest }
+                return { npc = npcName, text = "take " .. override.Quest }
             elseif overridePhase == "Finish" then
-                return { npc = npcName, remote = "CompleteQuest", argument = override.Quest, text = "turn in " .. override.Quest }
+                return { npc = npcName, text = "turn in " .. override.Quest }
             end
         end
         if override.Type == "Dialogue" and not override.Options then
-            return { npc = npcName, talk = true, text = "chat" }
+            return { npc = npcName, text = "have the first chat" }
         end
         return nil, "a dialogue is open for this giver" -- answers are not chosen
     end
@@ -103,7 +83,7 @@ function AutoQuest.actionFor(npcName)
         return nil, "no event"
     end
     if event.Type == "Dialogue" and phase == "Ongoing" and not event.Options then -- never had: once opened, the game moves on
-        return { npc = npcName, talk = true, text = "chat" }
+        return { npc = npcName, text = "have the first chat" }
     end
     if phase ~= "Start" and phase ~= "Finish" then
         return nil, tostring(phase)
@@ -118,15 +98,15 @@ function AutoQuest.actionFor(npcName)
             if okPool and state ~= "New" then
                 return nil, tostring(state)
             end
-            return { npc = npcName, remote = "GiveQuestFromPool", argument = event.QuestPool, text = "take a quest from " .. event.QuestPool }
+            return { npc = npcName, text = "take a quest from " .. event.QuestPool }
         end
-        return { npc = npcName, remote = "CompleteQuestFromPool", argument = event.QuestPool, text = "turn in a quest from " .. event.QuestPool }
+        return { npc = npcName, text = "turn in a quest from " .. event.QuestPool }
     end
     if event.Type == "Single Quest" and type(event.Quest) == "string" then
         if phase == "Start" then
-            return { npc = npcName, remote = "GiveQuest", argument = event.Quest, text = "take " .. event.Quest }
+            return { npc = npcName, text = "take " .. event.Quest }
         end
-        return { npc = npcName, remote = "CompleteQuest", argument = event.Quest, text = "turn in " .. event.Quest }
+        return { npc = npcName, text = "turn in " .. event.Quest }
     end
     return nil, "not a quest event (" .. tostring(event.Type) .. ")"
 end
@@ -178,34 +158,38 @@ local function restGiver(npcName)
     return entry.step
 end
 
--- Talks to the giver the character stands at, to the end. Returns true when the chat is over.
-local function talk()
-    if not Input.dialog() then
-        local text = Input.activateText(3)
-        if not text or not string.find(string.lower(text), "talk to", 1, true) then
-            return false, "the game does not offer to talk"
-        end
+-- Opens the chat with the giver the character stands at and clicks through its text.
+local function talk(npcName)
+    Input.advanceDialog(MAX_CLICKS, SKIP_EVERY) -- one that is open already
+    local offered = Util.waitFor(function()
+        local text = Input.activateText(0.5)
+        return text and string.find(string.lower(text), string.lower(npcName), 1, true)
+    end, 3, 0.1)
+    if not offered then
+        return false, "the game shows no Talk button"
+    end
+    Input.clickActivateButton()
+    if not Util.waitFor(Input.dialog, 2, 0.05) then
         Input.pressActivateButton(1)
-        if not Util.waitFor(Input.dialog, 3, 0.1) then
+        if not Util.waitFor(Input.dialog, 2, 0.05) then
             return false, "the chat did not open"
         end
     end
-    local deadline = os.clock() + TALK_SECONDS
-    while Input.dialog() and os.clock() < deadline do
-        if Input.advanceDialog(1) == 0 then
-            task.wait(0.2)
-        end
-    end
+    Input.advanceDialog(MAX_CLICKS, SKIP_EVERY)
     return Input.dialog() == nil, "the chat did not end"
 end
 
--- Goes to the giver, sends the game's remote once (or talks) and checks the result.
+-- Flies to the giver, talks and checks that the giver's state has moved on.
 function AutoQuest.perform(action, job)
     local npcName = action.npc
+    local function failed(problem)
+        Logger.warn(("[Quest FAIL] %s: %s; resting %d s"):format(npcName, problem, restGiver(npcName)))
+        return false
+    end
     Runner.setStatus("Quest: " .. npcName)
-    local target = action.platform.Position + Vector3.new(0, 3, 0)
-    local okMove, reason = Movement.to(target, {
-        tolerance = action.talk and 5 or 8, -- the game offers a chat within 10 studs
+    local okMove, reason = Movement.to(action.platform.Position + Vector3.new(0, 3, 0), {
+        mode = "Tween",
+        tolerance = 5,
         label = npcName,
         shouldContinue = function()
             return Runner.shouldContinue(job)
@@ -215,58 +199,35 @@ function AutoQuest.perform(action, job)
         return false -- a job that comes first took the character (a full bag): the giver is next again
     end
     if not okMove then
-        local seconds = restGiver(npcName)
-        Logger.warn(("[Quest FAIL] %s: could not get there (%s); resting %d s"):format(npcName, tostring(reason), seconds))
-        return false
+        return failed(("could not get there (%s)"):format(tostring(reason)))
     end
-    task.wait(0.4)
+    task.wait(0.3)
     local position = Player.position()
     if not position or (position - action.platform.Position).Magnitude > ARRIVE_WITHIN then
-        local seconds = restGiver(npcName)
-        Logger.warn(("[Quest FAIL] %s: not close enough to the giver; resting %d s"):format(npcName, seconds))
+        return failed("not close enough to the giver")
+    end
+    local fresh = AutoQuest.actionFor(npcName) -- it may have changed on the way
+    if not fresh then
         return false
     end
-    -- The state may have changed on the way; send only what is still due.
-    local fresh = AutoQuest.actionFor(npcName)
-    if not fresh or fresh.remote ~= action.remote or fresh.argument ~= action.argument then
-        return false
+    local over, problem = talk(npcName)
+    if not over then
+        return failed(problem)
     end
-    if fresh.talk then
-        local over, problem = talk()
-        local after = Util.waitFor(function()
-            local now = AutoQuest.actionFor(npcName)
-            return not (now and now.talk)
-        end, SETTLE_WAIT, 0.5)
-        if over and after then
-            rest[npcName] = nil
-            Logger.success("[Quest OK] " .. npcName .. ": had the first chat")
-            return true
+    -- The new stats take a moment to arrive.
+    local changed = Util.waitFor(function()
+        if Input.dialog() then -- some texts hide the box for a while
+            Input.advanceDialog(MAX_CLICKS, SKIP_EVERY)
         end
-        Logger.warn(("[Quest FAIL] %s: %s; resting %d s"):format(npcName, over and "the chat changed nothing" or tostring(problem), restGiver(npcName)))
-        return false
-    end
-    local since = os.clock() - (lastSent[npcName] or -math.huge)
-    if since < MIN_BETWEEN then
-        task.wait(MIN_BETWEEN - since)
-    end
-    lastSent[npcName] = os.clock()
-    local okSend, err = Remotes.event(fresh.remote, fresh.argument)
-    -- The new stats take a moment to arrive: look until the giver's state has moved on.
-    local changed, sentAt = false, os.clock()
-    while okSend and not changed and os.clock() - sentAt < SETTLE_WAIT do
-        task.wait(0.5)
         local after = AutoQuest.actionFor(npcName)
-        changed = not after or after.remote ~= fresh.remote or after.argument ~= fresh.argument
+        return not after or after.text ~= fresh.text
+    end, SETTLE_WAIT, 0.3)
+    if not changed then
+        return failed("the chat changed nothing (" .. fresh.text .. ")")
     end
-    if changed then
-        rest[npcName] = nil
-        Logger.success(("[Quest OK] %s: %s"):format(npcName, fresh.text))
-        return true
-    end
-    local seconds = restGiver(npcName)
-    Logger.warn(("[Quest FAIL] %s: %s was sent but the state did not change (%s); resting %d s"):format(
-        npcName, fresh.remote, tostring(err or "no reply"), seconds))
-    return false
+    rest[npcName] = nil
+    Logger.success(("[Quest OK] %s: %s"):format(npcName, fresh.text))
+    return true
 end
 
 function AutoQuest.run(job)

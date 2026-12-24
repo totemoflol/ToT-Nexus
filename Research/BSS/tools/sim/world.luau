@@ -360,6 +360,7 @@ do
     -- player gui -----------------------------------------------------------------------------------
     local pg = SIM.playerGui
     local sg = mk("ScreenGui", { Name = "ScreenGui", ResetOnSpawn = false }, pg)
+    W.screenGui = sg
     local activate, activateRec = mk(
         "TextButton",
         { Name = "ActivateButton", Position = UDim2.new(0.5, -90, 0, -90), Size = UDim2.fromOffset(180, 40), Text = "" },
@@ -752,6 +753,32 @@ do
             end
         end
     end
+    -- The chat with a giver: a box that takes one click per line. What it does for the quest happens
+    -- after the last line, by the game itself, so none of it shows up in SIM.sent.
+    W.chats, W.chatClicks, W.chatLines = {}, 0, 6 -- name -> chats had to the end
+    function W.openChat(n)
+        local g = W.giver[n]
+        local due = g[3]
+        if g[1] == "Dialogue" then -- had as soon as it is open
+            W.giver[n] = g[4]
+        end
+        local box = mk("Frame", { Name = "NPC", Size = UDim2.fromOffset(400, 120) }, W.screenGui)
+        local overlay = mk("TextButton", { Name = "ButtonOverlay", Size = UDim2.fromScale(1, 1), Text = "" }, box)
+        W.chat = box
+        local line = 1
+        overlay.MouseButton1Click:Connect(function()
+            W.chatClicks += 1
+            line += 1
+            if line > W.chatLines and W.chat == box then
+                W.chat = nil
+                box:Destroy()
+                W.chats[n] = (W.chats[n] or 0) + 1
+                if due == "Start" or due == "Finish" then
+                    questRemote(g[2])
+                end
+            end
+        end)
+    end
     for _, r in ipairs({ "GiveQuest", "CompleteQuest", "GiveQuestFromPool", "CompleteQuestFromPool" }) do
         SIM.invoke[r] = questRemote
     end
@@ -986,12 +1013,17 @@ do
         rawSetProp(activateText, "Text", text or "")
     end
     W.gather, W.collected, W.deaths = 0, 0, 0
+    activate.MouseButton1Click:Connect(function()
+        SIM.onKey("E", true)
+    end)
     SIM.onKey = function(key, down)
         if key ~= "E" or not down or not activateShown then
             return
         end
         if activateShown == "Make Honey" or activateShown == "Stop Making Honey" then
             W.making = not W.making
+        elseif string.sub(activateShown, 1, 8) == "Talk to " then
+            W.openChat(string.sub(activateShown, 9))
         else
             W.toyDone[activateShown] = (W.toyDone[activateShown] or 0) + 1
             if activateShown == "Red Cannon" then
@@ -1076,9 +1108,9 @@ do
                 end
             end
         end
-        for _, n in ipairs(W.talks and not text and recOf(W.NPCs).ch or {}) do -- W.talks: name -> true
-            local c = W.talks[n.p.Name] and cfOf(findChild(n, "Platform")).Position
-            if c and mathabs(p.X - c.X) < 9 and mathabs(p.Z - c.Z) < 9 and mathabs(p.Y - c.Y) < 9 then
+        for _, n in ipairs(not text and not W.chat and recOf(W.NPCs).ch or {}) do
+            local c = W.giver[n.p.Name] and cfOf(findChild(n, "Platform")).Position
+            if c and mathabs(p.X - c.X) < 7 and mathabs(p.Z - c.Z) < 7 and p.Y >= c.Y and p.Y < c.Y + 10 then
                 text = "Talk to " .. n.p.Name
             end
         end
