@@ -1486,6 +1486,28 @@ function SCENES.hiveeditor()
         return folder and folder:FindFirstChild(key)
     end
     local ownCells = SIM.require("Game/Hive").owned().Cells
+    local function drawn(cell) -- how much of a cell of the hive itself is on the screen
+        local count = 0
+        for _, object in ipairs(cell:GetDescendants()) do
+            if object:IsA("BasePart") or object:IsA("Decal") then
+                count += object.LocalTransparencyModifier < 1 and 1 or 0
+            elseif object:IsA("SurfaceGui") then
+                count += object.Enabled and 1 or 0
+            end
+        end
+        return count
+    end
+    local function allDrawn(but)
+        for _, cell in ipairs(ownCells:GetChildren()) do
+            local count = cell:FindFirstChild("Backplate") and drawn(cell)
+            -- rim, plate, sign and its part, level and its part; a gifted bee has a star more
+            if count and (cell.Name == but and count > 0 or cell.Name ~= but and count < 6) then
+                return false
+            end
+        end
+        return true
+    end
+    SIM.check("the bee that was there is off the screen, the others are not", allDrawn("C3,4"))
     local made, hasty = standing("3,4"), BeeLook.of("HastyBee")
     SIM.check("its honeycomb cell stands in the slot", made ~= nil and made.Backplate.Color == hasty.Plate and made.Faceplate.Decal.Texture == hasty.Symbol
         and made.Faceplate.Decal.Color3 == hasty.Tint and made.Cell.Transparency == 0)
@@ -1503,10 +1525,16 @@ function SCENES.hiveeditor()
     tap(bee("Cool"))
     tap(bee("Cool"))
     SIM.check("the same bee again takes it out", HivePlans.current()["1,1"] == nil)
-    SIM.check("its cell is gone, the level of the real one is back", standing("1,1") == nil and ownCells["C1,1"].LevelPart.SurfaceGui.Enabled)
+    SIM.check("its cell is gone, the bee's own is back", standing("1,1") == nil and drawn(ownCells["C1,1"]) == 6 and ownCells["C1,1"].LevelPart.SurfaceGui.Enabled)
     tap(SIM.named(panel, "Undo"))
     SIM.check("undo", HivePlans.current()["1,1"] == "CoolBee")
-    SIM.check("the old bee's level is covered", standing("1,1") ~= nil and not ownCells["C1,1"].LevelPart.SurfaceGui.Enabled)
+    SIM.check("nothing of the old bee is left to see", standing("1,1") ~= nil and drawn(ownCells["C1,1"]) == 0)
+    SIM.check("only there", drawn(ownCells["C2,1"]) == 6)
+    ownCells["C1,1"].Faceplate.Decal:Destroy() -- its bee was rolled into another one: the game dresses the cell anew
+    world.mk("Decal", { Name = "Decal", Texture = "rbxassetid://2" }, ownCells["C1,1"].Faceplate)
+    SIM.check("a new sign of it", drawn(ownCells["C1,1"]) == 1)
+    SIM.run(1.5)
+    SIM.check("goes as well", drawn(ownCells["C1,1"]) == 0)
     tap(SIM.named(panel, "Clear"))
     SIM.check("clear", next((HivePlans.current())) == nil)
     tap(SIM.named(panel, "Undo"))
@@ -1526,7 +1554,7 @@ function SCENES.hiveeditor()
 
     tap(SIM.named(panel, "Done"))
     SIM.run(3)
-    SIM.check("no cell stays, every level is back", camera:FindFirstChild("HivePlanCells") == nil and ownCells["C1,1"].LevelPart.SurfaceGui.Enabled)
+    SIM.check("no cell stays, every bee is back", camera:FindFirstChild("HivePlanCells") == nil and allDrawn())
     SIM.check("done: window, camera and farming are back", window.Visible and camera.CameraType == Enum.CameraType.Custom and not Editor.isOpen() and not World.held())
     SIM.run(6)
     SIM.check("not held any more", Runner.current() ~= nil and Runner.current().Name ~= "Hive Editor")
@@ -1548,30 +1576,44 @@ function SCENES.hiveeditor()
     SIM.check("the preview hangs on the hive", preview ~= nil and preview.Adornee ~= nil and preview.Adornee.CanCollide == false)
     SIM.check("it shows what is missing and nothing else", standing("3,4") ~= nil and standing("2,2") == nil)
     SIM.check("its edges lie before the cells", preview.Adornee.Position.Z < standing("3,4").Cell.Position.Z - 2.37 / 2)
+    SIM.check("the old bee is gone there as well", standing("1,1") ~= nil and drawn(ownCells["C1,1"]) == 0)
+    local function layers()
+        local count = 0
+        for _, child in ipairs(camera:GetChildren()) do
+            count += child.Name == "HivePlanCells" and 1 or 0
+        end
+        return count
+    end
+    Editor.open(window)
+    SIM.run(0.3)
+    SIM.check("the editor opened over it: both for a moment", layers() == 2 and drawn(ownCells["C1,1"]) == 0)
+    SIM.run(3)
+    SIM.check("the preview leaves, the old bee does not come back for that", layers() == 1 and drawn(ownCells["C1,1"]) == 0)
+    Editor.close()
+    SIM.run(3)
+    SIM.check("the preview again", layers() == 1 and drawn(ownCells["C1,1"]) == 0)
     config.set("hive.ghost", false)
     SIM.run(1)
-    SIM.check("and goes away", SIM.named(gethui(), "AtlasXHivePlan") == nil and camera:FindFirstChild("HivePlanCells") == nil)
+    SIM.check("and goes away, every bee is back", SIM.named(gethui(), "AtlasXHivePlan") == nil and layers() == 0 and allDrawn())
 
-    -- a server where no hive holds a bee yet: drawn flat, with the same plate and sign
-    for _, hive in ipairs(workspace.Honeycombs:GetChildren()) do
-        for _, cell in ipairs(hive.Cells:GetChildren()) do
-            if cell:FindFirstChild("Backplate") then
-                cell.Backplate:Destroy()
-            end
-        end
-    end
+    -- a server where no hive holds a bee yet, nothing to copy: drawn flat, with the same plate and sign
     local HiveOverlay = SIM.require("UI/HiveOverlay")
-    local flat = HiveOverlay.new(world.mk("Frame", { Size = UDim2.fromOffset(300, 600) }, preview.Parent), wall, { CellHeight = 40 })
+    local flat = HiveOverlay.new(world.mk("Frame", { Size = UDim2.fromOffset(300, 600) }, gethui()), wall, { CellHeight = 40 })
     flat:Update(HivePlans.view())
-    local drawn = flat.Cells["3,4"]
-    SIM.check("without one to copy it is drawn flat", drawn.Ghost.Visible and drawn.Ghost.Image == hasty.Symbol and drawn.Ghost.ImageColor3 == hasty.Tint and drawn.Button.BackgroundColor3 == hasty.Plate)
+    local flatCell = flat.Cells["3,4"]
+    SIM.check("without one to copy it is drawn flat", flatCell.Ghost.Visible and flatCell.Ghost.Image == hasty.Symbol and flatCell.Ghost.ImageColor3 == hasty.Tint
+        and flatCell.Button.BackgroundColor3 == hasty.Plate)
 
-    -- opened again and unloaded in the middle of it
+    -- unloaded with the preview on and the editor open
+    config.set("hive.ghost", true)
+    SIM.run(3)
     Editor.open(window)
-    SIM.run(1)
+    SIM.run(0.5)
+    SIM.check("covered", layers() == 2 and drawn(ownCells["C1,1"]) == 0)
     getgenv().AtlasX.Unload()
     SIM.run(1)
     SIM.check("unloading gives the camera back", camera.CameraType == Enum.CameraType.Custom and SIM.named(gethui(), "AtlasXHiveEditor") == nil)
+    SIM.check("and the hive", layers() == 0 and allDrawn())
 end
 
 -- the game's code takes rights from the calling thread: they are given back, so the tabs go on drawing

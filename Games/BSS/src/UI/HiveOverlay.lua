@@ -111,7 +111,7 @@ function HiveOverlay:_draw(key)
     local background, edge, edgeTransparency, ghost = look(view, colors, self.Press ~= nil)
     local selected = self.Selected == key
     local locked = view.state == "locked"
-    local standing = self.World ~= nil and self.World:Show(key, ghost and view.bee or nil, not view.cell or view.cell.locked == true)
+    local standing = self.World ~= nil and self.World:Show(key, ghost and view.bee or nil, view.cell and view.cell.instance, not view.cell or view.cell.locked == true)
     local flat = ghost and not standing and BeeLook.of(view.bee) or nil
     entry.Button.BackgroundColor3 = flat and flat.Plate or locked and GREY or DARK
     entry.Button.BackgroundTransparency = standing and not locked and 1 or background
