@@ -636,6 +636,9 @@ do
         Progress = function(self, n)
             return W.progress[n] or { 0, 0, 0 }
         end,
+        GetPoolState = function(_, pool)
+            return nil, W.pools and W.pools[pool] or "New"
+        end,
     })
     local TYPES = {}
     for i, n in ipairs({
@@ -1071,6 +1074,12 @@ do
                         text = nil
                     end
                 end
+            end
+        end
+        for _, n in ipairs(W.talks and not text and recOf(W.NPCs).ch or {}) do -- W.talks: name -> true
+            local c = W.talks[n.p.Name] and cfOf(findChild(n, "Platform")).Position
+            if c and mathabs(p.X - c.X) < 9 and mathabs(p.Z - c.Z) < 9 and mathabs(p.Y - c.Y) < 9 then
+                text = "Talk to " .. n.p.Name
             end
         end
         showActivate(text)

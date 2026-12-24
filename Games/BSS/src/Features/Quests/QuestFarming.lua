@@ -119,6 +119,26 @@ local function rageField(bees)
     return nil
 end
 
+-- Where a mob a task asks for is up now. Between two spawns there is nothing to do for the task:
+-- waiting in its field for half an hour is worth less than any quest pays.
+local function mobField(monster, bees)
+    for prefix, fields in pairs(Data.MonsterFields) do
+        if string.find(monster, prefix, 1, true) then
+            local spawners = Bugs.spawners(prefix)
+            for _, field in ipairs(fields) do
+                if Fields.zone(field) and enterable(field, bees) then
+                    for _, spawner in ipairs(spawners) do
+                        if Fields.contains(field, spawner.Position, 20) and Bugs.isReady(spawner) then
+                            return field
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
 -- What to do for one task, or nil when this feature does not handle it.
 function QuestFarming.actionFor(questTask, bees)
     local taskType = tostring(questTask.Type or "")
@@ -142,16 +162,9 @@ function QuestFarming.actionFor(questTask, bees)
             return { action = "field", field = field, goo = taskType == "Collect Goo" }
         end
     elseif taskType == "Defeat Monsters" and Config.get("autoquest.mobs") then
-        local monster = tostring(questTask.MonsterType or "")
-        for prefix, fields in pairs(Data.MonsterFields) do
-            if string.find(monster, prefix, 1, true) then
-                for _, field in ipairs(fields) do
-                    local info = Data.FieldInfo[field]
-                    if Fields.zone(field) and (not info or info.bees <= bees) and not Safety.avoided(field) then
-                        return { action = "field", field = field }
-                    end
-                end
-            end
+        local field = mobField(tostring(questTask.MonsterType or ""), bees)
+        if field then
+            return { action = "field", field = field }
         end
     elseif taskType == "Collect Tokens" and questTask.Tag == "Rage" and Config.get("autoquest.ragetokens") then
         local field = rageField(bees)

@@ -1717,6 +1717,104 @@ end
 SIM.boot()
 SIM.run(3)
 SIM.settings("autofarm.enabled=true;autofarm.field1=Sunflower Field")
+-- a giver that wants a chat before the first quest, and a quest that asks for food
+function SCENES.chat()
+    local SAYS = 11
+    world.noMonsters = true
+    world.giver = { ["Brown Bear"] = { "Dialogue", nil, "Ongoing" } }
+    world.talks = { ["Brown Bear"] = true }
+    world.pools = { ["Brown Bear 2"] = "Unqualified" }
+    local screen = game:GetService("Players").LocalPlayer.PlayerGui.ScreenGui
+    local opened, clicks, at = 0, 0, nil
+    local key = SIM.onKey
+    SIM.onKey = function(name, down)
+        local before = world.toyDone["Talk to Brown Bear"] or 0
+        key(name, down)
+        if (world.toyDone["Talk to Brown Bear"] or 0) > before then
+            opened += 1
+            at = (world.NPCs["Brown Bear"].Platform.Position - SIM.root().Position).Magnitude
+            local box = world.mk("Frame", { Name = "NPC", Size = UDim2.fromOffset(400, 120) }, screen)
+            local overlay = world.mk("TextButton", { Name = "ButtonOverlay", Size = UDim2.fromScale(1, 1), Text = "" }, box)
+            local said = 1
+            overlay.MouseButton1Click:Connect(function()
+                clicks += 1
+                said += 1
+                if said > SAYS then
+                    box:Destroy()
+                end
+            end)
+            world.giver["Brown Bear"] = { "Repeat Quest", "Brown Bear 2", "Start" } -- the game moves on as soon as it is open
+        end
+    end
+    local config = SIM.settings("autoquest.enabled=true")
+    config.set("autoquest.npcs", { ["Brown Bear"] = true, ["Mother Bear"] = true })
+    play(60)
+    SIM.print("opened", opened, "clicks", clicks, "from", at)
+    SIM.check("the chat was had once, to the end", opened == 1 and clicks == SAYS and not screen:FindFirstChild("NPC"))
+    SIM.check("on the giver's platform", at ~= nil and at < 10)
+    SIM.check("a pool that is not open gets no call", SIM.sent.GiveQuestFromPool == nil)
+    world.pools = nil
+    play(40)
+    SIM.check("then its quest, once", SIM.sent.GiveQuestFromPool == 1 and opened == 1)
+
+    world.quests["Mother Bear: Food"] = {
+        Name = "Mother Bear: Food",
+        NPC = "Mother Bear",
+        Tasks = { { Type = "Use Items", Item = "Treat", Amount = 10 }, { Type = "Use Items", Item = "SunflowerSeed", Amount = 1 }, { Type = "Use Items", Item = "RoyalJelly", Amount = 3 } },
+    }
+    local progress = { 0.4, 0, 0 }
+    world.progress["Mother Bear: Food"] = progress
+    world.stats.Quests.Active = { { Name = "Mother Bear: Food" } }
+    local eggs, fed, counts = world.stats.Eggs, {}, false
+    eggs.Treat, eggs.SunflowerSeed = 5, 3
+    SIM.invoke.ConstructHiveCellFromEgg = function(x, y, item, amount, untilGifted)
+        table.insert(fed, ("%s x%d"):format(item, amount))
+        SIM.check("a plain feed of a bee", untilGifted == false and SIM.require("Game/Hive").cellAt(x, y).type ~= "")
+        if counts then
+            eggs[item] -= amount
+            progress[item == "Treat" and 1 or 2] = 1
+        end
+        return eggs[item], true, {}, world.stats.DiscoveredBees, 1
+    end
+    play(40)
+    SIM.check("nothing is fed without the switch", #fed == 0)
+    SIM.settings("autoquest.farm=true;autoquest.feedbees=true")
+    play(60)
+    SIM.print(table.concat(fed, ", "))
+    SIM.check("one treat short: only the seed, and one try", #fed == 1 and fed[1] == "SunflowerSeed x1")
+    counts = true
+    eggs.Treat = 50
+    play(180)
+    SIM.print(table.concat(fed, ", "), eggs.Treat, eggs.SunflowerSeed, eggs.RoyalJelly)
+    SIM.check("what is missing, no more", eggs.Treat == 44 and eggs.SunflowerSeed == 2 and #fed == 3)
+    SIM.check("a Royal Jelly is never fed for it", not table.concat(fed):find("Royal"))
+    SIM.check("back to farming", SIM.require("Features/Runner").current().Name == "Autofarm")
+end
+
+-- a task for mobs: only while one is up
+function SCENES.mobtask()
+    world.noMonsters = true
+    world.quests.Hunt = {
+        Name = "Hunt",
+        NPC = "Black Bear",
+        Tasks = { { Type = "Defeat Monsters", MonsterType = "Rhino Beetle", Amount = 9 }, { Type = "Collect Pollen", Zone = "Sunflower Field", Amount = 1000 } },
+    }
+    world.progress.Hunt = { 0, 0 }
+    world.stats.Quests.Active = { { Name = "Hunt" } }
+    SIM.settings("autoquest.farm=true;autoquest.mobs=true;autoquest.pollen=true").set("autoquest.npcs", { ["Black Bear"] = true })
+    local QF = SIM.require("Features/Quests/QuestFarming")
+    play(3)
+    local plan = QF.pick()
+    SIM.check("a mob is up: its field", plan ~= nil and plan.label:find("Rhino", 1, true) ~= nil)
+    local now = SIM.now()
+    for _, spawner in pairs(world.spawners) do
+        spawner.readyAt = now + 500
+    end
+    play(4)
+    plan = QF.pick()
+    SIM.check("none is up: the next task", plan ~= nil and plan.field == "Sunflower Field")
+end
+
 SCENES[SCENE]()
 SIM.printLogs(4, LOG_LINES or 40)
 SIM.report()

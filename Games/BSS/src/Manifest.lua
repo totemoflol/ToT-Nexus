@@ -84,6 +84,7 @@ return {
     "Features/Quests/AntChallenge",
     "Features/Quests/AutoQuest",
     "Features/Quests/QuestFarming",
+    "Features/Quests/QuestFeeding",
     "Features/Quests/QuestTool",
     "Features/Registry",
     "Features/Runner",

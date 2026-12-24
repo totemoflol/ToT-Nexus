@@ -319,6 +319,7 @@ AtlasFormat.SAME = {
     "autoquest.puffshrooms",
     "autoquest.ants",
     "autoquest.ragetokens",
+    "autoquest.feedbees",
     "autoquest.blooms",
     "autoquest.windshrine",
     "autoquest.dupedtokens",
@@ -693,8 +694,6 @@ local MISSING = {
     { "combat.mondoprep", "Getting ready for the Mondo Chick", "combat.killmondochick" },
     { "convert.festivegift", "Festive Gift while converting" },
     { "convert.useEnzymesBalloon", "Enzymes for the hive balloon" },
-    { "autoquest.feedbees", "Quest tasks: feeding bees", "autoquest.enabled" },
-    { "autoquest.treats", "Quest tasks: treats", "autoquest.enabled" },
     { "autoquest.levelbees", "Quest tasks: levelling bees", "autoquest.enabled" },
     { "autoquest.sharebeans", "Quest tasks: sharing Jelly Beans", "autoquest.enabled" },
     { "autoquest.toys", "Quest tasks: using toys", "autoquest.enabled" },
@@ -848,6 +847,7 @@ function AtlasImport.convert(config, current)
     end
     put("autoquest.npcs", givers)
     put("autoquest.farm", get(bare, "autoquest.enabled") == true)
+    put("autoquest.feedbees", get(bare, "autoquest.feedbees") == true or get(bare, "autoquest.treats") == true)
 
     -- dispensers and toys: there is one main switch here
     local toys = setOf(get(values, "toys.list"))
@@ -2131,6 +2131,7 @@ return {
         whitefield = "Auto", -- field for white pollen tasks ("Auto" = best for bee count)
         redfield = "Auto",
         bluefield = "Auto",
+        feedbees = false, -- "Use Items" tasks: feed treats and fruit to a bee, as many as the task asks for
         ragetokens = false,
         blooms = false,
         windshrine = false,
@@ -17631,6 +17632,10 @@ BUNDLED_MODULES["Features/Quests/AutoQuest"] = function(...)
       - sends the game's own argument, once, then checks that the state
         really changed; if it did not, that giver rests for a growing time.
 
+    Some givers want a chat before their first quest (Brown Bear, Polar Bear: the event is a
+    "Dialogue"). It is opened with the Activate key and clicked to its end like a player does; the
+    game tells the server by itself. Dialogues with answers to choose from are left to the player.
+
     Farming what a quest asks for is Quest Farming
     (Features/Quests/QuestFarming.lua).
 ]]
@@ -17647,6 +17652,7 @@ local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
 local GameModules = require("Game/GameModules")
 local Toys = require("Game/Toys")
+local Input = require("Game/Input")
 
 local AutoQuest = {}
 
@@ -17661,6 +17667,7 @@ local SETTLE_WAIT = 6 -- most seconds to wait for the server's answer to a remot
 local MIN_REST = 60 -- seconds a giver rests after a failed attempt (doubles)
 local MAX_REST = 1800
 local MIN_BETWEEN = 20 -- seconds between two remotes for the same giver
+local TALK_SECONDS = 40 -- a chat is given up after this long
 local IDLE_CHECK = 15 -- seconds between looks at the quest givers when nothing is due
 
 local rest = {} -- npc -> { until = os.clock(), step = seconds }
@@ -17691,18 +17698,32 @@ function AutoQuest.actionFor(npcName)
                 return { npc = npcName, remote = "CompleteQuest", argument = override.Quest, text = "turn in " .. override.Quest }
             end
         end
-        return nil, "a dialogue is open for this giver" -- dialogues are not automated
+        if override.Type == "Dialogue" and not override.Options then
+            return { npc = npcName, talk = true, text = "chat" }
+        end
+        return nil, "a dialogue is open for this giver" -- answers are not chosen
     end
     local okPhase, index, phase = pcall(NPCs.GetNextEventPhase, npcName, stats)
     local event = okPhase and type(index) == "number" and data.Events[index] or nil
     if type(event) ~= "table" then
         return nil, "no event"
     end
+    if event.Type == "Dialogue" and phase == "Ongoing" and not event.Options then -- never had: once opened, the game moves on
+        return { npc = npcName, talk = true, text = "chat" }
+    end
     if phase ~= "Start" and phase ~= "Finish" then
         return nil, tostring(phase)
     end
     if event.Type == "Repeat Quest" and type(event.QuestPool) == "string" then
         if phase == "Start" then
+            -- Right after a first chat the phase is "Start" whatever the pool says.
+            local quests = GameModules.get("Quests")
+            local okPool, _, state = pcall(function()
+                return quests:GetPoolState(event.QuestPool, stats)
+            end)
+            if okPool and state ~= "New" then
+                return nil, tostring(state)
+            end
             return { npc = npcName, remote = "GiveQuestFromPool", argument = event.QuestPool, text = "take a quest from " .. event.QuestPool }
         end
         return { npc = npcName, remote = "CompleteQuestFromPool", argument = event.QuestPool, text = "turn in a quest from " .. event.QuestPool }
@@ -17763,13 +17784,34 @@ local function restGiver(npcName)
     return entry.step
 end
 
--- Goes to the giver, sends the game's remote once and checks the result.
+-- Talks to the giver the character stands at, to the end. Returns true when the chat is over.
+local function talk()
+    if not Input.dialog() then
+        local text = Input.activateText(3)
+        if not text or not string.find(string.lower(text), "talk to", 1, true) then
+            return false, "the game does not offer to talk"
+        end
+        Input.pressActivateButton(1)
+        if not Util.waitFor(Input.dialog, 3, 0.1) then
+            return false, "the chat did not open"
+        end
+    end
+    local deadline = os.clock() + TALK_SECONDS
+    while Input.dialog() and os.clock() < deadline do
+        if Input.advanceDialog(1) == 0 then
+            task.wait(0.2)
+        end
+    end
+    return Input.dialog() == nil, "the chat did not end"
+end
+
+-- Goes to the giver, sends the game's remote once (or talks) and checks the result.
 function AutoQuest.perform(action, job)
     local npcName = action.npc
     Runner.setStatus("Quest: " .. npcName)
     local target = action.platform.Position + Vector3.new(0, 3, 0)
     local okMove, reason = Movement.to(target, {
-        tolerance = 8,
+        tolerance = action.talk and 5 or 8, -- the game offers a chat within 10 studs
         label = npcName,
         shouldContinue = function()
             return Runner.shouldContinue(job)
@@ -17793,6 +17835,20 @@ function AutoQuest.perform(action, job)
     -- The state may have changed on the way; send only what is still due.
     local fresh = AutoQuest.actionFor(npcName)
     if not fresh or fresh.remote ~= action.remote or fresh.argument ~= action.argument then
+        return false
+    end
+    if fresh.talk then
+        local over, problem = talk()
+        local after = Util.waitFor(function()
+            local now = AutoQuest.actionFor(npcName)
+            return not (now and now.talk)
+        end, SETTLE_WAIT, 0.5)
+        if over and after then
+            rest[npcName] = nil
+            Logger.success("[Quest OK] " .. npcName .. ": had the first chat")
+            return true
+        end
+        Logger.warn(("[Quest FAIL] %s: %s; resting %d s"):format(npcName, over and "the chat changed nothing" or tostring(problem), restGiver(npcName)))
         return false
     end
     local since = os.clock() - (lastSent[npcName] or -math.huge)
@@ -17990,6 +18046,26 @@ local function rageField(bees)
     return nil
 end
 
+-- Where a mob a task asks for is up now. Between two spawns there is nothing to do for the task:
+-- waiting in its field for half an hour is worth less than any quest pays.
+local function mobField(monster, bees)
+    for prefix, fields in pairs(Data.MonsterFields) do
+        if string.find(monster, prefix, 1, true) then
+            local spawners = Bugs.spawners(prefix)
+            for _, field in ipairs(fields) do
+                if Fields.zone(field) and enterable(field, bees) then
+                    for _, spawner in ipairs(spawners) do
+                        if Fields.contains(field, spawner.Position, 20) and Bugs.isReady(spawner) then
+                            return field
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
 -- What to do for one task, or nil when this feature does not handle it.
 function QuestFarming.actionFor(questTask, bees)
     local taskType = tostring(questTask.Type or "")
@@ -18013,16 +18089,9 @@ function QuestFarming.actionFor(questTask, bees)
             return { action = "field", field = field, goo = taskType == "Collect Goo" }
         end
     elseif taskType == "Defeat Monsters" and Config.get("autoquest.mobs") then
-        local monster = tostring(questTask.MonsterType or "")
-        for prefix, fields in pairs(Data.MonsterFields) do
-            if string.find(monster, prefix, 1, true) then
-                for _, field in ipairs(fields) do
-                    local info = Data.FieldInfo[field]
-                    if Fields.zone(field) and (not info or info.bees <= bees) and not Safety.avoided(field) then
-                        return { action = "field", field = field }
-                    end
-                end
-            end
+        local field = mobField(tostring(questTask.MonsterType or ""), bees)
+        if field then
+            return { action = "field", field = field }
         end
     elseif taskType == "Collect Tokens" and questTask.Tag == "Rage" and Config.get("autoquest.ragetokens") then
         local field = rageField(bees)
@@ -18240,6 +18309,151 @@ end
 
 return QuestFarming
 end
+BUNDLED_MODULES["Features/Quests/QuestFeeding"] = function(...)
+--[[
+    Features/Quests/QuestFeeding.lua
+    Quests > Feed Bees (autoquest.feedbees): "Use Items" tasks that ask for food ("Feed 10 Treats to your
+    Bees"). At the hive the missing amount goes to one bee, with the call the game's own egg menu uses:
+        ConstructHiveCellFromEgg(x, y, item, amount, false)
+    Only plain food: a Royal Jelly would change the bee, and a Neonberry or Bitterberry can mutate it.
+    It is fed to the bee that is replaced last (gifted first, then the rarest).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Backoff = require("Core/Backoff")
+local Logger = require("Core/Logger")
+local Util = require("Core/Util")
+local Runner = require("Features/Runner")
+local Trip = require("Features/Trip")
+local Data = require("Game/Data")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+local HivePlan = require("Game/HivePlan")
+local Player = require("Game/Player")
+local QuestData = require("Game/QuestData")
+local Remotes = require("Game/Remotes")
+
+local QuestFeeding = {}
+
+local FOOD = { Treat = true, SunflowerSeed = true, Strawberry = true, Blueberry = true, Pineapple = true }
+local LOOK_SECONDS = 15
+local ANSWER_SECONDS = 6 -- the task's count has moved by then
+local tries = Backoff.new(120, 1800) -- quest name and item
+local lookAt, found, busy = 0, nil, false
+
+-- The first food a selected giver's quest still asks for and that is there in full: { quest, item, amount, key }.
+function QuestFeeding.due()
+    local givers = Config.get("autoquest.npcs") or {}
+    for _, quest in ipairs(QuestData.active() or {}) do
+        if quest.NPC == nil or givers[quest.NPC] then
+            for _, questTask in ipairs(quest.Tasks) do
+                local item = tostring(questTask.Item)
+                local amount = tonumber(questTask.Amount)
+                if questTask.Type == "Use Items" and FOOD[item] and amount and not questTask.Done then
+                    local left = math.ceil(amount * (1 - questTask.Progress) - 0.001)
+                    local key = quest.Name .. "/" .. item
+                    if left > 0 and GameModules.itemCount(item) >= left and not tries:Waiting(key) then
+                        return { quest = quest.Name, item = item, amount = left, index = questTask.Index, key = key }
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function chooseBee()
+    local best, bestRank
+    for _, cell in ipairs(Hive.cells()) do
+        if not cell.locked and cell.type ~= "" and cell.type ~= "Empty" then
+            local rank = HivePlan.rank(cell.type, Data.rarityOf) + (cell.gifted and 100 or 0)
+            if not best or rank > bestRank then
+                best, bestRank = cell, rank
+            end
+        end
+    end
+    return best
+end
+
+local function progressOf(due)
+    for _, quest in ipairs(QuestData.active() or {}) do
+        if quest.Name == due.quest then
+            local questTask = quest.Tasks[due.index]
+            return questTask and questTask.Progress or 1
+        end
+    end
+    return 1 -- turned in
+end
+
+local function feed(job)
+    local due = QuestFeeding.due()
+    local target = due and Player.hivePosition()
+    if not target then
+        return
+    end
+    local arrived, why = Trip.go(job, target, "the hive to feed a bee", 8)
+    if not arrived then
+        if why ~= "cancelled" then
+            tries:Fail(due.key)
+        end
+        return
+    end
+    due = QuestFeeding.due() -- something may have been used up on the way
+    local cell = due and chooseBee()
+    if not cell then
+        return
+    end
+    local before = progressOf(due)
+    local ok, err = Remotes.event("ConstructHiveCellFromEgg", cell.x, cell.y, due.item, due.amount, false)
+    local counted = ok and Util.waitFor(function()
+        return progressOf(due) > before
+    end, ANSWER_SECONDS, 0.3)
+    if counted then
+        tries:Clear(due.key)
+        Logger.success(("[Quest OK] fed %d %s to the %s for %s"):format(due.amount, due.item, (cell.type:gsub("Bee$", " Bee")), due.quest))
+    else
+        Logger.warn(("[Quest FAIL] feeding %s for %s did not count (%s); trying again in %d min"):format(due.item, due.quest,
+            tostring(err or "no change"), tries:Fail(due.key) // 60))
+    end
+end
+
+local function ready()
+    if busy then
+        return true
+    end
+    if not (Config.get("autoquest.enabled") == true and Config.get("autoquest.farm") == true and Config.get("autoquest.feedbees") == true) then
+        found = nil
+        return false
+    end
+    if os.clock() >= lookAt then
+        lookAt = os.clock() + LOOK_SECONDS
+        found = Hive.owned() and QuestFeeding.due() or nil
+    end
+    return found ~= nil
+end
+
+function QuestFeeding.init()
+    Runner.register({
+        Name = "Quest feeding",
+        Priority = 84, -- just above the quest givers (83): fed, the quest can be turned in
+        TripPauseMax = 0, -- waits by itself (tries)
+        Ready = ready,
+        Run = function(job)
+            busy = true
+            local ok, err = pcall(feed, job)
+            busy, found, lookAt = false, nil, os.clock() + 2
+            if not ok then
+                Logger.warn("Quest feeding: " .. tostring(err))
+                lookAt = os.clock() + 60
+            end
+        end,
+    })
+end
+
+return QuestFeeding
+end
 BUNDLED_MODULES["Features/Quests/QuestTool"] = function(...)
 --[[
     Features/Quests/QuestTool.lua
@@ -18368,6 +18582,7 @@ return {
     "Features/Quests/AutoQuest",
     "Features/Quests/QuestFarming",
     "Features/Quests/QuestTool",
+    "Features/Quests/QuestFeeding",
     "Features/Quests/AntChallenge",
     "Features/Farming/CoconutCrab",
     "Features/Progression/Blender",
@@ -26289,6 +26504,7 @@ function QuestData.active()
                     Color = questTask.Color,
                     MonsterType = questTask.MonsterType,
                     Tag = questTask.Tag,
+                    Item = questTask.Item, -- "Use Items"
                     NectarType = questTask.NectarType,
                     Amount = questTask.Amount,
                     Progress = done,
@@ -32298,7 +32514,8 @@ return function(window)
     farming:AddHeading("Tasks to do")
     farming:AddSwitch({ Text = "Pollen", Flag = "autoquest.pollen" })
     farming:AddSwitch({ Text = "Goo", Flag = "autoquest.goo" })
-    farming:AddSwitch({ Text = "Mobs", Flag = "autoquest.mobs" })
+    farming:AddSwitch({ Text = "Mobs", Flag = "autoquest.mobs", Tooltip = "Goes to the mob's field while one is up, and farms on as usual in between" })
+    farming:AddSwitch({ Text = "Feed Bees", Flag = "autoquest.feedbees", Tooltip = "Feeds treats, seeds and fruit to one of your bees when a quest asks for it: as many as the task needs, once you have them all" })
     farming:AddSwitch({
         Text = "Ants",
         Flag = "autoquest.ants",
