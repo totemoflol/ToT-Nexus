@@ -118,6 +118,7 @@ return {
     "Game/Effects",
     "Game/FieldScore",
     "Game/Fields",
+    "Game/GameMenu",
     "Game/GameModules",
     "Game/GameSettings",
     "Game/Glide",

@@ -278,7 +278,7 @@ function Window:PixelScale()
     return math.max(self.Scale.Scale, 0.01)
 end
 
--- px kept free on the right for the round button while it stands there.
+-- px kept free on the left for the round button while it stands there.
 function Window:_buttonRoom()
     return self.Toggle.Enabled and not self.Toggle.Chosen and ToggleButton.ROOM or SCREEN_MARGIN
 end
@@ -333,8 +333,8 @@ end
 -- The middle of the screen, moved to the left when the round button needs the room.
 function Window:_middle()
     local screen, size = self.Gui.AbsoluteSize, self.Size * self.Scale.Scale
-    local left = math.min((screen.X - size.X) / 2, screen.X - self:_buttonRoom() - size.X)
-    return UDim2.new(0.5, math.floor(left - screen.X / 2), 0.5, -math.floor(size.Y / 2))
+    local left = math.max((screen.X - size.X) / 2, self:_buttonRoom())
+    return UDim2.new(0.5, math.ceil(left - screen.X / 2), 0.5, -math.floor(size.Y / 2))
 end
 
 -- The middle of the screen, or where they were left last time.
