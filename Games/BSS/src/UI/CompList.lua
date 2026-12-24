@@ -13,72 +13,17 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Bar = require("UI/Bar")
 local BeePicker = require("UI/BeePicker")
 local Create = require("UI/Create")
 local Theme = require("UI/Theme")
 
 local CompList = {}
 
-local DONE_FILL = Color3.fromRGB(46, 125, 50) -- Classic
 local MANUAL_NOTE = " (event)"
 
-local function makeBar(parent, order)
-    local entry = { Done = false }
-    local bar = Create("Frame", {
-        Name = "CompBar",
-        BackgroundColor3 = "@Control",
-        BorderSizePixel = 0,
-        LayoutOrder = order,
-        Parent = parent,
-    }, { Create.corner("Corner") })
-    local fill = Create("Frame", {
-        Name = "Indicator",
-        BorderSizePixel = 0,
-        Size = UDim2.fromScale(0, 1),
-        Parent = bar,
-    }, { Create.corner("Corner") })
-    entry.Bar, entry.Fill = bar, fill
-    entry.Name = Create.text({ Name = "Label", TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2, Parent = bar })
-    entry.Count = Create.text({
-        Name = "Count",
-        Font = Theme.Fonts.Bold,
-        TextXAlignment = Enum.TextXAlignment.Right,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -9, 0, 0),
-        Size = UDim2.new(0, 60, 1, 0),
-        ZIndex = 2,
-        Parent = bar,
-    })
-    Theme.layout(bar, function(_, sizes, modern)
-        bar.Size = UDim2.new(1, 0, 0, modern and 20 or sizes.ControlHeight)
-        entry.Name.Font = modern and Theme.Fonts.Regular or Theme.Fonts.Bold
-        entry.Name.TextSize = modern and 12 or sizes.TextSize
-        entry.Count.TextSize = modern and 12 or sizes.TextSize
-        entry.Name.Position = UDim2.fromOffset(9, 0)
-        entry.Name.Size = UDim2.new(1, -78, 1, 0)
-    end)
-    Theme.style(bar, function(_, style, colors)
-        local modern = style == "Modern"
-        bar.BackgroundTransparency = modern and 0.55 or 0
-        fill.BackgroundTransparency = modern and 0.6 or 0
-        fill.BackgroundColor3 = entry.Done and (modern and colors.Good or DONE_FILL) or (modern and colors.Accent or colors.SliderFill)
-        entry.Name.TextColor3 = entry.Done and colors.Good or colors.SubText
-        entry.Count.TextColor3 = entry.Done and colors.Good or colors.SubText
-    end)
-    return entry
-end
-
-local function show(entry, text, have, need, done)
-    local count = ("%d/%d"):format(have, need)
-    if entry.Name.Text ~= text or entry.Count.Text ~= count then
-        entry.Name.Text = text
-        entry.Count.Text = count
-        entry.Fill.Size = UDim2.fromScale(need > 0 and math.clamp(have / need, 0, 1) or 0, 1)
-    end
-    if entry.Done ~= done then
-        entry.Done = done
-        Theme.restyle(entry.Bar)
-    end
+local function show(bar, text, have, need, done)
+    bar:Set(text, ("%d/%d"):format(have, need), need > 0 and have / need or 0, done)
 end
 
 function CompList.new(section)
@@ -94,10 +39,10 @@ function CompList.new(section)
         frame.Size = UDim2.new(1, -sizes.SliderInset, 0, 0)
     end)
     list.Frame = frame
-    list.Summary = makeBar(frame, 0)
+    list.Summary = Bar.new(frame, 0)
 
     function list:SetSummary(have, need)
-        list.Summary.Bar.Visible = need > 0
+        list.Summary.Frame.Visible = need > 0
         show(list.Summary, "Comp progress", have, need, need > 0 and have >= need)
     end
     list:SetSummary(0, 0)
@@ -110,11 +55,11 @@ function CompList.new(section)
         local signature = table.concat(parts, ",")
         if signature ~= list.Signature then
             for _, entry in ipairs(list.Entries) do
-                entry.Bar:Destroy()
+                entry:Destroy()
             end
             table.clear(list.Entries)
             for index in ipairs(rows) do
-                list.Entries[index] = makeBar(frame, index)
+                list.Entries[index] = Bar.new(frame, index)
             end
             list.Signature = signature
         end

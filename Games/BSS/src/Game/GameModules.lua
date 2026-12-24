@@ -113,6 +113,36 @@ function GameModules.itemCount(name)
 end
 
 --[[
+    The game's own name of an inventory item and its record (EggTypes: DisplayName, TreatValue ...):
+    "Cloud Vial" -> "CloudVial", { ... }. The record is nil for something the game does not know.
+]]
+function GameModules.item(name)
+    local plain = (string.gsub(tostring(name), "%W", ""))
+    local module = GameModules.get("EggTypes")
+    if module and type(module.Get) == "function" then
+        for _, key in ipairs({ tostring(name), plain }) do
+            local ok, info = Env.gameCall(module.Get, key)
+            if ok and type(info) == "table" then
+                return key, info
+            end
+        end
+    end
+    return plain, nil
+end
+
+-- The item as something to use from the hotbar (PlayerActives: Name, Cooldown), nil when it is not
+-- one: food is fed to a bee, wax goes on a beequip.
+function GameModules.active(name)
+    local _, info = GameModules.item(name)
+    local module = GameModules.get("PlayerActives")
+    if not (info and module and type(module.Get) == "function") then
+        return nil
+    end
+    local ok, active = Env.gameCall(module.Get, info.DisplayName)
+    return ok and type(active) == "table" and active or nil
+end
+
+--[[
     What the shop asks for one `itemType` of `category`, from
     ItemPackages.GetCost. The game answers with one cost
     ({ Category = "Honey", Amount = n }) or, for crafted items, a list of

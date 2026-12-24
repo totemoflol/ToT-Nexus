@@ -671,6 +671,27 @@ do
         GetPoolState = function(_, pool)
             return nil, W.pools and W.pools[pool] or "New"
         end,
+        GetTaskDescription = function(_, one)
+            return one.Description
+        end,
+    })
+    -- the game's records of items, and those used from the hotbar
+    local ITEMS = {
+        CloudVial = { DisplayName = "Cloud Vial" },
+        FieldDice = { DisplayName = "Field Dice" },
+        Glue = { DisplayName = "Glue" },
+        Pineapple = { DisplayName = "Pineapple", TreatValue = 25 },
+        SunflowerSeed = { DisplayName = "Sunflower Seed", TreatValue = 25 },
+    }
+    module("EggTypes", {
+        Get = function(name)
+            return ITEMS[name]
+        end,
+    })
+    module("PlayerActives", {
+        Get = function(name)
+            return (name == "Cloud Vial" or name == "Field Dice") and { Name = name, Cooldown = 1 } or nil
+        end,
     })
     local TYPES = {}
     for i, n in ipairs({

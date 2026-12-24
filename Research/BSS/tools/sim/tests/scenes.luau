@@ -2610,6 +2610,102 @@ function SCENES.tokentask()
     SIM.check("a Mantis is no ant", not QF.wants("ants"))
 end
 
+-- a story quest left with items to use and to donate (seen live 2026-12-24: "The Sky Over The Stump" waited for 3 Cloud Vials),
+-- and the bars under Quests
+function SCENES.questitems()
+    world.noMonsters = true
+    local QF = SIM.require("Features/Quests/QuestFarming")
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    local eggs = world.stats.Eggs
+    eggs.CloudVial, eggs.Glue = 7, 25
+    local usedVials, counts, donated = 0, true, {}
+    local command = SIM.invoke.PlayerActivesCommand
+    SIM.invoke.PlayerActivesCommand = function(a)
+        if a.Name == "Cloud Vial" then
+            usedVials += 1
+            eggs.CloudVial -= 1
+            if counts then
+                local entry = world.progress.Sky[2]
+                entry[2] += 1
+                entry[1] = entry[2] / 3
+            end
+            return
+        end
+        return command(a)
+    end
+    SIM.invoke.WindShrineDonation = function(item, amount)
+        table.insert(donated, item .. "x" .. amount)
+        eggs[item] -= amount
+        world.progress.Sky[3] = { 1, 10, 10 }
+        return { "thanks" }
+    end
+    world.quests.Sky = {
+        Name = "The Sky Over The Stump",
+        NPC = "Spirit Bear",
+        Tasks = {
+            { Type = "Collect Pollen", Zone = "Dandelion Field", Amount = 313750000, Description = "Collect 313,750,000 Pollen from the Dandelion Field." },
+            { Type = "Use Items", Item = "CloudVial", Amount = 3, Description = "Use 3 Cloud Vials." },
+            { Type = "Donate To Wind Shrine", Item = "Glue", Amount = 10, Description = "Donate 10 Glues to the Wind Shrine" },
+            { Type = "Use Items", Item = "Pineapple", Amount = 1000, Description = "Feed 1,000 Pineapples to your Bees." },
+        },
+    }
+    world.quests.Other = { Name = "Other", NPC = "Bee Bear 6", Tasks = { { Type = "Collect Pollen", Zone = "Rose Field", Amount = 5 } } }
+    world.progress.Sky = { { 1, 9e8, 313750000 }, { 0, 0, 3 }, { 0, 0, 10 }, { 0.5, 500, 1000 } }
+    world.stats.Quests.Active = { { Name = "Sky" }, { Name = "Other" } }
+    local config = SIM.settings("ui.animations=false;autoquest.farm=true;autofarm.enabled=true;autofarm.field1=Dandelion Field;progression.enabled=false;toys.windshrineitem=Snowflake;autoquest.windshrine=false")
+    config.set("autoquest.npcs", { ["Spirit Bear"] = true })
+    local tab = SIM.window().TabsByName.Quests
+    tab:Select()
+    play(15)
+    SIM.check("nothing is used up unless switched on", usedVials == 0 and #donated == 0 and QF.status():find("Use Items is off", 1, true) ~= nil)
+    local function shown()
+        local list = {}
+        for _, section in ipairs(tab.Sections) do
+            if section.Name == "Quest Progress" then
+                for _, item in ipairs(section.Frame:GetDescendants()) do
+                    if item:IsA("TextLabel") and item.Text ~= "" and item.Visible then
+                        table.insert(list, item.Text)
+                    elseif item.Name == "Indicator" then
+                        table.insert(list, ("[%.2f]"):format(item.Size.X.Scale))
+                    end
+                end
+            end
+        end
+        return table.concat(list, " | ")
+    end
+    local text = shown()
+    SIM.print(text)
+    SIM.check("the bars: title, open tasks with counts, the done one", text:find("The Sky Over The Stump | 1 of 4 done", 1, true) ~= nil
+        and text:find("Use Cloud Vials", 1, true) ~= nil and text:find("0 / 3", 1, true) ~= nil and text:find("[0.50]", 1, true) ~= nil
+        and text:find("Dandelion Field pollen", 1, true) ~= nil and text:find("313.75M / 313.75M", 1, true) ~= nil)
+    SIM.check("quests of others are only counted", text:find("1 more from quest givers", 1, true) ~= nil and not text:find("Rose", 1, true))
+    config.set("autoquest.useitems", true)
+    config.set("autoquest.windshrine", true)
+    play(60)
+    SIM.print("vials:", usedVials, "donated:", table.concat(donated, ","), "/", (QF.status():gsub("\n", " / ")))
+    SIM.check("three vials, no more", usedVials == 3 and eggs.CloudVial == 4)
+    SIM.check("the quest's own item goes to the shrine, once", #donated == 1 and donated[1] == "Gluex10")
+    SIM.check("food is left to the player", QF.status():find("feeding bees", 1, true) ~= nil)
+    text = shown()
+    SIM.check("the bars moved", text:find("3 of 4 done", 1, true) ~= nil and text:find("3 / 3", 1, true) ~= nil)
+    -- a use the game does not count is not repeated over and over
+    counts = false
+    world.progress.Sky[2] = { 0, 0, 3 }
+    usedVials = 0
+    play(60)
+    SIM.check("a use that does not count: one try, then a wait", usedVials == 1 and SIM.logged("did not count") ~= nil)
+    SIM.check("no field was forced", FarmState.override() == nil)
+    -- Goo Comes From: Gumdrops
+    world.quests.Goo = { Name = "Goo", NPC = "Spirit Bear", Tasks = { { Type = "Collect Goo", Zone = "Dandelion Field", Amount = 1000 } } }
+    world.stats.Quests.Active = { { Name = "Goo" } }
+    eggs.Gumdrops = 50
+    world.used = {}
+    config.set("autoquest.goomethod", "Gumdrops")
+    play(30)
+    SIM.print("gumdrops:", world.used.Gumdrops)
+    SIM.check("Gumdrops are dropped for goo, one every few seconds", (world.used.Gumdrops or 0) >= 4 and world.used.Gumdrops <= 13)
+end
+
 -- the Gifted Basic roll: from 20B honey down to 10B (seen 2026-12-24: it spent all honey above 10M from 35 bees on)
 function SCENES.giftedroll()
     local stats = world.stats

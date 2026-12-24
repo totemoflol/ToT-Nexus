@@ -141,7 +141,7 @@ local function targetKinds()
         end
     end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
-    Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true
+    Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true and not FarmState.questTokens.Honey
     updatePriority()
     kindsCache, kindsAt = kinds, os.clock()
     return kinds

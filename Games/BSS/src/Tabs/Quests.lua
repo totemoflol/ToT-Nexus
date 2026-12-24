@@ -11,6 +11,8 @@ local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local QuestFarming = require("Features/Quests/QuestFarming")
 local QuestTool = require("Features/Quests/QuestTool")
+local Pacer = require("Loading/Pacer")
+local QuestList = require("UI/QuestList")
 
 local function colorFieldOptions(color)
     return function()
@@ -37,6 +39,10 @@ return function(window)
     local quests = tab:AddSection("Quests")
     quests:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
     quests:AddModal({ Text = "Quest Givers", Flag = "autoquest.npcs", Options = Data.QuestGivers })
+
+    local progress = tab:AddSection("Quest Progress")
+    local questList = QuestList.new(progress)
+    local progressNote = progress:AddLabel({ Text = "Reading your quests", Sub = true })
 
     -- [Atlas shot] one switch per quest giver. ToT Hub keeps one list of
     -- quest givers (the same list as "Quest Givers") and does every
@@ -106,7 +112,12 @@ return function(window)
     farming:AddSwitch({
         Text = "Wind Shrine",
         Flag = "autoquest.windshrine",
-        Tooltip = "For a donation task: donate the item and amount set in Extras > Wind Shrine, once every interval set there",
+        Tooltip = "Gives the Wind Shrine what a quest wants donated, as much as you have of it",
+    })
+    farming:AddSwitch({
+        Text = "Use Items",
+        Flag = "autoquest.useitems",
+        Tooltip = "Uses up what a quest wants used, such as Cloud Vials or Field Dice, while you farm. Food for bees is left to you",
     })
     farming:AddSwitch({ Text = "Memory Match", Flag = "autoquest.memorymatch" })
     farming:AddSwitch({
@@ -124,6 +135,16 @@ return function(window)
 
     tab:Loop("ui.quests", 2, function()
         questStatus:Set(QuestFarming.status())
+        if progress.Collapsed or not Pacer.isComplete() then
+            return
+        end
+        local list, others = QuestFarming.overview()
+        questList:Set(list or {})
+        local note = not list and "Your quests cannot be read yet"
+            or others > 0 and ("%d more from quest givers you have not ticked"):format(others)
+            or #list == 0 and "No quest is open" or ""
+        progressNote:Set(note)
+        progress:SetShown(progressNote.Frame, note ~= "")
     end)
 
     return tab

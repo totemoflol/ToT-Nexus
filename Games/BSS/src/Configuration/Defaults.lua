@@ -193,6 +193,7 @@ return {
         ragetokens = false,
         blooms = false,
         windshrine = false,
+        useitems = false, -- "Use Items" tasks: uses them up (hotbar items such as Cloud Vials, never food)
         oldtool = false, -- wear questtool while a quest's field is farmed
         questtool = "None",
         dupedtokens = false, -- "Duped Ability" tasks: farm duped tokens (needs a Digital Bee)

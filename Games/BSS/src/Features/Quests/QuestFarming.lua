@@ -17,8 +17,13 @@
                                        token is picked up first wherever Autofarm
                                        is, next to the other task (a fruit: in the
                                        field that drops it)
+        Use Items                      (off by default, it uses them up) what is used
+                                       from the hotbar, such as a Cloud Vial, while
+                                       Autofarm stands in a field. Food is not fed
+        Donate To Wind Shrine          give what the quest asks for (Toys/WindShrine)
         Match Pairs                    play a Memory Match (Toys/MemoryMatch)
         ... Puffshrooms                hunt puffshrooms (Combat/Puffshrooms)
+    The first task with a field sends Autofarm there; all the others are done next to it.
     Fields are sent to Autofarm through FarmState, so converting, sprinklers
     and token collection work as usual. Turning quests in is Auto Quest's
     job (Quests tab, same quest givers).
@@ -29,6 +34,8 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Backoff = require("Core/Backoff")
+local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
@@ -49,13 +56,18 @@ local QuestFarming = {}
 local OVERRIDE_PRIORITY = 20
 local ANT_MIN_BEES = 15 -- the Ant Challenge needs 15 bees
 local GUMDROP_INTERVAL = 2.5 -- seconds between two Gumdrops while a Collect Goo task is farmed
-local GUMDROP_LOOP = 0.5 -- how often the drop check runs
+local ITEM_LOOP = 0.5 -- how often it looks whether an item is to be used
 local FIELD_MARGIN = 3 -- studs outside the field edge that still count as "in the field"
 local STATUS_TASKS = 4 -- tasks listed in the tab when there is nothing to farm
 local current = nil -- { quest, task, action, field, label }
 local skipped = {} -- while there is nothing to farm: why, one line a task
 local skippedLogged = nil
-local wants = { memorymatch = false, puffshrooms = false, ants = false, windshrine = false }
+local USE_INTERVAL = 3 -- seconds between two uses of an item (its own cooldown when longer)
+local USE_COUNTS = 10 -- a use must show in the quest by then
+local wants = {} -- jobs a quest asks for: memorymatch, puffshrooms, ants, windshrine -> true
+local uses = Backoff.new(300, 3600) -- items whose use did not count
+local used = nil -- the last use still to be counted: { item, have, at }
+local nextUse = 0
 local lastProblem = nil
 local lastGumdrop = -math.huge
 local warnedEmpty = nil -- label of the task the "out of Gumdrops" warning was given for
@@ -160,6 +172,9 @@ local function tokenAction(questTask, bees)
     elseif questTask.Source then
         return nil, ("only from a %s"):format(string.lower(tostring(questTask.Source)))
     end
+    if questTask.Type == "Catch Falling Coconuts" or questTask.Tag == "Leaves" then
+        return { action = "tokens", kind = questTask.Tag == "Leaves" and "leaves" or "coconuts", field = field, along = field == nil }
+    end
     local token = TokenKinds.known(questTask.Tag) or TokenKinds.known(questTask.Item)
     field = field or token and Materials.fieldOfToken(token)
     if field then
@@ -168,6 +183,31 @@ local function tokenAction(questTask, bees)
         return { action = "tokens", token = token, along = true }
     end
     return nil, "not something ToT Hub can farm"
+end
+
+local function amountLeft(questTask)
+    return math.max(math.ceil((questTask.Need or 0) - (questTask.Have or 0)), 0)
+end
+
+-- An item used from the hotbar.
+local function useAction(questTask)
+    local item, info = GameModules.item(questTask.Item)
+    if info and info.TreatValue then
+        return nil, "feeding bees is not done for quests"
+    end
+    local active = GameModules.active(item)
+    if not active then
+        return nil, "not something ToT Hub can use"
+    elseif GameModules.itemCount(item) < 1 then
+        return nil, "you have none"
+    elseif uses:Waiting(item) then
+        return nil, "using it did not count, tried again later"
+    end
+    return {
+        action = "useitem",
+        along = true,
+        use = { item = item, name = active.Name, have = questTask.Have or 0, wait = math.max(tonumber(active.Cooldown) or 0, USE_INTERVAL) },
+    }
 end
 
 -- Tasks with a switch of their own under "Tasks to do": returns the switch and its name.
@@ -190,8 +230,10 @@ local function switchOf(questTask)
         return "ragetokens", "Rage Tokens"
     elseif taskType == "Collect Tokens" and tag == "Duped Ability" then
         return "dupedtokens", "Duped Tokens"
-    elseif taskType == "Collect Tokens" or taskType == "Collect Items" then
+    elseif taskType == "Collect Tokens" or taskType == "Collect Items" or taskType == "Catch Falling Coconuts" then
         return "tokens", "Tokens"
+    elseif taskType == "Use Items" then
+        return "useitems", "Use Items"
     elseif taskType == "Donate To Wind Shrine" then
         return "windshrine", "Wind Shrine"
     elseif taskType == "Match Pairs" then
@@ -212,7 +254,7 @@ function QuestFarming.actionFor(questTask, bees)
     end
     if switch == "ants" then
         if bees >= ANT_MIN_BEES then
-            return { action = "ants" }
+            return { action = "ants", along = true }
         end
         return nil, ("the Ant Challenge needs %d bees"):format(ANT_MIN_BEES)
     elseif switch == "pollen" or switch == "goo" then
@@ -258,8 +300,17 @@ function QuestFarming.actionFor(questTask, bees)
         return tokenAction(questTask, bees)
     elseif switch == "dupedtokens" then
         return { action = "duped", along = true } -- duped tokens turn up in whatever field is farmed
+    elseif switch == "useitems" then
+        return useAction(questTask)
+    elseif switch == "windshrine" then
+        local item = GameModules.item(questTask.Item)
+        local count = math.min(GameModules.itemCount(item), amountLeft(questTask))
+        if count < 1 then
+            return nil, "you have none"
+        end
+        return { action = "windshrine", along = true, donation = { item = item, amount = count } }
     end
-    return { action = switch } -- memorymatch, puffshrooms, windshrine
+    return { action = switch, along = true } -- memorymatch, puffshrooms
 end
 
 local function describe(quest, questTask)
@@ -267,13 +318,14 @@ local function describe(quest, questTask)
     if type(tag) == "table" then
         tag = tag[1] == "Petals" and (tostring(tag[3] == "InByColor" and tag[5] or tag[3]) .. " petals") or nil
     end
-    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or tag or ""
+    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or questTask.Item or tag or ""
     local percent = math.floor((questTask.Progress or 0) * 100)
     return ("%s: %s %s (%d%%)"):format(quest.Name, tostring(questTask.Type), tostring(detail), percent)
 end
 
--- Picks the first unfinished task we can work on. Tasks that need no field of their own (a kind of
--- token, duped tokens) are worked on alongside it: plan.tokens, plan.duped.
+-- Picks the first unfinished task with a field we can work on. Tasks that need no field of their own
+-- are worked on alongside it: plan.tokens and plan.kinds (what to pick up), plan.wants (other jobs),
+-- plan.use and plan.donation (the first of each).
 function QuestFarming.pick()
     local quests, problem = QuestData.active()
     if not quests then
@@ -281,7 +333,8 @@ function QuestFarming.pick()
     end
     local givers = Config.get("autoquest.npcs")
     local bees = Hive.beeCount()
-    local chosen, along, tokens, duped, reasons, others = nil, nil, {}, false, {}, {}
+    local chosen, along, reasons, others = nil, nil, {}, {}
+    local with = { tokens = {}, kinds = {}, wants = {} }
     for _, quest in ipairs(quests) do
         local asked = quest.NPC == nil or givers[quest.NPC]
         for _, questTask in ipairs(quest.Tasks) do
@@ -295,9 +348,16 @@ function QuestFarming.pick()
                     plan.label = label
                     plan.quest = quest.Name
                     if plan.token then
-                        tokens[plan.token] = true
+                        with.tokens[plan.token] = true
                     end
-                    duped = duped or plan.action == "duped"
+                    if plan.kind or plan.action == "duped" then
+                        with.kinds[plan.kind or "duped"] = true
+                    end
+                    if plan.along then
+                        with.wants[plan.action] = true
+                    end
+                    with.use = with.use or plan.use
+                    with.donation = with.donation or plan.donation
                     if plan.along then
                         along = along or plan
                     else
@@ -313,16 +373,14 @@ function QuestFarming.pick()
     if not plan then
         return nil, "no quest task to farm", table.move(others, 1, #others, #reasons + 1, reasons)
     end
-    plan.duped = duped
-    plan.tokens = tokens
+    for key, value in pairs(with) do
+        plan[key] = value
+    end
     return plan
 end
 
 local function apply(plan)
-    wants.memorymatch = plan ~= nil and plan.action == "memorymatch"
-    wants.puffshrooms = plan ~= nil and plan.action == "puffshrooms"
-    wants.ants = plan ~= nil and plan.action == "ants"
-    wants.windshrine = plan ~= nil and plan.action == "windshrine"
+    wants = plan and plan.wants or {}
     table.clear(FarmState.questKinds)
     table.clear(FarmState.questTokens)
     if plan and plan.blooms then
@@ -333,14 +391,14 @@ local function apply(plan)
         FarmState.questKinds.tokens = true
         FarmState.questTokens.Rage = true
     end
-    if plan and plan.duped then
-        FarmState.questKinds.duped = true
+    for kind in pairs(plan and plan.kinds or {}) do
+        FarmState.questKinds[kind] = true
     end
     for token in pairs(plan and plan.tokens or {}) do
         FarmState.questKinds.tokens = true
         FarmState.questTokens[token] = true
     end
-    if plan and plan.action == "field" then
+    if plan and plan.field then
         FarmState.setOverride("quest", plan.field, OVERRIDE_PRIORITY, plan.label)
     else
         FarmState.clearOverride("quest")
@@ -426,7 +484,95 @@ function QuestFarming.dropStep()
     return true
 end
 
--- Used by Memory Match and Puffshrooms to see whether a quest needs them.
+-- "Use Items" tasks: one item at a time while Autofarm is in a field (a Cloud Vial needs one), and
+-- the next only when the quest has counted the last. One that does not count is left for a while.
+function QuestFarming.useStep()
+    if used then
+        QuestFarming.update()
+        local use = current and current.use
+        if not use or use.item ~= used.item or use.have > used.have then
+            uses:Clear(used.item) -- counted (or the task is done, or gone)
+            used = nil
+        elseif os.clock() - used.at >= USE_COUNTS then
+            Logger.warn(("Quest farming: using a %s did not count, trying again in %d min"):format(use.name, uses:Fail(use.item) // 60))
+            used = nil
+            QuestFarming.update()
+        end
+        return false
+    end
+    local use = current and current.use
+    local job = use and Runner.current()
+    if not (job and job.Name == "Autofarm") or os.clock() < nextUse or not Fields.at(Player.position()) then
+        return false
+    end
+    -- read the quests again: nothing is used up for a task that is done
+    QuestFarming.update()
+    use = current and current.use
+    if not use then
+        return false
+    end
+    nextUse = os.clock() + use.wait
+    local ok, err = Remotes.useItem(use.name)
+    if not ok then
+        Logger.warn(("Could not use a %s: %s"):format(use.name, tostring(err)))
+        uses:Fail(use.item)
+        return false
+    end
+    used = { item = use.item, have = use.have, at = os.clock() }
+    Logger.info(("Quest farming: used a %s"):format(use.name))
+    return true
+end
+
+-- What a quest wants given to the Wind Shrine now: { item, amount }, or nil.
+function QuestFarming.donation()
+    return Config.get("autoquest.farm") == true and current and current.donation or nil
+end
+
+-- A task in a few words; its amount stands beside it. "Mushroom Field pollen", "Defeat Ladybugs".
+local function shortText(questTask)
+    local what = questTask.Type == "Collect Pollen" and "pollen" or questTask.Type == "Collect Goo" and "goo"
+    if what and (questTask.Zone or questTask.Color) then
+        return (questTask.Zone or questTask.Color) .. " " .. what
+    elseif questTask.Text then
+        return (questTask.Text:gsub("%s%d[%d,%.]*%s", " ", 1):gsub("%.$", ""))
+    end
+    return (describe({ Name = "" }, questTask):gsub("^: ", ""):gsub("%s*%(%d+%%%)$", ""))
+end
+
+-- The active quests with all their tasks, for the Quests tab: { { Title, Note, Done, Tasks = { {
+-- Text, Count, Share, Done } } } }, those of the chosen quest givers, open tasks first; and how many
+-- quests of other givers there are. nil when the game's data cannot be read (yet).
+function QuestFarming.overview()
+    local quests = QuestData.active(true)
+    if not quests then
+        return nil
+    end
+    local givers, list, others = Config.get("autoquest.npcs"), {}, 0
+    for _, quest in ipairs(quests) do
+        if quest.NPC ~= nil and not givers[quest.NPC] then
+            others += 1
+        else
+            local open, done = {}, {}
+            for _, questTask in ipairs(quest.Tasks) do
+                local text = shortText(questTask)
+                local count = ("%d%%"):format(math.floor(questTask.Progress * 100))
+                if questTask.Have and questTask.Need and not questTask.NectarType then
+                    count = Util.formatNumber(math.min(questTask.Have, questTask.Need)) .. " / " .. Util.formatNumber(questTask.Need)
+                end
+                table.insert(questTask.Done and done or open, { Text = text, Count = count, Share = questTask.Progress, Done = questTask.Done })
+            end
+            local total = #open + #done
+            table.insert(list, {
+                Title = quest.Title,
+                Note = #open == 0 and "Finished" or ("%d of %d done"):format(#done, total),
+                Tasks = table.move(done, 1, #done, #open + 1, open),
+            })
+        end
+    end
+    return list, others
+end
+
+-- Used by the jobs a quest can need (Memory Match, Puffshrooms, Ant Challenge, Wind Shrine).
 function QuestFarming.wants(kind)
     return Config.get("autoquest.farm") == true and wants[kind] == true
 end
@@ -444,7 +590,8 @@ function QuestFarming.status()
             end
             return current.label .. " - passive"
         end
-        return current.label .. (current.action == "tokens" and " - picked up first in the field you farm" or "")
+        return current.label .. (current.action == "tokens" and " - picked up first in the field you farm"
+            or current.action == "useitem" and " - used in the field you farm" or "")
     end
     if #skipped == 0 then
         return "Nothing to farm (" .. tostring(lastProblem or "waiting") .. ")"
@@ -463,10 +610,13 @@ function QuestFarming.init()
     Binder.toggle("autoquest.farm", function()
         Logger.info("Quest farming started")
         TaskManager:Loop("questfarming", 5, QuestFarming.update)
-        TaskManager:Loop("questfarming.gumdrops", GUMDROP_LOOP, QuestFarming.dropStep)
+        TaskManager:Loop("questfarming.items", ITEM_LOOP, function() -- one that returns false would end the loop
+            QuestFarming.dropStep()
+            QuestFarming.useStep()
+        end)
     end, function()
         TaskManager:Cancel("questfarming")
-        TaskManager:Cancel("questfarming.gumdrops")
+        TaskManager:Cancel("questfarming.items")
         apply(nil)
     end)
 end

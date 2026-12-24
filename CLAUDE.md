@@ -1913,6 +1913,17 @@ Live (totemoflol, build 3ac4c92): Skirmish picked at the start, flown to Mushroo
 same client had failed every 5 s. Honey there about 0.9M a second (Rose 12 to 18M): the quest pays 472.5M honey, a Red Extract and maybe a Gifted Diamond egg.
 NOT seen live: the ladybug part, a token task, turning it in. The main's disconnect at 15:38 was "joined from another device" (DisconnectEvicted), no kick.
 
+Quest items, donations, progress bars, 2026-12-24 (owner: "below quests section add like a progress bar thing"; "why is my spirit bear thing not working"):
+- The main's Spirit Bear quest had one task left, 3 Cloud Vials to use, and no item was ever used for a quest. New switch Quests > Use Items
+  (`autoquest.useitems`, off by default: it uses them up): an item of the hotbar (`GameModules.active`, read from PlayerActives), one at a time while Autofarm
+  stands in a field, the next only when the quest counted the last. Food (EggTypes TreatValue) is not fed (the owner put feeding off).
+- Wind Shrine: a quest gets its own item and amount (it was the item set in Extras). `WindShrineDonation` takes EggTypes keys ("CloudVial"), as the game's own
+  window sends; "Cloud Vial" was sent before, also by Give Cloud Vials. NOT seen live.
+- Everything that needs no field (`along`) is done next to the first task with a field: tokens, items, donations, Memory Match, puffshrooms, ants.
+- A `TaskManager:Loop` step that returns false ENDS the loop: Goo Comes From "Gumdrops" had never dropped one. Wrap such a step in a function.
+- Quests > Quest Progress (`UI/QuestList.lua` on `UI/Bar.lua`, shared with the hive comps; `QuestFarming.overview`): the open quests of the chosen givers.
+Offline scene `questitems`; the `look` test has quests to draw now.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

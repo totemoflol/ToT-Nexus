@@ -39,9 +39,10 @@ local function tasksOf(quest, stats)
 end
 
 -- Returns a list of active quests, or nil and a reason when the game data
--- cannot be read. Each quest: { Name, NPC, Tasks = { { Type, Zone, Color,
--- MonsterType, Tag, Amount, Index, Progress (0-1), Done } } }
-function QuestData.active()
+-- cannot be read. Each quest: { Name, Title, NPC, Tasks = { { Type, Zone, Color,
+-- MonsterType, Tag, Item, Source, Index, Progress (0-1), Have, Need, Done, Text } } }
+-- Text is the game's own ("Collect 313,750,000 Pollen from the Mushroom Field."), only with `texts`.
+function QuestData.active(texts)
     local module = GameModules.get("Quests")
     if not module then
         return nil, "Quests module unavailable"
@@ -61,7 +62,13 @@ function QuestData.active()
             progress = type(progress) == "table" and progress or {}
             local tasks = {}
             for index, questTask in ipairs(tasksOf(quest, stats)) do
-                local done = fraction(progress[index])
+                local entry = progress[index]
+                local done = fraction(entry)
+                local text = nil
+                if texts then
+                    local ok, made = Env.gameCall(module.GetTaskDescription, stats, questTask)
+                    text = ok and type(made) == "string" and made or nil
+                end
                 table.insert(tasks, {
                     Index = index,
                     Type = questTask.Type,
@@ -72,12 +79,19 @@ function QuestData.active()
                     Item = questTask.Item,
                     Source = questTask.Source, -- "Planter": only what planters give counts
                     NectarType = questTask.NectarType,
-                    Amount = questTask.Amount,
+                    Text = text,
+                    Have = type(entry) == "table" and tonumber(entry[2]) or nil,
+                    Need = type(entry) == "table" and tonumber(entry[3]) or tonumber(questTask.Amount),
                     Progress = done,
                     Done = done >= 1,
                 })
             end
-            table.insert(quests, { Name = quest.Name or name, NPC = quest.NPC, Tasks = tasks })
+            table.insert(quests, {
+                Name = quest.Name or name,
+                Title = type(quest.DisplayName) == "string" and quest.DisplayName or quest.Name or name,
+                NPC = quest.NPC,
+                Tasks = tasks,
+            })
         end
     end
     return quests

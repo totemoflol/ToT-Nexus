@@ -2367,6 +2367,7 @@ return {
         ragetokens = false,
         blooms = false,
         windshrine = false,
+        useitems = false, -- "Use Items" tasks: uses them up (hotbar items such as Cloud Vials, never food)
         oldtool = false, -- wear questtool while a quest's field is farmed
         questtool = "None",
         dupedtokens = false, -- "Duped Ability" tasks: farm duped tokens (needs a Digital Bee)
@@ -6554,7 +6555,7 @@ local function targetKinds()
         end
     end
     Tokens.comboAmount = tonumber(Config.get("autofarm.comboamount")) or 0
-    Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true
+    Tokens.ignoreHoney = Config.get("autofarm.ignorehoneytokens") == true and not FarmState.questTokens.Honey
     updatePriority()
     kindsCache, kindsAt = kinds, os.clock()
     return kinds
@@ -18526,8 +18527,13 @@ BUNDLED_MODULES["Features/Quests/QuestFarming"] = function(...)
                                        token is picked up first wherever Autofarm
                                        is, next to the other task (a fruit: in the
                                        field that drops it)
+        Use Items                      (off by default, it uses them up) what is used
+                                       from the hotbar, such as a Cloud Vial, while
+                                       Autofarm stands in a field. Food is not fed
+        Donate To Wind Shrine          give what the quest asks for (Toys/WindShrine)
         Match Pairs                    play a Memory Match (Toys/MemoryMatch)
         ... Puffshrooms                hunt puffshrooms (Combat/Puffshrooms)
+    The first task with a field sends Autofarm there; all the others are done next to it.
     Fields are sent to Autofarm through FarmState, so converting, sprinklers
     and token collection work as usual. Turning quests in is Auto Quest's
     job (Quests tab, same quest givers).
@@ -18538,6 +18544,8 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Backoff = require("Core/Backoff")
+local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
@@ -18558,13 +18566,18 @@ local QuestFarming = {}
 local OVERRIDE_PRIORITY = 20
 local ANT_MIN_BEES = 15 -- the Ant Challenge needs 15 bees
 local GUMDROP_INTERVAL = 2.5 -- seconds between two Gumdrops while a Collect Goo task is farmed
-local GUMDROP_LOOP = 0.5 -- how often the drop check runs
+local ITEM_LOOP = 0.5 -- how often it looks whether an item is to be used
 local FIELD_MARGIN = 3 -- studs outside the field edge that still count as "in the field"
 local STATUS_TASKS = 4 -- tasks listed in the tab when there is nothing to farm
 local current = nil -- { quest, task, action, field, label }
 local skipped = {} -- while there is nothing to farm: why, one line a task
 local skippedLogged = nil
-local wants = { memorymatch = false, puffshrooms = false, ants = false, windshrine = false }
+local USE_INTERVAL = 3 -- seconds between two uses of an item (its own cooldown when longer)
+local USE_COUNTS = 10 -- a use must show in the quest by then
+local wants = {} -- jobs a quest asks for: memorymatch, puffshrooms, ants, windshrine -> true
+local uses = Backoff.new(300, 3600) -- items whose use did not count
+local used = nil -- the last use still to be counted: { item, have, at }
+local nextUse = 0
 local lastProblem = nil
 local lastGumdrop = -math.huge
 local warnedEmpty = nil -- label of the task the "out of Gumdrops" warning was given for
@@ -18669,6 +18682,9 @@ local function tokenAction(questTask, bees)
     elseif questTask.Source then
         return nil, ("only from a %s"):format(string.lower(tostring(questTask.Source)))
     end
+    if questTask.Type == "Catch Falling Coconuts" or questTask.Tag == "Leaves" then
+        return { action = "tokens", kind = questTask.Tag == "Leaves" and "leaves" or "coconuts", field = field, along = field == nil }
+    end
     local token = TokenKinds.known(questTask.Tag) or TokenKinds.known(questTask.Item)
     field = field or token and Materials.fieldOfToken(token)
     if field then
@@ -18677,6 +18693,31 @@ local function tokenAction(questTask, bees)
         return { action = "tokens", token = token, along = true }
     end
     return nil, "not something ToT Hub can farm"
+end
+
+local function amountLeft(questTask)
+    return math.max(math.ceil((questTask.Need or 0) - (questTask.Have or 0)), 0)
+end
+
+-- An item used from the hotbar.
+local function useAction(questTask)
+    local item, info = GameModules.item(questTask.Item)
+    if info and info.TreatValue then
+        return nil, "feeding bees is not done for quests"
+    end
+    local active = GameModules.active(item)
+    if not active then
+        return nil, "not something ToT Hub can use"
+    elseif GameModules.itemCount(item) < 1 then
+        return nil, "you have none"
+    elseif uses:Waiting(item) then
+        return nil, "using it did not count, tried again later"
+    end
+    return {
+        action = "useitem",
+        along = true,
+        use = { item = item, name = active.Name, have = questTask.Have or 0, wait = math.max(tonumber(active.Cooldown) or 0, USE_INTERVAL) },
+    }
 end
 
 -- Tasks with a switch of their own under "Tasks to do": returns the switch and its name.
@@ -18699,8 +18740,10 @@ local function switchOf(questTask)
         return "ragetokens", "Rage Tokens"
     elseif taskType == "Collect Tokens" and tag == "Duped Ability" then
         return "dupedtokens", "Duped Tokens"
-    elseif taskType == "Collect Tokens" or taskType == "Collect Items" then
+    elseif taskType == "Collect Tokens" or taskType == "Collect Items" or taskType == "Catch Falling Coconuts" then
         return "tokens", "Tokens"
+    elseif taskType == "Use Items" then
+        return "useitems", "Use Items"
     elseif taskType == "Donate To Wind Shrine" then
         return "windshrine", "Wind Shrine"
     elseif taskType == "Match Pairs" then
@@ -18721,7 +18764,7 @@ function QuestFarming.actionFor(questTask, bees)
     end
     if switch == "ants" then
         if bees >= ANT_MIN_BEES then
-            return { action = "ants" }
+            return { action = "ants", along = true }
         end
         return nil, ("the Ant Challenge needs %d bees"):format(ANT_MIN_BEES)
     elseif switch == "pollen" or switch == "goo" then
@@ -18767,8 +18810,17 @@ function QuestFarming.actionFor(questTask, bees)
         return tokenAction(questTask, bees)
     elseif switch == "dupedtokens" then
         return { action = "duped", along = true } -- duped tokens turn up in whatever field is farmed
+    elseif switch == "useitems" then
+        return useAction(questTask)
+    elseif switch == "windshrine" then
+        local item = GameModules.item(questTask.Item)
+        local count = math.min(GameModules.itemCount(item), amountLeft(questTask))
+        if count < 1 then
+            return nil, "you have none"
+        end
+        return { action = "windshrine", along = true, donation = { item = item, amount = count } }
     end
-    return { action = switch } -- memorymatch, puffshrooms, windshrine
+    return { action = switch, along = true } -- memorymatch, puffshrooms
 end
 
 local function describe(quest, questTask)
@@ -18776,13 +18828,14 @@ local function describe(quest, questTask)
     if type(tag) == "table" then
         tag = tag[1] == "Petals" and (tostring(tag[3] == "InByColor" and tag[5] or tag[3]) .. " petals") or nil
     end
-    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or tag or ""
+    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or questTask.Item or tag or ""
     local percent = math.floor((questTask.Progress or 0) * 100)
     return ("%s: %s %s (%d%%)"):format(quest.Name, tostring(questTask.Type), tostring(detail), percent)
 end
 
--- Picks the first unfinished task we can work on. Tasks that need no field of their own (a kind of
--- token, duped tokens) are worked on alongside it: plan.tokens, plan.duped.
+-- Picks the first unfinished task with a field we can work on. Tasks that need no field of their own
+-- are worked on alongside it: plan.tokens and plan.kinds (what to pick up), plan.wants (other jobs),
+-- plan.use and plan.donation (the first of each).
 function QuestFarming.pick()
     local quests, problem = QuestData.active()
     if not quests then
@@ -18790,7 +18843,8 @@ function QuestFarming.pick()
     end
     local givers = Config.get("autoquest.npcs")
     local bees = Hive.beeCount()
-    local chosen, along, tokens, duped, reasons, others = nil, nil, {}, false, {}, {}
+    local chosen, along, reasons, others = nil, nil, {}, {}
+    local with = { tokens = {}, kinds = {}, wants = {} }
     for _, quest in ipairs(quests) do
         local asked = quest.NPC == nil or givers[quest.NPC]
         for _, questTask in ipairs(quest.Tasks) do
@@ -18804,9 +18858,16 @@ function QuestFarming.pick()
                     plan.label = label
                     plan.quest = quest.Name
                     if plan.token then
-                        tokens[plan.token] = true
+                        with.tokens[plan.token] = true
                     end
-                    duped = duped or plan.action == "duped"
+                    if plan.kind or plan.action == "duped" then
+                        with.kinds[plan.kind or "duped"] = true
+                    end
+                    if plan.along then
+                        with.wants[plan.action] = true
+                    end
+                    with.use = with.use or plan.use
+                    with.donation = with.donation or plan.donation
                     if plan.along then
                         along = along or plan
                     else
@@ -18822,16 +18883,14 @@ function QuestFarming.pick()
     if not plan then
         return nil, "no quest task to farm", table.move(others, 1, #others, #reasons + 1, reasons)
     end
-    plan.duped = duped
-    plan.tokens = tokens
+    for key, value in pairs(with) do
+        plan[key] = value
+    end
     return plan
 end
 
 local function apply(plan)
-    wants.memorymatch = plan ~= nil and plan.action == "memorymatch"
-    wants.puffshrooms = plan ~= nil and plan.action == "puffshrooms"
-    wants.ants = plan ~= nil and plan.action == "ants"
-    wants.windshrine = plan ~= nil and plan.action == "windshrine"
+    wants = plan and plan.wants or {}
     table.clear(FarmState.questKinds)
     table.clear(FarmState.questTokens)
     if plan and plan.blooms then
@@ -18842,14 +18901,14 @@ local function apply(plan)
         FarmState.questKinds.tokens = true
         FarmState.questTokens.Rage = true
     end
-    if plan and plan.duped then
-        FarmState.questKinds.duped = true
+    for kind in pairs(plan and plan.kinds or {}) do
+        FarmState.questKinds[kind] = true
     end
     for token in pairs(plan and plan.tokens or {}) do
         FarmState.questKinds.tokens = true
         FarmState.questTokens[token] = true
     end
-    if plan and plan.action == "field" then
+    if plan and plan.field then
         FarmState.setOverride("quest", plan.field, OVERRIDE_PRIORITY, plan.label)
     else
         FarmState.clearOverride("quest")
@@ -18935,7 +18994,95 @@ function QuestFarming.dropStep()
     return true
 end
 
--- Used by Memory Match and Puffshrooms to see whether a quest needs them.
+-- "Use Items" tasks: one item at a time while Autofarm is in a field (a Cloud Vial needs one), and
+-- the next only when the quest has counted the last. One that does not count is left for a while.
+function QuestFarming.useStep()
+    if used then
+        QuestFarming.update()
+        local use = current and current.use
+        if not use or use.item ~= used.item or use.have > used.have then
+            uses:Clear(used.item) -- counted (or the task is done, or gone)
+            used = nil
+        elseif os.clock() - used.at >= USE_COUNTS then
+            Logger.warn(("Quest farming: using a %s did not count, trying again in %d min"):format(use.name, uses:Fail(use.item) // 60))
+            used = nil
+            QuestFarming.update()
+        end
+        return false
+    end
+    local use = current and current.use
+    local job = use and Runner.current()
+    if not (job and job.Name == "Autofarm") or os.clock() < nextUse or not Fields.at(Player.position()) then
+        return false
+    end
+    -- read the quests again: nothing is used up for a task that is done
+    QuestFarming.update()
+    use = current and current.use
+    if not use then
+        return false
+    end
+    nextUse = os.clock() + use.wait
+    local ok, err = Remotes.useItem(use.name)
+    if not ok then
+        Logger.warn(("Could not use a %s: %s"):format(use.name, tostring(err)))
+        uses:Fail(use.item)
+        return false
+    end
+    used = { item = use.item, have = use.have, at = os.clock() }
+    Logger.info(("Quest farming: used a %s"):format(use.name))
+    return true
+end
+
+-- What a quest wants given to the Wind Shrine now: { item, amount }, or nil.
+function QuestFarming.donation()
+    return Config.get("autoquest.farm") == true and current and current.donation or nil
+end
+
+-- A task in a few words; its amount stands beside it. "Mushroom Field pollen", "Defeat Ladybugs".
+local function shortText(questTask)
+    local what = questTask.Type == "Collect Pollen" and "pollen" or questTask.Type == "Collect Goo" and "goo"
+    if what and (questTask.Zone or questTask.Color) then
+        return (questTask.Zone or questTask.Color) .. " " .. what
+    elseif questTask.Text then
+        return (questTask.Text:gsub("%s%d[%d,%.]*%s", " ", 1):gsub("%.$", ""))
+    end
+    return (describe({ Name = "" }, questTask):gsub("^: ", ""):gsub("%s*%(%d+%%%)$", ""))
+end
+
+-- The active quests with all their tasks, for the Quests tab: { { Title, Note, Done, Tasks = { {
+-- Text, Count, Share, Done } } } }, those of the chosen quest givers, open tasks first; and how many
+-- quests of other givers there are. nil when the game's data cannot be read (yet).
+function QuestFarming.overview()
+    local quests = QuestData.active(true)
+    if not quests then
+        return nil
+    end
+    local givers, list, others = Config.get("autoquest.npcs"), {}, 0
+    for _, quest in ipairs(quests) do
+        if quest.NPC ~= nil and not givers[quest.NPC] then
+            others += 1
+        else
+            local open, done = {}, {}
+            for _, questTask in ipairs(quest.Tasks) do
+                local text = shortText(questTask)
+                local count = ("%d%%"):format(math.floor(questTask.Progress * 100))
+                if questTask.Have and questTask.Need and not questTask.NectarType then
+                    count = Util.formatNumber(math.min(questTask.Have, questTask.Need)) .. " / " .. Util.formatNumber(questTask.Need)
+                end
+                table.insert(questTask.Done and done or open, { Text = text, Count = count, Share = questTask.Progress, Done = questTask.Done })
+            end
+            local total = #open + #done
+            table.insert(list, {
+                Title = quest.Title,
+                Note = #open == 0 and "Finished" or ("%d of %d done"):format(#done, total),
+                Tasks = table.move(done, 1, #done, #open + 1, open),
+            })
+        end
+    end
+    return list, others
+end
+
+-- Used by the jobs a quest can need (Memory Match, Puffshrooms, Ant Challenge, Wind Shrine).
 function QuestFarming.wants(kind)
     return Config.get("autoquest.farm") == true and wants[kind] == true
 end
@@ -18953,7 +19100,8 @@ function QuestFarming.status()
             end
             return current.label .. " - passive"
         end
-        return current.label .. (current.action == "tokens" and " - picked up first in the field you farm" or "")
+        return current.label .. (current.action == "tokens" and " - picked up first in the field you farm"
+            or current.action == "useitem" and " - used in the field you farm" or "")
     end
     if #skipped == 0 then
         return "Nothing to farm (" .. tostring(lastProblem or "waiting") .. ")"
@@ -18972,10 +19120,13 @@ function QuestFarming.init()
     Binder.toggle("autoquest.farm", function()
         Logger.info("Quest farming started")
         TaskManager:Loop("questfarming", 5, QuestFarming.update)
-        TaskManager:Loop("questfarming.gumdrops", GUMDROP_LOOP, QuestFarming.dropStep)
+        TaskManager:Loop("questfarming.items", ITEM_LOOP, function() -- one that returns false would end the loop
+            QuestFarming.dropStep()
+            QuestFarming.useStep()
+        end)
     end, function()
         TaskManager:Cancel("questfarming")
-        TaskManager:Cancel("questfarming.gumdrops")
+        TaskManager:Cancel("questfarming.items")
         apply(nil)
     end)
 end
@@ -20860,6 +21011,9 @@ BUNDLED_MODULES["Features/Toys/WindShrine"] = function(...)
     Donates an item to the Wind Shrine on a timer (Atlas "Wind Shrine
     donations": WindShrineDonation(item, amount) then WindShrineTrigger).
 
+    A quest that wants a donation (Quests > Wind Shrine) gets exactly what it asks for; the item and
+    amount set in the tab are for the timer. The game takes its own item names ("CloudVial").
+
     When a "Wind Shrine" object exists in workspace.NPCs or workspace.Toys
     the character walks there first; otherwise only the remotes are used.
 ]]
@@ -20878,7 +21032,7 @@ local WindShrine = {}
 
 local nextDonation = 0
 local nextVials = 0
-local VIAL_ITEM = "Cloud Vial"
+local VIAL_ITEM = "CloudVial"
 local VIAL_MIN = 3 -- Atlas donates Cloud Vials once it has 3
 local VIAL_RECHECK = 300 -- seconds between two vial donations
 local TRIP_WAIT = 15 -- seconds before another try when the shrine was not reached
@@ -20914,7 +21068,7 @@ function WindShrine.donateItem(job, item, amount)
             return false, "trip"
         end
     end
-    local ok, err = Remotes.event("WindShrineDonation", item, amount)
+    local ok, err = Remotes.event("WindShrineDonation", (GameModules.item(item)), amount)
     if ok then
         task.wait(0.5)
         Remotes.event("WindShrineTrigger")
@@ -20926,8 +21080,9 @@ function WindShrine.donateItem(job, item, amount)
 end
 
 function WindShrine.donate(job)
-    local item = Config.get("toys.windshrineitem")
-    local amount = math.max(math.floor(Config.get("toys.windshrineamount")), 1)
+    local quest = QuestFarming.donation()
+    local item = quest and quest.item or Config.get("toys.windshrineitem")
+    local amount = quest and quest.amount or math.max(math.floor(Config.get("toys.windshrineamount")), 1)
     local ok, why = WindShrine.donateItem(job, item, amount)
     local wait = math.max(Config.get("toys.windshrineinterval"), 1) * 60
     nextDonation = os.clock() + (why == "trip" and TRIP_WAIT or wait) -- the Runner adds its own, growing wait
@@ -20957,7 +21112,6 @@ function WindShrine.init()
         Priority = 85,
         StuckWatch = true,
         Ready = function()
-            -- Quest Settings > Do Wind Shrine asks for it while a donation task is active
             return (Config.get("toys.windshrine") == true or QuestFarming.wants("windshrine"))
                 and os.clock() >= nextDonation
         end,
@@ -23737,6 +23891,36 @@ function GameModules.itemCount(name)
         count = items[(string.gsub(name, "%W", ""))]
     end
     return tonumber(count) or 0, count ~= nil
+end
+
+--[[
+    The game's own name of an inventory item and its record (EggTypes: DisplayName, TreatValue ...):
+    "Cloud Vial" -> "CloudVial", { ... }. The record is nil for something the game does not know.
+]]
+function GameModules.item(name)
+    local plain = (string.gsub(tostring(name), "%W", ""))
+    local module = GameModules.get("EggTypes")
+    if module and type(module.Get) == "function" then
+        for _, key in ipairs({ tostring(name), plain }) do
+            local ok, info = Env.gameCall(module.Get, key)
+            if ok and type(info) == "table" then
+                return key, info
+            end
+        end
+    end
+    return plain, nil
+end
+
+-- The item as something to use from the hotbar (PlayerActives: Name, Cooldown), nil when it is not
+-- one: food is fed to a bee, wax goes on a beequip.
+function GameModules.active(name)
+    local _, info = GameModules.item(name)
+    local module = GameModules.get("PlayerActives")
+    if not (info and module and type(module.Get) == "function") then
+        return nil
+    end
+    local ok, active = Env.gameCall(module.Get, info.DisplayName)
+    return ok and type(active) == "table" and active or nil
 end
 
 --[[
@@ -28211,9 +28395,10 @@ local function tasksOf(quest, stats)
 end
 
 -- Returns a list of active quests, or nil and a reason when the game data
--- cannot be read. Each quest: { Name, NPC, Tasks = { { Type, Zone, Color,
--- MonsterType, Tag, Amount, Index, Progress (0-1), Done } } }
-function QuestData.active()
+-- cannot be read. Each quest: { Name, Title, NPC, Tasks = { { Type, Zone, Color,
+-- MonsterType, Tag, Item, Source, Index, Progress (0-1), Have, Need, Done, Text } } }
+-- Text is the game's own ("Collect 313,750,000 Pollen from the Mushroom Field."), only with `texts`.
+function QuestData.active(texts)
     local module = GameModules.get("Quests")
     if not module then
         return nil, "Quests module unavailable"
@@ -28233,7 +28418,13 @@ function QuestData.active()
             progress = type(progress) == "table" and progress or {}
             local tasks = {}
             for index, questTask in ipairs(tasksOf(quest, stats)) do
-                local done = fraction(progress[index])
+                local entry = progress[index]
+                local done = fraction(entry)
+                local text = nil
+                if texts then
+                    local ok, made = Env.gameCall(module.GetTaskDescription, stats, questTask)
+                    text = ok and type(made) == "string" and made or nil
+                end
                 table.insert(tasks, {
                     Index = index,
                     Type = questTask.Type,
@@ -28244,12 +28435,19 @@ function QuestData.active()
                     Item = questTask.Item,
                     Source = questTask.Source, -- "Planter": only what planters give counts
                     NectarType = questTask.NectarType,
-                    Amount = questTask.Amount,
+                    Text = text,
+                    Have = type(entry) == "table" and tonumber(entry[2]) or nil,
+                    Need = type(entry) == "table" and tonumber(entry[3]) or tonumber(questTask.Amount),
                     Progress = done,
                     Done = done >= 1,
                 })
             end
-            table.insert(quests, { Name = quest.Name or name, NPC = quest.NPC, Tasks = tasks })
+            table.insert(quests, {
+                Name = quest.Name or name,
+                Title = type(quest.DisplayName) == "string" and quest.DisplayName or quest.Name or name,
+                NPC = quest.NPC,
+                Tasks = tasks,
+            })
         end
     end
     return quests
@@ -34444,6 +34642,8 @@ local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local QuestFarming = require("Features/Quests/QuestFarming")
 local QuestTool = require("Features/Quests/QuestTool")
+local Pacer = require("Loading/Pacer")
+local QuestList = require("UI/QuestList")
 
 local function colorFieldOptions(color)
     return function()
@@ -34470,6 +34670,10 @@ return function(window)
     local quests = tab:AddSection("Quests")
     quests:AddSwitch({ Text = "Auto Quest", Flag = "autoquest.enabled", Tooltip = "Turn in finished quests and take new ones" })
     quests:AddModal({ Text = "Quest Givers", Flag = "autoquest.npcs", Options = Data.QuestGivers })
+
+    local progress = tab:AddSection("Quest Progress")
+    local questList = QuestList.new(progress)
+    local progressNote = progress:AddLabel({ Text = "Reading your quests", Sub = true })
 
     -- [Atlas shot] one switch per quest giver. ToT Hub keeps one list of
     -- quest givers (the same list as "Quest Givers") and does every
@@ -34539,7 +34743,12 @@ return function(window)
     farming:AddSwitch({
         Text = "Wind Shrine",
         Flag = "autoquest.windshrine",
-        Tooltip = "For a donation task: donate the item and amount set in Extras > Wind Shrine, once every interval set there",
+        Tooltip = "Gives the Wind Shrine what a quest wants donated, as much as you have of it",
+    })
+    farming:AddSwitch({
+        Text = "Use Items",
+        Flag = "autoquest.useitems",
+        Tooltip = "Uses up what a quest wants used, such as Cloud Vials or Field Dice, while you farm. Food for bees is left to you",
     })
     farming:AddSwitch({ Text = "Memory Match", Flag = "autoquest.memorymatch" })
     farming:AddSwitch({
@@ -34557,6 +34766,16 @@ return function(window)
 
     tab:Loop("ui.quests", 2, function()
         questStatus:Set(QuestFarming.status())
+        if progress.Collapsed or not Pacer.isComplete() then
+            return
+        end
+        local list, others = QuestFarming.overview()
+        questList:Set(list or {})
+        local note = not list and "Your quests cannot be read yet"
+            or others > 0 and ("%d more from quest givers you have not ticked"):format(others)
+            or #list == 0 and "No quest is open" or ""
+        progressNote:Set(note)
+        progress:SetShown(progressNote.Frame, note ~= "")
     end)
 
     return tab
@@ -36112,6 +36331,99 @@ end
 
 return Backdrop
 end
+BUNDLED_MODULES["UI/Bar"] = function(...)
+--[[
+    UI/Bar.lua
+    A thin bar with a text on the left and a count on the right. The fill shows how far it is; what
+    is done turns green (Hive tab > Comps, Quests tab > Quest Progress).
+
+        local bar = Bar.new(parent, layoutOrder, countWidth)   -- countWidth: px for the count, default 60
+        bar:Set("Ladybugs", "5 / 10", 0.5, false)              -- text, count, share 0-1, done
+
+    Set only touches what changed.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Create = require("UI/Create")
+local Theme = require("UI/Theme")
+
+local Bar = {}
+Bar.__index = Bar
+
+local DONE_FILL = Color3.fromRGB(46, 125, 50) -- Classic
+local SIDE = 9 -- px left and right of the texts
+
+function Bar.new(parent, order, countWidth)
+    local bar = setmetatable({ Done = false, Share = 0 }, Bar)
+    countWidth = countWidth or 60
+    local frame = Create("Frame", {
+        Name = "CompBar",
+        BackgroundColor3 = "@Control",
+        BorderSizePixel = 0,
+        LayoutOrder = order,
+        Parent = parent,
+    }, { Create.corner("Corner") })
+    local fill = Create("Frame", {
+        Name = "Indicator",
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(0, 1),
+        Parent = frame,
+    }, { Create.corner("Corner") })
+    bar.Frame, bar.Fill = frame, fill
+    bar.Name = Create.text({ Name = "Label", TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2, Parent = frame })
+    bar.Count = Create.text({
+        Name = "Count",
+        Font = Theme.Fonts.Bold,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -SIDE, 0, 0),
+        Size = UDim2.new(0, countWidth, 1, 0),
+        ZIndex = 2,
+        Parent = frame,
+    })
+    Theme.layout(frame, function(_, sizes, modern)
+        frame.Size = UDim2.new(1, 0, 0, modern and 20 or sizes.ControlHeight)
+        bar.Name.Font = modern and Theme.Fonts.Regular or Theme.Fonts.Bold
+        bar.Name.TextSize = modern and 12 or sizes.TextSize
+        bar.Count.TextSize = modern and 12 or sizes.TextSize
+        bar.Name.Position = UDim2.fromOffset(SIDE, 0)
+        bar.Name.Size = UDim2.new(1, -(countWidth + 2 * SIDE), 1, 0)
+    end)
+    Theme.style(frame, function(_, style, colors)
+        local modern = style == "Modern"
+        frame.BackgroundTransparency = modern and 0.55 or 0
+        fill.BackgroundTransparency = modern and 0.6 or 0
+        fill.BackgroundColor3 = bar.Done and (modern and colors.Good or DONE_FILL) or (modern and colors.Accent or colors.SliderFill)
+        bar.Name.TextColor3 = bar.Done and colors.Good or colors.SubText
+        bar.Count.TextColor3 = bar.Done and colors.Good or colors.SubText
+    end)
+    return bar
+end
+
+function Bar:Set(text, count, share, done)
+    if self.Name.Text ~= text then
+        self.Name.Text = text
+    end
+    if self.Count.Text ~= count then
+        self.Count.Text = count
+    end
+    if self.Share ~= share then
+        self.Share = share
+        self.Fill.Size = UDim2.fromScale(math.clamp(share, 0, 1), 1)
+    end
+    if self.Done ~= done then
+        self.Done = done
+        Theme.restyle(self.Frame)
+    end
+end
+
+function Bar:Destroy()
+    self.Frame:Destroy()
+end
+
+return Bar
+end
 BUNDLED_MODULES["UI/BeePicker"] = function(...)
 --[[
     UI/BeePicker.lua
@@ -37182,72 +37494,17 @@ BUNDLED_MODULES["UI/CompList"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Bar = require("UI/Bar")
 local BeePicker = require("UI/BeePicker")
 local Create = require("UI/Create")
 local Theme = require("UI/Theme")
 
 local CompList = {}
 
-local DONE_FILL = Color3.fromRGB(46, 125, 50) -- Classic
 local MANUAL_NOTE = " (event)"
 
-local function makeBar(parent, order)
-    local entry = { Done = false }
-    local bar = Create("Frame", {
-        Name = "CompBar",
-        BackgroundColor3 = "@Control",
-        BorderSizePixel = 0,
-        LayoutOrder = order,
-        Parent = parent,
-    }, { Create.corner("Corner") })
-    local fill = Create("Frame", {
-        Name = "Indicator",
-        BorderSizePixel = 0,
-        Size = UDim2.fromScale(0, 1),
-        Parent = bar,
-    }, { Create.corner("Corner") })
-    entry.Bar, entry.Fill = bar, fill
-    entry.Name = Create.text({ Name = "Label", TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2, Parent = bar })
-    entry.Count = Create.text({
-        Name = "Count",
-        Font = Theme.Fonts.Bold,
-        TextXAlignment = Enum.TextXAlignment.Right,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -9, 0, 0),
-        Size = UDim2.new(0, 60, 1, 0),
-        ZIndex = 2,
-        Parent = bar,
-    })
-    Theme.layout(bar, function(_, sizes, modern)
-        bar.Size = UDim2.new(1, 0, 0, modern and 20 or sizes.ControlHeight)
-        entry.Name.Font = modern and Theme.Fonts.Regular or Theme.Fonts.Bold
-        entry.Name.TextSize = modern and 12 or sizes.TextSize
-        entry.Count.TextSize = modern and 12 or sizes.TextSize
-        entry.Name.Position = UDim2.fromOffset(9, 0)
-        entry.Name.Size = UDim2.new(1, -78, 1, 0)
-    end)
-    Theme.style(bar, function(_, style, colors)
-        local modern = style == "Modern"
-        bar.BackgroundTransparency = modern and 0.55 or 0
-        fill.BackgroundTransparency = modern and 0.6 or 0
-        fill.BackgroundColor3 = entry.Done and (modern and colors.Good or DONE_FILL) or (modern and colors.Accent or colors.SliderFill)
-        entry.Name.TextColor3 = entry.Done and colors.Good or colors.SubText
-        entry.Count.TextColor3 = entry.Done and colors.Good or colors.SubText
-    end)
-    return entry
-end
-
-local function show(entry, text, have, need, done)
-    local count = ("%d/%d"):format(have, need)
-    if entry.Name.Text ~= text or entry.Count.Text ~= count then
-        entry.Name.Text = text
-        entry.Count.Text = count
-        entry.Fill.Size = UDim2.fromScale(need > 0 and math.clamp(have / need, 0, 1) or 0, 1)
-    end
-    if entry.Done ~= done then
-        entry.Done = done
-        Theme.restyle(entry.Bar)
-    end
+local function show(bar, text, have, need, done)
+    bar:Set(text, ("%d/%d"):format(have, need), need > 0 and have / need or 0, done)
 end
 
 function CompList.new(section)
@@ -37263,10 +37520,10 @@ function CompList.new(section)
         frame.Size = UDim2.new(1, -sizes.SliderInset, 0, 0)
     end)
     list.Frame = frame
-    list.Summary = makeBar(frame, 0)
+    list.Summary = Bar.new(frame, 0)
 
     function list:SetSummary(have, need)
-        list.Summary.Bar.Visible = need > 0
+        list.Summary.Frame.Visible = need > 0
         show(list.Summary, "Comp progress", have, need, need > 0 and have >= need)
     end
     list:SetSummary(0, 0)
@@ -37279,11 +37536,11 @@ function CompList.new(section)
         local signature = table.concat(parts, ",")
         if signature ~= list.Signature then
             for _, entry in ipairs(list.Entries) do
-                entry.Bar:Destroy()
+                entry:Destroy()
             end
             table.clear(list.Entries)
             for index in ipairs(rows) do
-                list.Entries[index] = makeBar(frame, index)
+                list.Entries[index] = Bar.new(frame, index)
             end
             list.Signature = signature
         end
@@ -42689,6 +42946,117 @@ function Preferences.attach(window)
 end
 
 return Preferences
+end
+BUNDLED_MODULES["UI/QuestList"] = function(...)
+--[[
+    UI/QuestList.lua
+    Quests with a bar for every task (Quests tab > Quest Progress).
+
+        local list = QuestList.new(section)
+        list:Set({ { Title = "Riley Bee: Skirmish", Note = "1 of 2 done", Done = false,
+            Tasks = { { Text = "Defeat Ladybugs", Count = "5 / 10", Share = 0.5, Done = false }, ... } }, ... })
+
+    The rows are rebuilt only when the quests or their number of tasks change.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Bar = require("UI/Bar")
+local Create = require("UI/Create")
+local Theme = require("UI/Theme")
+
+local QuestList = {}
+QuestList.__index = QuestList
+
+local HEAD = 20 -- px of a quest's title row
+local NOTE = 90 -- px for the note beside it
+local COUNT = 104 -- px for "313.7M / 313.7M"
+
+function QuestList.new(section)
+    local list = setmetatable({ Rows = {}, Signature = "" }, QuestList)
+    list.Frame = Create("Frame", {
+        Name = "QuestList",
+        BackgroundTransparency = 1,
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    }, { Create.list(3) })
+    Theme.layout(list.Frame, function(_, sizes)
+        list.Frame.Size = UDim2.new(1, -sizes.SliderInset, 0, 0)
+    end)
+    return list
+end
+
+local function makeHead(parent, order)
+    local frame = Create("Frame", {
+        Name = "Quest",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, HEAD),
+        LayoutOrder = order,
+        Parent = parent,
+    })
+    return {
+        Frame = frame,
+        Title = Create.text({
+            Name = "Title",
+            Font = Theme.Fonts.Bold,
+            TextSize = 13,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Size = UDim2.new(1, -NOTE, 1, 0),
+            Parent = frame,
+        }),
+        Note = Create.text({
+            Name = "Note",
+            TextColor3 = "@SubText",
+            TextSize = 12,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -9, 0, 0),
+            Size = UDim2.new(0, NOTE - 9, 1, 0),
+            Parent = frame,
+        }),
+    }
+end
+
+function QuestList:Set(quests)
+    local parts = {}
+    for _, quest in ipairs(quests) do
+        table.insert(parts, quest.Title .. "#" .. #quest.Tasks)
+    end
+    local signature = table.concat(parts, "|")
+    if signature ~= self.Signature then
+        self.Signature = signature
+        for _, row in ipairs(self.Rows) do
+            row.Head.Frame:Destroy()
+            for _, bar in ipairs(row.Bars) do
+                bar:Destroy()
+            end
+        end
+        table.clear(self.Rows)
+        local order = 0
+        for index, quest in ipairs(quests) do
+            order += 1
+            local row = { Head = makeHead(self.Frame, order), Bars = {} }
+            row.Head.Title.Text = quest.Title
+            for task = 1, #quest.Tasks do
+                order += 1
+                row.Bars[task] = Bar.new(self.Frame, order, COUNT)
+            end
+            self.Rows[index] = row
+        end
+    end
+    for index, quest in ipairs(quests) do
+        local row = self.Rows[index]
+        if row.Head.Note.Text ~= quest.Note then
+            row.Head.Note.Text = quest.Note
+        end
+        for task, entry in ipairs(quest.Tasks) do
+            row.Bars[task]:Set(entry.Text, entry.Count, entry.Share, entry.Done)
+        end
+    end
+end
+
+return QuestList
 end
 BUNDLED_MODULES["UI/Search"] = function(...)
 --[[

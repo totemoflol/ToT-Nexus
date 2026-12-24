@@ -3,6 +3,9 @@
     Donates an item to the Wind Shrine on a timer (Atlas "Wind Shrine
     donations": WindShrineDonation(item, amount) then WindShrineTrigger).
 
+    A quest that wants a donation (Quests > Wind Shrine) gets exactly what it asks for; the item and
+    amount set in the tab are for the timer. The game takes its own item names ("CloudVial").
+
     When a "Wind Shrine" object exists in workspace.NPCs or workspace.Toys
     the character walks there first; otherwise only the remotes are used.
 ]]
@@ -21,7 +24,7 @@ local WindShrine = {}
 
 local nextDonation = 0
 local nextVials = 0
-local VIAL_ITEM = "Cloud Vial"
+local VIAL_ITEM = "CloudVial"
 local VIAL_MIN = 3 -- Atlas donates Cloud Vials once it has 3
 local VIAL_RECHECK = 300 -- seconds between two vial donations
 local TRIP_WAIT = 15 -- seconds before another try when the shrine was not reached
@@ -57,7 +60,7 @@ function WindShrine.donateItem(job, item, amount)
             return false, "trip"
         end
     end
-    local ok, err = Remotes.event("WindShrineDonation", item, amount)
+    local ok, err = Remotes.event("WindShrineDonation", (GameModules.item(item)), amount)
     if ok then
         task.wait(0.5)
         Remotes.event("WindShrineTrigger")
@@ -69,8 +72,9 @@ function WindShrine.donateItem(job, item, amount)
 end
 
 function WindShrine.donate(job)
-    local item = Config.get("toys.windshrineitem")
-    local amount = math.max(math.floor(Config.get("toys.windshrineamount")), 1)
+    local quest = QuestFarming.donation()
+    local item = quest and quest.item or Config.get("toys.windshrineitem")
+    local amount = quest and quest.amount or math.max(math.floor(Config.get("toys.windshrineamount")), 1)
     local ok, why = WindShrine.donateItem(job, item, amount)
     local wait = math.max(Config.get("toys.windshrineinterval"), 1) * 60
     nextDonation = os.clock() + (why == "trip" and TRIP_WAIT or wait) -- the Runner adds its own, growing wait
@@ -100,7 +104,6 @@ function WindShrine.init()
         Priority = 85,
         StuckWatch = true,
         Ready = function()
-            -- Quest Settings > Do Wind Shrine asks for it while a donation task is active
             return (Config.get("toys.windshrine") == true or QuestFarming.wants("windshrine"))
                 and os.clock() >= nextDonation
         end,
