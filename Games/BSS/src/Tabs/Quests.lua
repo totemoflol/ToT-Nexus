@@ -116,7 +116,11 @@ return function(window)
     })
     farming:AddDropdown({ Text = "Collector For Quests", Flag = "autoquest.questtool", Options = QuestTool.owned, Wide = true })
     -- ToT Hub
-    farming:AddSwitch({ Text = "Tokens", Flag = "autoquest.tokens" })
+    farming:AddSwitch({
+        Text = "Tokens",
+        Flag = "autoquest.tokens",
+        Tooltip = "Picks up the kind of token a quest asks for first: in the field the quest names, for a fruit where it drops, else in the field you farm",
+    })
 
     tab:Loop("ui.quests", 2, function()
         questStatus:Set(QuestFarming.status())

@@ -2551,6 +2551,51 @@ function SCENES.mobtask()
     SIM.check("none is up: the next task", plan ~= nil and plan.field == "Sunflower Field")
 end
 
+-- a task for a kind of token without a field (seen 2026-12-24: "Nothing to farm" with a Riley Bee quest open)
+function SCENES.tokentask()
+    world.noMonsters = true
+    local QF = SIM.require("Features/Quests/QuestFarming")
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    local Tokens = SIM.require("Game/Tokens")
+    local function quest(npc, tasks)
+        world.quests.Riley = { Name = "Riley Bee: Booster", NPC = npc, Tasks = tasks }
+        world.progress.Riley = { 0, 0, 0 }
+        world.stats.Quests.Active = { { Name = "Riley" } }
+        play(8)
+        SIM.print((QF.status():gsub("\n", " / ")))
+        return QF.status()
+    end
+    local config = SIM.settings("autoquest.farm=true;autofarm.enabled=true;autofarm.field1=Dandelion Field;progression.enabled=false")
+    config.set("autoquest.npcs", { ["Riley Bee"] = true })
+    local prioritised = nil
+    local setPriority = Tokens.setPriority
+    Tokens.setPriority = function(ids)
+        prioritised = ids
+        return setPriority(ids)
+    end
+    local text = quest("Riley Bee", { { Type = "Collect Tokens", Tag = "Haste", Amount = 100 } })
+    SIM.check("a bee token: picked up first, no other field", text:find("Haste", 1, true) and not text:find("Nothing", 1, true)
+        and FarmState.questTokens.Haste and FarmState.override() == nil and type(prioritised) == "table" and next(prioritised) ~= nil)
+    text = quest("Riley Bee", { { Type = "Collect Tokens", Tag = "Haste", Amount = 100 }, { Type = "Collect Pollen", Zone = "Sunflower Field", Amount = 1000 } })
+    SIM.check("next to a field task: both", FarmState.override() == "Sunflower Field" and FarmState.questTokens.Haste == true)
+    text = quest("Riley Bee", { { Type = "Collect Tokens", Tag = "SunflowerSeed", Amount = 100 } })
+    SIM.check("a fruit: the field that drops it", FarmState.override() == "Sunflower Field" and FarmState.questTokens["Sunflower Seed"] == true)
+    text = quest("Riley Bee", { { Type = "Collect Tokens", Tag = "Stick Nymph", Amount = 9 }, { Type = "Defeat Monsters", MonsterType = "Giant Ant", Amount = 9 } })
+    SIM.check("what it cannot do is named, and why", text:find("Stick Nymph", 1, true) and text:find("not something", 1, true)
+        and text:find("Ants is off", 1, true) and FarmState.override() == nil and next(FarmState.questTokens) == nil)
+    config.set("autoquest.tokens", false)
+    text = quest("Riley Bee", { { Type = "Collect Tokens", Tag = "Haste", Amount = 100 } })
+    SIM.check("switched off: it says so", text:find("Tokens is off", 1, true) ~= nil and next(FarmState.questTokens) == nil)
+    config.set("autoquest.tokens", true)
+    text = quest("Bucko Bee", { { Type = "Collect Pollen", Zone = "Sunflower Field", Amount = 1000 } })
+    SIM.check("a giver that is not ticked is named", text:find("Bucko Bee is not one of your quest givers", 1, true) ~= nil)
+    config.set("autoquest.ants", true)
+    quest("Riley Bee", { { Type = "Defeat Monsters", MonsterType = "Ant", Amount = 9 } })
+    SIM.check("ants: the Ant Challenge", QF.wants("ants"))
+    quest("Riley Bee", { { Type = "Defeat Monsters", MonsterType = "Mantis", Amount = 1 } })
+    SIM.check("a Mantis is no ant", not QF.wants("ants"))
+end
+
 -- the Gifted Basic roll: from 20B honey down to 10B (seen 2026-12-24: it spent all honey above 10M from 35 bees on)
 function SCENES.giftedroll()
     local stats = world.stats

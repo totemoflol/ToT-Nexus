@@ -65,6 +65,16 @@ local function fieldFor(material)
     return nil
 end
 
+-- The field to go to for a token (its Game/TokenKinds name), nil when no field is known for it.
+function Materials.fieldOfToken(name)
+    for material, token in pairs(Materials.TOKENS) do
+        if token == name then
+            return fieldFor(material)
+        end
+    end
+    return nil
+end
+
 -- Reads game modules: only from loops, never while the tabs are built. What a field gives comes
 -- first, then what is missing most.
 function Materials.rows(materials, stats)

@@ -1898,6 +1898,15 @@ The Gifted Basic roll waits, 2026-12-24 (owner: "why is the basic bee gifted req
 again; with Keep Honey above 10B: from Keep Honey + 10B down to Keep Honey. The Royal Jelly for it is bought (250k), the owned ones are left for crafting.
 Older notes naming the 10M line are out of date. Offline scene `giftedroll` (fails on the old code). NOT seen live.
 
+Quest farming says why, 2026-12-24 (owner: "it says nothing to farm but i have riley bee activated and the quest is there"): the client was not connected, so
+WHICH task it was is not known. Found by reading: a "Collect Tokens" task without a field (`Tag` = a bee token such as "Blue Bomb"; seen in the game's data)
+was skipped, and so were ants (`MonsterType`). Now (`Features/Quests/QuestFarming.lua`):
+- Such a token is picked up first next to the other task, or in the field farmed anyway (`plan.tokens`, `along`); a fruit in the field that drops it.
+  `TokenKinds.known(tag)` turns the quest's name into ours. "Collect Items" is treated the same: that its task holds `Item` is a guess.
+- Ants count as the Ants switch (off by default): only the visit to the platform, unless Auto Ant Challenge is on.
+- With nothing to farm the Quests tab and the log name every open task and why it is skipped (switch off, giver not ticked, no mob up, bees, not doable).
+Offline scene `tokentask` (fails on the old code). NOT seen live: Riley Bee's real tasks and their token names.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

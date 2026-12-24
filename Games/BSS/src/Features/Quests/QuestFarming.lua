@@ -13,7 +13,10 @@
                                        ("Passive" only farms and relies on gummy
                                        gear and bees)
         Defeat Monsters                farm the field where that monster spawns
-        Collect Tokens (with a field)  farm that field
+        Collect Tokens                 farm the field it names; without one the
+                                       token is picked up first wherever Autofarm
+                                       is, next to the other task (a fruit: in the
+                                       field that drops it)
         Match Pairs                    play a Memory Match (Toys/MemoryMatch)
         ... Puffshrooms                hunt puffshrooms (Combat/Puffshrooms)
     Fields are sent to Autofarm through FarmState, so converting, sprinklers
@@ -29,6 +32,7 @@ local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
+local Materials = require("Features/Progression/Materials")
 local Data = require("Game/Data")
 local Bugs = require("Game/Bugs")
 local Fields = require("Game/Fields")
@@ -36,6 +40,7 @@ local Hive = require("Game/Hive")
 local Player = require("Game/Player")
 local QuestData = require("Game/QuestData")
 local GameModules = require("Game/GameModules")
+local TokenKinds = require("Game/TokenKinds")
 local Remotes = require("Game/Remotes")
 local Runner = require("Features/Runner")
 
@@ -46,7 +51,10 @@ local ANT_MIN_BEES = 15 -- the Ant Challenge needs 15 bees
 local GUMDROP_INTERVAL = 2.5 -- seconds between two Gumdrops while a Collect Goo task is farmed
 local GUMDROP_LOOP = 0.5 -- how often the drop check runs
 local FIELD_MARGIN = 3 -- studs outside the field edge that still count as "in the field"
+local STATUS_TASKS = 4 -- tasks listed in the tab when there is nothing to farm
 local current = nil -- { quest, task, action, field, label }
+local skipped = {} -- while there is nothing to farm: why, one line a task
+local skippedLogged = nil
 local wants = { memorymatch = false, puffshrooms = false, ants = false, windshrine = false }
 local lastProblem = nil
 local lastGumdrop = -math.huge
@@ -139,46 +147,103 @@ local function mobField(monster, bees)
     return nil
 end
 
--- What to do for one task, or nil when this feature does not handle it.
-function QuestFarming.actionFor(questTask, bees)
-    local taskType = tostring(questTask.Type or "")
-    -- The Ant Field cannot be farmed (it is entered by playing the Ant Challenge): a
-    -- task for it only sends the character to the Ant Challenge platform, once in a while
+local function noField(name, bees)
+    local info = Data.FieldInfo[name]
+    return info and info.bees > bees and ("%s needs %d bees"):format(name, info.bees) or name .. " is left alone for now"
+end
+
+-- A task for a kind of token. Without a field of its own it is done next to the others (`along`).
+local function tokenAction(questTask, bees)
+    local field = validField(questTask.Zone)
+    if field and not enterable(field, bees) then
+        return nil, noField(field, bees)
+    end
+    local token = TokenKinds.known(questTask.Tag) or TokenKinds.known(questTask.Item)
+    field = field or token and Materials.fieldOfToken(token)
+    if field then
+        return { action = "field", field = field, token = token }
+    elseif token then
+        return { action = "tokens", token = token, along = true }
+    end
+    return nil, "not something ToT Hub can farm"
+end
+
+-- Tasks with a switch of their own under "Tasks to do": returns the switch and its name.
+local function switchOf(questTask)
+    local taskType, tag = tostring(questTask.Type or ""), questTask.Tag
+    -- The Ant Field cannot be farmed (it is entered by playing the Ant Challenge): a task for it
+    -- only sends the character to the Ant Challenge platform, once in a while
     -- (Features/Quests/AntChallenge.lua), and never to Autofarm.
-    if questTask.Zone == "Ant Field" then
-        if Config.get("autoquest.ants") and bees >= ANT_MIN_BEES then
+    if questTask.Zone == "Ant Field" or string.find(tostring(questTask.MonsterType or ""), "%f[%a]Ants?%f[%A]") then
+        return "ants", "Ants"
+    elseif taskType == "Collect Pollen" then
+        return "pollen", "Pollen"
+    elseif taskType == "Collect Goo" then
+        return "goo", "Goo"
+    elseif taskType == "Defeat Monsters" then
+        return "mobs", "Mobs"
+    elseif taskType == "Have Total" and type(tag) == "table" and tag[1] == "Petals" then
+        return "blooms", "Blooms"
+    elseif taskType == "Collect Tokens" and tag == "Rage" then
+        return "ragetokens", "Rage Tokens"
+    elseif taskType == "Collect Tokens" and tag == "Duped Ability" then
+        return "dupedtokens", "Duped Tokens"
+    elseif taskType == "Collect Tokens" or taskType == "Collect Items" then
+        return "tokens", "Tokens"
+    elseif taskType == "Donate To Wind Shrine" then
+        return "windshrine", "Wind Shrine"
+    elseif taskType == "Match Pairs" then
+        return "memorymatch", "Memory Match"
+    elseif string.find(taskType, "Puffshroom", 1, true) then
+        return "puffshrooms", "Puffshrooms"
+    end
+    return nil
+end
+
+-- What to do for one task, or nil and why not.
+function QuestFarming.actionFor(questTask, bees)
+    local switch, switchName = switchOf(questTask)
+    if not switch then
+        return nil, "not something ToT Hub can farm"
+    elseif not Config.get("autoquest." .. switch) then
+        return nil, switchName .. " is off under Tasks to do"
+    end
+    if switch == "ants" then
+        if bees >= ANT_MIN_BEES then
             return { action = "ants" }
         end
-        return nil
-    end
-    if (taskType == "Collect Pollen" and Config.get("autoquest.pollen"))
-        or (taskType == "Collect Goo" and Config.get("autoquest.goo")) then
+        return nil, ("the Ant Challenge needs %d bees"):format(ANT_MIN_BEES)
+    elseif switch == "pollen" or switch == "goo" then
         local field = validField(questTask.Zone)
         if field and not enterable(field, bees) then
-            return nil -- needs more bees: work on another task meanwhile
+            return nil, noField(field, bees) -- work on another task meanwhile
         end
         field = field or colorField(questTask.Color, bees)
         if field then
-            return { action = "field", field = field, goo = taskType == "Collect Goo" }
+            return { action = "field", field = field, goo = switch == "goo" }
         end
-    elseif taskType == "Defeat Monsters" and Config.get("autoquest.mobs") then
+        return nil, "no field for it"
+    elseif switch == "mobs" then
         local field = mobField(tostring(questTask.MonsterType or ""), bees)
         if field then
             return { action = "field", field = field }
         end
-    elseif taskType == "Collect Tokens" and questTask.Tag == "Rage" and Config.get("autoquest.ragetokens") then
+        return nil, "none is up right now"
+    elseif switch == "ragetokens" then
         local field = rageField(bees)
         if field then
             return { action = "field", field = field, rage = true }
         end
-    elseif taskType == "Have Total" and type(questTask.Tag) == "table" and questTask.Tag[1] == "Petals"
-        and Config.get("autoquest.blooms") then
+        return nil, "no mob is up right now"
+    elseif switch == "blooms" then
         -- { "Petals", "Caught", colour } or { "Petals", "Caught", "InByColor", field, colour }
         local field, color = nil, questTask.Tag[3]
         if color == "InByColor" then
             field = validField(questTask.Tag[4])
-            if not (field and enterable(field, bees)) then
-                return nil
+            if not field then
+                return nil, "no field for it"
+            elseif not enterable(field, bees) then
+                return nil, noField(field, bees)
             end
         else
             field = bloomField(color, bees)
@@ -186,21 +251,13 @@ function QuestFarming.actionFor(questTask, bees)
         if field then
             return { action = "field", field = field, blooms = true }
         end
-    elseif taskType == "Collect Tokens" and questTask.Tag == "Duped Ability" and Config.get("autoquest.dupedtokens") then
-        return { action = "duped" } -- duped tokens turn up in whatever field is farmed
-    elseif taskType == "Donate To Wind Shrine" and Config.get("autoquest.windshrine") then
-        return { action = "windshrine" }
-    elseif taskType == "Collect Tokens" and Config.get("autoquest.tokens") then
-        local field = validField(questTask.Zone)
-        if field and enterable(field, bees) then
-            return { action = "field", field = field }
-        end
-    elseif taskType == "Match Pairs" and Config.get("autoquest.memorymatch") then
-        return { action = "memorymatch" }
-    elseif string.find(taskType, "Puffshroom", 1, true) and Config.get("autoquest.puffshrooms") then
-        return { action = "puffshrooms" }
+        return nil, "no bloom of that colour is up"
+    elseif switch == "tokens" then
+        return tokenAction(questTask, bees)
+    elseif switch == "dupedtokens" then
+        return { action = "duped", along = true } -- duped tokens turn up in whatever field is farmed
     end
-    return nil
+    return { action = switch } -- memorymatch, puffshrooms, windshrine
 end
 
 local function describe(quest, questTask)
@@ -213,8 +270,8 @@ local function describe(quest, questTask)
     return ("%s: %s %s (%d%%)"):format(quest.Name, tostring(questTask.Type), tostring(detail), percent)
 end
 
--- Picks the first unfinished task we can work on. A Duped Ability task is worked on
--- alongside it (plan.duped), since it needs no field of its own.
+-- Picks the first unfinished task we can work on. Tasks that need no field of their own (a kind of
+-- token, duped tokens) are worked on alongside it: plan.tokens, plan.duped.
 function QuestFarming.pick()
     local quests, problem = QuestData.active()
     if not quests then
@@ -222,30 +279,40 @@ function QuestFarming.pick()
     end
     local givers = Config.get("autoquest.npcs")
     local bees = Hive.beeCount()
-    local chosen, duped = nil, nil
+    local chosen, along, tokens, duped, reasons, others = nil, nil, {}, false, {}, {}
     for _, quest in ipairs(quests) do
-        if quest.NPC == nil or givers[quest.NPC] then
-            for _, questTask in ipairs(quest.Tasks) do
-                if not questTask.Done then
-                    local plan = QuestFarming.actionFor(questTask, bees)
-                    if plan then
-                        plan.label = describe(quest, questTask)
-                        plan.quest = quest.Name
-                        if plan.action == "duped" then
-                            duped = duped or plan
-                        else
-                            chosen = chosen or plan
-                        end
+        local asked = quest.NPC == nil or givers[quest.NPC]
+        for _, questTask in ipairs(quest.Tasks) do
+            if not questTask.Done then
+                local plan, why = nil, tostring(quest.NPC) .. " is not one of your quest givers"
+                if asked then
+                    plan, why = QuestFarming.actionFor(questTask, bees)
+                end
+                local label = describe(quest, questTask)
+                if plan then
+                    plan.label = label
+                    plan.quest = quest.Name
+                    if plan.token then
+                        tokens[plan.token] = true
                     end
+                    duped = duped or plan.action == "duped"
+                    if plan.along then
+                        along = along or plan
+                    else
+                        chosen = chosen or plan
+                    end
+                else
+                    table.insert(asked and reasons or others, label .. ": " .. tostring(why))
                 end
             end
         end
     end
-    local plan = chosen or duped
+    local plan = chosen or along
     if not plan then
-        return nil, "no quest task to farm"
+        return nil, "no quest task to farm", table.move(others, 1, #others, #reasons + 1, reasons)
     end
-    plan.duped = duped ~= nil
+    plan.duped = duped
+    plan.tokens = tokens
     return plan
 end
 
@@ -267,6 +334,10 @@ local function apply(plan)
     if plan and plan.duped then
         FarmState.questKinds.duped = true
     end
+    for token in pairs(plan and plan.tokens or {}) do
+        FarmState.questKinds.tokens = true
+        FarmState.questTokens[token] = true
+    end
     if plan and plan.action == "field" then
         FarmState.setOverride("quest", plan.field, OVERRIDE_PRIORITY, plan.label)
     else
@@ -284,8 +355,16 @@ local function apply(plan)
 end
 
 function QuestFarming.update()
-    local plan, problem = QuestFarming.pick()
+    local plan, problem, reasons = QuestFarming.pick()
     apply(plan)
+    skipped = reasons or {}
+    local text = table.concat(skipped, "; "):gsub("%s*%(%d+%%%)", "")
+    if text ~= skippedLogged then
+        skippedLogged = text
+        if text ~= "" then
+            Logger.info("Quest farming: nothing to farm. " .. text)
+        end
+    end
     if not plan and problem ~= lastProblem then
         lastProblem = problem
         if problem == "Quests module unavailable" or problem == "quest stats unavailable" then
@@ -363,9 +442,19 @@ function QuestFarming.status()
             end
             return current.label .. " - passive"
         end
-        return current.label
+        return current.label .. (current.action == "tokens" and " - picked up first in the field you farm" or "")
     end
-    return "Nothing to farm (" .. tostring(lastProblem or "waiting") .. ")"
+    if #skipped == 0 then
+        return "Nothing to farm (" .. tostring(lastProblem or "waiting") .. ")"
+    end
+    local lines = { "Nothing to farm right now" }
+    for index = 1, math.min(#skipped, STATUS_TASKS) do
+        table.insert(lines, skipped[index])
+    end
+    if #skipped > STATUS_TASKS then
+        table.insert(lines, ("and %d more"):format(#skipped - STATUS_TASKS))
+    end
+    return table.concat(lines, "\n")
 end
 
 function QuestFarming.init()

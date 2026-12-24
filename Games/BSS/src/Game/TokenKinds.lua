@@ -189,4 +189,24 @@ function TokenKinds.resolve(selected)
     return any and ids or nil
 end
 
+-- The name used here for what a quest calls a token ("Red Boost", "SunflowerSeed", "... Ability"),
+-- nil when no token goes by that name (loot of a boss, for one). Reads game data: only from loops.
+function TokenKinds.known(tag)
+    if type(tag) ~= "string" then
+        return nil
+    end
+    local plain = tag:gsub("%s", "")
+    for _, entry in ipairs(ITEMS) do
+        if entry[1]:gsub("%s", "") == plain then
+            return entry[1]
+        end
+    end
+    if string.find(tag, "Abilit") then
+        return GROUP_ABILITIES
+    end
+    local ids = {}
+    idsOfAbility(tag, ids)
+    return next(ids) and tag or nil
+end
+
 return TokenKinds

@@ -58,6 +58,7 @@ function QuestData.active()
                     Color = questTask.Color,
                     MonsterType = questTask.MonsterType,
                     Tag = questTask.Tag,
+                    Item = questTask.Item,
                     NectarType = questTask.NectarType,
                     Amount = questTask.Amount,
                     Progress = done,
