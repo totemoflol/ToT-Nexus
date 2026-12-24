@@ -15,6 +15,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local FieldChoice = require("Features/Farming/FieldChoice")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Fields = require("Game/Fields")
@@ -29,11 +30,9 @@ local TASK = "navwarmup"
 
 local function fieldList()
     local list = {}
-    for _, flag in ipairs({ "autofarm.field1" }) do
-        local name = Config.get(flag)
-        if type(name) == "string" and name ~= "None" and Fields.zone(name) then
-            table.insert(list, name)
-        end
+    local name = FieldChoice.field()
+    if type(name) == "string" and name ~= "None" and Fields.zone(name) then
+        table.insert(list, name)
     end
     return list
 end
@@ -84,7 +83,7 @@ end
 
 function NavWarmup.init()
     schedule(START_DELAY)
-    for _, flag in ipairs({ "autofarm.field1", "vars.movement" }) do
+    for _, flag in ipairs({ "autofarm.field1", FieldChoice.Flag, "vars.movement" }) do
         Config.onChanged(flag, function()
             schedule(RESTART_DELAY)
         end)

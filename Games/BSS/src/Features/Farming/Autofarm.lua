@@ -28,6 +28,7 @@ local TokenKinds = require("Game/TokenKinds")
 local PreciseTargets = require("Game/PreciseTargets")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
+local FieldChoice = require("Features/Farming/FieldChoice")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
 local Stand = require("Features/Farming/Stand")
@@ -49,7 +50,7 @@ local RETARGET_GAIN = 6 -- switch to a new target this many studs nearer than th
 function Autofarm.chosenField(exceptSource)
     local field = FarmState.override(exceptSource)
     if not (field and Fields.farmable(field)) then
-        field = Config.get("autofarm.field1")
+        field = FieldChoice.field()
         if not (field and field ~= "None" and field ~= "" and Fields.farmable(field)) then
             return nil
         end

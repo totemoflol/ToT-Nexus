@@ -1322,28 +1322,96 @@ function SCENES.badgeorder()
     SIM.check("a death does not change that", (FarmState.override()) == "Stump Field" and world.deaths == 3)
 end
 
--- a blue hive farms blue fields, also when it has to leave one
-function SCENES.hivecolour()
+-- Field Choice with the hive, collector and speeds of a real account (28 bees, 2026-12-23/24)
+function SCENES.fieldchoice()
     local Autofarm = SIM.require("Features/Farming/Autofarm")
+    local FieldScore = SIM.require("Game/FieldScore")
     local Safety = SIM.require("Features/Farming/Safety")
     world.noMonsters = true
-    table.clear(world.badges)
-    SIM.settings("progression.grind=false").set("progression.route", { { Type = "Purchase", Data = { "PlasticPlanter" } } })
-    local config = SIM.settings("autofarm.field1=Sunflower Field;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.interval=5;progression.bestfield=true;progression.enabled=true")
-    play(8)
-    SIM.check("no hive colour: the best field of all", Autofarm.currentField() == "Mountain Top Field")
-    config.set("progression.preset", "Blue - Tide Popper")
-    play(2)
-    SIM.check("blue hive: the best blue field, at once", Autofarm.currentField() == "Pine Tree Forest")
-    Safety.flee("Pine Tree Forest")
-    play(6)
-    SIM.check("a lost fight there: another blue one", Autofarm.currentField() == "Bamboo Field")
-    play(65)
-    SIM.check("and back", Autofarm.currentField() == "Pine Tree Forest")
-    config.set("progression.fieldcolor", "White")
-    play(2)
-    SIM.check("a colour chosen by hand goes first", Autofarm.currentField() == "Pumpkin Patch")
-    SIM.check("the substitute keeps the colour", Safety.substitute("Rose Field") == "Rose Field" and Safety.substitute("Bamboo Field") == "Pine Tree Forest")
+    SIM.bees = 28
+    local types = {}
+    world.module("BeeTypes", { GetTypes = function()
+        return types
+    end, Get = function(name)
+        return types[name]
+    end })
+    for name, data in pairs({ -- amount, seconds, colour
+        Looker = { 13, 4 }, Brave = { 10, 4 }, Bubble = { 10, 4, "Blue" }, Commander = { 15, 4 }, Rad = { 13, 4, "Red" }, Honey = { 10, 4 }, Hasty = { 10, 3 },
+        Shocked = { 10, 4 }, Rage = { 10, 4, "Red" }, Ninja = { 10, 2, "Blue" }, Demo = { 10, 4 }, Rascal = { 10, 4, "Red" }, Fire = { 10, 4, "Red" }, Cool = { 10, 3, "Blue" },
+        Cobalt = { 10, 4, "Blue" }, Demon = { 35, 4, "Red" }, Bumble = { 18, 4, "Blue" }, Buoyant = { 15, 5, "Blue" }, Spicy = { 14, 4, "Red" },
+    }) do
+        types[name] = types[name] or {}
+        types[name].GatherAmount, types[name].GatherTime, types[name].ColorType = data[1], data[2], data[3] or "Colorless"
+        types[name][(data[3] or "White") .. "GatherBonus"] = data[3] and 2 or 1
+    end
+    local function hive(list)
+        local comb, index = {}, 0
+        for name, count in pairs(list) do
+            for _ = 1, count do
+                local x, y = "x" .. index % 5 + 1, "y" .. index // 5 + 1
+                comb[x] = comb[x] or {}
+                comb[x][y] = { Type = name, Lvl = 7, Traits = {} }
+                index += 1
+            end
+        end
+        world.stats.Honeycomb = comb
+    end
+    hive({ Looker = 1, Brave = 1, Bubble = 2, Commander = 2, Rad = 3, Honey = 1, Hasty = 3, Shocked = 2, Rage = 2, Ninja = 1, Demo = 1, Rascal = 2, Fire = 1, Cool = 1, Cobalt = 1, Demon = 1, Bumble = 3 })
+    world.stats.EquippedCollector = "Bubble Wand"
+    local wand = { Stamp = "Ring3", Powers = { White = 6, Red = 6, Blue = 12 }, Cooldown = 0.75, Description = "Collects 6 pollen from 16 patches in 0.75 seconds." }
+    world.module("Collectors", { Get = function()
+        return wand
+    end })
+    world.stats.Modifiers.PollenBonus = {
+        ["Color:Red,"] = { Mods = { { Op = "Add", Value = 0.1 } } },
+        ["Color:Blue,"] = { Mods = { { Op = "Add", Value = 0.1 }, { Op = "Add", Value = 9, Dur = 30 } } }, -- a passing one does not count
+        ["Color:White,"] = { Mods = { { Op = "Add", Value = 0.15 } } },
+        _ = { Mods = { { Op = "Add", Value = 0.15 } } },
+        ["Tag:Tool,"] = { Mods = { { Op = "Add", Value = 0.05 } } },
+    }
+    local power, bees = FieldScore.hive(world.stats, types, wand)
+    SIM.print(("power red %d white %d blue %d of %d bees"):format(power.Red, power.White, power.Blue, bees.all))
+    local list = {}
+    for _, field in ipairs({ "Mountain Top Field", "Cactus Field", "Pumpkin Patch", "Pine Tree Forest", "Bamboo Field", "Pineapple Patch", "Blue Flower Field" }) do
+        table.insert(list, { field, FieldScore.of(workspace.FlowerZones[field], power) })
+        SIM.print(list[#list][1], math.floor(list[#list][2]))
+    end
+    local function above(a, b)
+        return list[a][2] > list[b][2]
+    end
+    SIM.check("as measured: the Mountain Top first, Bamboo, Pineapple and Blue Flower last", above(1, 2) and above(1, 4) and above(2, 5) and above(3, 5) and above(4, 5) and above(5, 7) and above(6, 7))
+
+    local config = SIM.settings("autofarm.field1=Dandelion Field;autofarm.enabled=true")
+    play(3)
+    SIM.check("The Field Above: the player's own", Autofarm.currentField() == "Dandelion Field")
+    config.set("autofarm.fieldchoice", "Best For My Bees")
+    play(30)
+    SIM.check("this hive: the Mountain Top", Autofarm.currentField() == "Mountain Top Field" and SIM.logged("Mountain Top Field is the best field for your bees (28 bees: 8 blue, 9 red, 0 white)") ~= nil)
+    SIM.check("it is really farmed", world.fieldAt(game:GetService("Players").LocalPlayer.Character.HumanoidRootPart.Position) == "Mountain Top Field")
+    for color, field in pairs({ Blue = "Pine Tree Forest", Red = "Rose Field", White = "Pumpkin Patch" }) do
+        config.set("autofarm.fieldchoice", ("Best %s Field"):format(color))
+        play(1)
+        SIM.check("best " .. color, Autofarm.currentField() == field)
+    end
+    config.set("autofarm.fieldchoice", "Best For My Bees")
+    hive({ Bumble = 6, Buoyant = 12, Bubble = 2, Commander = 4, Hasty = 4 })
+    play(7)
+    SIM.check("a blue hive moves on to the Pine Tree Forest", Autofarm.currentField() == "Pine Tree Forest")
+    hive({ Rad = 8, Spicy = 12, Commander = 4, Hasty = 4 })
+    play(7)
+    SIM.check("a red one to the Rose Field", Autofarm.currentField() == "Rose Field")
+    Safety.flee("Rose Field")
+    play(1)
+    SIM.check("closed for a minute: the next best", Autofarm.currentField() ~= "Rose Field" and Autofarm.currentField() ~= "Dandelion Field")
+    config.set("autofarm.fieldchoice", "The Field Above")
+    play(1)
+    SIM.check("back to the player's own", Autofarm.currentField() == "Dandelion Field")
+    -- a config from before: Farm Best Field with a colour
+    local id = config.currentName()
+    config.set("progression.bestfield", true)
+    config.set("progression.fieldcolor", "Blue")
+    config.save()
+    SIM.check("an old Farm Best Field is taken over", config.load(id) ~= false and config.get("autofarm.fieldchoice") == "Best Blue Field" and config.get("progression.bestfield") == false)
 end
 
 -- planning on the real hive, saving the plan by name, and the Royal Jelly choice

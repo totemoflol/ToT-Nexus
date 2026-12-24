@@ -18,6 +18,7 @@ return {
     autofarm = {
         enabled = false,
         field1 = "Sunflower Field",
+        fieldchoice = "The Field Above", -- or the best for the hive / of a colour (Features/Farming/FieldChoice.lua)
         field2 = "None", -- unused: field rotation was removed; kept so config files keep Atlas's keys
         field3 = "None", -- unused (see field2)
         rotate = false, -- unused (see field2)
@@ -206,8 +207,8 @@ return {
         giftedbasicbees = 35, -- ...starting at this many bees (and only on honey above 10M)
         keephoney = 0, -- never spend below this much honey
         skipworse = true, -- do not buy gear that is no better than what is worn
-        bestfield = false, -- farm the best field the bee count allows
-        fieldcolor = "Any", -- colour for bestfield; "Any" = the Hive Colour of the route
+        bestfield = false, -- unused: became autofarm.fieldchoice, a saved one is taken over
+        fieldcolor = "Any", -- unused (see bestfield)
         interval = 20, -- seconds between purchase checks
         preset = "Balanced", -- the preset or saved route loaded last (its name only)
         saved = {}, -- the player's own routes: name -> route

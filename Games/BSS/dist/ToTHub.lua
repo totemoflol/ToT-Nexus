@@ -1401,6 +1401,18 @@ local function migrateConvertWait(values)
     end
 end
 
+-- Auto Progression's Farm Best Field and Field Colour became Farming > Field Choice.
+local function migrateBestField(values)
+    local progression = values.progression
+    if type(progression) ~= "table" or progression.bestfield ~= true then
+        return
+    end
+    local color = progression.fieldcolor
+    progression.bestfield, progression.fieldcolor = false, "Any"
+    values.autofarm = values.autofarm or {}
+    values.autofarm.fieldchoice = (color == "Blue" or color == "Red" or color == "White") and ("Best %s Field"):format(color) or "Best For My Bees"
+end
+
 -- The settings a config file's text holds, the same way Config.load reads them. Also returns the
 -- decoded file. nil when it cannot be read (half written by another tab: look again later).
 local function parseSettings(text)
@@ -1413,6 +1425,7 @@ local function parseSettings(text)
     end
     local values = Util.deepCopy(AtlasFormat.decode(decoded))
     migrateConvertWait(values)
+    migrateBestField(values)
     local merged = Util.merge(Defaults, values)
     migrateTweenSpeed(merged)
     return merged, decoded
@@ -1555,6 +1568,7 @@ end
 function Config.apply(values)
     if type(values) == "table" then
         values = Util.deepCopy(values)
+        migrateBestField(values)
         migrateConvertWait(values) -- before the merge: a number where the default is a boolean would be dropped
     end
     data = Util.merge(Defaults, values)
@@ -1960,6 +1974,7 @@ return {
     autofarm = {
         enabled = false,
         field1 = "Sunflower Field",
+        fieldchoice = "The Field Above", -- or the best for the hive / of a colour (Features/Farming/FieldChoice.lua)
         field2 = "None", -- unused: field rotation was removed; kept so config files keep Atlas's keys
         field3 = "None", -- unused (see field2)
         rotate = false, -- unused (see field2)
@@ -2148,8 +2163,8 @@ return {
         giftedbasicbees = 35, -- ...starting at this many bees (and only on honey above 10M)
         keephoney = 0, -- never spend below this much honey
         skipworse = true, -- do not buy gear that is no better than what is worn
-        bestfield = false, -- farm the best field the bee count allows
-        fieldcolor = "Any", -- colour for bestfield; "Any" = the Hive Colour of the route
+        bestfield = false, -- unused: became autofarm.fieldchoice, a saved one is taken over
+        fieldcolor = "Any", -- unused (see bestfield)
         interval = 20, -- seconds between purchase checks
         preset = "Balanced", -- the preset or saved route loaded last (its name only)
         saved = {}, -- the player's own routes: name -> route
@@ -6148,6 +6163,7 @@ local TokenKinds = require("Game/TokenKinds")
 local PreciseTargets = require("Game/PreciseTargets")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
+local FieldChoice = require("Features/Farming/FieldChoice")
 local Binder = require("Features/Binder")
 local Face = require("Features/Farming/Face")
 local Stand = require("Features/Farming/Stand")
@@ -6169,7 +6185,7 @@ local RETARGET_GAIN = 6 -- switch to a new target this many studs nearer than th
 function Autofarm.chosenField(exceptSource)
     local field = FarmState.override(exceptSource)
     if not (field and Fields.farmable(field)) then
-        field = Config.get("autofarm.field1")
+        field = FieldChoice.field()
         if not (field and field ~= "None" and field ~= "" and Fields.farmable(field)) then
             return nil
         end
@@ -8643,6 +8659,123 @@ end
 
 return FastTween
 end
+BUNDLED_MODULES["Features/Farming/FieldChoice"] = function(...)
+--[[
+    Features/Farming/FieldChoice.lua
+    Farming > Farming > Field Choice (`autofarm.fieldchoice`): which field Autofarm takes when no other
+    feature sends it somewhere.
+        The Field Above     autofarm.field1 (Auto Progression's route sets that one)
+        Best For My Bees    the field that gives this hive the most (Game/FieldScore.lua): looks at the
+                            bees, their level and colour, the collector and the lasting bonuses again and
+                            again, so the field moves on as the hive grows
+        Best Blue / Red / White Field   the same among the fields of one colour
+    Left out: fields the hive has too few bees for, closed ones (Safety, Movement) and the Stump Field
+    (its snail).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Env = require("Core/Env")
+local Logger = require("Core/Logger")
+local Safety = require("Features/Farming/Safety")
+local Data = require("Game/Data")
+local Fields = require("Game/Fields")
+local FieldScore = require("Game/FieldScore")
+local GameModules = require("Game/GameModules")
+local Hive = require("Game/Hive")
+local Movement = require("Game/Movement")
+
+local FieldChoice = {}
+
+FieldChoice.Flag = "autofarm.fieldchoice"
+FieldChoice.OWN = "The Field Above"
+FieldChoice.Options = { FieldChoice.OWN, "Best For My Bees", "Best Blue Field", "Best Red Field", "Best White Field" }
+
+local LOOK_SECONDS = 5
+local BETTER = 1.05 -- a field has to be this much better to be changed to: no going back and forth
+
+local lookAt, chosen, chosenMode, said = 0, nil, nil, nil
+local text = "" -- for the tab; game modules may not be asked while it is drawn
+
+local function open(field, bees)
+    local info = Data.FieldInfo[field]
+    local centre = Fields.center(field)
+    return info ~= nil and info.bees <= bees and field ~= "Stump Field" and centre ~= nil and Fields.farmable(field)
+        and not Safety.avoided(field) and not Movement.isBlocked(centre + Vector3.new(0, 3, 0))
+end
+
+-- The hive's power per colour and its bees by colour, or nil when the game's data cannot be read.
+local function readHive()
+    local stats, bees = GameModules.stats(), GameModules.get("BeeTypes")
+    local okTypes, types = false, nil
+    if stats and bees and type(bees.GetTypes) == "function" then
+        okTypes, types = Env.gameCall(bees.GetTypes)
+    end
+    if not okTypes or type(types) ~= "table" then
+        return nil
+    end
+    local collectors, collector = GameModules.get("Collectors"), nil
+    if collectors and type(collectors.Get) == "function" and stats.EquippedCollector then
+        local ok, data = Env.gameCall(collectors.Get, stats.EquippedCollector)
+        collector = ok and type(data) == "table" and data or nil
+    end
+    return FieldScore.hive(stats, types, collector)
+end
+
+local function pick(mode)
+    local color = mode:match("^Best (%a+) Field$")
+    local bees = Hive.beeCount()
+    local power, colors = readHive()
+    local best, bestScore, keptScore = nil, 0, nil
+    for _, field in ipairs(power and Data.Fields or {}) do
+        if open(field, bees) and (not color or Data.FieldInfo[field].color == color) then
+            local score = FieldScore.of(Fields.zone(field), power) or 0
+            if score > bestScore then
+                best, bestScore = field, score
+            end
+            if field == chosen and mode == chosenMode then
+                keptScore = score
+            end
+        end
+    end
+    if keptScore and bestScore < keptScore * BETTER then
+        best = chosen
+    end
+    best = best or Safety.bestField(color, bees)
+    local hive = colors and colors.all > 0 and ("%d bees: %d blue, %d red, %d white"):format(colors.all, colors.Blue, colors.Red, colors.White)
+        or ("%d bees"):format(bees)
+    return best, hive
+end
+
+-- The field to farm by the setting, or nil for none.
+function FieldChoice.field()
+    local own = Config.get("autofarm.field1")
+    local mode = Config.get(FieldChoice.Flag)
+    if mode == FieldChoice.OWN or not table.find(FieldChoice.Options, mode) then
+        chosen, chosenMode, said, text = nil, nil, nil, ""
+        return own
+    end
+    if os.clock() >= lookAt or mode ~= chosenMode or (chosen and Safety.avoided(chosen)) then
+        lookAt = os.clock() + LOOK_SECONDS
+        local field, hive = pick(mode)
+        chosen, chosenMode = field, mode
+        text = field and ("Now: %s (%s)"):format(field, hive) or "No field is open to your hive"
+        if field and field ~= said then
+            said = field
+            Logger.info(("Autofarm: %s is the %s (%s)"):format(field, mode == FieldChoice.Options[2] and "best field for your bees" or mode:lower(), hive))
+        end
+    end
+    return chosen or own
+end
+
+-- What it chose, for the tab; "" while the player chooses.
+function FieldChoice.status()
+    return Config.get(FieldChoice.Flag) ~= FieldChoice.OWN and text or ""
+end
+
+return FieldChoice
+end
 BUNDLED_MODULES["Features/Farming/NatroPatterns"] = function(...)
 --[[
     Features/Farming/NatroPatterns.lua
@@ -9461,6 +9594,7 @@ BUNDLED_MODULES["Features/Farming/Sprouts"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local FieldChoice = require("Features/Farming/FieldChoice")
 local Logger = require("Core/Logger")
 local Services = require("Core/Services")
 local TaskManager = require("Core/TaskManager")
@@ -9739,7 +9873,7 @@ function Sprouts.plantProblem()
     if not Sprouts.timeAllowed() then
         return "wrong time of day"
     end
-    local field = Config.get("autofarm.field1")
+    local field = FieldChoice.field()
     local position = Player.position()
     if not field or not position or not Fields.contains(field, position) then
         return "not in " .. tostring(field)
@@ -9761,7 +9895,7 @@ local function plant()
         return
     end
     lastPlant = os.clock()
-    local field = Config.get("autofarm.field1")
+    local field = FieldChoice.field()
     local ok = Remotes.useItem("Magic Bean")
     if ok == false then
         Logger.warn("Sprout: Magic Bean could not be used")
@@ -13242,6 +13376,7 @@ BUNDLED_MODULES["Features/Misc/NavWarmup"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local FieldChoice = require("Features/Farming/FieldChoice")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Fields = require("Game/Fields")
@@ -13256,11 +13391,9 @@ local TASK = "navwarmup"
 
 local function fieldList()
     local list = {}
-    for _, flag in ipairs({ "autofarm.field1" }) do
-        local name = Config.get(flag)
-        if type(name) == "string" and name ~= "None" and Fields.zone(name) then
-            table.insert(list, name)
-        end
+    local name = FieldChoice.field()
+    if type(name) == "string" and name ~= "None" and Fields.zone(name) then
+        table.insert(list, name)
     end
     return list
 end
@@ -13311,7 +13444,7 @@ end
 
 function NavWarmup.init()
     schedule(START_DELAY)
-    for _, flag in ipairs({ "autofarm.field1", "vars.movement" }) do
+    for _, flag in ipairs({ "autofarm.field1", FieldChoice.Flag, "vars.movement" }) do
         Config.onChanged(flag, function()
             schedule(RESTART_DELAY)
         end)
@@ -14991,8 +15124,6 @@ local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Runner = require("Features/Runner")
 local Route = require("Features/Progression/Route")
-local FarmState = require("Features/Farming/FarmState")
-local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local HiveComps = require("Game/HiveComps")
 local HivePlan = require("Game/HivePlan")
@@ -15008,7 +15139,6 @@ local Materials = require("Features/Progression/Materials")
 local AutoProgression = {}
 
 local MAX_ATTEMPTS = 3
-local FIELD_PRIORITY = 10 -- below quest farming
 local MAIN_PLACE_ID = 1537690962 -- Atlas redeems route codes only here
 local PROBE_CATEGORIES = { "Accessory", "Collector", "Sprinkler", "Parachute", "Eggs" }
 
@@ -16146,29 +16276,6 @@ function AutoProgression.cycle()
     return nil
 end
 
--- Farm field from the bee count ("Farm best field" option) -------------------
-
--- The colour of the fields to farm: the chosen one, else the hive's (the route's Hive Colour), else nil.
-local function fieldColor()
-    local color = Config.get("progression.fieldcolor")
-    if color == "Any" then
-        color = RoutePresets.parse(Config.get("progression.preset"))
-    end
-    return color ~= RoutePresets.ANY and color or nil
-end
-
-local function updateField()
-    if not (Config.get("progression.enabled") and Config.get("progression.bestfield")) then
-        FarmState.clearOverride("progression")
-        return
-    end
-    local bees = Hive.beeCount()
-    local field = Safety.bestField(fieldColor(), bees)
-    if field then
-        FarmState.setOverride("progression", field, FIELD_PRIORITY, ("best field for %d bees"):format(bees))
-    end
-end
-
 function AutoProgression.status()
     if not Config.get("progression.enabled") then
         return "Off"
@@ -16198,18 +16305,13 @@ function AutoProgression.init()
         TaskManager:Loop("progression", function()
             return math.max(Config.get("progression.interval"), 5)
         end, function()
-            updateField()
             AutoProgression.cycle()
         end)
     end, function()
         TaskManager:Cancel("progression")
         claimable = nil
-        FarmState.clearOverride("progression")
         setStatus("Off")
     end)
-    Config.onChanged("progression.bestfield", updateField)
-    Config.onChanged("progression.fieldcolor", updateField)
-    Config.onChanged("progression.preset", updateField)
     Config.onChanged("progression.route", function()
         table.clear(lastLogged)
         stageAt = -math.huge
@@ -22048,6 +22150,131 @@ function Effects.shutdown()
 end
 
 return Effects
+end
+BUNDLED_MODULES["Game/FieldScore"] = function(...)
+--[[
+    Game/FieldScore.lua
+    How much pollen each field would give THIS hive, compared with the other fields: a number without
+    a unit. Read from the game:
+        workspace.FlowerZones.<field>   Red / White / Blue: share of its flowers; Small / Medium /
+                                        Large / Huge: their sizes; GeneralMultiplier
+        BeeTypes                        a bee's GatherAmount, GatherTime and <Colour>GatherBonus (2 on
+                                        flowers of its own colour)
+        stats.Honeycomb                 the bees with level (+5% a level) and gifted (+50%)
+        Collectors                      the collector's Powers per colour, its patches and Cooldown
+        stats.Modifiers.PollenBonus     lasting bonuses; those with a Dur (boosts, tokens) are left out,
+                                        or the field would change with every token
+    Ours: SIZES, SPREAD and TOGETHER, fitted to seven fields measured on one account (28 bees, a third
+    blue, 2026-12-23): the best one comes out first and the weak ones last. TOGETHER is what a hive of
+    one colour gains beyond its bees' bonuses (their abilities take that colour): with it a hive goes
+    from the mixed Mountain Top to the field of its colour at about 60% bees of that colour. A guess.
+]]
+
+local FieldScore = {}
+
+local COLORS = { "Red", "White", "Blue" }
+local SIZES = { Small = 1, Medium = 2, Large = 3, Huge = 4 }
+local SPREAD = 0.35 -- the power GeneralMultiplier counts with
+local TOGETHER = 2
+local LEVEL, GIFTED = 0.05, 0.5
+local PATCHES = 10 -- of a collector that does not say
+
+local function gifted(traits)
+    return type(traits) == "table" and (table.find(traits, "Gifted") ~= nil or traits.Gifted == true)
+end
+
+-- Share of each colour the pollen bonuses add for `tag` ("Tool" or "Bee"): { Red = 0.25, ... }
+local function bonuses(stats, tag)
+    local all = type(stats.Modifiers) == "table" and stats.Modifiers.PollenBonus
+    local result = { Red = 1, White = 1, Blue = 1 }
+    for key, entry in pairs(type(all) == "table" and all or {}) do
+        key = tostring(key)
+        local color = key:match("^Color:(%a+),$")
+        if color or key == "_" or key == "Tag:" .. tag .. "," then
+            for _, mod in pairs(type(entry) == "table" and type(entry.Mods) == "table" and entry.Mods or {}) do
+                if mod.Op == "Add" and tonumber(mod.Value) and not mod.Dur then
+                    for _, each in ipairs(COLORS) do
+                        if not color or color == each then
+                            result[each] += mod.Value
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return result
+end
+
+local function patches(collector)
+    local text = tostring(collector.Description or "")
+    local lines, each = text:match("(%d+) lines of (%d+) patches")
+    if lines then
+        return tonumber(lines) * tonumber(each)
+    end
+    return tonumber(text:match("(%d+)[%a ]* patches")) or PATCHES
+end
+
+-- Pollen per second and flower the hive takes from each colour, and its bees by colour:
+-- { Red, White, Blue }, { Red = 9, White = 0, Blue = 8, all = 28 }.
+-- types = BeeTypes' table; collector = the worn collector's data or nil.
+function FieldScore.hive(stats, types, collector)
+    local bees = { Red = 0, White = 0, Blue = 0, all = 0 }
+    local power = { Red = 0, White = 0, Blue = 0 }
+    for _, column in pairs(type(stats.Honeycomb) == "table" and stats.Honeycomb or {}) do
+        for _, bee in pairs(type(column) == "table" and column or {}) do
+            local kind = type(bee) == "table" and types[bee.Type]
+            if kind then
+                bees.all += 1
+                if bees[kind.ColorType] then
+                    bees[kind.ColorType] += 1
+                end
+                local rate = (tonumber(kind.GatherAmount) or 10) / math.max(tonumber(kind.GatherTime) or 4, 0.5)
+                    * (1 + LEVEL * ((tonumber(bee.Lvl) or 1) - 1)) * (gifted(bee.Traits) and 1 + GIFTED or 1)
+                for _, color in ipairs(COLORS) do
+                    power[color] += rate * (tonumber(kind[color .. "GatherBonus"]) or 1)
+                end
+            end
+        end
+    end
+    local beeBonus, toolBonus = bonuses(stats, "Bee"), bonuses(stats, "Tool")
+    local swing = collector and patches(collector) / math.max(tonumber(collector.Cooldown) or 1, 0.1) or 0
+    for _, color in ipairs(COLORS) do
+        local together = 1 + TOGETHER * (bees.all > 0 and bees[color] / bees.all or 0)
+        local own = collector and type(collector.Powers) == "table" and tonumber(collector.Powers[color]) or 0
+        power[color] = power[color] * together * beeBonus[color] + own * swing * toolBonus[color]
+    end
+    if power.Red + power.White + power.Blue <= 0 then -- nothing known: every colour alike
+        power = { Red = 1, White = 1, Blue = 1 }
+    end
+    return power, bees
+end
+
+local function number(zone, name)
+    local value = zone:FindFirstChild(name)
+    return value and tonumber(value.Value) or 0
+end
+
+-- The score of a workspace.FlowerZones part for `power`, or nil when it does not tell its flowers.
+function FieldScore.of(zone, power)
+    local shares, flowers = 0, 0
+    for _, color in ipairs(COLORS) do
+        local share = number(zone, color)
+        shares += share
+        flowers += share * power[color]
+    end
+    local sizes, size = 0, 0
+    for name, weight in pairs(SIZES) do
+        local share = number(zone, name)
+        sizes += share
+        size += share * weight
+    end
+    if shares <= 0 or sizes <= 0 then
+        return nil
+    end
+    return flowers / shares * size / sizes * math.max(number(zone, "GeneralMultiplier"), 1) ^ SPREAD
+end
+
+return FieldScore
 end
 BUNDLED_MODULES["Game/Fields"] = function(...)
 --[[
@@ -30477,6 +30704,7 @@ local Paused = require("Configuration/Paused")
 local Env = require("Core/Env")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
+local FieldChoice = require("Features/Farming/FieldChoice")
 local TokenKinds = require("Game/TokenKinds")
 local Patterns = require("Features/Farming/Patterns")
 local NatroPatterns = require("Features/Farming/NatroPatterns")
@@ -30499,6 +30727,15 @@ return function(window)
     local farm = tab:AddSection("Farming")
     farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddDropdown({ Text = "Field", Flag = "autofarm.field1", Options = Fields.names })
+    farm:AddDropdown({
+        Text = "Field Choice",
+        Flag = FieldChoice.Flag,
+        Options = FieldChoice.Options,
+        Wide = true,
+        Tooltip = "The Field Above: farms the field you picked, or your route's while Auto Progression is on. Best For My Bees: checks your bees, their levels and colours, your collector and bonuses, and farms the field that gives them the most. It moves on by itself as your hive grows. Best Blue, Red or White: the best open field of that colour",
+    })
+    local choiceNote = farm:AddLabel({ Text = FieldChoice.status(), Sub = true })
+    farm:SetShown(choiceNote.Frame, FieldChoice.status() ~= "")
 
     local treeOk, treeError = pcall(function()
         -- A tree under Field: options that only matter while the farm field is the Coconut
@@ -30853,6 +31090,11 @@ return function(window)
     local followStatus = follow:AddLabel({ Text = FollowPlayer.status(), Sub = true })
     tab:Loop("ui.follow", 1, function()
         followStatus:Set(FollowPlayer.status())
+    end)
+
+    tab:Loop("ui.fieldchoice", 1, function()
+        choiceNote:Set(FieldChoice.status())
+        farm:SetShown(choiceNote.Frame, FieldChoice.status() ~= "")
     end)
 
     -- Atlas "Farm Badges"
@@ -31848,12 +32090,6 @@ return function(window)
     more:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0", Tooltip = "Auto Progression never spends below this much honey" })
     more:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
     more:AddSwitch({ Text = "Skip Worse Gear", Flag = "progression.skipworse", Tooltip = "Does not buy gear that is no better than what you wear" })
-    more:AddSwitch({
-        Text = "Farm Best Field",
-        Flag = "progression.bestfield",
-        Tooltip = "Autofarm goes to the best field your bee count allows instead of the route's fields (quest farming comes first)",
-    })
-    more:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" }, Tooltip = "For Farm Best Field. Any: the fields of your Hive Colour, and every field when that is Any too" })
     more:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
     more:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
     more:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })

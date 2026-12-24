@@ -49,8 +49,6 @@ local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Runner = require("Features/Runner")
 local Route = require("Features/Progression/Route")
-local FarmState = require("Features/Farming/FarmState")
-local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local HiveComps = require("Game/HiveComps")
 local HivePlan = require("Game/HivePlan")
@@ -66,7 +64,6 @@ local Materials = require("Features/Progression/Materials")
 local AutoProgression = {}
 
 local MAX_ATTEMPTS = 3
-local FIELD_PRIORITY = 10 -- below quest farming
 local MAIN_PLACE_ID = 1537690962 -- Atlas redeems route codes only here
 local PROBE_CATEGORIES = { "Accessory", "Collector", "Sprinkler", "Parachute", "Eggs" }
 
@@ -1204,29 +1201,6 @@ function AutoProgression.cycle()
     return nil
 end
 
--- Farm field from the bee count ("Farm best field" option) -------------------
-
--- The colour of the fields to farm: the chosen one, else the hive's (the route's Hive Colour), else nil.
-local function fieldColor()
-    local color = Config.get("progression.fieldcolor")
-    if color == "Any" then
-        color = RoutePresets.parse(Config.get("progression.preset"))
-    end
-    return color ~= RoutePresets.ANY and color or nil
-end
-
-local function updateField()
-    if not (Config.get("progression.enabled") and Config.get("progression.bestfield")) then
-        FarmState.clearOverride("progression")
-        return
-    end
-    local bees = Hive.beeCount()
-    local field = Safety.bestField(fieldColor(), bees)
-    if field then
-        FarmState.setOverride("progression", field, FIELD_PRIORITY, ("best field for %d bees"):format(bees))
-    end
-end
-
 function AutoProgression.status()
     if not Config.get("progression.enabled") then
         return "Off"
@@ -1256,18 +1230,13 @@ function AutoProgression.init()
         TaskManager:Loop("progression", function()
             return math.max(Config.get("progression.interval"), 5)
         end, function()
-            updateField()
             AutoProgression.cycle()
         end)
     end, function()
         TaskManager:Cancel("progression")
         claimable = nil
-        FarmState.clearOverride("progression")
         setStatus("Off")
     end)
-    Config.onChanged("progression.bestfield", updateField)
-    Config.onChanged("progression.fieldcolor", updateField)
-    Config.onChanged("progression.preset", updateField)
     Config.onChanged("progression.route", function()
         table.clear(lastLogged)
         stageAt = -math.huge

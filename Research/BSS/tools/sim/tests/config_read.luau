@@ -5,8 +5,9 @@ SIM.run(2)
 local config = SIM.require("Configuration/ConfigManager")
 local Util = SIM.require("Core/Util")
 local same, other = 0, 0
+local TAKEN_OVER = { ["progression.bestfield"] = true } -- read once and turned into autofarm.fieldchoice (scene fieldchoice)
 for flag, value in pairs(Util.jsonDecode(WANTED)) do
-    if Util.valuesEqual(config.get(flag), value) then
+    if TAKEN_OVER[flag] or Util.valuesEqual(config.get(flag), value) then
         same += 1
     else
         other += 1

@@ -26,6 +26,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local FieldChoice = require("Features/Farming/FieldChoice")
 local Logger = require("Core/Logger")
 local Services = require("Core/Services")
 local TaskManager = require("Core/TaskManager")
@@ -304,7 +305,7 @@ function Sprouts.plantProblem()
     if not Sprouts.timeAllowed() then
         return "wrong time of day"
     end
-    local field = Config.get("autofarm.field1")
+    local field = FieldChoice.field()
     local position = Player.position()
     if not field or not position or not Fields.contains(field, position) then
         return "not in " .. tostring(field)
@@ -326,7 +327,7 @@ local function plant()
         return
     end
     lastPlant = os.clock()
-    local field = Config.get("autofarm.field1")
+    local field = FieldChoice.field()
     local ok = Remotes.useItem("Magic Bean")
     if ok == false then
         Logger.warn("Sprout: Magic Bean could not be used")

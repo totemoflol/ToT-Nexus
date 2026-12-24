@@ -67,11 +67,34 @@ do
         ["Ant Field"] = { 91, 30, 545, 128, 50 },
     }
     W.fields = FIELDS
+    local FLOWERS = { -- red, white, blue; small, medium, large; GeneralMultiplier: read from the game 2026-12-24
+        ["Sunflower Field"] = { 0.15, 0.7, 0.15, 0.9, 0.1, 0, 1 },
+        ["Dandelion Field"] = { 0.05, 0.85, 0.1, 0.85, 0.15, 0, 1 },
+        ["Mushroom Field"] = { 0.7, 0.3, 0, 0.9, 0.1, 0, 1 },
+        ["Blue Flower Field"] = { 0, 0.3, 0.7, 0.9, 0.1, 0, 1 },
+        ["Clover Field"] = { 0.33, 0.33, 0.33, 0.5, 0.5, 0, 2 },
+        ["Strawberry Field"] = { 0.75, 0.25, 0, 0.2, 0.75, 0.05, 2 },
+        ["Spider Field"] = { 0, 1, 0, 0.1, 0.8, 0.1, 2 },
+        ["Bamboo Field"] = { 0, 0.25, 0.75, 0.2, 0.75, 0.05, 2 },
+        ["Pineapple Patch"] = { 0.05, 0.9, 0.05, 0.2, 0.5, 0.3, 3 },
+        ["Stump Field"] = { 0.07, 0.2, 0.85, 0, 0, 1, 3 },
+        ["Cactus Field"] = { 0.33, 0.05, 0.33, 0, 0.5, 0.5, 3 },
+        ["Pumpkin Patch"] = { 0.2, 0.6, 0.2, 0, 0.3, 0.7, 3 },
+        ["Pine Tree Forest"] = { 0, 0.15, 0.85, 0.05, 0.45, 0.5, 3 },
+        ["Rose Field"] = { 0.85, 0.15, 0, 0.05, 0.45, 0.5, 3 },
+        ["Mountain Top Field"] = { 0.33, 0, 0.33, 0, 0, 1, 4 },
+        ["Coconut Field"] = { 0.08, 0.85, 0.04, 0, 0, 1, 50 },
+        ["Pepper Patch"] = { 0.85, 0.15, 0, 0, 0, 1, 50 },
+    }
     local zones = folder("FlowerZones")
     for name, f in pairs(FIELDS) do
         box(name .. " ground", f[1], f[2] - 3, f[3], f[4] + 30, 4, f[5] + 30, ground)
         local zone = box(name, f[1], f[2] - 0.5, f[3], f[4], 1, f[5], zones, { CanCollide = false, Transparency = 1 })
         value("StringValue", "ColorGroup", "White", zone)
+        local m = FLOWERS[name] or { 0.33, 0.33, 0.33, 1, 0, 0, 1 }
+        for i, n in ipairs({ "Red", "White", "Blue", "Small", "Medium", "Large", "GeneralMultiplier" }) do
+            value("NumberValue", n, m[i], zone)
+        end
     end
     -- some walls and a hill so routes have something to do
     box("Wall1", -100, 8, 270, 60, 16, 4, map)

@@ -13,6 +13,7 @@ local Paused = require("Configuration/Paused")
 local Env = require("Core/Env")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
+local FieldChoice = require("Features/Farming/FieldChoice")
 local TokenKinds = require("Game/TokenKinds")
 local Patterns = require("Features/Farming/Patterns")
 local NatroPatterns = require("Features/Farming/NatroPatterns")
@@ -35,6 +36,15 @@ return function(window)
     local farm = tab:AddSection("Farming")
     farm:AddSwitch({ Text = "Autofarm", Flag = "autofarm.enabled", Tooltip = "Farm the selected field and convert when full" })
     farm:AddDropdown({ Text = "Field", Flag = "autofarm.field1", Options = Fields.names })
+    farm:AddDropdown({
+        Text = "Field Choice",
+        Flag = FieldChoice.Flag,
+        Options = FieldChoice.Options,
+        Wide = true,
+        Tooltip = "The Field Above: farms the field you picked, or your route's while Auto Progression is on. Best For My Bees: checks your bees, their levels and colours, your collector and bonuses, and farms the field that gives them the most. It moves on by itself as your hive grows. Best Blue, Red or White: the best open field of that colour",
+    })
+    local choiceNote = farm:AddLabel({ Text = FieldChoice.status(), Sub = true })
+    farm:SetShown(choiceNote.Frame, FieldChoice.status() ~= "")
 
     local treeOk, treeError = pcall(function()
         -- A tree under Field: options that only matter while the farm field is the Coconut
@@ -389,6 +399,11 @@ return function(window)
     local followStatus = follow:AddLabel({ Text = FollowPlayer.status(), Sub = true })
     tab:Loop("ui.follow", 1, function()
         followStatus:Set(FollowPlayer.status())
+    end)
+
+    tab:Loop("ui.fieldchoice", 1, function()
+        choiceNote:Set(FieldChoice.status())
+        farm:SetShown(choiceNote.Frame, FieldChoice.status() ~= "")
     end)
 
     -- Atlas "Farm Badges"

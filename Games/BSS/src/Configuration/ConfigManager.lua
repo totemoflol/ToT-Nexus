@@ -283,6 +283,18 @@ local function migrateConvertWait(values)
     end
 end
 
+-- Auto Progression's Farm Best Field and Field Colour became Farming > Field Choice.
+local function migrateBestField(values)
+    local progression = values.progression
+    if type(progression) ~= "table" or progression.bestfield ~= true then
+        return
+    end
+    local color = progression.fieldcolor
+    progression.bestfield, progression.fieldcolor = false, "Any"
+    values.autofarm = values.autofarm or {}
+    values.autofarm.fieldchoice = (color == "Blue" or color == "Red" or color == "White") and ("Best %s Field"):format(color) or "Best For My Bees"
+end
+
 -- The settings a config file's text holds, the same way Config.load reads them. Also returns the
 -- decoded file. nil when it cannot be read (half written by another tab: look again later).
 local function parseSettings(text)
@@ -295,6 +307,7 @@ local function parseSettings(text)
     end
     local values = Util.deepCopy(AtlasFormat.decode(decoded))
     migrateConvertWait(values)
+    migrateBestField(values)
     local merged = Util.merge(Defaults, values)
     migrateTweenSpeed(merged)
     return merged, decoded
@@ -437,6 +450,7 @@ end
 function Config.apply(values)
     if type(values) == "table" then
         values = Util.deepCopy(values)
+        migrateBestField(values)
         migrateConvertWait(values) -- before the merge: a number where the default is a boolean would be dropped
     end
     data = Util.merge(Defaults, values)
