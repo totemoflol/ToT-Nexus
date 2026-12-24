@@ -55,7 +55,7 @@ function Autofarm.chosenField(exceptSource)
         end
     end
     if Safety.avoided(field) then
-        return Safety.substitute(field) -- the player keeps dying there
+        return Safety.substitute(field) -- the Mondo Chick is up there, or a mob is winning
     end
     local centre = Fields.center(field)
     if centre and Movement.isBlocked(centre + Vector3.new(0, 3, 0)) then

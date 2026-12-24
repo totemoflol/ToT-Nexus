@@ -1970,7 +1970,7 @@ return {
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
         farmbadges = false, -- collect finished badges and farm the field of the closest one
-        leavedanger = true, -- leave a field for a while after dying there twice (monsters too strong)
+        leavedanger = true, -- leave a field for a minute when a mob there is winning the fight
         prioritytokens = {}, -- names from Game/TokenKinds picked before other tokens (a set, like quest givers)
         ignorehoneytokens = false, -- Atlas key: skip plain honey tokens, take only the power ones
         farmbubbles = true,
@@ -4241,9 +4241,6 @@ end
 local function leaveAsTooStrong(spawner)
     tooStrong[spawner.Name] = beeCount()
     retryAt[spawner.Name] = os.clock() + TOO_STRONG_RETRY
-    for _, field in ipairs(fieldsOf(spawner)) do
-        Safety.flee(field) -- the mob walks its field: farming there is no safer
-    end
 end
 
 -- Flies out of the mob's reach: a safer field, else the hive.
@@ -4452,6 +4449,9 @@ local function hunt(job)
         if Player.healthShare() < HEALTH_FLEE and Player.alive() then
             Dodge.stop(state)
             leaveAsTooStrong(spawner)
+            for _, near in ipairs(fieldsOf(spawner)) do
+                Safety.flee(near) -- the mob walks its field: farming there is no safer right now
+            end
             Logger.warn(("Monsters: %s is winning, flying off (%s); trying again with more bees or in %d min"):format(typeName, spawner.Name, TOO_STRONG_RETRY // 60))
             escape(job, spawner)
             return
@@ -4838,7 +4838,7 @@ BUNDLED_MODULES["Features/Combat/MobAvoidance"] = function(...)
     farming and fights it: the bees do the killing while the character stands
     still in the middle of the field, jumping (Game/Dodge.lua). If the bug wins (health under
     FLEE_HEALTH, or still alive after GIVE_UP while it chases), the character
-    flies to a safer field and this one is left for a while (Safety.flee).
+    flies to a safer field and comes back a minute later (Safety.flee). Dying does not close the field.
 
     A fight starts by flying to the middle of the field (or right
     beside it when a mob stands there), over any mob in the way, so the character never ends up inside one.
@@ -5026,7 +5026,7 @@ local function escape(field, name, continue)
     if not away or away == field then
         return false
     end
-    Logger.warn(("Field mobs: %s is winning; leaving %s for %s"):format(name, field, away))
+    Logger.warn(("Field mobs: %s is winning; off to %s for a minute, then back to %s"):format(name, away, field))
     local centre = Fields.center(away)
     if centre then
         Movement.to(centre + Vector3.new(0, 3, 0), {
@@ -5103,9 +5103,7 @@ local function fightIn(field, continue)
     end
     Dodge.stop(state)
     if not Player.alive() then
-        Safety.flee(field)
-        Logger.warn(("Field mobs: died fighting %s in %s%s"):format(last, field,
-            Safety.avoided(field) and "; farming another field for a while" or ""))
+        Logger.warn(("Field mobs: died fighting %s in %s"):format(last, field))
     end
     lastCheck = -math.huge
 end
@@ -6177,7 +6175,7 @@ function Autofarm.chosenField(exceptSource)
         end
     end
     if Safety.avoided(field) then
-        return Safety.substitute(field) -- the player keeps dying there
+        return Safety.substitute(field) -- the Mondo Chick is up there, or a mob is winning
     end
     local centre = Fields.center(field)
     if centre and Movement.isBlocked(centre + Vector3.new(0, 3, 0)) then
@@ -6859,15 +6857,19 @@ BUNDLED_MODULES["Features/Farming/Badges"] = function(...)
     ToT Hub's own design), every UPDATE_INTERVAL seconds while Auto Progression
     or Farm Badges is on:
       * every finished badge is collected;
-      * a field is picked whose next badge takes the least pollen, and Autofarm is
-        sent there through FarmState. Fields the hive has too few bees for, or that
-        keep throwing the character out or killing it, are passed over.
+      * the field badges are put in order: the one that is finished soonest first, worked out from
+        the pollen still to collect and the speed MEASURED in that field (a field not farmed yet gets
+        a guess from its bee gate). Left out: fields the hive has too few bees for, that keep
+        throwing the character out, and those with their boss up (the Stump Snail
+        makes the Stump Field slow and deadly);
+      * Autofarm is sent to the first one through FarmState:
           Farm Badges on               always
           Auto Progression, Blender    always, until the Badge Build Gate opens (the tiers of all
           still behind its gate        sets together reach what the gate asks for, 15)
-          Auto Progression otherwise   only a badge that is done within QUICK_MINUTES at the pace
-                                       pollen comes in now, so the route's fields stay the rule
-        and with Auto Progression only while something is being farmed anyway.
+          Auto Progression otherwise   only a badge done within QUICK_MINUTES that costs no more than
+                                       LOST_MINUTES against farming the usual field meanwhile
+        and with Auto Progression only while something is being farmed anyway. A badge is finished
+        before the next one, unless its field turns out much slower than another.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -6879,7 +6881,10 @@ local TaskManager = require("Core/TaskManager")
 local Util = require("Core/Util")
 local Binder = require("Features/Binder")
 local FarmState = require("Features/Farming/FarmState")
+local Autofarm = require("Features/Farming/Autofarm")
 local Safety = require("Features/Farming/Safety")
+local Runner = require("Features/Runner")
+local Bosses = require("Game/Bosses")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local Player = require("Game/Player")
@@ -6898,21 +6903,27 @@ local UPDATE_INTERVAL = 8 -- seconds between scans
 local COLLECT_SPACING = 0.6 -- seconds between two collect calls
 local CONFIRM_SECONDS = 4 -- the server raises the tier within this
 local FAIL_BACKOFF = 120 -- seconds before a badge that did not collect is tried again
-local QUICK_MINUTES = 15 -- a badge "along the way" takes at most this long...
-local QUICK_STAY = 30 -- ...and is left when it turns out to need longer than this
+local QUICK_MINUTES, QUICK_STAY = 15, 30 -- a badge "along the way" takes at most this long; left past the second
+local LOST_MINUTES, LOST_STAY = 5, 10 -- ...and may cost this much of the usual field's farming
+local SWITCH_SHARE = 0.5 -- another badge done in half the time goes before the one being farmed
 local STUMP_BEES = 25 -- its snail is too much for a smaller hive
-local CHECK_SECONDS = 40 -- after this long in the field, visits added up, the badge must be coming along...
-local STALL_REST = 1800 -- ...or it is left alone for so long
-local PACE_KEEP = 0.7 -- how much of the measured pace is carried over to the next scan
+local REST = 1800 -- seconds a badge is left alone when its field adds nothing to it
+local SAMPLES = 5 -- scans in a field before its measured speed counts
+local SPEED_KEEP = 0.8 -- how much of a field's speed is carried over from scan to scan
+local SPEED_TTL = 3600 -- a measured speed is forgotten after this, or when the hive grew by NEW_BEES
+local NEW_BEES = 3
+local GUESS = { [0] = 0.3, [5] = 0.5, [10] = 0.5, [15] = 0.8, [25] = 1, [35] = 1.1 } -- a field's speed by its bee gate
+local CAREFUL = 0.7 -- a guess is taken as this much of itself: a wrong one is a trip for nothing
 
-local current = nil -- { name, field, remaining } while a field badge is being farmed
+local current = nil -- { name, field, remaining, minutes, lost } while a field badge is being farmed
 local statusText = "Farm Badges is off"
 local collecting = false
 local retryAt = {} -- badge name -> os.clock() after which it may be collected again
-local pace, lastSeen, lastAt = nil, {}, nil -- pollen per second, from the badges' own counts
-local onSite = {} -- badge name -> { remaining, seconds in its field since }
-local stalled = {} -- badge name -> os.clock() until which it is left alone
-local state = nil -- what the last scan found: { tiers, need (nil once the gate is open), left }
+local speeds = {} -- field -> { rate (pollen per second), samples, bees, at }
+local lastSeen = nil -- { field, at, tier, amount } at the last scan, while a field was farmed
+local restUntil = {} -- badge name -> os.clock() until which it is left alone
+local bossNoted = {} -- field -> true once the log said that its boss keeps the badge out
+local state = nil -- what the last scan found: { tiers, need (nil once the gate is open), left, order, bosses }
 
 local function tierOf(playerStats, name)
     local owned = playerStats and playerStats.Badges
@@ -6977,75 +6988,115 @@ local function pollenTask(entry)
     return work and work.Type == "Collect Pollen" and work.Zone or nil
 end
 
--- Pollen per second since the last scan, from the counts of the field badges (a finished one stands still).
-local function measure(list)
-    local now, gained = os.clock(), 0
+-- How fast the field stood in gives pollen: from its badge's own count, or from the bag when all its
+-- badges are earned. Fights in the field count: they cost time too.
+local function measure(list, bees)
+    local now, position = os.clock(), Player.position()
+    local field = position and Fields.at(position) or nil
+    local job = Runner.current()
+    if not (field and job and job.Name == "Autofarm") then
+        lastSeen = nil
+        return
+    end
+    local seen = { field = field, at = now, tier = 0, amount = Player.pollen() }
     for _, entry in ipairs(list) do
-        local amount = pollenTask(entry) and tonumber(entry.data.CurrentAmount)
-        if amount then
-            local before = lastSeen[entry.name]
-            -- a count stops at its goal and jumps on once the tier is collected: that is no gain
-            if before and before.tier == entry.data.NextTier then
-                gained += math.max(amount - before.amount, 0)
-            end
-            lastSeen[entry.name] = { amount = amount, tier = entry.data.NextTier }
+        if pollenTask(entry) == field then
+            seen.tier, seen.amount = entry.data.NextTier, tonumber(entry.data.CurrentAmount) or 0
         end
     end
-    if lastAt and now > lastAt then
-        local rate = gained / (now - lastAt)
-        pace = pace and pace * PACE_KEEP + rate * (1 - PACE_KEEP) or rate
+    local before = lastSeen
+    lastSeen = seen
+    -- a count jumps when its tier is collected, a bag empties at the hive and stands still when it is full
+    local comparable = before and before.field == field and before.tier == seen.tier and seen.amount >= before.amount
+    if not comparable or Player.pollenPercent() >= 98 then
+        return
     end
-    lastAt = now
+    local rate = (seen.amount - before.amount) / math.max(now - before.at, 0.1)
+    local speed = speeds[field]
+    if not speed or bees - speed.bees >= NEW_BEES or now - speed.at > SPEED_TTL then
+        speed = { rate = rate, samples = 0, bees = bees }
+        speeds[field] = speed
+    end
+    local keep = math.min(speed.samples / (speed.samples + 1), SPEED_KEEP)
+    speed.rate = speed.rate * keep + rate * (1 - keep)
+    speed.samples += 1
+    speed.at = now
 end
 
--- The unfinished field badge with the least pollen still to collect; the one being farmed is finished first.
-local function pickField(list)
-    local bees = Hive.beeCount()
-    local best
+local function guess(field)
+    local info = Data.FieldInfo[field]
+    return info and GUESS[info.bees] or 0.5
+end
+
+-- Pollen per second in `field`: measured, else worked out from the fields measured so far; nil before that.
+local function speedOf(field)
+    local speed = speeds[field]
+    if speed and speed.samples >= SAMPLES and os.clock() - speed.at <= SPEED_TTL then
+        return math.max(speed.rate, 1)
+    end
+    local whole, count = 0, 0 -- what a field with GUESS 1 would give
+    for name, other in pairs(speeds) do
+        if other.samples >= SAMPLES then
+            whole += other.rate / guess(name)
+            count += 1
+        end
+    end
+    return count > 0 and math.max(whole / count * guess(field) * CAREFUL, 1) or nil
+end
+
+-- Name of the boss that is up in `field`, or nil.
+local function bossIn(field)
+    for _, boss in ipairs(Bosses.List) do
+        if boss.Field == field and Bosses.isUp(boss) then
+            return boss.Name
+        end
+    end
+    return nil
+end
+
+-- The field badges that can be farmed now, soonest done first, and the fields their boss keeps out
+-- ("Stump Field (Stump Snail)").
+local function order(list, bees)
+    local found, bosses = {}, {}
+    local usual = Autofarm.chosenField(SOURCE)
+    local usualSpeed = usual and speedOf(usual)
     for _, entry in ipairs(list) do
         local zone = pollenTask(entry)
         local info = zone and Data.FieldInfo[zone]
+        local remaining = (entry.data.GoalAmount or 0) - (entry.data.CurrentAmount or 0)
         local ready = info and info.bees <= bees and (zone ~= "Stump Field" or bees >= STUMP_BEES)
-        if ready and not entry.data.Collectible and Fields.farmable(zone) and not Safety.avoided(zone) then
-            local remaining = (entry.data.GoalAmount or 0) - (entry.data.CurrentAmount or 0)
-            if remaining > 0 and os.clock() >= (stalled[entry.name] or 0) and not Movement.isBlocked(Fields.center(zone)) then
-                local pick = { name = entry.name, field = zone, remaining = remaining }
-                if current and current.name == entry.name then
-                    return pick
-                elseif not best or remaining < best.remaining then
-                    best = pick
+        if ready and remaining > 0 and not entry.data.Collectible and Fields.farmable(zone) and not Safety.avoided(zone)
+            and os.clock() >= (restUntil[entry.name] or 0) and not Movement.isBlocked(Fields.center(zone)) then
+            local boss = bossIn(zone)
+            if boss then
+                table.insert(bosses, ("%s (%s)"):format(zone, boss))
+                if not bossNoted[zone] then
+                    Logger.info(("Badges: leaving out %s while the %s is up"):format(zone, boss))
                 end
+                bossNoted[zone] = true
+            else
+                bossNoted[zone] = nil
+                local speed = speedOf(zone)
+                local minutes = speed and remaining / speed / 60
+                table.insert(found, {
+                    name = entry.name,
+                    field = zone,
+                    remaining = remaining,
+                    minutes = minutes,
+                    lost = minutes and (usualSpeed and minutes - remaining / usualSpeed / 60 or 0),
+                    usual = zone == usual,
+                    weight = minutes or remaining / guess(zone), -- no speed known yet: all of them lack it
+                })
             end
         end
     end
-    return best
-end
-
--- True when `pick`, the badge being farmed, has to be dropped: its field gives (next to) nothing. Seen
--- live: under the Stump Field, whose floor was gone, the pace fell, the farmer left, the pace came back
--- elsewhere and it went there again, every 40 seconds.
-local function stalls(pick, need)
-    if not (pick and current and current.name == pick.name and Fields.at(Player.position()) == pick.field) then
-        return false
-    end
-    local visit = onSite[pick.name]
-    if not visit or pick.remaining > visit.remaining then -- the first look, or its next tier
-        onSite[pick.name] = { remaining = pick.remaining, seconds = 0 }
-        return false
-    end
-    visit.seconds += UPDATE_INTERVAL
-    if visit.seconds < CHECK_SECONDS then
-        return false
-    end
-    onSite[pick.name] = nil -- looked at again after as long
-    local rate = (visit.remaining - pick.remaining) / visit.seconds
-    local always = need ~= nil or Config.get("autofarm.farmbadges") == true
-    if rate > 0 and (always or pick.remaining / rate <= QUICK_STAY * 60) then
-        return false
-    end
-    stalled[pick.name] = os.clock() + STALL_REST
-    Logger.warn(("Badges: %s gives next to nothing towards its badge; leaving it for %d minutes"):format(pick.field, STALL_REST // 60))
-    return true
+    table.sort(found, function(a, b)
+        if a.weight ~= b.weight then
+            return a.weight < b.weight
+        end
+        return a.name < b.name
+    end)
+    return found, bosses
 end
 
 local gateNeeds = nil
@@ -7068,17 +7119,50 @@ local function gateNeed()
     return gateNeeds
 end
 
--- Whether Autofarm may be sent to `pick` now.
-local function wanted(pick, need)
-    if Config.get("autofarm.farmbadges") then
-        return true
-    elseif not (Config.get("autofarm.enabled") or FarmState.override(SOURCE)) then
-        return false -- nothing is being farmed: badges do not start it
-    elseif need then
-        return true
+-- Whether a badge along the way is worth its trip.
+local function quick(pick, staying)
+    if not pick.minutes or pick.usual then
+        return false -- the usual field's own badge comes along by itself
     end
-    local limit = current and current.name == pick.name and QUICK_STAY or QUICK_MINUTES
-    return pace ~= nil and pace > 0 and pick.remaining / pace <= limit * 60
+    return pick.minutes <= (staying and QUICK_STAY or QUICK_MINUTES) and pick.lost <= (staying and LOST_STAY or LOST_MINUTES)
+end
+
+-- The badge to farm now out of the ordered `found`, or nil.
+local function choose(found, need)
+    local always = Config.get("autofarm.farmbadges") == true
+    if not always and not (Config.get("autofarm.enabled") or FarmState.override(SOURCE)) then
+        return nil -- nothing is being farmed: badges do not start it
+    end
+    always = always or need ~= nil
+    local first, staying = nil, nil
+    for _, pick in ipairs(found) do
+        local same = current ~= nil and current.name == pick.name
+        if always or quick(pick, same) then
+            first = first or pick
+            staying = same and pick or staying
+        end
+    end
+    if staying and first.weight >= staying.weight * SWITCH_SHARE then
+        return staying
+    end
+    return first
+end
+
+-- A field that adds nothing to its badge (seen live: the player stood under the Stump Field).
+local function noteStandstill()
+    local speed = current and speeds[current.field]
+    if speed and speed.samples >= SAMPLES and speed.rate < 1 then
+        speeds[current.field] = nil
+        restUntil[current.name] = os.clock() + REST
+        Logger.warn(("Badges: %s gives next to nothing towards its badge; leaving it for %d minutes"):format(current.field, REST // 60))
+    end
+end
+
+local function about(minutes)
+    if not minutes then
+        return ""
+    end
+    return minutes >= 90 and (", about %d h"):format(math.floor(minutes / 60 + 0.5)) or (", about %d min"):format(math.max(math.floor(minutes + 0.5), 1))
 end
 
 local function setCurrent(pick)
@@ -7088,7 +7172,7 @@ local function setCurrent(pick)
         FarmState.clearOverride(SOURCE)
     end
     if (pick and pick.name) ~= (current and current.name) and pick then
-        Logger.info(("Badges: farming %s for the %s badge"):format(pick.field, pick.name))
+        Logger.info(("Badges: farming %s for the %s badge%s"):format(pick.field, pick.name, about(pick.minutes)))
     end
     current = pick
 end
@@ -7111,24 +7195,27 @@ function Badges.update()
             return
         end
         collectReady(list)
-        measure(list)
         local tiers = 0
         for _, tier in pairs((GameModules.stats() or playerStats).Badges or {}) do
             tiers += tonumber(tier) or 0
         end
         local need = gateNeed()
-        local pick = pickField(list)
-        if stalls(pick, need) then
-            pick = pickField(list)
-        end
-        if pick and not wanted(pick, need) then
-            pick = nil
-        end
+        local bees = Hive.beeCount()
+        measure(list, bees)
+        noteStandstill()
+        local found, bosses = order(list, bees)
+        local pick = choose(found, need)
         setCurrent(pick)
-        state = { tiers = tiers, need = need, left = #list }
-        statusText = pick and ("%s badge: %s pollen left in %s"):format(pick.name, Util.formatNumber(pick.remaining), pick.field)
-            or #list == 0 and "Every badge is collected"
-            or "Collecting them as they finish"
+        state = { tiers = tiers, need = need, left = #list, order = found, bosses = bosses }
+        if pick then
+            statusText = ("%s badge: %s pollen left in %s%s"):format(pick.name, Util.formatNumber(pick.remaining), pick.field, about(pick.minutes))
+        elseif #list == 0 then
+            statusText = "Every badge is collected"
+        elseif found[1] and found[1].minutes then
+            statusText = ("No badge is worth a trip now. Closest: %s%s"):format(found[1].field, about(found[1].minutes))
+        else
+            statusText = "Collecting them as they finish"
+        end
     end)
     collecting = false
     if not ok then
@@ -7141,6 +7228,22 @@ local running = {} -- the switches that want it -> true
 -- Text for the Farming tab.
 function Badges.status()
     return next(running) and statusText or "Farm Badges is off"
+end
+
+-- The next badges in the order they are gone for, and what is left out, for the Farming tab.
+function Badges.order()
+    if not (next(running) and state) then
+        return ""
+    end
+    local lines = {}
+    for index = 1, math.min(#state.order, 3) do
+        local pick = state.order[index]
+        lines[index] = ("%d. %s: %s left%s"):format(index, pick.field, Util.formatNumber(pick.remaining), about(pick.minutes))
+    end
+    if #state.bosses > 0 then
+        table.insert(lines, "Boss is up: " .. table.concat(state.bosses, ", "))
+    end
+    return table.concat(lines, "\n")
 end
 
 -- For the Progression tab: "Badges until the Blender opens", "9 of 15" and what is being done, or nil
@@ -7160,8 +7263,7 @@ function Badges.init()
         Binder.toggle(flag, function()
             if not next(running) then
                 statusText = "Looking for badges"
-                pace, lastAt = nil, nil
-                table.clear(lastSeen)
+                lastSeen = nil
                 TaskManager:Loop("badges", UPDATE_INTERVAL, Badges.update)
             end
             running[flag] = true
@@ -9051,38 +9153,26 @@ end
 BUNDLED_MODULES["Features/Farming/Safety"] = function(...)
 --[[
     Features/Farming/Safety.lua
-    Leaves a field the hive is too weak for (`autofarm.leavedanger`). Monsters there can kill a small
-    account in seconds, over and over. After DEATHS deaths in one field within WINDOW seconds the field
-    is avoided for AVOID seconds: quest tasks for it are passed over, "Farm best field" skips it, and if
-    it is the chosen field the best other one is farmed instead. Then it is tried again. A mob that wins
-    a fight (Avoid Mobs, Kill <mob>) gets its field left at once (Safety.flee), for FLEE_SECONDS or
-    until the hive has more bees.
+    Fields Autofarm keeps out of (Safety.avoided):
+      * the Mountain Top Field while the Mondo Chick is up, unless the player hunts it;
+      * a field whose mob is winning a fight, for FLEE_SECONDS: long enough to heal, then it is farmed
+        again (`autofarm.leavedanger`, Safety.flee).
+    Dying in a field does NOT close it, however often (owner, 2026-12-24).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
-local TaskManager = require("Core/TaskManager")
-local Binder = require("Features/Binder")
 local Data = require("Game/Data")
-local Fields = require("Game/Fields")
 local Hive = require("Game/Hive")
 local Monsters = require("Game/Monsters")
-local Player = require("Game/Player")
 
 local Safety = {}
 
-local DEATHS = 2
-local WINDOW = 240
-local AVOID = 900
-local HURT_BELOW = 60 -- a death after being this hurt is a monster's; a reset goes from full health to none
-local HURT_CHASED = 95 -- ...or any hurt at all with a mob after the player a moment before
-local FLEE_SECONDS = 1800 -- a field whose mob won a fight
+local FLEE_SECONDS = 60
 
-local recent = {} -- field -> times of the last deaths there
-local avoidUntil = {} -- field -> os.clock() until which it is left alone
-local fled = {} -- field -> { untilTime, bees }
+local fled = {} -- field -> os.clock() until which it is left alone
 
 local beesAt, bees = -math.huge, 0
 local function beeCount()
@@ -9092,43 +9182,19 @@ local function beeCount()
     return bees
 end
 
--- A mob in `field` won a fight: leave it, until the hive has more bees or FLEE_SECONDS pass.
+-- A mob in `field` is winning: stay away until the character has healed.
 function Safety.flee(field)
     if field then
-        fled[field] = { untilTime = os.clock() + FLEE_SECONDS, bees = beeCount() }
+        fled[field] = os.clock() + FLEE_SECONDS
     end
 end
 
 local function fledFrom(field)
-    local entry = fled[field]
-    if not entry then
-        return false
-    end
-    if os.clock() >= entry.untilTime or beeCount() > entry.bees then
-        fled[field] = nil
-        return false
-    end
-    return true
-end
-
--- Records a death in `field`; true when that makes the field avoided.
-function Safety.note(field, now)
-    local list = recent[field] or {}
-    recent[field] = list
-    table.insert(list, now)
-    while list[1] and now - list[1] > WINDOW do
-        table.remove(list, 1)
-    end
-    if #list < DEATHS then
-        return false
-    end
-    recent[field] = nil
-    avoidUntil[field] = now + AVOID
-    return true
+    return Config.get("autofarm.leavedanger") == true and (fled[field] or 0) > os.clock()
 end
 
 -- The Mondo Chick stands on the Mountain Top Field for a quarter of an hour every hour and kills whoever
--- farms there; not waited for two deaths (and two bags), unless the player hunts it.
+-- farms there, unless the player hunts it.
 local MONDO_FIELD = "Mountain Top Field"
 local mondoAt, mondoUp = -math.huge, false
 local function mondoChick()
@@ -9147,10 +9213,7 @@ local function occupied(field)
 end
 
 function Safety.avoided(field)
-    if not Config.get("autofarm.leavedanger") then
-        return false
-    end
-    return (avoidUntil[field] or 0) > os.clock() or fledFrom(field) or occupied(field)
+    return fledFrom(field) or occupied(field)
 end
 
 -- Not worth fleeing into: fields whose monsters kill a small hive just as fast.
@@ -9168,14 +9231,12 @@ local function risky(field)
     return false
 end
 
--- Data.bestField that keeps out of trouble. Once the hive has shown it is too weak for one field,
--- the other fields with strong monsters are left out as well.
+-- Data.bestField that keeps out of trouble. Right after a lost fight the other fields with strong
+-- monsters are left out as well.
 function Safety.bestField(color, bees)
     local weak = false
-    for _, list in ipairs({ avoidUntil, fled }) do
-        for name in pairs(list) do
-            weak = weak or (Safety.avoided(name) and not occupied(name))
-        end
+    for name in pairs(fled) do
+        weak = weak or fledFrom(name)
     end
     if not weak then
         return Data.bestField(color, bees, Safety.avoided) or Data.bestField(nil, bees, Safety.avoided)
@@ -9187,42 +9248,6 @@ end
 -- The field to farm instead of an avoided one.
 function Safety.substitute(field)
     return Safety.bestField(nil, Hive.beeCount()) or field
-end
-
-function Safety.clear()
-    recent = {}
-    avoidUntil = {}
-    fled = {}
-end
-
-local lastField, lastHealth, chasedAt, dead = nil, 100, -math.huge, false
-
-local function watch()
-    local humanoid = Player.humanoid()
-    local health = humanoid and humanoid.Health or 0
-    if health > 0 then
-        dead = false
-        lastHealth = health
-        local position = Player.position()
-        lastField = position and Fields.at(position) or nil
-        if #Monsters.chasingPlayer() > 0 then
-            chasedAt = os.clock()
-        end
-    elseif not dead then
-        dead = true
-        local byMob = lastHealth < HURT_BELOW or (os.clock() - chasedAt < 1 and lastHealth < HURT_CHASED)
-        if lastField and byMob and Safety.note(lastField, os.clock()) then
-            Logger.warn(("Died %d times in %s; leaving it for %d minutes"):format(DEATHS, lastField, AVOID // 60))
-        end
-    end
-end
-
-function Safety.init()
-    Binder.toggle("autofarm.leavedanger", function()
-        TaskManager:Loop("autofarm.leavedanger", 0.25, watch)
-    end, function()
-        TaskManager:Cancel("autofarm.leavedanger")
-    end, { automation = false })
 end
 
 return Safety
@@ -18372,7 +18397,6 @@ return {
     "Features/Farming/Face",
     "Features/Farming/Stand",
     "Features/Farming/AutoDig",
-    "Features/Farming/Safety",
     "Features/Farming/Sprouts",
     "Features/Farming/Badges",
     "Features/Farming/BoostedField",
@@ -29763,7 +29787,7 @@ return function(window)
     -- Monsters: the field mobs, weakest first (Features/Combat/BugRun.lua hunts the switched-on
     -- ones). Beside each: how many of its spawners are ready, the time left, or the bees needed.
     local monsters = tab:AddSection("Monsters", false, false)
-    monsters:AddSwitch({ Text = "Fight Field Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the character flies to the middle of the field (never into the bug), stands still there and jumps while the bees fight. If it wins, the character flies to a safer field and leaves this one for a while (Farming > Leave Dangerous Fields)" })
+    monsters:AddSwitch({ Text = "Fight Field Mobs", Flag = "combat.avoidmobs", Tooltip = "A bug in the field: the character flies to the middle of the field (never into the bug), stands still there and jumps while the bees fight. If it wins, the character flies to a safer field for a minute, then comes back (Farming > Run From Lost Fights)" })
     local mobSwitches = {}
     for index = #Bugs.Types, 1, -1 do
         local typeName = Bugs.Types[index]
@@ -30509,9 +30533,9 @@ return function(window)
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
     farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing your collector (scythe, rake ...) the whole time this is on" })
     farm:AddSwitch({
-        Text = "Leave Dangerous Fields",
+        Text = "Run From Lost Fights",
         Flag = "autofarm.leavedanger",
-        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again. A mob that wins a fight (Fight Field Mobs, Kill mob) gets its field left at once, for 30 minutes or until the hive has more bees",
+        Tooltip = "When a mob is winning a fight (Fight Field Mobs, Kill mob), fly to a safer field, heal for a minute and come back. Dying never closes a field. The Mountain Top Field is always left while the Mondo Chick is up, unless you hunt it",
     })
 
     -- ToT Hub: stand on one spot facing one way, for collectors that hit in front
@@ -30826,11 +30850,13 @@ return function(window)
     badges:AddSwitch({
         Text = "Farm Badges",
         Flag = "autofarm.farmbadges",
-        Tooltip = "Collects finished badges and always farms the field whose next badge is closest to done. Auto Progression does it by itself, without giving up your route",
+        Tooltip = "Collects finished badges and always farms for the next one. The badge you finish soonest comes first, by how fast each field really goes for you, and a field is left out while its boss is up. Auto Progression does it by itself, without giving up your route",
     })
     local badgeStatus = badges:AddLabel({ Text = Badges.status(), Sub = true })
+    local badgeOrder = badges:AddLabel({ Text = Badges.order(), Sub = true })
     tab:Loop("ui.badges", 2, function()
         badgeStatus:Set(Badges.status())
+        badgeOrder:Set(Badges.order())
     end)
 
     return tab

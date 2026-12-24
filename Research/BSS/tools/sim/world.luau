@@ -1137,7 +1137,13 @@ do
             return
         end
         if field and W.lastDig and NOW - W.lastDig < 0.6 then
-            setv(pollen, mathmin(capacity.p.Value, pollen.p.Value + (W.digRate or 30000) * dt))
+            local n = (W.fieldRates and W.fieldRates[field] or W.digRate or 30000) * dt
+            setv(pollen, mathmin(capacity.p.Value, pollen.p.Value + n))
+            for _, set in pairs(W.fieldRates and W.badges or {}) do -- W.fieldRates: field -> pollen a second, counted for its badge too
+                if set[1] == field then
+                    set[2] += n
+                end
+            end
         end
         if field and NOW >= nextToken and not W.noTokens then
             nextToken = NOW + (W.tokenEvery or 0.4)

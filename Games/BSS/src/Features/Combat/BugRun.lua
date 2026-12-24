@@ -122,9 +122,6 @@ end
 local function leaveAsTooStrong(spawner)
     tooStrong[spawner.Name] = beeCount()
     retryAt[spawner.Name] = os.clock() + TOO_STRONG_RETRY
-    for _, field in ipairs(fieldsOf(spawner)) do
-        Safety.flee(field) -- the mob walks its field: farming there is no safer
-    end
 end
 
 -- Flies out of the mob's reach: a safer field, else the hive.
@@ -333,6 +330,9 @@ local function hunt(job)
         if Player.healthShare() < HEALTH_FLEE and Player.alive() then
             Dodge.stop(state)
             leaveAsTooStrong(spawner)
+            for _, near in ipairs(fieldsOf(spawner)) do
+                Safety.flee(near) -- the mob walks its field: farming there is no safer right now
+            end
             Logger.warn(("Monsters: %s is winning, flying off (%s); trying again with more bees or in %d min"):format(typeName, spawner.Name, TOO_STRONG_RETRY // 60))
             escape(job, spawner)
             return

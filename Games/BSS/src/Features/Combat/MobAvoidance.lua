@@ -4,7 +4,7 @@
     farming and fights it: the bees do the killing while the character stands
     still in the middle of the field, jumping (Game/Dodge.lua). If the bug wins (health under
     FLEE_HEALTH, or still alive after GIVE_UP while it chases), the character
-    flies to a safer field and this one is left for a while (Safety.flee).
+    flies to a safer field and comes back a minute later (Safety.flee). Dying does not close the field.
 
     A fight starts by flying to the middle of the field (or right
     beside it when a mob stands there), over any mob in the way, so the character never ends up inside one.
@@ -192,7 +192,7 @@ local function escape(field, name, continue)
     if not away or away == field then
         return false
     end
-    Logger.warn(("Field mobs: %s is winning; leaving %s for %s"):format(name, field, away))
+    Logger.warn(("Field mobs: %s is winning; off to %s for a minute, then back to %s"):format(name, away, field))
     local centre = Fields.center(away)
     if centre then
         Movement.to(centre + Vector3.new(0, 3, 0), {
@@ -269,9 +269,7 @@ local function fightIn(field, continue)
     end
     Dodge.stop(state)
     if not Player.alive() then
-        Safety.flee(field)
-        Logger.warn(("Field mobs: died fighting %s in %s%s"):format(last, field,
-            Safety.avoided(field) and "; farming another field for a while" or ""))
+        Logger.warn(("Field mobs: died fighting %s in %s"):format(last, field))
     end
     lastCheck = -math.huge
 end

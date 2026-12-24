@@ -920,6 +920,18 @@ function SCENES.mondo()
     table.clear(world.monsters)
     play(6)
     SIM.check("gone: back again", Autofarm.currentField() == "Mountain Top Field")
+    for _ = 1, 4 do -- hurt by a mob, then dead, four times within a minute
+        SIM.ch.hum.i.Health = 30
+        play(1)
+        world.die()
+        play(12)
+    end
+    SIM.check("dying does not close a field", world.deaths == 4 and Autofarm.currentField() == "Mountain Top Field")
+    local Safety = SIM.require("Features/Farming/Safety")
+    Safety.flee("Mountain Top Field")
+    SIM.check("a lost fight: away...", Autofarm.currentField() ~= "Mountain Top Field")
+    play(65)
+    SIM.check("...for a minute", Autofarm.currentField() == "Mountain Top Field")
 
     -- a badge whose count stands still
     world.stats.Badges = { Old = 20 }
@@ -1193,6 +1205,8 @@ function SCENES.badges()
     world.stats.Badges = { Old = 12 }
     world.noMonsters = true -- a lost fight closes a field, which is not what this is about
     world.badges.Honey[2] = 1200
+    world.badges.Pine = { "Pine Tree Forest", 5, { 4000 } }
+    world.capacity.p.Value, world.digRate = 5000000, 2000 -- a bag that takes minutes, as in the game
     local function step(seconds, field, perSecond)
         for _ = 1, seconds do
             SIM.run(1)
@@ -1203,6 +1217,7 @@ function SCENES.badges()
             end
         end
     end
+    SIM.settings("autofarm.field1=Sunflower Field;progression.grind=false").set("progression.route", { { Type = "Purchase", Data = { "PlasticPlanter" } } })
     SIM.settings("progression.interval=60;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.enabled=true")
     step(10)
     SIM.check("the finished one is collected", world.stats.Badges.Honey == 1)
@@ -1217,7 +1232,7 @@ function SCENES.badges()
     SIM.check("collected too", world.stats.Badges.Mushroom == 1 and world.badgeTiers() == 15)
     SIM.check("the gate is open", Toys.gateReason("Badge Build Gate") == nil)
     SIM.check("the headline changes", (Badges.progress()) == "Badges collected" and select(2, Badges.progress()) == "15")
-    -- 995 left in Pine at 20 a second: quick
+    -- 3995 left in Pine: quick
     world.badges.Mushroom[3][2] = 2000000
     for _ = 1, 60 do -- pollen comes in, until the farmer is sent to the quick one
         if FarmState.override() == "Pine Tree Forest" then
@@ -1226,7 +1241,7 @@ function SCENES.badges()
         step(1, "Mushroom Field", 20)
     end
     SIM.check("a quick one along the way", (FarmState.override()) == "Pine Tree Forest")
-    step(80, "Pine Tree Forest", 20)
+    step(80, "Pine Tree Forest", 100)
     SIM.check("collected as well", world.stats.Badges.Pine == 1)
     step(30, "Mushroom Field", 20)
     SIM.check("millions left are not quick: the route's field again", FarmState.override() == nil)
@@ -1254,6 +1269,57 @@ function SCENES.badges()
     end
     SIM.check("asked once in a minute", asked == 1)
     SIM.check("Farm Badges by itself always farms one", FarmState.override() ~= nil)
+end
+
+-- which badge comes first: the one done soonest at the speed each field really has, never beside a boss
+function SCENES.badgeorder()
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    local Badges = SIM.require("Features/Farming/Badges")
+    world.stats.Badges = { Old = 20 } -- the Blender's gate is open
+    world.noMonsters = true
+    world.capacity.p.Value = 5000000
+    world.fieldRates = { ["Mountain Top Field"] = 2000, ["Stump Field"] = 700, ["Cactus Field"] = 1700, ["Mushroom Field"] = 500, ["Dandelion Field"] = 250, ["Clover Field"] = 600 }
+    table.clear(world.badges)
+    local function badge(name, field, left)
+        world.badges[name] = { field, 0, { left } }
+    end
+    badge("Stump", "Stump Field", 60000) -- the least pollen left: what it went for before
+    badge("Mushroom", "Mushroom Field", 90000) -- 3 min there
+    badge("Cactus", "Cactus Field", 200000) -- 2 min there
+    badge("Dandelion", "Dandelion Field", 400000) -- 27 min there
+    world.spawners.StumpSnail.readyAt = 0
+    SIM.settings("progression.grind=false").set("progression.route", { { Type = "Purchase", Data = { "PlasticPlanter" } } }) -- no field of its own
+    SIM.settings("autofarm.field1=Mountain Top Field;combat.avoidmobs=false;progression.interval=60;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.grind=false;progression.enabled=true")
+    local first
+    for _ = 1, 90 do
+        play(1)
+        first = first or FarmState.override()
+    end
+    SIM.print(Badges.status())
+    SIM.print(Badges.order())
+    SIM.check("most pollen left but done soonest: first", first == "Cactus Field")
+    SIM.check("the snail is up: said, and not gone to", SIM.logged("leaving out Stump Field while the Stump Snail is up") ~= nil and Badges.order():find("Stump Field (Stump Snail)", 1, true) ~= nil)
+    local order = {}
+    for _ = 1, 500 do
+        play(1)
+        local field = FarmState.override()
+        if order[#order] ~= (field or "usual") then
+            table.insert(order, field or "usual")
+        end
+    end
+    SIM.print(table.concat(order, " > "), "|", Badges.status())
+    SIM.check("then the next one, one after the other", world.stats.Badges.Cactus == 1 and world.stats.Badges.Mushroom == 1)
+    SIM.check("27 minutes for one is not along the way", not world.stats.Badges.Dandelion and FarmState.override() == nil)
+    SIM.check("no going back and forth", table.concat(order, " > ") == "Cactus Field > Mushroom Field > usual")
+    SIM.check("the snail's field was never farmed", world.badges.Stump[2] == 0)
+    world.spawners.StumpSnail.readyAt = os.clock() + 90000
+    play(60)
+    SIM.check("the snail is dead: now it is", (FarmState.override()) == "Stump Field")
+    for _ = 1, 3 do
+        world.die()
+        play(12)
+    end
+    SIM.check("a death does not change that", (FarmState.override()) == "Stump Field" and world.deaths == 3)
 end
 
 -- planning on the real hive, saving the plan by name, and the Royal Jelly choice

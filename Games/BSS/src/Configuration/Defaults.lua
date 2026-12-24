@@ -28,7 +28,7 @@ return {
         patternsize = 70, -- % of the field covered by the pattern
         farmtokens = true,
         farmbadges = false, -- collect finished badges and farm the field of the closest one
-        leavedanger = true, -- leave a field for a while after dying there twice (monsters too strong)
+        leavedanger = true, -- leave a field for a minute when a mob there is winning the fight
         prioritytokens = {}, -- names from Game/TokenKinds picked before other tokens (a set, like quest givers)
         ignorehoneytokens = false, -- Atlas key: skip plain honey tokens, take only the power ones
         farmbubbles = true,

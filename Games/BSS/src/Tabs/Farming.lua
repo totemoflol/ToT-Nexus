@@ -79,9 +79,9 @@ return function(window)
     farm:AddSwitch({ Text = "Auto Sprinkler", Flag = "autofarm.autosprinkler" })
     farm:AddSwitch({ Text = "Auto Dig", Flag = "autofarm.autodig", Tooltip = "Swing your collector (scythe, rake ...) the whole time this is on" })
     farm:AddSwitch({
-        Text = "Leave Dangerous Fields",
+        Text = "Run From Lost Fights",
         Flag = "autofarm.leavedanger",
-        Tooltip = "Died twice in a field: farm the best other one for 15 minutes, then try it again. A mob that wins a fight (Fight Field Mobs, Kill mob) gets its field left at once, for 30 minutes or until the hive has more bees",
+        Tooltip = "When a mob is winning a fight (Fight Field Mobs, Kill mob), fly to a safer field, heal for a minute and come back. Dying never closes a field. The Mountain Top Field is always left while the Mondo Chick is up, unless you hunt it",
     })
 
     -- ToT Hub: stand on one spot facing one way, for collectors that hit in front
@@ -396,11 +396,13 @@ return function(window)
     badges:AddSwitch({
         Text = "Farm Badges",
         Flag = "autofarm.farmbadges",
-        Tooltip = "Collects finished badges and always farms the field whose next badge is closest to done. Auto Progression does it by itself, without giving up your route",
+        Tooltip = "Collects finished badges and always farms for the next one. The badge you finish soonest comes first, by how fast each field really goes for you, and a field is left out while its boss is up. Auto Progression does it by itself, without giving up your route",
     })
     local badgeStatus = badges:AddLabel({ Text = Badges.status(), Sub = true })
+    local badgeOrder = badges:AddLabel({ Text = Badges.order(), Sub = true })
     tab:Loop("ui.badges", 2, function()
         badgeStatus:Set(Badges.status())
+        badgeOrder:Set(Badges.order())
     end)
 
     return tab
