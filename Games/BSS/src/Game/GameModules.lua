@@ -179,6 +179,18 @@ function GameModules.myPlacedPlanters()
     return mine
 end
 
+-- Whether that list can be read here (an executor without getupvalue, a changed game: no).
+function GameModules.canListPlanters()
+    local module = GameModules.get("LocalPlanters")
+    local fn = module and module.CheckForNearbyHarvestablePlanters
+    local getupvalue = debug and debug.getupvalue
+    if type(fn) ~= "function" or type(getupvalue) ~= "function" then
+        return false
+    end
+    local ok, list = pcall(getupvalue, fn, 1)
+    return ok and type(list) == "table"
+end
+
 -- Clears the cache (ToT Hub reload).
 function GameModules.reset()
     cache = {}

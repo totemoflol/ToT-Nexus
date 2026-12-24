@@ -561,16 +561,6 @@ function SCENES.commando()
 end
 
 function SCENES.cycles()
-    local planted = {}
-    local use = SIM.invoke.PlayerActivesCommand
-    SIM.invoke.PlayerActivesCommand = function(item)
-        if tostring(item.Name):find("Planter") then
-            table.insert(planted, item.Name .. " in " .. tostring((world.fieldAt(world.charPos()))))
-            world.toy("harvest " .. #planted, world.charPos().X, world.charPos().Y - 3, world.charPos().Z)
-        else
-            use(item)
-        end
-    end
     local config = SIM.require("Configuration/ConfigManager")
     config.set("planters.slot1", { enabled = true, planter = "Paper Planter", field = "Sunflower Field", hours = 0.01,
         planter2 = "Plastic Planter", field2 = "Dandelion Field", planter3 = "Same", field3 = "Same" })
@@ -580,8 +570,35 @@ function SCENES.cycles()
     play(20)
     SIM.require("Features/Planters/AutoPlanters") -- 0.1 h is the shortest wait
     play(420)
+    local planted = world.plantedLog
     SIM.check(table.concat(planted, "; "), planted[1] == "Paper Planter in Sunflower Field" and planted[2] == "Plastic Planter in Dandelion Field")
     SIM.check("the clock is untouched", clock == os.time)
+end
+
+-- a planter that stands already, one that is grown before its time, one the game does not let the player plant
+function SCENES.standing()
+    local AutoPlanters = SIM.require("Features/Planters/AutoPlanters")
+    local config = SIM.require("Configuration/ConfigManager")
+    world.noMonsters = true
+    local at = world.fields["Strawberry Field"]
+    world.plant("Pesticide", Vector3.new(at[1] + 7, at[2], at[3]), 1)
+    table.clear(world.plantedLog)
+    world.noPlanting = { ["Candy Planter"] = true }
+    config.set("planters.slot1", { enabled = true, planter = "Pesticide Planter", field = "Spider Field", hours = 10 })
+    config.set("planters.slot2", { enabled = true, planter = "Candy Planter", field = "Pineapple Patch", hours = 4 })
+    config.set("planters.slot3", { enabled = false })
+    SIM.settings("planters.enabled=true")
+    play(45)
+    SIM.check("the ripe one of the last session is harvested where it stands", world.collectedPlanters == 1 and SIM.logged("Pesticide Planter stands in Strawberry Field") ~= nil)
+    SIM.check("...and planted anew in the slot's field", table.concat(world.plantedLog, "; ") == "Pesticide Planter in Spider Field")
+    SIM.check("one that was not planted does not count as planted", SIM.logged("Candy Planter was not planted") ~= nil and AutoPlanters.describe():find("Planter 2: not planted", 1, true) ~= nil)
+    local tried = world.used["Candy Planter"]
+    play(60)
+    SIM.check(("nor is it tried again and again (%d)"):format(world.used["Candy Planter"]), world.used["Candy Planter"] == tried)
+    world.planted[1].GrowthPercent = 1
+    play(40)
+    SIM.check("grown before its 10 h: harvested at once", world.collectedPlanters == 2 and #world.plantedLog == 2)
+    SIM.check("farming goes on", (shares.Autofarm or 0) > 0.4)
 end
 
 function SCENES.questtool()

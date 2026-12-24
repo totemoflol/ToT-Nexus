@@ -998,6 +998,27 @@ do
             local p = cfOf(r).Position
             local m = mk("Model", { Name = stats.EquippedSprinkler }, W.Gadgets)
             box("Base", p.X, p.Y - 2, p.Z, 4, 1, 4, m, { CanCollide = false })
+        elseif n:find(" Planter$") and not (W.noPlanting and W.noPlanting[n]) then
+            W.plant((n:gsub(" Planter$", "")), cfOf(SIM.ch.root).Position)
+        end
+    end
+    -- the client's list of the player's planters (LocalPlanters)
+    W.plantedLog = {}
+    function W.plant(kind, position, grown)
+        W.actor = (W.actor or 0) + 1
+        local one = { Type = kind, IsMine = true, Active = true, Pos = position, GrowthPercent = grown or 0.01, ActorID = W.actor }
+        table.insert(W.planted, one)
+        table.insert(W.plantedLog, kind .. " Planter in " .. tostring((W.fieldAt(position))))
+        return one
+    end
+    SIM.invoke.PlanterModelCollect = function(id)
+        for index, one in ipairs(W.planted) do
+            if one.ActorID == id and (cfOf(SIM.ch.root).Position - one.Pos).Magnitude < 15 then
+                one.Active = nil
+                table.remove(W.planted, index)
+                W.collectedPlanters = (W.collectedPlanters or 0) + 1
+                return
+            end
         end
     end
     SIM.invoke.PlayerHiveCommand = function(cmd)

@@ -76,7 +76,7 @@ return function(window)
             section:AddDropdown({ Text = ("Step %d Planter"):format(step), Flag = prefix .. ".planter" .. step, Options = withSame(Data.Planters) })
             section:AddDropdown({ Text = ("Step %d Field"):format(step), Flag = prefix .. ".field" .. step, Options = withSame(Fields.names) })
         end
-        section:AddSlider({ Text = "Harvest After", Flag = prefix .. ".hours", Min = 0.5, Max = 24, Step = 0.5, Suffix = "h" })
+        section:AddSlider({ Text = "Harvest After", Flag = prefix .. ".hours", Min = 0.5, Max = 24, Step = 0.5, Suffix = "h", Tooltip = "At the latest. A planter that is fully grown sooner is harvested then" })
     end
 
     return tab

@@ -15034,9 +15034,14 @@ BUNDLED_MODULES["Features/Planters/AutoPlanters"] = function(...)
 
     * Planting: travel to the slot's field and use the planter item
       (PlayerActivesCommand { Name = planter }).
-    * Harvesting: after `hours`, travel back to the planter and collect it:
-      PlanterModelCollect(ActorID) when the planter model exposes an ActorID
-      (Atlas's method), otherwise the Activate (E) button.
+    * What stands where and how far it has grown is read from the game's own
+      list (GameModules.myPlacedPlanters): a planter that is not in it after
+      planting was not planted, and one of a slot's kind that stands already
+      (planted by hand or in another session) becomes that slot's.
+    * Harvesting: when it is fully grown, or after `hours` if that is sooner:
+      travel to it and collect it like the game's prompt does
+      (PlanterModelCollect(ActorID)); the Activate (E) button where the list
+      cannot be read.
     * Timers are stored in AtlasX/cache/planters-<player>.json so they
       survive rejoining.
     * Which field: the slot's own, or (Planter Method "Nectar") a field of
@@ -15062,12 +15067,15 @@ local Input = require("Game/Input")
 local Data = require("Game/Data")
 local Hive = require("Game/Hive")
 local QuestData = require("Game/QuestData")
+local GameModules = require("Game/GameModules")
 
 local AutoPlanters = {}
 
 local SLOT_COUNT = 3
 local SLOT_OFFSETS = { { 0, 0 }, { 9, 0 }, { -9, 0 } }
 local RETRY_SECONDS = 120
+local REFUSED_SECONDS = 600
+local CONFIRM_SECONDS = 6 -- the game shows a planter this soon after it was placed, or takes it away when collected
 
 local steps = {} -- slot index -> the cycle step it is on (Planter Cycles)
 local state = {} -- slot index -> { planted, plantedAt, field, planter, x, y, z }
@@ -15129,6 +15137,44 @@ local function slotConfig(index)
     return own
 end
 
+-- The planter of that kind the player has standing, from the game's list ({ Type, Pos, GrowthPercent,
+-- ActorID }), or nil.
+local function standing(planter)
+    local kind = string.gsub(Data.planterId(planter) or tostring(planter), "Planter$", "")
+    local list = GameModules.myPlacedPlanters()
+    for _, one in ipairs(list) do
+        if one.Type == kind and one.Active and not one.Collected and typeof(one.Pos) == "Vector3" then
+            return one
+        end
+    end
+    return nil
+end
+
+-- A planter of the slot's kind that stands without the slot knowing: it is the slot's from now on.
+local function adopt(index, slot)
+    local one = standing(slot.planter)
+    if not one then
+        return nil
+    end
+    for other = 1, SLOT_COUNT do
+        if other ~= index and state[other] and state[other].planted and state[other].planter == slot.planter then
+            return nil
+        end
+    end
+    state[index] = {
+        planted = true,
+        plantedAt = os.time(),
+        field = Fields.at(one.Pos) or slot.field,
+        planter = slot.planter,
+        x = one.Pos.X,
+        y = one.Pos.Y + 2,
+        z = one.Pos.Z,
+    }
+    saveState()
+    Logger.info(("%s stands in %s (%d%% grown)"):format(slot.planter, state[index].field, math.floor((one.GrowthPercent or 0) * 100)))
+    return state[index]
+end
+
 local function slotAction(index)
     local slot = slotConfig(index)
     if not slot.enabled then
@@ -15139,13 +15185,17 @@ local function slotAction(index)
     end
     local entry = state[index]
     if not entry or not entry.planted then
-        return "plant"
+        entry = adopt(index, slot)
+        if not entry then
+            return "plant"
+        end
     end
     local hours = math.max(tonumber(slot.hours) or 1, 0.1)
     if os.time() - (entry.plantedAt or 0) >= hours * 3600 then
         return "harvest"
     end
-    return nil
+    local one = standing(entry.planter)
+    return one and (one.GrowthPercent or 0) >= 1 and "harvest" or nil
 end
 
 local function nextDueSlot()
@@ -15322,7 +15372,19 @@ local function plant(job, index)
         retryAt[index] = os.clock() + RETRY_SECONDS
         return
     end
-    task.wait(1.5)
+    if GameModules.canListPlanters() then
+        local one = Util.waitFor(function()
+            return standing(slot.planter)
+        end, CONFIRM_SECONDS, 0.25)
+        if not one then
+            Logger.warn(("%s was not planted in %s: none left, or the game does not allow it there; next try in %d min"):format(
+                slot.planter, field, REFUSED_SECONDS / 60))
+            retryAt[index] = os.clock() + REFUSED_SECONDS
+            return
+        end
+    else
+        task.wait(1.5)
+    end
     local position = Player.position()
     state[index] = {
         planted = true,
@@ -15358,13 +15420,21 @@ local function harvest(job, index)
     end
     trips:Clear(index)
     task.wait(0.4)
-    local model = planterNear(position)
-    local id = actorId(model)
+    local one = standing(entry.planter)
+    local id = one and one.ActorID or actorId(planterNear(position))
     local collected = false
     if id then
         collected = Remotes.event("PlanterModelCollect", id)
+        if collected and one then
+            collected = Util.waitFor(function()
+                local now = standing(entry.planter)
+                return not now or now.ActorID ~= id
+            end, CONFIRM_SECONDS, 0.25) == true
+        end
+    elseif GameModules.canListPlanters() then
+        collected = true -- it is not there any more: harvested by hand, or gone
     end
-    if not collected then
+    if not collected and not one then
         collected = Input.pressActivateButton(2)
     end
     if collected then
@@ -23616,6 +23686,18 @@ function GameModules.myPlacedPlanters()
         end
     end
     return mine
+end
+
+-- Whether that list can be read here (an executor without getupvalue, a changed game: no).
+function GameModules.canListPlanters()
+    local module = GameModules.get("LocalPlanters")
+    local fn = module and module.CheckForNearbyHarvestablePlanters
+    local getupvalue = debug and debug.getupvalue
+    if type(fn) ~= "function" or type(getupvalue) ~= "function" then
+        return false
+    end
+    local ok, list = pcall(getupvalue, fn, 1)
+    return ok and type(list) == "table"
 end
 
 -- Clears the cache (ToT Hub reload).
@@ -33421,7 +33503,7 @@ return function(window)
             section:AddDropdown({ Text = ("Step %d Planter"):format(step), Flag = prefix .. ".planter" .. step, Options = withSame(Data.Planters) })
             section:AddDropdown({ Text = ("Step %d Field"):format(step), Flag = prefix .. ".field" .. step, Options = withSame(Fields.names) })
         end
-        section:AddSlider({ Text = "Harvest After", Flag = prefix .. ".hours", Min = 0.5, Max = 24, Step = 0.5, Suffix = "h" })
+        section:AddSlider({ Text = "Harvest After", Flag = prefix .. ".hours", Min = 0.5, Max = 24, Step = 0.5, Suffix = "h", Tooltip = "At the latest. A planter that is fully grown sooner is harvested then" })
     end
 
     return tab
