@@ -23,7 +23,7 @@
       fuzzbombs       autofarm.farmfuzzbombs     Particles "DustBunnyInstance"
       fireflies       autofarm.farmfireflies     NPCBees "Firefly"
       blooms          autofarm.farmblooms        Happenings.PoppablePlants (Stem)
-      petals          autofarm.farmpetals        Particles "PetalPart"
+      petals          autofarm.farmpetals        Particles "PetalPart", while it falls
       coconuts        autofarm.farmcoconuts      Particles "WarningDisk", 20-40
                                                  wide, no GuiAttach
       combococonuts   autofarm.farmcombococonuts the same with a GuiAttach
@@ -39,9 +39,9 @@
     Hub's choice: Atlas's own target order is in its protected part.
 
     Not a target: the triangle of a Vector Bee (Atlas: autofarm.farmtriangulate). Its corners are the spot of
-    its token, the bee and the character itself, so walking to it squeezes it flat: 11 flowers instead of the 40
-    or so it gets when it is left alone (the first measured in the game, the second worked out from the drops of
-    that field). And the game draws it anew every frame, so there was never anything to arrive at.
+    its token, the bee and the character itself, so walking to it squeezes it flat: 11 to 15 flowers when it goes
+    off, about 25 when it is left alone (measured in the game). And the game draws it anew every frame, so there
+    was never anything to arrive at.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -66,7 +66,7 @@ local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atla
 -- each when touched, so they come before tokens; the farmer touches each and
 -- moves on (no hold; Precise Convert holds the last one, Autofarm.lua).
 Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true, precise = true }
-Tokens.TIER = { duped = 1 } -- taken before ordinary tokens, like a priority token
+Tokens.TIER = { duped = 1, petals = 1 } -- taken before ordinary tokens, like a priority token
 Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, duped = 6 } -- max seconds
 
 -- Settings key (autofarm.<key>) for each kind.
@@ -121,12 +121,42 @@ local function pickedUp(token)
     return token.CFrame.UpVector.Y < 0.97
 end
 
--- Seconds a token still lies there, or nil when that is more than FADE: it gets more see-through all along its last
--- two seconds, up to 0.75 (CollectiblesAnimator.Update).
+--[[
+    A petal of a popped Bloom flies up to its place in the first 0.3 s, falls straight down for 1.7 s and is gone
+    (the game's LocalFX.PluckedPetal). Whoever runs under it catches it, at any height; it then grows and floats
+    for half a second. A catch gives 8 s of pollen (x1.25 to x3, by the colour) and 40% instant conversion, and
+    each further petal of that colour within the 8 s makes it stronger: so petals come before tokens (TIER).
+]]
+local PETAL_SECONDS = 1.8 -- (the server hears of the character a little later than it moves here)
+local petals = Util.instanceMap() -- part -> what was seen of it
+
+-- What is known of a petal, looked at again (at most once a frame).
+local function petalSeen(part)
+    local now = os.clock()
+    local place, size = part.Position, part.Size.X
+    local seen = petals[part]
+    if not seen then
+        seen = { x = place.X, z = place.Z, size = size, at = now, looked = now, falls = false }
+        petals[part] = seen
+    elseif now - seen.looked > 0.01 then
+        seen.falls = seen.falls or math.abs(place.X - seen.x) + math.abs(place.Z - seen.z) < 0.05
+        seen.x, seen.z, seen.looked = place.X, place.Z, now
+    end
+    seen.caught = seen.caught or math.abs(size - seen.size) > 0.01
+    return seen
+end
+
+-- Seconds a token or petal is still there; nil: long enough. A token gets more see-through all along its last
+-- two seconds, up to 0.75 (the game's CollectiblesAnimator.Update).
 local FADE = 2
-local function secondsLeft(token)
-    local shade = token.Transparency
-    return shade > 0 and math.max(FADE * (1 - shade / 0.75), 0) or nil
+local function secondsLeft(part, kind)
+    if kind == "tokens" then
+        local shade = part.Transparency
+        return shade > 0 and math.max(FADE * (1 - shade / 0.75), 0) or nil
+    elseif kind == "petals" then
+        return PETAL_SECONDS - (os.clock() - petalSeen(part).at)
+    end
+    return nil
 end
 
 -- Parts of the children of `container` that pass `filter(child)`.
@@ -485,7 +515,13 @@ Tokens.Providers = {
         return parts
     end,
     petals = function()
-        return particles("PetalPart")
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            if child.Name ~= "PetalPart" or not child:IsA("BasePart") then
+                return false
+            end
+            local seen = petalSeen(child)
+            return seen.falls and not seen.caught
+        end)
     end,
     coconuts = function()
         return partsIn(workspace:FindFirstChild("Particles"), function(child)
@@ -621,7 +657,7 @@ local function costOf(part, kind, dx, dz, distance, motion)
     if distance > 0.1 then
         cost += motion.turn * (1 - (dx * motion.x + dz * motion.z) / distance) / 2
     end
-    local left = kind == "tokens" and secondsLeft(part)
+    local left = secondsLeft(part, kind)
     if left and cost / motion.speed + REACT > left then
         return math.huge
     end
@@ -707,6 +743,8 @@ function Tokens.available(part, kind)
         return visible(part) and not pickedUp(part)
     elseif kind == "bubbles" then
         return visible(part)
+    elseif kind == "petals" then
+        return not petalSeen(part).caught
     end
     return true
 end

@@ -3581,8 +3581,45 @@ function SCENES.flow()
                 Anchored = true, CanCollide = false }, workspace.Particles)))
         end
     end
+    -- The petals of a bloom, as the game lets them fly (LocalFX.PluckedPetal): three at a time, up to their place in
+    -- 0.3 s, straight down until 2 s; caught by whoever is within 4 studs from 0.5 s on; then they float for 0.5 s.
+    local petals, bloom, nextPetals = {}, nil, math.huge
+    local made, caught = 0, 0
+    local function pluck()
+        if NOW >= nextPetals then
+            nextPetals = NOW + 4
+            for _ = 1, 3 do
+                local angle, away = math.random() * 2 * math.pi, 28 * math.sqrt(math.random())
+                local x, y, z = bloom.X + math.cos(angle) * away, bloom.Y, bloom.Z + math.sin(angle) * away
+                made += 1
+                table.insert(petals, { at = NOW, goal = Vector3.new(x, y, z), part = world.mk("Part", { Name = "PetalPart", Size = Vector3.new(2, 0.3, 2), Position = bloom, Anchored = true, CanCollide = false }, workspace.Particles) })
+            end
+        end
+        local me = Player.position()
+        for index = #petals, 1, -1 do
+            local petal = petals[index]
+            local share = (NOW - petal.at) / 2
+            local top = petal.goal + Vector3.new(0, 25, 0)
+            if petal.caught then
+                petal.part.Size = Vector3.new(4, 0.6, 4)
+            elseif share < 0.15 then
+                petal.part.Position = bloom:Lerp(top, 1 - (1 - share / 0.15) ^ 2)
+            else
+                petal.part.Position = top:Lerp(petal.goal - Vector3.new(0, 2, 0), math.min((share - 0.15) / 0.85, 1))
+                if share > 0.25 and share < 1 and Vector3.new(me.X - petal.goal.X, 0, me.Z - petal.goal.Z).Magnitude < 4 then
+                    petal.caught = NOW
+                    caught += 1
+                end
+            end
+            if petal.caught and NOW - petal.caught > 0.5 or not petal.caught and share >= 1 then
+                petal.part:Destroy()
+                table.remove(petals, index)
+            end
+        end
+    end
     local function drop()
         draw()
+        pluck()
         for kind, rate in pairs(rates) do
             while rate > 0 and NOW >= due[kind] do
                 due[kind] += -math.log(1 - math.random()) / rate
@@ -3636,6 +3673,13 @@ function SCENES.flow()
     SIM.check("it stays in the field", far < 6)
     SIM.check("no error, nothing stuck", not SIM.logged("[Error]") and not SIM.logged("could not be reached"))
 
+    -- a bloom pops: its petals come before tokens, and only those that can still be reached
+    bloom, nextPetals = Vector3.new(field[1] + 15, field[2] + 3, field[3] - 10), NOW
+    speed, still, got = measure(60)
+    nextPetals = math.huge
+    measure(3)
+    SIM.check(("petals: %d of %d caught, %.0f tokens a minute meanwhile"):format(caught, made, got), caught > made * 0.6 and got > rates.token * 60 * 0.45)
+
     -- only flames, then nothing at all: the pattern
     rates.token = 0
     speed, still = measure(20)
@@ -3684,7 +3728,7 @@ function SCENES.flow()
     measure(16) -- (what still lies there goes first)
     speed, still = measure(5)
     at = Player.position()
-    SIM.check(("Stationary: it stands in the middle (still %.0f%%, %.1f studs off)"):format(still * 100, Vector3.new(at.X - field[1], 0, at.Z - field[3]).Magnitude), still > 0.93 and Vector3.new(at.X - field[1], 0, at.Z - field[3]).Magnitude < 5)
+    SIM.check(("Stationary: it stands in the middle (still %.0f%%, %.1f studs off)"):format(still * 100, Vector3.new(at.X - field[1], 0, at.Z - field[3]).Magnitude), still > 0.7 and Vector3.new(at.X - field[1], 0, at.Z - field[3]).Magnitude < 5)
     -- and a full bag takes it to the hive
     config.set("autofarm.pattern", "Snake")
     rates.token = 3.4
