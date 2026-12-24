@@ -18772,9 +18772,10 @@ function QuestFarming.actionFor(questTask, bees)
         if field and not enterable(field, bees) then
             return nil, noField(field, bees) -- work on another task meanwhile
         end
+        local named = field ~= nil
         field = field or colorField(questTask.Color, bees)
         if field then
-            return { action = "field", field = field, goo = switch == "goo" }
+            return { action = "field", field = field, goo = switch == "goo", anyField = not named }
         end
         return nil, "no field for it"
     elseif switch == "mobs" then
@@ -18818,7 +18819,7 @@ function QuestFarming.actionFor(questTask, bees)
         if count < 1 then
             return nil, "you have none"
         end
-        return { action = "windshrine", along = true, donation = { item = item, amount = count } }
+        return { action = "windshrine", along = true, donation = { item = item, amount = count, have = questTask.Have } }
     end
     return { action = switch, along = true } -- memorymatch, puffshrooms
 end
@@ -18835,7 +18836,8 @@ end
 
 -- Picks the first unfinished task with a field we can work on. Tasks that need no field of their own
 -- are worked on alongside it: plan.tokens and plan.kinds (what to pick up), plan.wants (other jobs),
--- plan.use and plan.donation (the first of each).
+-- plan.use and plan.donation (the first of each). A task for a colour comes after those that name
+-- their field: white pollen comes in along the way in the Pumpkin Patch.
 function QuestFarming.pick()
     local quests, problem = QuestData.active()
     if not quests then
@@ -18843,13 +18845,13 @@ function QuestFarming.pick()
     end
     local givers = Config.get("autoquest.npcs")
     local bees = Hive.beeCount()
-    local chosen, along, reasons, others = nil, nil, {}, {}
+    local chosen, anyField, along, reasons, others = nil, nil, nil, {}, 0
     local with = { tokens = {}, kinds = {}, wants = {} }
     for _, quest in ipairs(quests) do
         local asked = quest.NPC == nil or givers[quest.NPC]
         for _, questTask in ipairs(quest.Tasks) do
             if not questTask.Done then
-                local plan, why = nil, tostring(quest.NPC) .. " is not one of your quest givers"
+                local plan, why = nil, nil
                 if asked then
                     plan, why = QuestFarming.actionFor(questTask, bees)
                 end
@@ -18870,18 +18872,25 @@ function QuestFarming.pick()
                     with.donation = with.donation or plan.donation
                     if plan.along then
                         along = along or plan
+                    elseif plan.anyField then
+                        anyField = anyField or plan
                     else
                         chosen = chosen or plan
                     end
+                elseif asked then
+                    table.insert(reasons, label .. ": " .. tostring(why))
                 else
-                    table.insert(asked and reasons or others, label .. ": " .. tostring(why))
+                    others += 1
                 end
             end
         end
     end
-    local plan = chosen or along
+    local plan = chosen or anyField or along
     if not plan then
-        return nil, "no quest task to farm", table.move(others, 1, #others, #reasons + 1, reasons)
+        if others > 0 then
+            table.insert(reasons, ("%d from quest givers you have not ticked"):format(others))
+        end
+        return nil, "no quest task to farm", reasons
     end
     for key, value in pairs(with) do
         plan[key] = value
@@ -19033,7 +19042,7 @@ function QuestFarming.useStep()
     return true
 end
 
--- What a quest wants given to the Wind Shrine now: { item, amount }, or nil.
+-- What a quest wants given to the Wind Shrine now: { item, amount, have = counted so far }, or nil.
 function QuestFarming.donation()
     return Config.get("autoquest.farm") == true and current and current.donation or nil
 end
@@ -21031,10 +21040,12 @@ local QuestFarming = require("Features/Quests/QuestFarming")
 local WindShrine = {}
 
 local nextDonation = 0
+local given, givenAt = nil, 0 -- the last donation for a quest (QuestFarming.donation), and when
 local nextVials = 0
 local VIAL_ITEM = "CloudVial"
 local VIAL_MIN = 3 -- Atlas donates Cloud Vials once it has 3
 local VIAL_RECHECK = 300 -- seconds between two vial donations
+local COUNT_SECONDS = 60 -- the quest shows a donation long before that
 local TRIP_WAIT = 15 -- seconds before another try when the shrine was not reached
 
 local function shrinePosition()
@@ -21080,12 +21091,19 @@ function WindShrine.donateItem(job, item, amount)
 end
 
 function WindShrine.donate(job)
+    local wait = math.max(Config.get("toys.windshrineinterval"), 1) * 60
     local quest = QuestFarming.donation()
+    if quest and given and given.item == quest.item and given.have == quest.have and os.clock() - givenAt < COUNT_SECONDS then
+        given, nextDonation = nil, os.clock() + wait -- it did not count: not the same again right away
+        Logger.warn(("Wind Shrine: the quest did not count the %s, trying again in %d min"):format(quest.item, wait // 60))
+        return false
+    end
     local item = quest and quest.item or Config.get("toys.windshrineitem")
     local amount = quest and quest.amount or math.max(math.floor(Config.get("toys.windshrineamount")), 1)
     local ok, why = WindShrine.donateItem(job, item, amount)
-    local wait = math.max(Config.get("toys.windshrineinterval"), 1) * 60
-    nextDonation = os.clock() + (why == "trip" and TRIP_WAIT or wait) -- the Runner adds its own, growing wait
+    given, givenAt = ok and quest or nil, os.clock()
+    -- a quest can want several things; after a failed trip the Runner adds its own, growing wait
+    nextDonation = os.clock() + ((why == "trip" or given) and TRIP_WAIT or wait)
     return ok
 end
 

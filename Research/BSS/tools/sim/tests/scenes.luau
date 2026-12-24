@@ -2602,7 +2602,9 @@ function SCENES.tokentask()
     SIM.check("switched off: it says so", text:find("Tokens is off", 1, true) ~= nil and next(FarmState.questTokens) == nil)
     config.set("autoquest.tokens", true)
     text = quest("Bucko Bee", { { Type = "Collect Pollen", Zone = "Sunflower Field", Amount = 1000 } })
-    SIM.check("a giver that is not ticked is named", text:find("Bucko Bee is not one of your quest givers", 1, true) ~= nil)
+    SIM.check("givers that are not ticked are counted", text:find("1 from quest givers you have not ticked", 1, true) ~= nil)
+    quest("Riley Bee", { { Type = "Collect Pollen", Color = "White", Amount = 1000 }, { Type = "Collect Pollen", Zone = "Sunflower Field", Amount = 1000 } })
+    SIM.check("a colour comes after a task that names its field", FarmState.override() == "Sunflower Field")
     config.set("autoquest.ants", true)
     quest("Riley Bee", { { Type = "Defeat Monsters", MonsterType = "Ant", Amount = 9 } })
     SIM.check("ants: the Ant Challenge", QF.wants("ants"))
@@ -2618,7 +2620,7 @@ function SCENES.questitems()
     local FarmState = SIM.require("Features/Farming/FarmState")
     local eggs = world.stats.Eggs
     eggs.CloudVial, eggs.Glue = 7, 25
-    local usedVials, counts, donated = 0, true, {}
+    local usedVials, counts, donated, shrineCounts = 0, true, {}, true
     local command = SIM.invoke.PlayerActivesCommand
     SIM.invoke.PlayerActivesCommand = function(a)
         if a.Name == "Cloud Vial" then
@@ -2636,7 +2638,9 @@ function SCENES.questitems()
     SIM.invoke.WindShrineDonation = function(item, amount)
         table.insert(donated, item .. "x" .. amount)
         eggs[item] -= amount
-        world.progress.Sky[3] = { 1, 10, 10 }
+        if shrineCounts then
+            world.progress.Sky[3] = { 1, 10, 10 }
+        end
         return { "thanks" }
     end
     world.quests.Sky = {
@@ -2695,6 +2699,10 @@ function SCENES.questitems()
     play(60)
     SIM.check("a use that does not count: one try, then a wait", usedVials == 1 and SIM.logged("did not count") ~= nil)
     SIM.check("no field was forced", FarmState.override() == nil)
+    shrineCounts = false
+    world.progress.Sky[3] = { 0, 0, 10 }
+    play(120)
+    SIM.check("a donation that does not count is not repeated", #donated == 2 and SIM.logged("did not count the Glue") ~= nil)
     -- Goo Comes From: Gumdrops
     world.quests.Goo = { Name = "Goo", NPC = "Spirit Bear", Tasks = { { Type = "Collect Goo", Zone = "Dandelion Field", Amount = 1000 } } }
     world.stats.Quests.Active = { { Name = "Goo" } }

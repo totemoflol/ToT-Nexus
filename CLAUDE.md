@@ -1918,11 +1918,14 @@ Quest items, donations, progress bars, 2026-12-24 (owner: "below quests section 
   (`autoquest.useitems`, off by default: it uses them up): an item of the hotbar (`GameModules.active`, read from PlayerActives), one at a time while Autofarm
   stands in a field, the next only when the quest counted the last. Food (EggTypes TreatValue) is not fed (the owner put feeding off).
 - Wind Shrine: a quest gets its own item and amount (it was the item set in Extras). `WindShrineDonation` takes EggTypes keys ("CloudVial"), as the game's own
-  window sends; "Cloud Vial" was sent before, also by Give Cloud Vials. NOT seen live.
+  window sends; "Cloud Vial" was sent before, also by Give Cloud Vials. Things a quest wants go one after another; one that does not count waits.
 - Everything that needs no field (`along`) is done next to the first task with a field: tokens, items, donations, Memory Match, puffshrooms, ants.
 - A `TaskManager:Loop` step that returns false ENDS the loop: Goo Comes From "Gumdrops" had never dropped one. Wrap such a step in a function.
 - Quests > Quest Progress (`UI/QuestList.lua` on `UI/Bar.lua`, shared with the hive comps; `QuestFarming.overview`): the open quests of the chosen givers.
+- A colour task ("White pollen") comes after those that name a field: it fills up along the way.
 Offline scene `questitems`; the `look` test has quests to draw now.
+Live (totemoflol, build aced336): 3 Cloud Vials used in 6 s, all counted; 9 s later at Spirit Bear, The Sky Over The Stump turned in and Space Oblivion taken in
+one visit; 1000 Sunflower Seeds donated and counted; the bars read right; with the Coconut Crab up the white pollen was farmed in the Pumpkin Patch (1.9M a second).
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from

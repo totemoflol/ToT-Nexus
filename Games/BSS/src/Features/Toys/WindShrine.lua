@@ -23,10 +23,12 @@ local QuestFarming = require("Features/Quests/QuestFarming")
 local WindShrine = {}
 
 local nextDonation = 0
+local given, givenAt = nil, 0 -- the last donation for a quest (QuestFarming.donation), and when
 local nextVials = 0
 local VIAL_ITEM = "CloudVial"
 local VIAL_MIN = 3 -- Atlas donates Cloud Vials once it has 3
 local VIAL_RECHECK = 300 -- seconds between two vial donations
+local COUNT_SECONDS = 60 -- the quest shows a donation long before that
 local TRIP_WAIT = 15 -- seconds before another try when the shrine was not reached
 
 local function shrinePosition()
@@ -72,12 +74,19 @@ function WindShrine.donateItem(job, item, amount)
 end
 
 function WindShrine.donate(job)
+    local wait = math.max(Config.get("toys.windshrineinterval"), 1) * 60
     local quest = QuestFarming.donation()
+    if quest and given and given.item == quest.item and given.have == quest.have and os.clock() - givenAt < COUNT_SECONDS then
+        given, nextDonation = nil, os.clock() + wait -- it did not count: not the same again right away
+        Logger.warn(("Wind Shrine: the quest did not count the %s, trying again in %d min"):format(quest.item, wait // 60))
+        return false
+    end
     local item = quest and quest.item or Config.get("toys.windshrineitem")
     local amount = quest and quest.amount or math.max(math.floor(Config.get("toys.windshrineamount")), 1)
     local ok, why = WindShrine.donateItem(job, item, amount)
-    local wait = math.max(Config.get("toys.windshrineinterval"), 1) * 60
-    nextDonation = os.clock() + (why == "trip" and TRIP_WAIT or wait) -- the Runner adds its own, growing wait
+    given, givenAt = ok and quest or nil, os.clock()
+    -- a quest can want several things; after a failed trip the Runner adds its own, growing wait
+    nextDonation = os.clock() + ((why == "trip" or given) and TRIP_WAIT or wait)
     return ok
 end
 
