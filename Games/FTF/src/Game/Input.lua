@@ -4,6 +4,7 @@
     way a player's key press arrives.
 
         Input.available() -> bool      Input.pressE(hold)    hold in seconds, default 0.05
+        Input.hold(keyCode, down)
 ]]
 
 local UserInputService = game:GetService("UserInputService")
@@ -38,6 +39,17 @@ function Input.pressE(hold)
         end)
     end)
     return ok
+end
+
+-- Holds a key down (true) or lets it go (false): LeftShift is the game's crawl key while held.
+function Input.hold(key, down)
+    local keys = keyManager()
+    if not keys then
+        return false
+    end
+    return (pcall(function()
+        keys:SendKeyEvent(down, key, false, game)
+    end))
 end
 
 return Input

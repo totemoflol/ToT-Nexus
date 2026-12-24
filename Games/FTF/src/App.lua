@@ -20,9 +20,11 @@ local Library = require("UI/Library")
 local Lighting = require("Features/Lighting")
 local Logger = require("Core/Logger")
 local Movement = require("Features/Movement")
+local NavLinks = require("Game/NavLinks")
 local Notify = require("UI/Notify")
 local Pacer = require("Loading/Pacer")
 local SkillCheck = require("Features/SkillCheck")
+local Travel = require("Features/Travel")
 local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local VersionWatch = require("Loading/VersionWatch")
@@ -123,6 +125,7 @@ return function(launcher)
         Lighting.setEnabled(false)
         AntiAfk.setEnabled(false)
         TaskManager:CancelAll()
+        NavLinks.clear()
         Config.shutdown()
         window:Destroy()
         Env.removeGuis()
@@ -205,6 +208,8 @@ return function(launcher)
         Esp = Esp,
         SkillCheck = SkillCheck,
         Autofarm = Autofarm,
+        Travel = Travel,
+        NavLinks = NavLinks,
         Stop = app.unload,
     }
 end

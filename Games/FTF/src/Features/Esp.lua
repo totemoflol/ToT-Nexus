@@ -195,8 +195,8 @@ local function gather(eye)
     end
     if Config.get("esp.pods") then
         for _, pod in ipairs(Facility.pods(map)) do
-            if pod.frozen then
-                add(pod.model, pod.model, pod.part, COLORS.frozen, "Pod", pod.frozen.DisplayName, true, false)
+            if pod.occupied then
+                add(pod.model, pod.model, pod.part, COLORS.frozen, "Pod", pod.frozen and pod.frozen.DisplayName or "occupied", true, false)
             else
                 add(pod.model, pod.model, pod.part, COLORS.pod, "Pod", nil, false, false)
             end

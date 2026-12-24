@@ -111,6 +111,9 @@ local function useTrigger(trigger, done, stop, limit)
     local player = me()
     local started = os.clock()
     while Facility.stat(player, "OnTrigger") ~= true do
+        if stop() then
+            return false, "stopped"
+        end
         if os.clock() - started > 1.5 then
             -- standing in it already gives no new touch: out and in again
             Travel.step(trigger.Position + Vector3.new(0, 0, 5))
@@ -260,7 +263,7 @@ end
 
 local function free(player, stop)
     local pod = Facility.podOf(player, Facility.map())
-    local trigger = pod and Facility.triggers(pod.model, "PodTrigger")[1]
+    local trigger = pod and pod.trigger
     if not trigger then
         return false, "no pod trigger"
     end

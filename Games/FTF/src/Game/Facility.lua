@@ -9,8 +9,8 @@
       Player.TempPlayerStatsModule   one value per stat: IsBeast, Captured, Escaped, Ragdoll, IsCrawling, OnTrigger,
                           ActionInput, ActionProgress, TimingGoalPosition ...
       map children        ComputerTable (a model: Screen part, ComputerTrigger1-3), ExitDoor (Light part, Door,
-                          ExitDoorTrigger while closed), FreezePod (a model named after the frozen player inside,
-                          PodTrigger while empty). Prefab* models are templates and are left out.
+                          ExitDoorTrigger while closed), FreezePod (PodTrigger: ActionSign 31 while somebody is in it,
+                          30 while empty). Prefab* models are templates and are left out.
 
     A computer's state is its screen colour: blue (13, 105, 172) = not hacked, green (40, 127, 71) = hacked: watched
     live on "Arcade", the screen turned green the moment ComputersLeft went down. Anything else is "other".
@@ -133,26 +133,38 @@ function Facility.exits(map)
     return list
 end
 
--- The freeze pods: { model, part, frozen = player or nil }.
+-- The freeze pods: { model, part, trigger, occupied, frozen = player or nil }. Measured on "Shopping Center": a pod
+-- with somebody in it keeps its PodTrigger with ActionSign 31 ("Free"), an empty one has 30 ("Trap"); the frozen
+-- character is NOT put inside the pod model, so the player is the captured one nearest to the pod.
+local POD_REACH = 25 -- studs
 function Facility.pods(map)
     local list = {}
     if not map then
         return list
     end
+    local captured = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        local root = Facility.stat(player, "Captured") == true and Facility.root(player)
+        if root then
+            table.insert(captured, { player = player, root = root })
+        end
+    end
     for _, child in ipairs(map:GetChildren()) do
         if child.Name == "FreezePod" and child:IsA("Model") then
             local part = child:FindFirstChild("PodRoof") or child:FindFirstChild("Center") or child:FindFirstChildWhichIsA("BasePart")
+            local trigger = child:FindFirstChild("PodTrigger")
             if part and part:IsA("BasePart") then
-                local frozen
-                for _, inside in ipairs(child:GetChildren()) do
-                    if inside:IsA("Model") then
-                        local player = Players:FindFirstChild(inside.Name)
-                        if player and player:IsA("Player") and Facility.stat(player, "Captured") == true then
-                            frozen = player
+                local occupied = value(trigger, "ActionSign") == 31
+                local frozen, best = nil, POD_REACH
+                if occupied then
+                    for _, entry in ipairs(captured) do
+                        local distance = (entry.root.Position - (trigger or part).Position).Magnitude
+                        if distance < best then
+                            frozen, best = entry.player, distance
                         end
                     end
                 end
-                table.insert(list, { model = child, part = part, frozen = frozen })
+                table.insert(list, { model = child, part = part, trigger = trigger, occupied = occupied, frozen = frozen })
             end
         end
     end
