@@ -2,8 +2,8 @@
     Game/HiveCells.lua
     Real honeycomb cells in the player's hive for bees that are only planned. An empty slot has no such cell
     in the game, so one is copied from any hive on the server (rim, plate, sign), dressed for the bee
-    (Game/BeeLook) and set into the slot. A bee that is there already is not drawn meanwhile: its sign, its
-    level and a gifted star stick out before the planned plate. Only this screen has it that way.
+    (Game/BeeLook) and set into the slot. A bee that is there already is not drawn meanwhile: its sign and
+    its level lie before the planned plate. Only this screen has it that way.
 
         local cells = HiveCells.new(wall)               -- wall: HiveSpace.read(); nil when no hive has a bee yet
         cells:Show("3,4", "PreciseBee", cell, false)    -- cell: the slot's own (Hive.cells().instance);

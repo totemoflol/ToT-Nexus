@@ -1823,13 +1823,20 @@ closed by the Mondo Chick with this choice.
 A planned bee looks like its honeycomb cell, 2026-12-24 (owner: "when players pick the bee it should show the bees honeycomb look, not a photo of the
 bee itself"): `Game/BeeLook.lua` (plate = BeeTypes RarityColor3, sign = FaceOutline, tint by ColorType: blue 3b8ed1, red f3492d, colourless 141417, Looker
 untinted; cells seen on the server go first) and `Game/HiveCells.lua`: an empty slot holds no parts in the game, so Cell, Backplate and Faceplate are
-copied from any hive's cell, dressed, and set into the slot 0.5 studs before a bee that is there (its LevelPart sign is switched off meanwhile and back
-on afterwards). Used by the Hive Editor and Show Plan On My Hive (`UI/HiveOverlay` keeps edges, names and buttons; draws the cell flat when no hive on
-the server has a bee). Faint in a slot that is not unlocked. The bee lists (`UI/BeePicker`) show the same cell in small; two columns in the editor.
+copied from any hive's cell, dressed, and set into the slot 0.5 studs before a bee that is there (which is not drawn meanwhile, see below). Used by the
+Hive Editor and Show Plan On My Hive (`UI/HiveOverlay` keeps edges, names and buttons; draws the cell flat when no hive on the server has a bee). Faint in
+a slot that is not unlocked. The bee lists (`UI/BeePicker`) show the same cell in small; two columns in the editor.
 Offline scene `hiveeditor`. Full round 75 ok.
 Live (BJDHC1, test build 741f7ce, the editor's own buttons): Bumble in locked slot 1,7 and Tadpole over a Hasty Bee; the made Bumble has the same plate,
 sign, tint and rim as the real one; all 35 signs load, no name cut off; undone and closed, nothing left behind, plan as before. NOT seen: how it looks
-on the screen, Show Plan On My Hive with the new cells, a phone.
+on the screen, a phone.
+- The old bee is off the screen while a planned one stands in its slot (owner, same day: its sign made the new one hard to see). A cell's sign sits 0.75
+  studs before the bee's place, the planned plate only 0.34, so it stuck out (the level as well, that was switched off already). In the editor the flying
+  bees are off the screen too: they come home and hover right before the cells. `Game/OffScreen.lua` does it: LocalTransparencyModifier (the level: Enabled),
+  nothing deleted, what the game adds meanwhile (about 17 buff sparkles a second) is taken the moment it comes, everything given back as it was.
+  Offline scene `hiveeditor`, full round 75 ok. Live (BJDHC1, test build fb1cd3b): in 842 frames of the open editor nothing of the bees was drawn;
+  Buoyant over the gifted Ninja Bee: nothing of the old cell left, all back after Undo and Done. Show Plan On My Hive (477b64b): both planned cells
+  there, the other 26 bees as they were, all back when switched off. The flying bees stay in that preview, on purpose.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
