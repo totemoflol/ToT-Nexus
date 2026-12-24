@@ -41,6 +41,42 @@ tap(switch)
 SIM.check("a switch turns", config.get("convert.convertHoney") ~= before)
 tap(switch)
 
+-- the button of a feature's row: a finger beside it, up to the next row, still opens the mini window
+do
+    local row = openByTouch("Farming", "Make Honey")
+    local open, scale = SIM.named(row, "Open"), window.Scale.Scale
+    local at, wide = open.AbsolutePosition, open.AbsoluteSize
+    SIM.print(("the button takes %.0f x %.0f px"):format(wide.X, wide.Y))
+    SIM.check("it is as big as it was made", wide.X >= 49 * scale and wide.Y >= 35 * scale)
+    for index, corner in ipairs({ Vector2.new(0.04, 0.05), Vector2.new(0.96, 0.05), Vector2.new(0.04, 0.95), Vector2.new(0.96, 0.95) }) do
+        SIM.click(at.X + wide.X * corner.X, at.Y + wide.Y * corner.Y, true)
+        SIM.run(0.5)
+        SIM.check("corner " .. index .. " opens it", window.OverlayPanel ~= nil and SIM.find(window.OverlayPanel, function(object)
+            return object:IsA("TextLabel") and object.Text == "Make Honey"
+        end) ~= nil)
+        window:CloseOverlays()
+        SIM.run(0.5)
+    end
+    local rows = {}
+    for _, column in ipairs({ window.SelectedTab.Left, window.SelectedTab.Right }) do
+        for _, object in ipairs(column:GetDescendants()) do
+            if object.Name == "Open" or object.Name == "Power" or object.Name == "Info" then
+                table.insert(rows, object)
+            end
+        end
+    end
+    local touching = 0
+    for index, one in ipairs(rows) do
+        for other = index + 1, #rows do
+            local p, s, q, t = one.AbsolutePosition, one.AbsoluteSize, rows[other].AbsolutePosition, rows[other].AbsoluteSize
+            if p.X + 0.5 < q.X + t.X and q.X + 0.5 < p.X + s.X and p.Y + 0.5 < q.Y + t.Y and q.Y + 0.5 < p.Y + s.Y then
+                touching += 1
+            end
+        end
+    end
+    SIM.check(("none of the %d small buttons lies on another"):format(#rows), #rows > 25 and touching == 0)
+end
+
 tap(round.Visible and round or SIM.named(window.TitleBar.Frame, "Hide"), 0.8)
 SIM.check("the window hides", not window.Visible)
 SIM.check("the round button is there then", round.Visible)

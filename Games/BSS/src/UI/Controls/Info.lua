@@ -53,9 +53,6 @@ function Info.attach(section, frame, options, place)
     if Theme.isModern() then
         -- a quiet round mark in a larger invisible button that is easy to press
         local inside = place.Inside == true
-        if not inside then
-            section:_infoColumn()
-        end
         button = Create("TextButton", {
             Name = "Info",
             BackgroundTransparency = 1,
@@ -82,6 +79,9 @@ function Info.attach(section, frame, options, place)
             ZIndex = 3,
             Parent = button,
         }, { Create.corner(7) })
+        if not inside then
+            section:_infoColumn(button)
+        end
     else
         button = Create("TextButton", {
             Name = "Info",

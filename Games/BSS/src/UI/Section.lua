@@ -45,7 +45,12 @@ local Controls = {
 local Section = {}
 Section.__index = Section
 
-local INFO_COLUMN = 13 -- px the "?" column adds to the right padding (Modern)
+-- The column at the right edge of a card (Modern): the px it adds to the padding there, for the "?" alone and
+-- when a feature row has its button in it (UI/Controls/Feature), and how wide a press on it may be.
+local INFO_COLUMN, INFO_WIDTH = 13, 22
+local OPEN_COLUMN, OPEN_WIDTH = 43, 50
+
+Section.OPEN_WIDTH = OPEN_WIDTH
 
 local function buildHeader(self)
     local uicolor = Theme.atlasOverrides() -- [Atlas] _G.uicolor recolours the header
@@ -136,7 +141,7 @@ local function buildBox(self, parent)
         local around = sizes.SectionPadding
         local top = self.Panel and around.Top or modern and 1 or around.Top
         padding.PaddingTop = UDim.new(0, top)
-        padding.PaddingRight = UDim.new(0, around.Right + (modern and self.HasInfo and INFO_COLUMN or 0))
+        padding.PaddingRight = UDim.new(0, around.Right + (modern and self.Column or 0))
         padding.PaddingBottom = UDim.new(0, around.Bottom)
         padding.PaddingLeft = UDim.new(0, around.Left)
     end)
@@ -271,11 +276,26 @@ function Section:_switched(change)
 end
 
 -- [Modern] makes room for the column of "?" buttons at the right edge (UI/Controls/Info).
-function Section:_infoColumn()
+function Section:_infoColumn(mark)
     local owner = self.Root or self
-    if not owner.HasInfo then
-        owner.HasInfo = true
+    if not owner.Column then
+        owner.Column = INFO_COLUMN
         owner.Padding.PaddingRight = UDim.new(0, Theme.Sizes.SectionPadding.Right + INFO_COLUMN)
+    end
+    owner.Marks = owner.Marks or {}
+    table.insert(owner.Marks, mark)
+    mark.Size = UDim2.new(0, owner.Column == OPEN_COLUMN and OPEN_WIDTH or INFO_WIDTH, 0, Theme.Sizes.ControlHeight)
+end
+
+-- Room for the button of a feature row; the "?" of the other rows stand in the middle of it.
+function Section:_openColumn()
+    local owner = self.Root or self
+    if owner.Column ~= OPEN_COLUMN then
+        owner.Column = OPEN_COLUMN
+        owner.Padding.PaddingRight = UDim.new(0, Theme.Sizes.SectionPadding.Right + OPEN_COLUMN)
+        for _, mark in ipairs(owner.Marks or {}) do
+            mark.Size = UDim2.new(0, OPEN_WIDTH, 0, Theme.Sizes.ControlHeight)
+        end
     end
 end
 

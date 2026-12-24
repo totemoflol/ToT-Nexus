@@ -1981,6 +1981,8 @@ over; Royal Jelly buying yes; levelling bees only for quests that want it; smart
 - Window: 10 tabs (Home, Farming, Combat, Quests, Progression, Planters, Hive, Extras, Accounts, Settings) instead of 13; 2,650 GUI objects at the start instead of 6,400, 720 connections instead of
   1,830. Mini windows are built when first opened and lie on each other (`Window:OpenOverlay` stacks). The search box shows a list of results with the way to each and goes there. Steps of a route
   have a mini window per kind (`Tabs/Progression.lua`, `BUILD`).
+- The button that opens a mini window (owner, same day: "its too small now", they play with a finger): 38 x 28 px to be seen, 50 x 36 to be pressed (to the card's edge and the next row; was 22 x 24), rows 30 px
+  high. A card with such a row has a wider right column (`Section:_openColumn`), the "?" of its other rows stand in the middle of it. Test `touch` presses its corners.
 - Round button: starts at the right edge, 40% down; the window leaves room for it (`Window:_buttonRoom`), goes to the left edge when the window is dragged there, always on top. Saved as `ui.buttonspot`; the old places (`ui.buttonplace`) are forgotten.
 - Test build with its own number (`Test/Version.lua`): pushed to `main` alone it reaches only the testers' copies (those of 1.0.2 still look at the normal build's number); `--release` gives the normal build the same number.
 - Accounts (`Features/Misc/Accounts.lua`, `Tabs/Accounts.lua`): each copy writes `AtlasX/accounts/<player>.json` every 5 s and looks into `<player>.orders.json` every 2 s. Orders: stop / go on, convert, farm in a

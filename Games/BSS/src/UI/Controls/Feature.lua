@@ -1,8 +1,9 @@
 --[[
     UI/Controls/Feature.lua
-    One row for a whole feature: its name, a short note, its switch and an arrow. The switch turns it on;
-    the arrow or a press on the name opens a mini window (UI/Panel) with everything else about it, its
-    description on top.
+    One row for a whole feature: its name, a short note, its switch and a button with an arrow. The switch
+    turns it on; the button or a press on the name opens a mini window (UI/Panel) with everything else about
+    it, its description on top. Switch and button can be pressed a little beside them too, up to the next row
+    and the edge of the card: fingers are bigger than arrows.
 
         card:AddFeature({
             Text = "Make Honey",
@@ -29,13 +30,15 @@ local Toggle = require("UI/Toggle")
 
 local SWITCH = Toggle.WIDTH + 14 -- px that turn it on and off
 local NOTE_SIZE = 11
+local HEIGHT = 30 -- of the row (Modern)
+local BUTTON = Vector2.new(38, 28) -- what is seen of the button
 
 return function(section, options)
     local control = { Section = section }
     local window = section.Window
     local hasSwitch = options.Flag ~= nil or options.Compute ~= nil
     local value = false
-    local toggle, label, detail
+    local toggle, label, detail, button
     local detailText, detailColor = "", nil
     local over = false
 
@@ -83,6 +86,7 @@ return function(section, options)
 
     local function paint()
         label.TextColor3 = Theme.Colors[over and "Text" or "SubText"]
+        button.BackgroundTransparency = over and 0.8 or 0.9
     end
     -- the note gets the room the name leaves
     local function place()
@@ -93,10 +97,11 @@ return function(section, options)
         label.Size = UDim2.new(1, -right - (width > 0 and width + 4 or 0), 1, 0)
     end
 
-    Theme.layout(frame, function(_, sizes)
+    Theme.layout(frame, function(_, sizes, modern)
         frame:ClearAllChildren()
-        section:_infoColumn()
-        frame.Size = UDim2.new(1, 0, 0, sizes.ControlHeight)
+        section:_openColumn()
+        frame.Size = UDim2.new(1, 0, 0, modern and HEIGHT or sizes.ControlHeight)
+        local gap = sizes.ControlGap -- half of it above and half below belongs to this row
         label = Create.text({
             Name = "Label",
             Text = tostring(options.Text or ""),
@@ -120,8 +125,8 @@ return function(section, options)
                 Name = "Power",
                 BackgroundTransparency = 1,
                 AnchorPoint = Vector2.new(1, 0),
-                Position = UDim2.new(1, 4, 0, 0),
-                Size = UDim2.new(0, SWITCH, 1, 0),
+                Position = UDim2.new(1, 4, 0, -gap / 2),
+                Size = UDim2.new(0, SWITCH, 1, gap),
                 Text = "",
                 AutoButtonColor = false,
                 ZIndex = 3,
@@ -132,25 +137,35 @@ return function(section, options)
             end)
         end
         -- where the "?" of the other rows is
-        local arrow = Create("TextButton", {
+        local open = Create("TextButton", {
             Name = "Open",
             BackgroundTransparency = 1,
-            Position = UDim2.new(1, 4, 0, 0),
-            Size = UDim2.new(0, 22, 1, 0),
+            Position = UDim2.new(1, 4, 0, -gap / 2),
+            Size = UDim2.new(0, section.OPEN_WIDTH, 1, gap),
             Text = "",
             AutoButtonColor = false,
             ZIndex = 3,
             Parent = frame,
         })
+        button = Create("Frame", {
+            Name = "Button",
+            BackgroundColor3 = "@Text",
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = modern and UDim2.fromOffset(BUTTON.X, BUTTON.Y) or UDim2.new(0, BUTTON.X, 1, -gap),
+            ZIndex = 3,
+            Parent = open,
+        }, { Create.corner("Corner") })
         Create.arrow({
             Name = "Arrow",
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0.5, 0.5),
             Rotation = -90,
             ZIndex = 3,
-            Parent = arrow,
-        })
-        arrow.MouseButton1Click:Connect(function()
+            Parent = button,
+        }, { Color = "@Text" })
+        open.MouseButton1Click:Connect(function()
             control:Open()
         end)
         place()
