@@ -1790,6 +1790,21 @@ Live (BJDHC1, test build b4bd958): Brown Bear and Polar Bear, both never met, ha
 the script's own remotes in that minute: only the sprinkler. That account has no stat named exploit or cheat. NOT seen live: Dapper Bear, Spirit
 Bear, Onett, the bees, a seasonal quest, a phone.
 
+Badge order and dying, 2026-12-24 (owner: "set a priority system for badges that it farms, so it doesnt randomly pick a field, since stump snail is up,
+the farming is very slow"; "dont make it avoid random fields just becus it dies there afew times, but if mondo chick spawned then avoid mountain top"):
+- `Features/Farming/Badges.lua`: field badges are sorted by the minutes they still take. The speed of a field is measured there (its badge's own count,
+  or the bag when all its tiers are earned; 5 scans of 8 s, forgotten after an hour or 3 new bees), others get a careful guess from their bee gate.
+  Along the way (Auto Progression, Blender open): only up to 15 min and at most 5 min of the usual field's farming lost (30 / 10 once started); the
+  usual field's own badge comes along by itself. A field with its boss up (`Bosses.List` Field) is left out. Order in Farming > Badges.
+- `Features/Farming/Safety.lua`: deaths no longer close a field, by no rule. Left: `Safety.flee` (a mob is winning) for 60 s, and the Mountain Top
+  Field while the Mondo Chick is up, whatever the switch says, unless it is hunted. The switch "Leave Dangerous Fields" is now "Run From Lost Fights"
+  (same flag). Older notes about 2 deaths / 15 min / 30 min are out of date. Do not bring avoiding after deaths back.
+- The Stump Field with the Stump Snail up is not safe: the 50 s test above was too short, later the same day BJDHC1 died there twice in 3 minutes.
+Offline scenes `badges`, `badgeorder`, `mondo`. Full round 74 ok.
+Live (BJDHC1, test build dd636bd, 3 min): the Mondo Chick was up: Cactus Field at once (1821 pollen a second, no hit) instead of the Mountain Top;
+Stump left out for its snail; order shown and fitting: Mushroom 40 min, Dandelion 52, Cactus 70, so no trip. NOT seen live: a trip to a badge by the
+new order, deaths not closing a field, a lost fight. Open: what killed it on the Mountain Top twice at 11:47, with no Mondo Chick logged.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
