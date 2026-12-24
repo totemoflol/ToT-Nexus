@@ -10,7 +10,7 @@
     Configs use the same file format as Atlas (Configuration/AtlasFormat.lua)
     but are saved only in ToT Hub's own place:
         AtlasX/configs/<name>.json         one config
-        AtlasX/autoload-<player>.json      the config that loads for a player
+        AtlasX/autoload-<player>.json      the config a player uses: the one loaded last
     Nothing is ever written to another script's folders. An Atlas config is
     converted (Configuration/AtlasImport.lua) when the player says so: pasted
     under Import Config, or chosen from the executor's "atlas" folder
@@ -23,9 +23,12 @@
     once from the "atlasx" block of the config that script had loaded; its
     other settings are not taken over.
 
-    Several tabs (game windows) using the same config stay in step: every SYNC_EVERY seconds, and before
-    each save, the file is read and only the settings another tab changed in it are taken over.
-    Settings that are a tab's own (PER_TAB, and anything set with Config.setLocal) stay that way.
+    All accounts on a device stay in step, whichever build they run: every SYNC_EVERY seconds, and before
+    each save, the config's file is read and the settings another account changed in it are taken over.
+    A config chosen for an account from another one is loaded there just as quickly, and a new account
+    starts with the config the device used last.
+    An account's own are what OWN and ACTIONS list (AtlasX/cache/own-<player>.json, never in the
+    config), and for as long as it runs anything set with Config.setLocal.
 
     Saving is blocked until ToT Hub has finished loading (Pass 5 config
     protection): a crash or force-stop during startup can never leave a
@@ -47,33 +50,49 @@ local Pacer = require("Loading/Pacer")
 
 local Config = {}
 
-local BACKUP_FOLDER = Info.Folder .. "/backups"
+local BACKUP_FOLDER = Info.MainFolder .. "/backups"
 local SHARED_FOLDER = "atlas" -- the other script's folder: only read
 Config.DEFAULT_NAME = "ToT Hub" -- used when the player has no autoload
 local OLD_DEFAULT_NAME = "Atlas X" -- its name before 2026-12-23
 local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one write
-local SYNC_EVERY = 15 -- seconds between looks at the config file for another tab's changes
--- each tab's own, never taken over from another tab: what it is looking at, and what it has used up
-local PER_TAB = {
-    ["ui.lasttab"] = true,
-    ["ui.folders"] = true,
-    ["ui.windowplace"] = true,
-    ["ui.buttonplace"] = true,
-    ["hive.rjused"] = true,
-    ["sprouts.left"] = true,
+local SYNC_EVERY = 5 -- seconds between looks at the config file for another account's changes (one read: 0.02 ms)
+local LAST_CONFIG = Info.MainFolder .. "/last-config.txt" -- what a new account starts with
+-- each account's own: what it is looking at, and what it has used up
+local OWN = { "ui.lasttab", "ui.folders", "ui.windowplace", "ui.buttonplace", "hive.rjused", "sprouts.left" }
+-- ... and the switches that roll away, use up or delete something of the account: one press must not do
+-- that on every account. Loading another config switches them off.
+local ACTIONS = {
+    "hive.autobuild",
+    "hive.roller",
+    "hive.mutate",
+    "hive.hatch",
+    "hive.bqdelete",
+    "toys.autodelete",
+    "amulet.moon",
+    "amulet.star",
 }
+local isOwn, isAction = {}, {}
+for _, path in ipairs(OWN) do
+    isOwn[path] = true
+end
+for _, path in ipairs(ACTIONS) do
+    isOwn[path], isAction[path] = true, true
+end
 
 local data = Util.deepCopy(Defaults)
 local base = {} -- the Atlas file the settings came from (Atlas-only keys are written back)
 local listeners = {} -- path -> { callback, ... }
 local anyListeners = {}
+local loadedListeners, syncedListeners = {}, {}
 local currentName = Config.DEFAULT_NAME
+local playerName = nil -- set by Config.initialize
 local autosave = true
 local saveScheduled = false
 local destroyed = false
-local seen = nil -- the config file's text as this tab last read or wrote it
+local unsaved, ownUnsaved = false, false -- changes the config's file / this account's own file lacks
+local seen = nil -- the config file's text as this account last read or wrote it
 local shared = nil -- the settings that text holds
-local localOnly = {} -- path -> true: set by a feature for this tab alone (Config.setLocal)
+local localOnly = {} -- path -> true: set by a feature for this account alone (Config.setLocal)
 local syncing = false -- the sync loop is running
 
 -------------------------------------------------------------------------------
@@ -108,12 +127,17 @@ function Config.set(path, value)
     end
     localOnly[path] = nil
     Util.setPath(data, path, Util.deepCopy(value))
+    if isOwn[path] then
+        ownUnsaved = true
+    else
+        unsaved = true
+    end
     notify(path, value)
     Config.scheduleSave()
 end
 
--- A change a feature makes for this tab's own account (the field its bee count allows): applied
--- here, but neither written to the file nor handed to other tabs.
+-- A change a feature makes for this account while it runs (the field its bee count allows, a switch it
+-- gives up on): neither written to a file nor handed to other accounts.
 function Config.setLocal(path, value)
     local old = Util.getPath(data, path)
     if Util.valuesEqual(old, value) then
@@ -162,6 +186,16 @@ function Config.onAnyChanged(callback)
             end
         end,
     }
+end
+
+-- fn(name) after another config was loaded, here or for this account from another one.
+function Config.onLoaded(callback)
+    table.insert(loadedListeners, callback)
+end
+
+-- fn(changed) after settings were taken over from another account: { [path] = value before }.
+function Config.onSynced(callback)
+    table.insert(syncedListeners, callback)
 end
 
 -- Fires listeners for every known path (used after a config load so all
@@ -225,9 +259,25 @@ function Config.list()
     return names
 end
 
+-- What goes into the file: the settings, with this account's local ones left as the file has them and
+-- its own ones as they are by default.
+local function forFile()
+    local copy = Util.deepCopy(data)
+    for path in pairs(localOnly) do
+        local category, key = string.match(path, "^([^%.]+)%.(.+)$")
+        if category and copy[category] and shared and shared[category] then
+            copy[category][key] = Util.deepCopy(shared[category][key])
+        end
+    end
+    for path in pairs(isOwn) do
+        Util.setPath(copy, path, Util.deepCopy(Util.getPath(Defaults, path)))
+    end
+    return copy
+end
+
 -- The current settings as an Atlas-format table / JSON text.
 function Config.toAtlas()
-    return AtlasFormat.encode(data, base)
+    return AtlasFormat.encode(forFile(), base)
 end
 
 function Config.encode()
@@ -247,6 +297,50 @@ local function writeConfigFile(name, json)
         end
     end
     return FileSystem.write(path, json, false)
+end
+
+-- This account's own values out of a settings table: { ["ui.lasttab"] = "Home", ... }
+local function ownOf(values)
+    local out = {}
+    for path in pairs(isOwn) do
+        out[path] = Util.deepCopy(Util.getPath(values, path))
+    end
+    return out
+end
+
+local function ownPath()
+    return ("%s/cache/own-%s.json"):format(Info.MainFolder, playerName)
+end
+
+local function readOwn()
+    local ok, text = FileSystem.read(ownPath())
+    local values = ok and Util.jsonDecode(text) or nil
+    return type(values) == "table" and values or nil
+end
+
+local function saveOwn()
+    local json = playerName and Util.jsonEncode(ownOf(data))
+    if json and FileSystem.write(ownPath(), json, false) then
+        ownUnsaved = false
+    end
+end
+
+-- The config name an autoload file (or last-config.txt) holds, or nil.
+local function nameIn(path)
+    local ok, text = FileSystem.read(path)
+    return ok and AtlasFormat.parseAutoload(text) or nil
+end
+
+-- The config this account uses from now on, and what a new account on the device begins with.
+local function remember(name)
+    if not playerName then
+        return
+    end
+    for _, path in ipairs({ AtlasFormat.autoloadPath(playerName), LAST_CONFIG }) do
+        if nameIn(path) ~= name then
+            FileSystem.write(path, AtlasFormat.autoloadContent(name), false)
+        end
+    end
 end
 
 -- Replaces all settings with `values` (ToT Hub schema) merged over the defaults.
@@ -313,14 +407,15 @@ local function parseSettings(text)
     return merged, decoded
 end
 
--- Takes over the settings that differ between what this tab last saw in the file and `theirs`,
+-- Takes over the settings that differ between what this account last saw in the file and `theirs`,
 -- and tells the listeners of exactly those. Returns their paths.
 local function takeOver(theirs)
     local before = Util.deepCopy(data)
-    local changed = {}
+    local changed, was = {}, {}
     local function take(category, key, value)
         data[category] = data[category] or {}
         if not Util.valuesEqual(data[category][key], value) then
+            was[category .. "." .. key] = data[category][key]
             data[category][key] = Util.deepCopy(value)
             table.insert(changed, category .. "." .. key)
         end
@@ -330,16 +425,21 @@ local function takeOver(theirs)
         if type(values) == "table" then
             local old = shared and shared[category] or {}
             for key, value in pairs(values) do
-                if not PER_TAB[category .. "." .. tostring(key)] and not Util.valuesEqual(old[key], value) then
+                if not isOwn[category .. "." .. tostring(key)] and not Util.valuesEqual(old[key], value) then
                     take(category, key, value)
                     if category == "sprouts" and key == "amount" then
                         take(category, "left", value) -- a new number of sprouts starts its own count
+                        ownUnsaved = true
+                        Config.scheduleSave()
                     end
                 end
             end
         end
     end
     if #changed > 0 then
+        for _, callback in ipairs(syncedListeners) do
+            task.spawn(callback, was) -- first: it may hold something back before anything acts on the new values
+        end
         for path, callbacks in pairs(listeners) do
             local value = Util.getPath(data, path)
             if not Util.valuesEqual(Util.getPath(before, path), value) then
@@ -357,12 +457,9 @@ local function takeOver(theirs)
     return changed
 end
 
--- Looks at the current config's file and applies what another tab changed in it since this tab
--- last looked. An unchanged file costs one read. Returns the changed paths.
-function Config.sync()
-    if destroyed or not FileSystem.available() then
-        return {}
-    end
+-- Applies what another account changed in the current config's file since this one last looked. An
+-- unchanged file costs one read. Returns the changed paths.
+local function readChanges()
     local path = profilePath(currentName)
     if not FileSystem.exists(path) then
         return {}
@@ -380,24 +477,29 @@ function Config.sync()
     base = AtlasFormat.isLegacy(decoded) and {} or Util.deepCopy(decoded)
     if #changed > 0 then
         table.sort(changed)
-        Logger.info("Config changed in another tab: " .. table.concat(changed, ", "))
+        Logger.info("Changed on another account: " .. table.concat(changed, ", "))
     end
     return changed
 end
 
--- What goes into the file: the settings, with this tab's local ones left as the file has them.
-local function forFile()
-    if next(localOnly) == nil then
-        return data
+-- Brings this account in step with the others: the config it is to use, then the settings in it.
+function Config.sync()
+    if destroyed or not FileSystem.available() then
+        return {}
     end
-    local copy = Util.deepCopy(data)
-    for path in pairs(localOnly) do
-        local category, key = string.match(path, "^([^%.]+)%.(.+)$")
-        if category and copy[category] and shared and shared[category] then
-            copy[category][key] = Util.deepCopy(shared[category][key])
+    local wanted = playerName and nameIn(AtlasFormat.autoloadPath(playerName))
+    if wanted and wanted ~= currentName and Config.exists(wanted) then
+        if Config.exists(currentName) then
+            Config.load(wanted)
+        else
+            currentName = wanted -- renamed: a change that is not saved yet stays
+        end
+        Logger.info(("Now on config %s (chosen on another account)"):format(currentName))
+        for _, callback in ipairs(loadedListeners) do
+            task.spawn(callback, currentName)
         end
     end
-    return copy
+    return readChanges()
 end
 
 -- Writes the current settings to the active config.
@@ -411,14 +513,21 @@ function Config.save(force)
     if not FileSystem.available() then
         return false, "file API unavailable"
     end
-    Config.sync() -- first take over what other tabs wrote, so this write does not undo it
-    local json, err = Util.jsonEncode(AtlasFormat.encode(forFile(), base))
+    if ownUnsaved then
+        saveOwn()
+    end
+    readChanges() -- first take over what other accounts wrote, so this write does not undo it
+    if not unsaved and not force then
+        return true
+    end
+    local json, err = Config.encode()
     if not json then
         return false, err
     end
     local ok, writeErr = writeConfigFile(currentName, json)
     if ok then
         shared, seen = parseSettings(json) or shared, json
+        unsaved = false
     else
         Logger.warn("Config save failed: " .. tostring(writeErr))
     end
@@ -447,7 +556,8 @@ function Config.setAutosave(enabled)
     autosave = enabled
 end
 
-function Config.apply(values)
+-- `own`: this account's own values by path (what is missing: the default).
+function Config.apply(values, own)
     if type(values) == "table" then
         values = Util.deepCopy(values)
         migrateBestField(values)
@@ -455,17 +565,26 @@ function Config.apply(values)
     end
     data = Util.merge(Defaults, values)
     migrateTweenSpeed(data)
+    for path in pairs(isOwn) do
+        local value, default = own and own[path], Util.getPath(Defaults, path)
+        if type(value) ~= type(default) then
+            value = default
+        end
+        Util.setPath(data, path, Util.deepCopy(value))
+    end
     notifyAll()
 end
 
--- Applies a decoded config file: Atlas format, or a legacy ToT Hub profile.
-local function applyFile(decoded)
+-- Applies a decoded config file: Atlas format, or a legacy ToT Hub profile. `own` nil: the account's own
+-- values are the ones in the file (saved before 2026-12-24).
+local function applyFile(decoded, own)
     if AtlasFormat.isLegacy(decoded) then
         base = {}
     else
         base = Util.deepCopy(decoded)
     end
-    Config.apply(AtlasFormat.decode(decoded))
+    local values = AtlasFormat.decode(decoded)
+    Config.apply(values, own or ownOf(values))
 end
 
 local function readConfigFile(path)
@@ -484,7 +603,7 @@ local function readConfigFile(path)
     return decoded
 end
 
-function Config.load(name)
+local function loadConfig(name, own)
     local okName, cleanName = Config.validateName(name)
     if not okName then
         return false, cleanName
@@ -503,12 +622,29 @@ function Config.load(name)
         Logger.warn("Config " .. cleanName .. " was damaged; restored from backup")
     end
     currentName = cleanName
-    applyFile(decoded)
+    applyFile(decoded, own)
     shared, seen = Util.deepCopy(data), nil
-    localOnly = {}
+    unsaved, localOnly = false, {}
     return true
 end
 
+-- Makes `name` this account's config, now and at every start.
+function Config.load(name)
+    if unsaved and Config.exists(currentName) then
+        Config.save() -- the last changes to the one it leaves
+    end
+    local own = ownOf(data)
+    for path in pairs(isAction) do
+        own[path] = nil
+    end
+    local ok, err = loadConfig(name, own)
+    if ok then
+        remember(currentName)
+        ownUnsaved = true
+        Config.scheduleSave()
+    end
+    return ok, err
+end
 
 -- New config from the current settings.
 function Config.create(name)
@@ -524,6 +660,7 @@ function Config.create(name)
     if not ok then
         return false, err
     end
+    remember(cleanName)
     return true, cleanName
 end
 
@@ -574,7 +711,7 @@ function Config.delete(name)
 end
 
 -- Atlas "Rename Config": the file is copied to the new name (Atlas's name
--- rules) and the old one removed; the loaded config follows the rename.
+-- rules) and the old one removed; every account that uses it follows the rename.
 function Config.rename(name, newName)
     local okName, cleanName = Config.validateName(name)
     if not okName then
@@ -605,13 +742,25 @@ function Config.rename(name, newName)
     if currentName == cleanName then
         currentName = cleanNew
     end
+    local users = { LAST_CONFIG }
+    for _, file in ipairs(FileSystem.list(Info.MainFolder, ".json")) do
+        if string.sub(file, 1, 9) == "autoload-" then
+            table.insert(users, Info.MainFolder .. "/" .. file)
+        end
+    end
+    for _, user in ipairs(users) do
+        if nameIn(user) == cleanName then
+            FileSystem.write(user, AtlasFormat.autoloadContent(cleanNew), false)
+        end
+    end
     return true, cleanNew
 end
 
 function Config.resetToDefaults()
-    Config.sync() -- take other tabs' changes first, so the save cannot bring them back over the reset
+    Config.sync() -- take other accounts' changes first, so the save cannot bring them back over the reset
     localOnly = {}
     Config.apply({})
+    unsaved, ownUnsaved = true, true
     Config.scheduleSave()
 end
 
@@ -770,9 +919,20 @@ local function sharedExtras(playerName)
     return nil
 end
 
+-- An account that has run ToT Hub here before, with either build.
+local function ranBefore()
+    for _, folder in ipairs({ Info.MainFolder, Info.BetaFolder }) do
+        if FileSystem.exists(("%s/session-%s.json"):format(folder, playerName)) then -- (Features/Misc/SessionLog)
+            return true
+        end
+    end
+    return false
+end
+
 -- Called once by the bootstrap before the UI is built.
-function Config.initialize(playerName)
+function Config.initialize(player)
     destroyed = false
+    playerName = tostring(player)
     FileSystem.ensureFolder(AtlasFormat.Folder)
     if not syncing then
         syncing = true
@@ -789,16 +949,26 @@ function Config.initialize(playerName)
             syncing = false
         end)
     end
-    BetaStart.run(playerName, AtlasFormat.parseAutoload, Config.DEFAULT_NAME)
-    local name = Config.getAutoload(playerName)
+    BetaStart.run(playerName, Config.DEFAULT_NAME)
+    local own, name = readOwn(), Config.getAutoload(playerName)
+    local new = not own and not name and not ranBefore()
+    if not name and new then
+        name = nameIn(LAST_CONFIG)
+        name = name and Config.exists(name) and name or nil
+    end
     if not name then
         local old = not Config.exists(Config.DEFAULT_NAME) and Config.exists(OLD_DEFAULT_NAME)
         name = old and OLD_DEFAULT_NAME or Config.DEFAULT_NAME
     end
     if Config.exists(name) or FileSystem.exists(backupPath(name)) then
-        local ok, err = Config.load(name)
+        local ok, err = loadConfig(name, own or new and {} or nil)
         if ok then
             Logger.info("Loaded config " .. name)
+            remember(name)
+            if not own then
+                ownUnsaved = true
+                Config.scheduleSave()
+            end
             return
         end
         Logger.warn("Could not load config " .. name .. ": " .. tostring(err))
@@ -817,8 +987,8 @@ function Config.initialize(playerName)
     -- Write the new config once startup has finished, so it can be listed,
     -- loaded again and autoloaded even if no setting is changed.
     Pacer.onComplete(function()
-        if not destroyed and currentName == name and not Config.exists(name) then
-            Config.save()
+        if not destroyed and currentName == name and not Config.exists(name) and Config.save(true) then
+            remember(name)
         end
     end)
 end
@@ -829,8 +999,9 @@ function Config.shutdown()
         Config.save()
     end
     destroyed = true
-    table.clear(listeners)
-    table.clear(anyListeners)
+    for _, list in ipairs({ listeners, anyListeners, loadedListeners, syncedListeners }) do
+        table.clear(list)
+    end
 end
 
 return Config

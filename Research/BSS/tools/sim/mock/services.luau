@@ -85,7 +85,7 @@ do
     -- players -------------------------------------------------------------------
     local players = service("Players")
     local lp, lpRec = newInst("Player")
-    lpRec.p.Name, lpRec.p.DisplayName, lpRec.p.UserId = SIM_NAME or "TestPlayer", SIM_DISPLAY or "Tester", 111
+    lpRec.p.Name, lpRec.p.DisplayName, lpRec.p.UserId = SIM_NAME or "TestPlayer", SIM_DISPLAY or "Tester", SIM_ID or 111
     lp.Parent = players
     recOf(players).p.LocalPlayer = lp
     SIM.player, SIM.playerRec = lp, lpRec

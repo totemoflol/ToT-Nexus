@@ -1,7 +1,8 @@
 --[[
     Tabs/Config.lua
     The Config tab: Movement and the window's own settings on the left, configs on the right.
-    Configs are saved in ToT Hub's own folder (AtlasX/configs). An Atlas config, pasted or from the
+    Configs are saved in ToT Hub's own folder (AtlasX/configs); accounts that use the same one stay in
+    step (Configuration/ConfigManager.lua). An Atlas config, pasted or from the
     executor's folder, is converted after a question (UI/ConvertDialog.lua).
     The text boxes act when you press Enter.
 ]]
@@ -60,6 +61,7 @@ return function(window, app)
     local profiles = tab:AddSection("Configs", true)
     local selected = Config.currentName()
     local loadedLabel = profiles:AddLabel("Loaded: " .. selected)
+    profiles:AddLabel({ Text = "A change reaches every account on this device that uses the same config within seconds", Sub = true })
     local profileDropdown = profiles:AddDropdown({
         Text = "Selected Config",
         Options = Config.list,
@@ -80,12 +82,17 @@ return function(window, app)
         selected = name
         profileDropdown:Set(name)
     end
+    Config.onLoaded(function(name) -- chosen for this account on another one
+        select(name)
+        loadedLabel:Set("Loaded: " .. name)
+        profileDropdown:Refresh()
+    end)
 
     local main = profiles:AddRow()
     main:AddButton({
         Text = "Load",
         Kind = "primary",
-        Tooltip = "Loads the selected config",
+        Tooltip = "Uses the selected config on this account, now and at every start. Royal Jelly rolls, Auto Build and the delete switches are off afterwards",
         Callback = function()
             local ok, err = Config.load(selected)
             done(ok, "Loaded config " .. selected, err)
@@ -221,7 +228,7 @@ return function(window, app)
         done(ok, "Imported config as " .. tostring(result), result)
     end)
     -- [Atlas] handler 39: type a username, press Enter
-    actionBox(share, "Autoload For Username", "Type a username and press Enter: that player loads the selected config", function(text)
+    actionBox(share, "Autoload For Username", "Type the username of another account and press Enter: it switches to the selected config, within seconds when it is running", function(text)
         local ok, err = Config.setAutoload(text, selected)
         done(ok, "Set autoload for " .. text .. " to " .. selected, err)
     end)

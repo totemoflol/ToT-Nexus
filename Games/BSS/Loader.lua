@@ -4,6 +4,9 @@
     downloads and runs its bundle, so both ways of starting it always give the
     same version.
 
+    It also decides which build an account gets: the test build for the accounts
+    in TESTERS, the normal one for everybody else. Settings are shared by both.
+
     Run by the hub (Loader.lua), or on its own:
         loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/Loader.lua"))()
 
@@ -14,8 +17,13 @@
 local context = ... -- from the hub; nil when run on its own
 
 local BASE = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/"
+-- Who gets the test build, by user id (a name can change).
+local TESTERS = {
+    [4862936905] = true,
+}
 -- The bundle first; Main.lua (downloads the modules one by one) when it is unusable.
 local SOURCES = { "dist/ToTHub.lua", "Main.lua" }
+local TEST_BUILD = "Test/ToTHub.lua"
 local DOWNLOAD_SECONDS = 60 -- how long the hub waits for each step
 local START_SECONDS = 8
 
@@ -41,7 +49,15 @@ local function download(path)
     return chunk
 end
 
-report("Downloading ToT Hub", DOWNLOAD_SECONDS)
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+local tester = TESTERS[game:GetService("Players").LocalPlayer.UserId] == true
+if tester then
+    table.insert(SOURCES, 1, TEST_BUILD) -- when it cannot be used the normal one runs
+end
+
+report(tester and "Downloading ToT Hub Beta" or "Downloading ToT Hub", DOWNLOAD_SECONDS)
 local chunk, problems = nil, {}
 for _, path in ipairs(SOURCES) do
     local problem
@@ -58,7 +74,7 @@ if type(context) == "table" and context.cancelled and context.cancelled() then
     return
 end
 
-report("Starting ToT Hub", START_SECONDS)
+report(tester and "Starting ToT Hub Beta" or "Starting ToT Hub", START_SECONDS)
 local starting, startedAt = true, os.clock()
 task.spawn(function() -- what ToT Hub says it is doing (Loading/Bootstrap.lua)
     while starting do

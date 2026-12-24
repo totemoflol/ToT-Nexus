@@ -81,7 +81,7 @@ return function(window)
     })
 
     local antiLag = tab:AddSection("Less Lag", true)
-    local FOREVER = "Removed for good: switching it off does nothing, it only comes back when you rejoin. "
+    local FOREVER = "Removed for good: when you switch it off, it comes back the next time you join. "
     local HIDDEN = "Hidden for good (not deleted: the game's own scripts still use these and error when they are gone): "
     antiLag:AddSwitch({ Text = "Lowest Graphics", Flag = "antilag.enabled", Tooltip = "Lowest graphics quality, still water, no shadows or fog" })
     antiLag:AddSwitch({ Text = "No Pollen Numbers", Flag = "misc.disablepopups" })

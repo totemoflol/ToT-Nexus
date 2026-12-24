@@ -13,11 +13,12 @@ return {
     Version = BETA and "1.0.0 BETA" or "1.0.0",
     -- the test build (Games/BSS/Test); what only it has: Configuration/Beta.lua
     Beta = BETA,
-    -- Folder (inside the executor workspace) used for configs and caches. The test build has its own,
-    -- so it can never spoil the real settings (Configuration/BetaStart.lua fills it once).
-    Folder = BETA and "AtlasXBeta" or "AtlasX",
-    -- The stable build's folder: also holds the player's own pattern files, for both builds.
+    -- Folders (inside the executor workspace). MainFolder: configs, patterns and each account's own
+    -- settings, for both builds, so that all accounts stay in step whichever build they run. Folder: this
+    -- build's notes (planters, dispensers, used codes, session records).
     MainFolder = "AtlasX",
+    BetaFolder = "AtlasXBeta",
+    Folder = BETA and "AtlasXBeta" or "AtlasX",
     -- Where this build is downloaded from (Auto Rejoin starts it again).
     Address = ROOT .. (BETA and "Test/ToTHub.lua" or "dist/ToTHub.lua"),
     -- Game the feature set targets (Bee Swarm Simulator place id).

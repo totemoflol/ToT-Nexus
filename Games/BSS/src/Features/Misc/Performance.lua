@@ -37,8 +37,8 @@
       antilag.enabled     Atlas "Anti Lag" (readable handler 18): rendering
                           quality Level01, still water, no shadows, no fog,
                           brightness 0, kept that way while on.
-    Removal options cannot be switched off (the switch flips back on) and
-    only undo when you rejoin. Two kinds, chosen by whether the game's own
+    What a removal option took away only comes back when you rejoin; a switch
+    turned off counts from then on. Two kinds, chosen by whether the game's own
     scripts keep using the object (deleting those made the game throw
     "X is not a valid member of Y" errors hundreds of times a second, which
     froze it):
@@ -149,8 +149,8 @@ local function wipeDescendants(key, root, wanted)
     end))
 end
 
--- Binds `flag` to a removal that cannot be taken back: `start` runs once
--- when the switch goes on; switching it off puts it straight back on.
+-- Binds `flag` to a removal that cannot be taken back: `start` runs once when the switch goes on;
+-- switched off, it is off from the next start on.
 local function permanent(flag, label, start)
     local started = false
     Binder.toggle(flag, function()
@@ -161,10 +161,7 @@ local function permanent(flag, label, start)
     end, nil, { automation = false })
     Config.onChanged(flag, function(value)
         if value == false and started then
-            task.defer(function()
-                Config.set(flag, true)
-                Notify.show(label, "Removed for good: it only comes back when you rejoin", 4)
-            end)
+            Notify.show(label, "It comes back when you rejoin", 4)
         end
     end)
 end

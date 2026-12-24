@@ -15,6 +15,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local Hive = require("Game/Hive")
 local HiveComps = require("Game/HiveComps")
@@ -50,6 +51,24 @@ end
 for _, flag in ipairs({ "hive.plancells", "hive.planedits", "hive.strict" }) do
     Config.onChanged(flag, tell)
 end
+
+-- The plan is the same on every account with this config, Auto Build is each account's own. Cells changed
+-- by hand on another account are simply built here too; when a whole other hive was loaded there, nothing
+-- is rolled for it here before the player says so.
+Config.onSynced(function(was)
+    local before = was["hive.plancells"]
+    if type(before) ~= "table" or Config.get("hive.autobuild") ~= true then
+        return
+    end
+    local cells, edits = HivePlans.current()
+    for key, beeType in pairs(cells) do
+        if before[key] ~= beeType and not edits[key] then
+            Config.set("hive.autobuild", false)
+            Logger.warn("Auto Build is off: another account loaded another hive. Press Build here to build it")
+            return
+        end
+    end
+end)
 
 local function map(value)
     return type(value) == "table" and table.clone(value) or {}

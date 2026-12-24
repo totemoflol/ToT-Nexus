@@ -32,7 +32,7 @@ local waiting = false
 
 local function stopBuying(message)
     Logger.warn(message)
-    Config.set("hive.buyslots", false)
+    Config.setLocal("hive.buyslots", false) -- this account's trouble: the others go on
     return false
 end
 
@@ -41,8 +41,7 @@ local function step()
     local before = Hive.unlockedCount()
     if before >= MAX_CELLS then
         Logger.info("Maximum hive slots reached")
-        Config.set("hive.buyslots", false)
-        return false
+        return false -- the switch stays on: other accounts with this config may still need slots
     end
     local cost = GameModules.cost("Hive Slot", "HiveSlot")
     if cost and Player.honey() < cost then

@@ -17,8 +17,8 @@
         }
     dist/ToTHub.lua is this file with every module embedded (built by
     Research/BSS/tools/atlasx_build.py); it ignores Source and needs no extra downloads.
-    Test/ToTHub.lua is the test build: the same, with the features of Configuration/Beta.lua and its
-    own settings folder. When it does not start, the stable build runs instead.
+    Test/ToTHub.lua is the test build: the same, with the features of Configuration/Beta.lua and the
+    same configs. When it does not start, the stable build runs instead.
 
     How modules work
         Every file in src/ is a module. The loader below runs it with its own

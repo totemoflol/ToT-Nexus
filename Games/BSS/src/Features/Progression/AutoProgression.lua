@@ -596,7 +596,7 @@ local function purchaseStep(index, step)
             local category = AutoProgression.category(item)
             if not category then
                 Logger.warn("Unknown progression item: " .. tostring(item))
-                Config.set("progression.enabled", false) -- Atlas turns the toggle off
+                Config.setLocal("progression.enabled", false) -- Atlas turns the toggle off; here only for this account
                 return "stop"
             end
             if not AutoProgression.owns(stats, item, category)

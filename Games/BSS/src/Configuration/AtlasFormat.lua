@@ -42,7 +42,7 @@ local Route = require("Features/Progression/Route")
 local AtlasFormat = {}
 
 -- Same file format as Atlas, saved in ToT Hub's own place (nothing is shared).
-AtlasFormat.Folder = Info.Folder .. "/configs"
+AtlasFormat.Folder = Info.MainFolder .. "/configs"
 AtlasFormat.MAX_NAME_LENGTH = 50
 AtlasFormat.EXTRA_KEY = "atlasx"
 
@@ -51,7 +51,7 @@ function AtlasFormat.configPath(name)
 end
 
 function AtlasFormat.autoloadPath(playerName)
-    return Info.Folder .. "/autoload-" .. tostring(playerName) .. ".json"
+    return Info.MainFolder .. "/autoload-" .. tostring(playerName) .. ".json"
 end
 
 -------------------------------------------------------------------------------
