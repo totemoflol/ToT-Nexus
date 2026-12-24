@@ -1909,6 +1909,9 @@ Also changed (`Features/Quests/QuestFarming.lua`):
 - Ants count as the Ants switch (off by default): only the visit to the platform, unless Auto Ant Challenge is on.
 - With nothing to farm the Quests tab and the log name every open task and why it is skipped (switch off, giver not ticked, no mob up, bees, not doable).
 Offline scene `tokentask` (fails on the old code).
+Live (totemoflol, build 3ac4c92): Skirmish picked at the start, flown to Mushroom Field, its pollen 3.4M -> 42.7M of 313.8M in 106 s, no errors; the old build in the
+same client had failed every 5 s. Honey there about 0.9M a second (Rose 12 to 18M): the quest pays 472.5M honey, a Red Extract and maybe a Gifted Diamond egg.
+NOT seen live: the ladybug part, a token task, turning it in. The main's disconnect at 15:38 was "joined from another device" (DisconnectEvicted), no kick.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
