@@ -2583,6 +2583,19 @@ function SCENES.fieldtrial()
     end
     play(10)
     SIM.check("in turns, three times", table.concat(order, ", "):find(("Pepper Patch, Rose Field, Strawberry Field, "):rep(3), 1, true) ~= nil)
+    -- a try ends at the hive: from there to the next field, not back to the old one first
+    local ended, back, tries = nil, 0, 0
+    for _, entry in ipairs(SIM.logs) do
+        local field = entry.text:match("Field Choice: (.+) made ")
+        if field then
+            ended = field
+            tries += 1
+        elseif ended and entry.text:find("[Tween OK] reached", 1, true) then
+            back += entry.text:find("reached " .. ended, 1, true) and 1 or 0
+            ended = nil
+        end
+    end
+    SIM.check(("a try that ended at the hive: straight to the next field (%d of %d went back first)"):format(back, tries), tries >= 9 and back == 0)
     SIM.check("each was tried", FieldTrial.rate("Pepper Patch") ~= nil and FieldTrial.rate("Rose Field") ~= nil and FieldTrial.rate("Strawberry Field") ~= nil)
     SIM.check("the rates are what they made", FieldTrial.rate("Rose Field") > 70000 and FieldTrial.rate("Rose Field") < 98000 and FieldTrial.rate("Pepper Patch") > 20000 and FieldTrial.rate("Pepper Patch") < 50000)
     SIM.check("the one that pays most is kept", Autofarm.currentField() == "Rose Field")

@@ -603,14 +603,25 @@ function Autofarm.run(job)
     if not Fields.contains(field, Player.position(), -2) then
         Runner.setStatus("Travelling to " .. field)
         local center = Fields.center(field)
+        -- another field can be wanted on the way (Field Choice ended a try at the hive, a quest is done): then there at once
+        local nextLook = 0
+        local function wanted()
+            if os.clock() >= nextLook then
+                nextLook = os.clock() + 0.25
+                if Autofarm.currentField() ~= field then
+                    return false
+                end
+            end
+            return continue()
+        end
         local arrived, reason
         if Config.get("combat.avoidmobs") and #MobAvoidance.threats(field, true) > 0 then
             -- a mob there: to the middle, never into it
-            arrived, reason = MobAvoidance.flyToMiddle(field, continue, field)
+            arrived, reason = MobAvoidance.flyToMiddle(field, wanted, field)
         else
             arrived, reason = Movement.to(center + Vector3.new(0, 3, 0), {
                 tolerance = 8,
-                shouldContinue = continue,
+                shouldContinue = wanted,
                 label = field,
             })
         end

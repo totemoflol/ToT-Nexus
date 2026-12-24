@@ -12,6 +12,7 @@
     A field nobody farmed for a day is tried again, and all of them once more when the hive has changed.
 
         local field, try, tries = FieldTrial.choose(ranked, hive)      -- the last two while it is trying
+        FieldTrial.ended()           true once after a try has ended: time to choose
         FieldTrial.rate(field)       honey a second there, or nil while that is not known
         FieldTrial.stop()            the player chooses the field
 
@@ -52,6 +53,7 @@ local current = nil -- the field that is measured; nil between two tries
 local farmed = nil -- the one choose() named last
 local last = nil -- the look before: { at, honey, pollen, converting }
 local made = { seconds = 0, honey = 0, pollen = 0 } -- in the trips to the hive so far
+local over = false -- a try has ended since choose() was asked last
 
 local function path()
     return Info.Folder .. "/cache/fieldtrial-" .. Player.get().Name .. ".json"
@@ -144,6 +146,12 @@ function FieldTrial.choose(ranked, hive)
     return best
 end
 
+function FieldTrial.ended()
+    local answer = over
+    over = false
+    return answer
+end
+
 function FieldTrial.stop()
     current, farmed, last = nil, nil, nil
 end
@@ -203,7 +211,7 @@ function FieldTrial.step()
     last = { at = now, honey = honey, pollen = pollen, converting = converting }
     if try.seconds >= FieldTrial.LEAST and backFromHive or try.seconds >= FieldTrial.MOST and not converting then
         finish(current, try, pollen)
-        current, last = nil, nil -- the next look of Field Choice says how it goes on
+        current, last, over = nil, nil, true -- the next look of Field Choice says how it goes on
     end
 end
 
