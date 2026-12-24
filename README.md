@@ -6,9 +6,12 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/
 
 The loader finds the game you are in and runs its script. In any other game it lists the supported ones.
 In Bee Swarm it also decides which build an account gets: the beta for the user ids in `TESTERS`
-(`Games/BSS/Loader.lua`), the normal one for everybody else. Both use the same configs. Running copies look for a new
-version of their build every few minutes and restart into it. A new beta (`Games/BSS/Test/`) on `main` reaches the
-testers; a release (`atlasx_build.py --release`, which also writes `Games/BSS/dist/`) reaches every player.
+(`Games/BSS/Loader.lua`), the normal one for everybody else. Both use the same configs. A new beta
+(`Games/BSS/Test/`) on `main` reaches the testers; a release (`atlasx_build.py --release`, which also writes
+`Games/BSS/dist/`) reaches every player.
+
+Every game has its own version number. Running copies look at `main` every 20 seconds and restart when the number of
+their own game (and build) is another one, so a push for one game leaves the others alone.
 
 ```
 Loader.lua            start here; its address must not change
@@ -24,16 +27,20 @@ Games/
     Test/                 the beta, one file and its version number (generated)
     Main.lua, src/        its source
     Hive Monitor/
-  IPG/                  Idle Potato Game (MainScript.lua is what the hub runs)
+  IPG/                  Idle Potato Game
+    MainScript.lua        what the hub runs, one file (generated)
+    Version.lua           its number (generated)
+    src/                  its source
   ACO/                  AFK Clone Obby
     Main.lua              what the hub runs, one file (generated)
+    Version.lua           its number (generated)
     src/                  its source; the window comes from BSS/src/UI
   RB/                   RAGDOLL BEASTS (Fly.lua, run on its own; not in the hub)
 Assets/               ToT.png, the badge on the toggle button
 Research/             nothing in here is loaded by a player
   BSS/atlas/            recovered script and notes
   BSS/tools/            build script, offline tests (sim/), route recorder
-  ACO/build.py          builds Games/ACO/Main.lua
+  build.py              builds the scripts of ACO and IPG and raises their numbers
   Idle Dinosaur/        UI and design documents
   Old Loader/           the loader before version 2.0 and its script library
 Misc/                 one file that forwards the old Bee Swarm address to the new one
@@ -41,4 +48,5 @@ Misc/                 one file that forwards the old Bee Swarm address to the ne
 
 ## Adding a game
 
-Put its files in `Games/<name>/` and add an entry to `Loader/Catalog.lua`.
+Put its source in `Games/<name>/src/`, add it to `GAMES` in `Research/build.py` and to `Loader/Catalog.lua`. For updates by
+itself it starts `Loading/VersionWatch` like `Games/IPG/src/Main.lua` does.

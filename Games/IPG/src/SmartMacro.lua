@@ -10,6 +10,7 @@
 -- So: on every update from the server sell everything, put the cash into whatever
 -- earns itself back before the run ends, keep the rest, prestige.
 local Tato = getgenv().Tato
+local Window = getgenv().Window
 local RunService = game:GetService("RunService")
 
 local Smart = {}
@@ -249,7 +250,7 @@ local function run(alive)
     local genRate, goldenRate, income = nil, nil, 0
     local earned, runs, begun, finished, lastPoints = 0, 0, os.clock(), os.clock(), 0
     local ending, lastTry, lastSay = false, 0, 0
-    local lastPotion = -math.huge
+    local lastPotion = getgenv().ToTIdlePotatoPotion or -math.huge -- also from before a restart
 
     local function reset()
         owned, levels, sent, pending = {}, {}, {}, {}
@@ -453,6 +454,7 @@ local function run(alive)
         end
         if options.potions and os.clock() - lastPotion >= 298 then
             lastPotion = os.clock()
+            getgenv().ToTIdlePotatoPotion = lastPotion
             fire("UsePotion", "potion_production")
             fire("UsePotion", "potion_golden")
         end

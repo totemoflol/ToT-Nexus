@@ -150,6 +150,7 @@ return {
     "Loading/Bootstrap",
     "Loading/Pacer",
     "Loading/Updater",
+    "Loading/VersionWatch",
     "Tabs/Accounts",
     "Tabs/Combat",
     "Tabs/Config",

@@ -3,7 +3,7 @@
     The number of the normal build (dist/ToTHub.lua); the test build's is in Games/BSS/Test/Version.lua.
     Copies that are running read their file on GitHub and restart into a new version
     (Loading/Updater.lua), so it goes to the main branch together with its bundle.
-    Build: 1adab2ceddfafb89
+    Build: 0f904af2b1933346
 ]]
 
-return "1.1.0"
+return "1.1.1"

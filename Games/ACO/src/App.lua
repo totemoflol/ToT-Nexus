@@ -1,7 +1,9 @@
 --[[
     App.lua
-    Starts the script: settings, window, autopilot, tabs. Returns the handle that Main.lua keeps in
-    getgenv().ToTCloneObby.
+    Starts the script: settings, window, autopilot, tabs, the look for new versions. Returns the handle that
+    Main.lua keeps in getgenv().ToTCloneObby.
+
+        launcher = { status = function(text) end, run = Main.lua's run, update = { From, Hidden, Minimized } or nil }
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -16,9 +18,11 @@ local Pacer = require("Loading/Pacer")
 local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local Util = require("Core/Util")
+local VersionWatch = require("Loading/VersionWatch")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
 local TABS = { "Home", "Autopilot", "Settings" }
+local WAIT_MOST = 60 -- s a new version waits for the end of a run
 
 -- What the window remembers (UI/Library.lua).
 local State = {}
@@ -46,7 +50,8 @@ function State.set(kind, key, value)
     end
 end
 
-return function(status)
+return function(launcher)
+    local update = launcher.update or {}
     Config.load()
     Theme.apply(Config.get("ui.theme"))
     local width, height = Config.get("ui.width"), Config.get("ui.height")
@@ -62,8 +67,13 @@ return function(status)
         Config.set("ui.width", math.floor(size.X))
         Config.set("ui.height", math.floor(size.Y))
     end
+    if update.Hidden then -- as it was before the update
+        window:SetVisible(false)
+    elseif update.Minimized then
+        window:SetMinimized(true)
+    end
 
-    status("Reading the game")
+    launcher.status("Reading the game")
     -- the game's modules are read by a thread of their own: they can take away the rights to draw
     local brain, problem
     task.spawn(function()
@@ -86,8 +96,27 @@ return function(status)
         error("The game could not be read: " .. (problem or "it took too long"), 0)
     end
 
+    local runs = 0 -- finished when a new version was there
+    local watch = VersionWatch.new({
+        Number = Info.Version,
+        VersionFile = Info.VersionFile,
+        Build = Info.Build,
+        BadKey = "ToTCloneObbyBadVersion",
+        Say = Logger.info,
+        Ready = function(waited)
+            if waited < 0.1 then
+                runs = brain.info.runs
+            end
+            return not Config.get("auto.run") or brain.info.runs > runs or waited >= WAIT_MOST
+        end,
+        Handover = function()
+            return { Hidden = not window.Visible, Minimized = window.Minimized }
+        end,
+        Again = launcher.run,
+    })
+
     local closed = false
-    local app = {}
+    local app = { watch = watch }
     function app.unload()
         if closed then
             return
@@ -135,6 +164,13 @@ return function(status)
         window:SetStatus(brain.info.status, brain.info.kind)
     end)
     Pacer.complete()
+    if update.From and update.From ~= Info.Version then
+        Logger.info(("Updated from version %s to %s"):format(update.From, Info.Version))
+        window:Notify(Info.Name, ("Updated to version %s"):format(Info.Version), 6)
+    end
+    TaskManager:Spawn("updater", function()
+        watch:Run()
+    end)
 
     return {
         Version = Info.Version,

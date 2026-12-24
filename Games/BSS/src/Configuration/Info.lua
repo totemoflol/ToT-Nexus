@@ -8,7 +8,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local BETA = require("Configuration/Channel") == "beta"
 local VERSION = require("Configuration/Version")
-local ROOT = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/"
+local FILE = BETA and "Games/BSS/Test/ToTHub.lua" or "Games/BSS/dist/ToTHub.lua"
 
 return {
     Name = "ToT Hub",
@@ -22,10 +22,11 @@ return {
     MainFolder = "AtlasX",
     BetaFolder = "AtlasXBeta",
     Folder = BETA and "AtlasXBeta" or "AtlasX",
-    -- Where this build is downloaded from (Auto Rejoin and Loading/Updater start it again), and the version
-    -- it has there.
-    Address = ROOT .. (BETA and "Test/ToTHub.lua" or "dist/ToTHub.lua"),
-    VersionAddress = ROOT .. (BETA and "Test/Version.lua" or "src/Configuration/Version.lua"),
+    -- Where this build is in the repository, with the version it has there (Loading/Updater), and where it
+    -- is started from again (Auto Rejoin).
+    File = FILE,
+    VersionFile = BETA and "Games/BSS/Test/Version.lua" or "Games/BSS/src/Configuration/Version.lua",
+    Address = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/" .. FILE,
     -- Game the feature set targets (Bee Swarm Simulator place id).
     PlaceIds = { 1537690962 },
 }

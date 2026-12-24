@@ -36,9 +36,11 @@ local function values(of)
 end
 local was, name, old = values(config.snapshot()), config.currentName(), getgenv().AtlasX
 SIM.check("the one players have runs", old.Version:find(before, 1, true) == 1)
+local files = {}
 for _, path in ipairs({ "dist/ToTHub.lua", "Test/ToTHub.lua", "src/Configuration/Version.lua", "Test/Version.lua" }) do
-    SIM.http[ROOT .. path] = SIM.http["new:" .. path]
+    files["Games/BSS/" .. path] = SIM.http["new:" .. path]
 end
+SIM.push(files)
 local errors = #ERRORS
 SIM.run(420, 1 / 10)
 local handle = getgenv().AtlasX

@@ -1,5 +1,5 @@
 -- The AFK Clone Obby script (Games/ACO/Main.lua) in a small copy of its game: two rooms, a shop and clones that pay.
--- STYLE = "Tween" or "Walk". Says nothing about the real courses or what the real server accepts.
+-- STYLE = "Tween" or "Walk"; UPDATE = true: only what new versions on GitHub do to it. Says nothing about the real courses or what the real server accepts.
 STYLE = STYLE or "Tween"
 local mk = SIM.w.mk
 local gameRec = recOf(game)
@@ -256,6 +256,55 @@ if not hub then
     return
 end
 local config, info = hub.Config, hub.Brain.info
+if UPDATE then
+    local BUILD, VERSION, OTHER = "Games/ACO/Main.lua", "Games/ACO/Version.lua", "Games/BSS/Test/Version.lua"
+    local current = SIM.fileAt(SIM.commit, BUILD)
+    local number = current:match("^%-%- ToT Hub ([%d%.]+),")
+    local function release(version, build)
+        SIM.push({ [VERSION] = 'return "' .. version .. '"', [BUILD] = build or (current:gsub(number:gsub("%.", "%%."), version)) }, 300)
+    end
+    local function windows()
+        return select(2, SIM.guis():gsub("ToTCloneObby%f[^%w]", ""))
+    end
+    SIM.check("it knows its number", hub.Version == number and tostring(hub.Window.Version):find(number, 1, true) ~= nil)
+    config.set("auto.speed", 45)
+    config.set("auto.run", true)
+    config.set("ui.buttonspot", { 0.25, 0, 0.5, 0 })
+    hub.Window:SetVisible(false)
+    SIM.push({ [OTHER] = 'return "99.0.1"', ["Games/BSS/Test/ToTHub.lua"] = "-- ToT Hub 99.0.1, test build" })
+    SIM.run(60, 1 / 30)
+    SIM.check("another game's push is not ours", getgenv().ToTCloneObby == hub and SIM.asked[SIM.RAW .. SIM.commit .. "/" .. BUILD] == nil)
+    release("99.0.1")
+    local at, runs = NOW, #finishes
+    SIM.runUntil(function()
+        return getgenv().ToTCloneObby ~= hub and getgenv().ToTCloneObby ~= nil
+    end, 90)
+    local new = getgenv().ToTCloneObby
+    SIM.print(("it runs %.0f s after the push, %d runs were finished meanwhile"):format(NOW - at, #finishes - runs))
+    SIM.check("the new version runs, after the end of a run", new and new ~= hub and new.Version == "99.0.1" and #finishes > runs)
+    SIM.run(20, 1 / 30)
+    SIM.check("one window, hidden as before", windows() == 1 and not new.Window.Visible)
+    SIM.check("the same settings, and at work", new.Config.get("auto.speed") == 45 and new.Config.get("auto.run") == true and new.Brain.info.runs > 0
+        and new.Config.get("ui.buttonspot")[1] == 0.25)
+    SIM.check("it says so", SIM.logged("Updated from version " .. number .. " to 99.0.1") ~= nil)
+    release("99.0.2", "-- ToT Hub 99.0.2, AFK Clone Obby\nif true then\ngetgenv().ToTCloneObby.Stop() error('it breaks')\nend")
+    SIM.run(90, 1 / 30)
+    local back = getgenv().ToTCloneObby
+    SIM.check("one that breaks: the one before goes on", back and back ~= new and back.Version == "99.0.1" and windows() == 1 and SIM.logged("Version 99.0.2 did not start") ~= nil)
+    SIM.check("it is not tried again", SIM.asked[SIM.RAW .. SIM.commit .. "/" .. BUILD] == 1)
+    back.Window:SetVisible(true)
+    back.Window.TabsByName.Settings:Select()
+    SIM.run(6)
+    SIM.check("Settings says why", SIM.find(back.Window.Gui, function(object)
+        return object:IsA("TextLabel") and object.Text:find("99.0.2 does not start here", 1, true) ~= nil
+    end) ~= nil)
+    back.Stop()
+    SIM.run(60, 1 / 10)
+    SIM.check("closed is closed", windows() == 0)
+    SIM.printLogs(1, 30)
+    SIM.report()
+    return
+end
 SIM.run(3)
 SIM.check("nothing runs by itself", #finishes == 0 and wallet == 6000)
 config.set("auto.style", STYLE)

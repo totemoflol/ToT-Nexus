@@ -14,8 +14,9 @@ What passes here still has to be looked at in the game: map, server and looks ar
 import argparse, concurrent.futures, functools, json, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
+sys.path[:0] = [os.path.dirname(HERE), os.path.normpath(os.path.join(HERE, *['..'] * 3))]
 import atlasx_build  # noqa: E402
+import build as other_games  # noqa: E402  (Research/build.py)
 
 SOURCE = os.path.normpath(os.path.join(HERE, *['..'] * 4, 'Games', 'BSS'))
 RAW = 'https://raw.githubusercontent.com/totemoflol/ToT-Nexus/'
@@ -49,6 +50,12 @@ def candidates():
 
 
 @functools.lru_cache(None)
+def other_candidates():
+    """The same for the scripts of the other games: { path in the repository: text }."""
+    return {path: text for game in other_games.GAMES for path, text in other_games.candidate(game)[0].items()}
+
+
+@functools.lru_cache(None)
 def published():
     """What players have now: the builds and version files on GitHub's main branch, as last fetched."""
     found = {}
@@ -74,8 +81,9 @@ def run(test, pre='', dist=False, source=SOURCE, pictures=None):
         for path, text in candidates().items():
             files[RAW + 'main/Games/BSS/' + path] = text
     top = os.path.join(HERE, *['..'] * 4)
-    for path in ('Games/ACO/Main.lua', 'Loader.lua', 'Loader/Catalog.lua', 'Loader/Interface.lua', 'Loader/Whitelist.lua'):
+    for path in ('Loader.lua', 'Loader/Catalog.lua', 'Loader/Interface.lua', 'Loader/Whitelist.lua'):
         files[RAW + 'main/' + path] = read(os.path.join(top, *path.split('/')))
+    files.update({RAW + 'main/' + path: text for path, text in other_candidates().items()})
     if test == 'broken':
         url, text = previous_build()
         files[url] = text
@@ -159,12 +167,16 @@ def whole_round():
         ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ' BETA = true'))]
     jobs += [('update', 'CASE = "%s"' % case, True) for case in (
         'same', 'new', 'new" BETA = "yes', 'quiet', 'busy', 'busy" FOREVER = "yes', 'typing', 'broken',
-        'broken" BREAKS = "compile', 'older', 'off', 'shared', 'gone', 'offline',
+        'broken" BREAKS = "compile', 'older', 'off', 'shared', 'gone', 'offline', 'refused', 'nobuild',
         'other', 'other" BETA = "yes')]
+    jobs += [('cloneobby', 'UPDATE = true', False), ('idlepotato', '', False)]
     jobs += [('upgrade', '', True), ('upgrade', 'BETA = true', True)]
     old = atlasx_build.stale(SOURCE, ('src/Manifest.lua',) + atlasx_build.TEST_FILES)
     good = not old
     print('%-5sthe test build is made from these sources %s' % ('FAIL' if old else 'ok', ' '.join(old)), flush=True)
+    for game in other_games.GAMES: # built only when that game is to change, so this is no mistake
+        if other_games.built(game) != other_games.candidate(game)[0]:
+            print('     (%s: tested as it would be built now, its players have an earlier one)' % game, flush=True)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         work = [(job, pool.submit(configs, *job[1:]) if job[0] == 'configs' else pool.submit(run, *job))
                 for job in jobs]

@@ -13,12 +13,72 @@
         SIM.open("Farming", "Field")    goes to a control the way the search does: its tab, its folder,
                                         its mini windows. Returns its frame
         SIM.panel("Farming", "Make Honey")  opens that mini window (and those it is opened from)
+        SIM.push({ [path] = text }, 300)    a commit on GitHub's main branch; the raw files of "main" are the
+                                        old ones for that many seconds more (0). SIM.commit is the last one,
+                                        SIM.HEAD the address that tells it, SIM.asked[url] how often it was
+                                        asked for; SIM.refused = true: that address answers nothing
         SIM.check("what", ok)           one expectation
         SIM.report()                    last line of every test: the errors so far
 ]]
 
 local BASE = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/"
 SIM.http["https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Assets/ToT.png"] = "\137PNG\r\n\26\n(the picture)"
+
+-- GitHub: SIM.http holds the files as they are on main
+do
+    local RAW = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/"
+    SIM.HEAD = "https://github.com/totemoflol/ToT-Nexus/info/refs?service=git-upload-pack"
+    SIM.RAW = RAW
+    local changed, parent = {}, {} -- by commit: the files that are another text than in the one after or before it
+    local count = 0
+    local function newCommit()
+        count += 1
+        local id = ("%040x"):format(0xabcdef00 + count)
+        changed[id], parent[id] = {}, SIM.commit
+        SIM.commit = id
+        return id
+    end
+    newCommit()
+    function SIM.push(files, late)
+        local before = SIM.commit
+        for path in pairs(files) do
+            changed[before][path] = SIM.fileAt(before, path) or false
+        end
+        newCommit()
+        for path, text in pairs(files) do
+            changed[SIM.commit][path] = text
+            if (late or 0) > 0 then
+                task.delay(late, function()
+                    SIM.http[RAW .. "main/" .. path] = text
+                end)
+            else
+                SIM.http[RAW .. "main/" .. path] = text
+            end
+        end
+        return SIM.commit
+    end
+    function SIM.fileAt(commit, path)
+        while commit do
+            local text = changed[commit][path]
+            if text ~= nil then
+                return text or nil
+            end
+            commit = parent[commit]
+        end
+        return SIM.http[RAW .. "main/" .. path] -- never changed
+    end
+    SIM.httpHandler = function(url)
+        if url == SIM.HEAD then
+            return not SIM.refused and ("001e# service=git-upload-pack\n00000159%s HEAD\0multi_ack agent=git\n0049%s refs/heads/main-old\n003d%s refs/heads/main\n0000"):format(
+                SIM.commit, ("%040x"):format(7), SIM.commit) or nil
+        end
+        local commit, path = url:sub(#RAW + 1):match("^(%x+)/(.+)$")
+        if url:sub(1, #RAW) == RAW and commit and changed[commit] then
+            return SIM.fileAt(commit, path)
+        end
+        return nil
+    end
+end
 
 do
     -- the app's own module loader becomes SIM.require

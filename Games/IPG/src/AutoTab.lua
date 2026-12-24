@@ -1,5 +1,6 @@
 -- AutoTab.lua | Auto Clicker
 local Tato = getgenv().Tato
+local Window = getgenv().Window
 
 local AutoTab = Window:CreateTab("Auto", "circuit-board")
 Tato.header(AutoTab, "Auto Clicker")

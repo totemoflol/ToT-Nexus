@@ -10,7 +10,7 @@
     TOUCH = true makes the device a phone without a keyboard.
 ]]
 
-SIM = { sent = {}, http = {}, invoke = {}, fired = {}, teleports = {}, cores = {}, slow = {}, layoutEvery = 1 }
+SIM = { sent = {}, http = {}, asked = {}, invoke = {}, fired = {}, teleports = {}, cores = {}, slow = {}, layoutEvery = 1 }
 do
     local gameInst, gameRec = newInst("DataModel")
     gameRec.p.Name = "Game"
@@ -40,6 +40,7 @@ do
     M("BindToClose", function() end)
     local function httpGet(_, url)
         STAT.http = (STAT.http or 0) + 1
+        SIM.asked[url] = (SIM.asked[url] or 0) + 1
         if SIM.httpDelay ~= 0 then
             task.wait(SIM.httpDelay or 0.05)
         end

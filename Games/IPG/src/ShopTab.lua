@@ -1,5 +1,6 @@
 -- ShopTab.lua | Shop auto-buyers
 local Tato = getgenv().Tato
+local Window = getgenv().Window
 
 local ShopTab = Window:CreateTab("Shop", "cake-slice")
 

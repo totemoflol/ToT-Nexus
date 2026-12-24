@@ -1,5 +1,6 @@
 -- BoostsTab.lua | Free boosts, join claims, auto potion use
 local Tato = getgenv().Tato
+local Window = getgenv().Window
 local Gamedata = getgenv().Gamedata or { KnownIds = { ShopItems = {
     "potion_production", "potion_luck", "potion_golden", "potion_click",
 } } }

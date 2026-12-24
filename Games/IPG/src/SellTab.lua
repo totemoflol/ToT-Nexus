@@ -1,5 +1,6 @@
 -- SellTab.lua | Auto Sell
 local Tato = getgenv().Tato
+local Window = getgenv().Window
 
 local SellTab = Window:CreateTab("Sell", Tato.Icon)
 Tato.header(SellTab, "Auto Sell")

@@ -1,5 +1,6 @@
 -- MiscTab.lua | Misc utilities
 local Tato = getgenv().Tato
+local Window = getgenv().Window
 
 local MiscTab = Window:CreateTab("Misc", "app-window")
 
@@ -50,7 +51,7 @@ MiscTab:CreateSection("Stats HUD")
 
 local UserInputService = game:GetService("UserInputService")
 
-local hud = Instance.new("Frame")
+local hud = Tato.keep(Instance.new("Frame"))
 hud.Visible = false
 hud.Active = true
 hud.AnchorPoint = Vector2.new(1, 0)
@@ -122,7 +123,7 @@ do
             startPos = hud.Position
         end
     end)
-    UserInputService.InputChanged:Connect(function(input)
+    Tato.keep(UserInputService.InputChanged:Connect(function(input)
         if not dragging then return end
         if input.UserInputType == Enum.UserInputType.MouseMovement
             or input.UserInputType == Enum.UserInputType.Touch then
@@ -131,13 +132,13 @@ do
                 startPos.X.Scale, startPos.X.Offset + delta.X,
                 startPos.Y.Scale, startPos.Y.Offset + delta.Y)
         end
-    end)
-    UserInputService.InputEnded:Connect(function(input)
+    end))
+    Tato.keep(UserInputService.InputEnded:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
             or input.UserInputType == Enum.UserInputType.Touch then
             dragging = false
         end
-    end)
+    end))
 end
 
 local hudOn = false

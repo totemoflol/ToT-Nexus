@@ -4,6 +4,13 @@ getgenv().Tato = Tato
 
 Tato.Icon = 4483362458
 
+-- Frames and connections a tab makes outside the window: they go when the script is started again
+Tato.kept = {}
+function Tato.keep(item)
+    table.insert(Tato.kept, item)
+    return item
+end
+
 -- Remotes folder, resolved lazily so loading this lib never blocks on
 -- replication (first fire/invoke waits instead)
 local Remotes = nil

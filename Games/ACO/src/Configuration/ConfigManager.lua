@@ -39,7 +39,7 @@ local DEFAULTS = {
     ["ui.lasttab"] = "Home",
     ["ui.folders"] = {},
     ["ui.windowplace"] = {},
-    ["ui.buttonplace"] = {},
+    ["ui.buttonspot"] = {},
     ["ui.width"] = 0,
     ["ui.height"] = 0,
 }

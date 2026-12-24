@@ -1,5 +1,6 @@
 -- MacroTab.lua | Versatile macro + legacy timed macros
 local Tato = getgenv().Tato
+local Window = getgenv().Window
 local Gamedata = getgenv().Gamedata or { KnownIds = { ClickUpgrades = {} } }
 
 local MacroTab = Window:CreateTab("Macro", "bitcoin")

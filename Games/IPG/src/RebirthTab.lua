@@ -1,5 +1,6 @@
 -- RebirthTab.lua | Ascension & Prestige loops
 local Tato = getgenv().Tato
+local Window = getgenv().Window
 
 local RebirthTab = Window:CreateTab("Rebirths", "aperture")
 RebirthTab:CreateSection("Ascension")

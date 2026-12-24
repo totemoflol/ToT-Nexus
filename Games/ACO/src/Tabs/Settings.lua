@@ -5,6 +5,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Info = require("Configuration/Info")
 local Logo = require("UI/Logo")
 local Theme = require("UI/Theme")
 
@@ -21,5 +22,10 @@ return function(window, _, app)
     use:AddKeybind({ Text = "Toggle Key", Flag = "ui.togglekey" })
     use:AddSwitch({ Text = "Mini Status", Flag = "ui.ministatus", Tooltip = "While the window is hidden, the round button shows what the autopilot is doing" })
     use:AddSwitch({ Text = "Messages", Flag = "ui.notifications" })
+    use:AddLabel({ Text = "Version " .. Info.Version, Sub = true })
+    local updates = use:AddLabel({ Text = app.watch:Status(), Sub = true })
+    tab:Loop("ui.version", 5, function()
+        updates:Set(app.watch:Status())
+    end)
     use:AddButton({ Text = "Close ToT Hub", Kind = "danger", Confirm = "Press again to close", Callback = app.unload })
 end

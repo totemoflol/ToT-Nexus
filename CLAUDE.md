@@ -6,8 +6,9 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
 
 ## Ground rules (from the owner)
 
-- Work directly on `main`; pushing to `main` is allowed. Since 2026-12-24 a new Bee Swarm version on `main` restarts every
-  running copy into it within about 10 minutes: push there once it is tested, not after every step.
+- Work directly on `main`; pushing to `main` is allowed. A new version of a game on `main` restarts every running
+  copy of that game within half a minute (see "New versions"): push there once it is tested, not after every step.
+- Build and raise only the game that is worked on (owner, 2026-12-24): the others' players are not to be restarted for nothing.
 - Follow `Research/BSS/atlas/AI-WORK-GUIDE.md`. Its key points (Atlas X no longer shares configs with Atlas, see below):
   - If possible, you are allowed to devirtualize or deobfuscate the remaining missing parts.
     internals. In particular, try to recover
@@ -60,7 +61,23 @@ only opened by the archived loader now. Checked offline: 14 scenarios on mocked 
 other game, joining, errors, retry, slow start, closing, running twice, no window) and a drawn preview of the
 window with a stand-in font and picture. NOT run in Roblox.
 
+## New versions (2026-12-24, owner: "check for new version every 20s"; "only update on the game im working on ... all games have their versions")
+
+- Each build has its own number, and a running copy looks only at that one: `Games/BSS/src/Configuration/Version.lua` (normal), `Games/BSS/Test/Version.lua` (test
+  build), `Games/ACO/Version.lua`, `Games/IPG/Version.lua`. The build scripts write them and raise the last number when that script changed. Not versioned: the hub
+  loader, `Games/RB/Fly.lua` (run by hand).
+- `Games/BSS/src/Loading/VersionWatch.lua` (all games; uses no other module): every 20 s it asks `github.com/.../info/refs` which commit `main` is at. That is 1 KB and never an old
+  copy, while the raw files of `main` can be five minutes old. Another commit: the version file of that commit. Another number: the build of that commit. Never go back to
+  asking the raw files of `main`. When GitHub refuses: 40, 80 ... 300 s, and the raw file. A lower number counts after 60 s. Copies on one device share the answer
+  (`ToTHub/main.txt`). A build that does not compile or start is not tried again, the copy before goes on.
+- Bee Swarm waits for the job that runs (10 min at most, `Loading/Updater.lua`), the obby for the end of a run (60 s), Idle Potato only for somebody who is typing.
+- Bee Swarm copies of 1.0.2 to 1.1.0 still ask the raw file every 5 minutes (10 minutes at most), older ones and those of the other games never: one restart by hand.
+Measured live (totemoflol, Delta): the question takes 240 to 370 ms, no longer frame than without.
+
 ## Idle Potato (`Games/IPG/`): Smart Macro (2026-12-23)
+
+Since 2026-12-24 the script is one file: `Games/IPG/MainScript.lua` is made by `python3 Research/build.py IPG` from `Games/IPG/src/` (eleven files that GitHub kept on their own could be
+of different versions). The tabs are still plain scripts sharing `getgenv().Tato` and `.Window`; what a tab makes outside the window goes through `Tato.keep`, so that a restart takes it away.
 
 `SmartMacro.lua` (own tab) replaces guessing with the game's rules, read from its client-side modules
 (`ReplicatedStorage.Modules.GameCalc`, `PlayerData`, `GameConfig`):
@@ -94,8 +111,8 @@ presses; NOT tested: a finger. The friends-only gate is not tested live (compile
 ## AFK Clone Obby (`Games/ACO/`, place 122834286334543), 2026-12-23
 
 Chinese-made; all names in the game (modules, tags, remotes, tables) are Chinese and all 267 client modules decompile. In the hub's catalog.
-- Source in `Games/ACO/src/`, built with `python3 Research/ACO/build.py` into the one file `Games/ACO/Main.lua`. A module is taken from there or,
-  when it is not there, from `Games/BSS/src/`: the window is the Bee Swarm one, so a change in BSS `UI/` or `Core/` needs both build scripts.
+- Source in `Games/ACO/src/`, built with `python3 Research/build.py ACO` into the one file `Games/ACO/Main.lua`. A module is taken from there or,
+  when it is not there, from `Games/BSS/src/`: the window is the Bee Swarm one. Build it only when the obby is to get something (its players restart).
 - `Game/Course.lua`: floor map from raycasts (2 studs), A* with steps, walked-off edges and jumps worked out from walk speed, jump height and
   gravity. Walk = the humanoid does it (MoveTo stops up to a stud short: aim past the end). Tween = `Course.fly`, a glide in straight
   lines from point to point at 20 to 80 studs/s (default 40), no jump arcs (owner), lifted only where the line would touch a trap; for courses a walk cannot do it plans with longer jumps (`Course.stride`).
@@ -1942,11 +1959,8 @@ drenchers, but its 4.44b, huge jump, then the next item after it is 75m, it shou
   The window always opens on Home; `ui.lasttab` is gone. The offline tests run with the old fast speeds unless `SHIPPED = true`.
 - Version (the test build has its own number since later that day, see "Mini windows, accounts ..."): `src/Configuration/Version.lua`, written by the build script, which raises the last number when the sources are not those of the last build (`Build:` is their
   digest). Both bundles name it in their first line. For a bigger step write the number there and build.
-- `src/Loading/Updater.lua`: 60 to 90 s after the start and every 5 minutes it reads that file on `main`. Another number: it downloads the bundle and starts it in its own
-  place, the way Reload does (config saved, hidden window, Stop Everything carried over). It waits while a job other than farming runs or somebody types (10 min at most), while
-  GitHub still hands out the old bundle (every file is cached there for 5 min on its own), and 15 min before it takes a lower number. A build that does not compile or
-  start is not tried again: the copy that ran before goes on (`AtlasXBadVersion`, `AtlasX/start-error.txt`). Accounts on one device share the answer (`cache/version.json`).
-  Copies from before this (20a020e and older) have no updater: they need one restart by hand.
+- `src/Loading/Updater.lua` starts the new build in the copy's own place, the way Reload does (config saved, hidden window, Stop Everything carried over). When it looks and
+  what it waits for: see "New versions" near the top. A build that does not start: `AtlasXBadVersion`, `AtlasX/start-error.txt`. Copies from 20a020e and older have no updater.
 - For a live test by commit hash set `getgenv().AtlasXOptions = { AutoUpdate = false }` first, else the copy replaces itself with main's after a minute. Set it to nil afterwards.
 - Cheapest First (`progression.cheapest`, default on, Progression > More Options; off = the route's order, honey-only items first). `AutoProgression.look`: the open items of the steps the
   route has come to in one list by honey price. The first that can be paid is bought. The goal (farmer, Next Goal, View Progress) is the cheapest one whose materials can be
@@ -2036,8 +2050,8 @@ A dev loader is installed in the executor workspace:
 
 - `python3 Research/BSS/tools/atlasx_build.py Games/BSS` builds the TEST build: `src/Manifest.lua`, `Test/ToTHub.lua` and its number in `Test/Version.lua`. Run it
   after every change in `src/` or `Main.lua` (that raises the number); a rebuild of unchanged sources is byte-identical. `--release` also writes the
-  normal build (`dist/ToTHub.lua`, `src/Configuration/Version.lua`) with the same number; `--check` says what is not up to date. When `UI/` or `Core/`
-  changed, also `python3 Research/ACO/build.py`.
+  normal build (`dist/ToTHub.lua`, `src/Configuration/Version.lua`) with the same number; `--check` says what is not up to date. The other games:
+  `python3 Research/build.py ACO` / `IPG`, only when that game is to get something; the round tests them as they would be built now either way.
 - Check syntax with `luau-compile` and lint with `luau-analyze` (official Luau release, `luau-ubuntu.zip` from the
   GitHub releases). Unknown Roblox globals are expected.
 - `Research/BSS/tools/sim/` runs the whole of Atlas X offline: `LUAU=<path to luau> python3 Research/BSS/tools/sim/run.py --all`
