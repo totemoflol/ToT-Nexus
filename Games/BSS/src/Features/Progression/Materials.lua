@@ -5,7 +5,9 @@
         Materials.rows(materials, stats)  -> { { material, have, need, missing, field, where, reach } }
             what { Type = amount } is short of, broken down through the Blender's recipes to what can be
             picked up (1500 Blue Extract -> 75,000 Blueberries and 15,000 Royal Jelly)
-        Materials.pick(list, stats)       -> the entry of { { item, materials }, ... } to go for
+        Materials.pick(list, stats)       -> the entry of { { item, materials, craft }, ... } to go for, and
+                                             whether it is within reach
+        Materials.toFetch(needs, stats, craft) -> { material = amount } worth fetching from fields right now
 
     One item is gone for at a time, and everything (the farmer, Next Goal, View Progress) follows it:
     the first one that can be got to without planters or quests. An item short of Honeysuckle used to
@@ -37,6 +39,7 @@ local ELSEWHERE = { -- comes in along the way
     Stinger = "Vicious Bee, mobs",
     Coconut = "coconuts, crab",
     RoyalJelly = "dispenser, tokens",
+    MagicBean = "tickets, quests",
 }
 -- material -> its token's name (Game/TokenKinds)
 Materials.TOKENS = {
@@ -109,8 +112,15 @@ function Materials.rows(materials, stats)
 end
 
 -- True when all that is missing comes from fields, dispensers, mobs or the Blender (or planters / the
--- condenser, while they are used).
-function Materials.reachable(materials, stats)
+-- condenser, while they are used). `craft` false: nothing is crafted for it.
+function Materials.reachable(materials, stats, craft)
+    if craft == false or Blender.closed() then
+        for material, amount in pairs(materials) do
+            if GameModules.itemCount(material) < amount and Blender.craftable(material) then
+                return false
+            end
+        end
+    end
     for _, row in ipairs(Materials.rows(materials, stats)) do
         if not row.reach then
             return false
@@ -123,13 +133,73 @@ end
 function Materials.pick(list, stats)
     local farmable
     for _, entry in ipairs(list) do
-        if Materials.reachable(entry.materials, stats) then
-            return entry
+        if Materials.reachable(entry.materials, stats, entry.craft) then
+            return entry, true
         end
         local first = not farmable and Materials.rows(entry.materials, stats)[1]
         farmable = farmable or first and first.field and entry or nil
     end
-    return farmable or list[1]
+    return farmable or list[1], false
+end
+
+local AHEAD = 5 -- crafted units the fruit is fetched for at a time
+local BUSY_SECONDS = 3600 -- the Blender has that much to do: more fruit would only lie there
+
+--[[
+    What to fetch from fields now for an item that costs `needs` ({ { Type, Amount } }): what it takes itself in
+    full, and for the Blender only what the next few crafts take whose other ingredients are there. An
+    extract is 50 fruit and 10 Royal Jelly: without the jelly a thousand fruit bring the item no closer,
+    and the honey of the better field is lost for them.
+]]
+function Materials.toFetch(needs, stats, craft)
+    local eggs = type(stats.Eggs) == "table" and stats.Eggs or {}
+    local left, fetch = {}, {}
+    -- Takes `amount` of `material` out of what is there, what fields give and what can be crafted of it.
+    local function get(material, amount, depth)
+        local here = left[material] or tonumber(eggs[material]) or 0
+        left[material] = math.max(here - amount, 0)
+        amount -= here
+        if amount <= 0 then
+            return true
+        elseif fieldFor(material) then
+            fetch[material] = (fetch[material] or 0) + amount
+            return true
+        end
+        local ingredients = depth < 6 and Blender.ingredients(material)
+        for _, ingredient in ipairs(ingredients or {}) do
+            if not get(ingredient.Type, amount * (tonumber(ingredient.Amount) or 1), depth + 1) then
+                return false
+            end
+        end
+        return ingredients ~= nil and ingredients ~= false
+    end
+    local order, seconds = Blender.order()
+    local ahead = craft ~= false and not Blender.closed() and not (order and seconds > BUSY_SECONDS) and AHEAD or 0
+    for _, need in ipairs(needs) do
+        if fieldFor(need.Type) then
+            get(need.Type, need.Amount, 0)
+        else
+            local here = left[need.Type] or tonumber(eggs[need.Type]) or 0
+            left[need.Type] = math.max(here - need.Amount, 0)
+            for _ = 1, need.Amount - here do
+                if ahead <= 0 then
+                    break
+                end
+                local leftBefore, fetchBefore = table.clone(left), table.clone(fetch)
+                if not get(need.Type, 1, 0) then
+                    left, fetch = leftBefore, fetchBefore
+                    break
+                end
+                for material, amount in pairs(fetch) do
+                    if amount ~= fetchBefore[material] then
+                        ahead -= 1 -- a unit all of whose ingredients are there is only waiting for the Blender
+                        break
+                    end
+                end
+            end
+        end
+    end
+    return fetch
 end
 
 return Materials

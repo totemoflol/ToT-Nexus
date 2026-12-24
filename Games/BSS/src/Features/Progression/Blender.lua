@@ -171,6 +171,22 @@ function Blender.craftable(material)
     return recipe(material) ~= nil
 end
 
+-- What one unit of `material` is made of: { { Type, Amount } }, nil when it cannot be crafted.
+function Blender.ingredients(material)
+    local info = recipe(material)
+    return info and info.Ingredients or nil
+end
+
+-- Why nothing can be crafted (the Blender's gate asks for 15 badges), or nil.
+local CLOSED_SECONDS = 10
+local closedAt, closedReason = -math.huge, nil
+function Blender.closed()
+    if os.clock() - closedAt >= CLOSED_SECONDS then
+        closedAt, closedReason = os.clock(), Toys.blockedReason("Blender")
+    end
+    return closedReason
+end
+
 --[[
     Asks for `amount` of `material` to be crafted. Returns true when it can
     be done (an order will be placed, or one is running), false, reason when

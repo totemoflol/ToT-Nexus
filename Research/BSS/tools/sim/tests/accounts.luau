@@ -97,17 +97,17 @@ SIM.run(SOON)
 SIM.check("the features and switches there hear of it", heard == 55)
 
 -- what stays each account's own
-for path, value in pairs({ ["hive.autobuild"] = true, ["hive.roller"] = true, ["toys.autodelete"] = true, ["amulet.moon"] = true, ["ui.lasttab"] = "Quests", ["hive.rjused"] = 40 }) do
+for path, value in pairs({ ["hive.autobuild"] = true, ["hive.roller"] = true, ["toys.autodelete"] = true, ["amulet.moon"] = true, ["ui.folders"] = { ["Quests/Quests"] = "closed" }, ["hive.rjused"] = 40 }) do
     a.set(path, value)
 end
 SIM.run(12)
 SIM.check("rolling and deleting stays on the account", b.get("hive.autobuild") == false and c.get("hive.roller") == false and c.get("toys.autodelete") == false and b.get("amulet.moon") == false)
-SIM.check("its window and its counters too", b.get("ui.lasttab") ~= "Quests" and b.get("hive.rjused") == 0)
+SIM.check("its window and its counters too", next(b.get("ui.folders")) == nil and b.get("hive.rjused") == 0)
 SIM.check("the config does not hold them", file("ToT Hub").atlasx.hive.autobuild == false and file("ToT Hub").atlasx.hive.roller == false)
 SIM.check("nor what is copied out of it", not a.encode():find('"autobuild":true', 1, true))
 a = start("Current", true)
 SIM.run(3)
-SIM.check("they are back after a restart", a.get("hive.autobuild") == true and a.get("ui.lasttab") == "Quests" and a.get("hive.rjused") == 40)
+SIM.check("they are back after a restart", a.get("hive.autobuild") == true and a.get("ui.folders")["Quests/Quests"] == "closed" and a.get("hive.rjused") == 40)
 SIM.check("as is the shared rest", a.get("vars.walkspeed") == 55 and a.get("autofarm.field1") == "Rose Field")
 local new = start("Fresh")
 SIM.run(3)
@@ -216,7 +216,7 @@ SIM.run(6)
 SIM.check("a config that does not exist is not switched to", c.currentName() == "Sea")
 
 -- an account from before: its own things were in the config; no autoload: it stays on the first config
-FILESYS["AtlasX/configs/Atlas X.json"] = Util.jsonEncode({ autofarm = { field1 = "Pepper Patch" }, atlasx = { hive = { autobuild = true, rjused = 12 }, ui = { lasttab = "Hive" } } })
+FILESYS["AtlasX/configs/Atlas X.json"] = Util.jsonEncode({ autofarm = { field1 = "Pepper Patch" }, atlasx = { hive = { autobuild = true, rjused = 12 }, ui = { folders = { ["Hive/Share"] = "open" } } } })
 FILESYS["AtlasX/configs/ToT Hub.json"] = nil
 FILESYS["AtlasX/session-Main.json"] = "{}"
 running.Later.Config.shutdown()
@@ -225,7 +225,7 @@ FILESYS["AtlasX/configs/ToT Hub.json"] = nil
 local main = start("Main")
 SIM.run(3)
 SIM.check("the main keeps its config", main.currentName() == "Atlas X" and main.get("autofarm.field1") == "Pepper Patch")
-SIM.check("and what was its own in there", main.get("hive.autobuild") == true and main.get("hive.rjused") == 12 and main.get("ui.lasttab") == "Hive")
+SIM.check("and what was its own in there", main.get("hive.autobuild") == true and main.get("hive.rjused") == 12 and main.get("ui.folders")["Hive/Share"] == "open")
 SIM.check("the others keep theirs", a.currentName() == "Sea" and b.currentName() == "Sea")
 
 for _, account in pairs(running) do

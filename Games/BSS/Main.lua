@@ -14,6 +14,7 @@
                                 --           workspace (edit on device, re-run)
             BaseUrl = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/src/",
             LocalFolder = "AtlasX/src/",
+            AutoUpdate = true,  -- false: stay on this version while it runs
         }
     dist/ToTHub.lua is this file with every module embedded (built by
     Research/BSS/tools/atlasx_build.py); it ignores Source and needs no extra downloads.
@@ -34,9 +35,16 @@
         answered) no longer blocks new runs: the new run takes over and the
         stuck one stops at its next checkpoint.
 
+    New versions
+        A running copy looks at GitHub for a new version and starts it in its
+        place (src/Loading/Updater.lua). What it hands over is in
+        getgenv().AtlasXUpdate: the copy that ran before, and how its window was.
+
     When the bundle does not start
-        The build in PREVIOUS_BUILD runs instead, so that farming goes on, and
-        the reason is written to AtlasX/start-error.txt (executor workspace).
+        The copy that ran before the update goes on, else the build in
+        PREVIOUS_BUILD runs instead, so that farming goes on. The reason is
+        written to AtlasX/start-error.txt (executor workspace), and the version
+        to getgenv().AtlasXBadVersion, so that no copy updates to it again.
 ]]
 
 -- Replaced by Research/BSS/tools/atlasx_build.py with a table of embedded modules in dist/ToTHub.lua.
@@ -46,6 +54,7 @@ local DEFAULT_OPTIONS = {
     Source = "remote",
     BaseUrl = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/src/",
     LocalFolder = "AtlasX/src/",
+    AutoUpdate = true,
 }
 
 local MAX_PARALLEL_DOWNLOADS = 8
@@ -53,7 +62,7 @@ local DOWNLOAD_TIMEOUT_SECONDS = 60 -- whole remote prefetch, all modules
 local STALE_LOAD_SECONDS = 120 -- a load older than this may be taken over
 local ENTRY_MODULE = "Loading/Bootstrap"
 -- A build that has been in use, by commit (the test build falls back to the stable one): raised once a newer one has proved itself in the game.
-local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/4822fe9cb7fefb753699e3909a0e36389a7466e3/Games/BSS/dist/ToTHub.lua"
+local PREVIOUS_BUILD = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/20a020ed913ffc5b6fbe4b696737c5fe5a90b097/Games/BSS/dist/ToTHub.lua"
 
 local globals = (type(getgenv) == "function" and getgenv()) or _G
 
@@ -250,8 +259,9 @@ end
 
 -- `placeholder` is this run's entry in getgenv().AtlasX until Bootstrap
 -- replaces it with the real handle. If another run has taken over in the
--- meantime, this run stops before building anything.
-local function launch(placeholder, run)
+-- meantime, this run stops before building anything. `update`: what the copy
+-- this one replaces handed over, or nil.
+local function launch(placeholder, run, update)
     local options = readOptions()
     local sourceName = BUNDLED_MODULES and "bundle" or options.Source
     local reader = nil
@@ -270,17 +280,28 @@ local function launch(placeholder, run)
         source = sourceName,
         token = placeholder.LaunchToken,
         startedAt = placeholder.LoadingStartedAt,
+        autoUpdate = options.AutoUpdate ~= false,
+        update = update,
     })
 end
 
--- This build could not start: keeps the reason and runs PREVIOUS_BUILD. False when that is not possible.
-local function startPrevious(reason)
+-- This build could not start: keeps the reason and runs the copy it was to replace, else PREVIOUS_BUILD.
+-- False when neither is possible.
+local function startPrevious(reason, update)
     pcall(function()
         if not isfolder("AtlasX") then
             makefolder("AtlasX")
         end
         writefile("AtlasX/start-error.txt", reason)
     end)
+    local okVersion, version = pcall(BUNDLED_MODULES["Configuration/Version"])
+    globals.AtlasXBadVersion = okVersion and version or nil
+    if update and type(update.Previous) == "function" then
+        notify(("Version %s did not start, so %s goes on. The reason is in AtlasX/start-error.txt"):format(tostring(version), tostring(update.From)))
+        globals.AtlasXUpdate = { Hidden = update.Hidden, Minimized = update.Minimized, Paused = update.Paused }
+        update.Previous()
+        return true
+    end
     local ok, chunk = pcall(function()
         return loadstring(httpGet(PREVIOUS_BUILD), "=AtlasX/previous")
     end)
@@ -298,6 +319,9 @@ local function ownedBy(handle, token)
 end
 
 local function run()
+    local update = type(globals.AtlasXUpdate) == "table" and globals.AtlasXUpdate or nil
+    globals.AtlasXUpdate = nil
+
     -- Duplicate-load guard ---------------------------------------------------
     local existing = globals.AtlasX
     if type(existing) == "table" then
@@ -319,7 +343,7 @@ local function run()
     local placeholder = { Loading = true, LoadingStartedAt = os.clock(), LaunchToken = token }
     globals.AtlasX = placeholder
 
-    local ok, err = xpcall(launch, debug.traceback, placeholder, run)
+    local ok, err = xpcall(launch, debug.traceback, placeholder, run, update)
     if not ok then
         -- Clean up only what this run created; a newer run may own the handle.
         local current = globals.AtlasX
@@ -332,7 +356,7 @@ local function run()
             end
         end
         warn("[ToT Hub] failed to start: " .. tostring(err))
-        if not (BUNDLED_MODULES and startPrevious(tostring(err))) then
+        if not (BUNDLED_MODULES and startPrevious(tostring(err), update)) then
             notify("failed to start: " .. tostring(err))
         end
     end

@@ -9,7 +9,9 @@
         imported", "Failed to import route", "Invalid route data",
         "Exported route to clipboard"); importing resets the progress
         (Atlas: cache.time = nil); an empty route means the built-in one;
-      * the route is walked in order every cycle;
+      * the route is walked in order every cycle, but its items are bought
+        cheapest first (progression.cheapest; off: as the route names them).
+        See "The shopping" below;
       * Purchase: item category from the progression item table (tools,
         sprinklers, gliders, planters, accessories), ownership from the
         player's stats, cost from ItemPackages.GetCost; an item that cannot
@@ -18,8 +20,7 @@
         (<item>): Missing x<n>";
       * crafted items cost honey plus materials (GetCost returns a list).
         An item whose materials are missing is passed over for now and the
-        next item in the step is tried; the step finishes only when every
-        item is owned. Honey is saved for items in route order.
+        next one is tried; the step finishes only when every item is owned.
       * planters go by the game's name ("PlasticPlanter", "Blue
         ClayPlanter"; display names work too) and count as owned while
         one is in the player's inventory or standing in a field;
@@ -48,6 +49,7 @@ local FileSystem = require("Core/FileSystem")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
 local Runner = require("Features/Runner")
+local Stats = require("Features/Home/Stats")
 local Route = require("Features/Progression/Route")
 local Data = require("Game/Data")
 local HiveComps = require("Game/HiveComps")
@@ -67,11 +69,10 @@ local MAX_ATTEMPTS = 3
 local MAIN_PLACE_ID = 1537690962 -- Atlas redeems route codes only here
 local PROBE_CATEGORIES = { "Accessory", "Collector", "Sprinkler", "Parachute", "Eggs" }
 
--- bought: { { name, at = os.time() } }, what it paid for, oldest first (for View Progress)
+-- bought: { { name, at = os.time() } }, what it paid for, oldest first (for View Progress); pace: honey an hour
 local progress = { skipped = {}, attempts = {}, codes = {}, bought = {} }
 local BOUGHT_KEPT = 100
 local statusText = "Off"
-local workItem = nil -- the item purchaseStep stopped at
 local workingOn = nil -- { step = index, item = name or nil }: what the last whole pass ended with
 local currentIndex = nil
 local LOG_AGAIN = 600 -- seconds before the same line (whatever its numbers) is logged again
@@ -79,6 +80,7 @@ local lastLogged = {} -- the text without its numbers -> os.clock()
 local warnedTypes = {}
 local UNDO_STEPS = 20
 local undo = {} -- { route, name, grind } before the last edits
+local glanceAt = -math.huge -- os.clock() of the last look at the shopping (see glance)
 
 local function remember()
     table.insert(undo, { route = Util.deepCopy(Config.get("progression.route") or {}), name = Config.get("progression.preset"), grind = Config.get("progression.grind") })
@@ -278,13 +280,15 @@ local function loadProgress()
                 progress[key] = decoded[key]
             end
         end
+        progress.pace = tonumber(decoded.pace)
     end
 end
 
 function AutoProgression.resetProgress()
-    progress = { skipped = {}, attempts = {}, codes = {}, bought = progress.bought }
+    progress = { skipped = {}, attempts = {}, codes = {}, bought = progress.bought, pace = progress.pace }
     saveProgress()
     table.clear(lastLogged)
+    glanceAt = -math.huge
     Logger.info("Auto Progression: progress reset")
 end
 
@@ -511,27 +515,9 @@ local function missingMaterials(price)
     return missing
 end
 
--- "done": owned already or bought; "busy": a purchase was tried; "wait":
--- saving honey (the route waits); "missing", what and the price: materials
--- are missing (the next item is tried); "unsold": no shop sells it.
-local function buyItem(item, category)
-    local name = gameName(item, category)
-    local price = GameModules.price(name, category)
-    if not price then
-        return "unsold"
-    end
-    local missing = missingMaterials(price)
-    if #missing > 0 then
-        return "missing", missing, price
-    end
+-- Tries to buy `item`, which can be paid. One that fails MAX_ATTEMPTS times is skipped from then on.
+local function purchase(item, name, category)
     local honey = Player.honey()
-    local cost = price.honey
-    if cost > 0 and honeyBudget() < cost then
-        setStatus(("Saving for %s (%s / %s honey)"):format(item, Util.formatNumber(honey), Util.formatNumber(cost)))
-        logOnce("Auto Progression: " .. statusText)
-        return "wait", nil, price
-    end
-
     -- The game wears whatever is bought at once (ItemPackages Accessory
     -- PurchaseEffect -> Equip); remember what was worn to put it back.
     local wornBefore = AutoProgression.wornIn(name, category)
@@ -546,6 +532,7 @@ local function buyItem(item, category)
         progress.attempts[item] = nil
         rememberBought(item)
         saveProgress()
+        glanceAt = -math.huge
         if wornBefore and wornBefore ~= "" then
             if Config.get("progression.equip") and AutoProgression.isUpgrade(name, category, wornBefore) then
                 Logger.info("Auto Progression: wearing " .. item)
@@ -555,7 +542,7 @@ local function buyItem(item, category)
                 Logger.info(("Auto Progression: kept %s on (%s is not an upgrade)"):format(wornBefore, item))
             end
         end
-        return "busy"
+        return
     end
 
     local attempts = (progress.attempts[item] or 0) + 1
@@ -567,13 +554,20 @@ local function buyItem(item, category)
         setStatus(("Purchase of %s failed (%d/%d)"):format(item, attempts, MAX_ATTEMPTS))
     end
     saveProgress()
-    return "busy"
 end
 
--- { step, item, materials = { Type = amount it costs }, missing, craft }: what this pass found short of
--- materials, in route order
-local short = {}
-local held = nil -- { Type = amount } the item being saved for costs: not to be crafted away
+-- The shopping -------------------------------------------------------------------
+--[[
+    All items of the steps the route has come to are one list, cheapest first: what its materials are there
+    for and the honey is, is bought. Honey is saved for the first one that lacks nothing else. Items before it
+    lack materials; the first of them that can be got to is the goal instead, because it is cheaper: a 4.4B
+    sprinkler is no reason to leave a 75M belt lying for a week. Honey piles up meanwhile and still buys
+    whatever it reaches. Only what the honey is there for within JUMP_HOURS goes first after all.
+    With progression.cheapest off the route's own order counts, and what only needs honey always goes first.
+]]
+local JUMP_HOURS = 2
+local PACE_SECONDS = 900 -- after so long the honey per hour means something
+local PACE_CHANGE = 0.25 -- kept in the progress file when it is off by more than this share
 
 local function amounts(price)
     local materials = {}
@@ -583,51 +577,177 @@ local function amounts(price)
     return materials
 end
 
-local function purchaseStep(index, step)
-    workItem = nil
-    if step.Bees and Hive.beeCount() < step.Bees then
-        setStatus(("Waiting for %d bees"):format(step.Bees))
-        return "wait"
+local function cheapestFirst()
+    return Config.get("progression.cheapest") ~= false
+end
+
+-- true when the route has nothing left to do about `item`: owned, skipped, or no better than what is worn
+local function settled(stats, item, category)
+    return progress.skipped[item] == true or AutoProgression.owns(stats, item, category) == true
+        or (Config.get("progression.skipworse") and AutoProgression.isNoBetter(gameName(item, category), category)) or false
+end
+
+-- Honey an hour on this account: this session's, at its start the last one's. nil: not known yet.
+local function pace()
+    if Stats.uptime() < PACE_SECONDS then
+        return progress.pace
     end
-    local stats = GameModules.stats()
-    local pending = false
-    for _, item in ipairs(Route.dataList(step.Data)) do
-        if not progress.skipped[item] then
-            local category = AutoProgression.category(item)
-            if not category then
-                Logger.warn("Unknown progression item: " .. tostring(item))
-                Config.setLocal("progression.enabled", false) -- Atlas turns the toggle off; here only for this account
-                return "stop"
+    local now, kept = Stats.honeyPerHour(), progress.pace or 0
+    if math.abs(now - kept) > PACE_CHANGE * math.max(now, kept) then
+        progress.pace = math.floor(now)
+        saveProgress()
+    end
+    return now
+end
+
+-- True when the honey `entry` lacks comes in within JUMP_HOURS. Once it is the goal a bit more is allowed,
+-- so that it does not go back and forth at the edge.
+local function soon(entry)
+    local perHour = pace()
+    local hours = workingOn and workingOn.item == entry.item and JUMP_HOURS * 1.5 or JUMP_HOURS
+    return perHour ~= nil and entry.price.honey - honeyBudget() <= perHour * hours
+end
+
+--[[
+    Every open item of the route in the order it is gone about:
+        { step = index, item, category, name = the game's, price, craft, group, gated, place }
+    Items of one group are worked on side by side. The next group starts where a step is to be finished
+    before the others (no "Continue"), or is to wait for more bees.
+    Also returns groups = { [group] = { last = its last step (nil: the route's), step and bees = where it
+    waits and for how many } }, what no shop sells and what is no item at all ({ item, group } each).
+]]
+local function openItems(route, stats)
+    local list, groups, unsold, unknown = {}, { {} }, {}, {}
+    local group, bees, seen = 1, Hive.beeCount(), {}
+    for index, step in ipairs(route) do
+        if step.Type == "Purchase" then
+            local open = false
+            if (tonumber(step.Bees) or 0) > bees then
+                groups[group].last = index - 1
+                group += 1
+                groups[group] = { step = index, bees = step.Bees }
             end
-            if not AutoProgression.owns(stats, item, category)
-                and not (Config.get("progression.skipworse") and AutoProgression.isNoBetter(gameName(item, category), category)) then
-                local result, missing, price = buyItem(item, category)
-                if result == "unsold" then
-                    progress.skipped[item] = true
-                    saveProgress()
-                    Logger.warn(("Auto Progression: %s is not sold in a shop that can be used; skipped"):format(item))
-                elseif result == "missing" then
-                    pending = true
-                    table.insert(short, { step = index, item = item, missing = missing, materials = amounts(price), craft = step.Craft == true })
-                elseif result ~= "done" then
-                    workItem = item
-                    held = price and amounts(price) or nil
-                    return result -- "busy", "wait"
+            for _, item in ipairs(Route.dataList(step.Data)) do
+                if not seen[item] then
+                    seen[item] = true
+                    local category = AutoProgression.category(item)
+                    if not category then
+                        table.insert(unknown, { item = item, group = group })
+                    elseif not settled(stats, item, category) then
+                        local name = gameName(item, category)
+                        local price = GameModules.price(name, category)
+                        if price then
+                            open = true
+                            table.insert(list, {
+                                step = index,
+                                item = item,
+                                category = category,
+                                name = name,
+                                price = price,
+                                craft = step.Craft == true,
+                                group = group,
+                                gated = groups[group].bees ~= nil,
+                                place = #list + 1,
+                            })
+                        else
+                            table.insert(unsold, { item = item, group = group })
+                        end
+                    end
                 end
+            end
+            if open and not step.Continue then
+                groups[group].last = index
+                group += 1
+                groups[group] = {}
             end
         end
     end
-    -- short: everything buyable in this step is owned; the rest needs materials
-    return not pending and "done" or step.Continue and "later" or "short"
+    local byPrice = cheapestFirst()
+    table.sort(list, function(a, b)
+        if a.group ~= b.group then
+            return a.group < b.group
+        elseif byPrice and a.price.honey ~= b.price.honey then
+            return a.price.honey < b.price.honey
+        end
+        return a.place < b.place
+    end)
+    return list, groups, unsold, unknown
+end
+
+--[[
+    The shopping as it stands; nothing is bought.
+        list      openItems, and its unsold and unknown items
+        group     the group that is worked on; gate: the bees it still waits for (then nothing below is set)
+        reach     the last step the route has come to (its Field, Bees and Codes steps count up to there)
+        short     what lacks materials, up to the item saved for: with missing = { { Type, Amount } } and
+                  materials = { Type = amount it costs }
+        buy       can be bought now
+        save      lacks only honey
+        goal      what is worked on: an entry of `short`, or `save`
+]]
+local function look(route, stats)
+    local list, groups, unsold, unknown = openItems(route, stats)
+    local view = { list = list, unsold = unsold, unknown = unknown, short = {}, group = list[1] and list[1].group or 1 }
+    local group = list[1] and groups[view.group] or {}
+    view.gate, view.reach = group.bees, group.bees and group.step or group.last or #route
+    if view.gate then
+        return view
+    end
+    for _, entry in ipairs(list) do
+        if entry.group ~= view.group then
+            break
+        end
+        local missing = missingMaterials(entry.price)
+        if #missing > 0 then
+            entry.missing, entry.materials = missing, amounts(entry.price)
+            table.insert(view.short, entry)
+        elseif entry.price.honey <= math.max(honeyBudget(), 0) then
+            view.buy = entry
+            break
+        else
+            view.save = entry
+            break
+        end
+    end
+    local wanted, reachable = nil, false
+    if #view.short > 0 then
+        wanted, reachable = Materials.pick(view.short, stats)
+    end
+    view.goal = view.save
+    if wanted and (not view.save or reachable and cheapestFirst() and not soon(view.save)) then
+        view.goal = wanted
+    end
+    local first = view.buy or view.save
+    if first then -- what comes after it in the route waits for it
+        view.reach = math.max(first.step, view.goal and view.goal.step or 0)
+    end
+    return view
+end
+
+local GLANCE_SECONDS = 3
+local glanced = nil
+
+-- The same for whoever only shows it: up to GLANCE_SECONDS old. nil when the stats cannot be read.
+local function glance()
+    if os.clock() - glanceAt >= GLANCE_SECONDS then
+        local stats = GameModules.stats()
+        glanceAt, glanced = os.clock(), type(stats) == "table" and look(AutoProgression.route(), stats) or nil
+    end
+    return glanced
 end
 
 -- [Atlas] "Craft": true makes the Blender produce what the items lack. One order per pass: for the
--- first item within reach, then the next one from what that leaves, then the others.
+-- first item within reach, then the next one from what that leaves, then the others. What the item
+-- honey is saved for costs is not crafted away.
 -- Returns the item and the material asked for.
-local function craft(stats)
+local function craft(view)
+    local stats = GameModules.stats() -- a purchase or a hive slot may have come before
+    if type(stats) ~= "table" then
+        return nil
+    end
     local keep, later = {}, {}
-    if held then
-        Blender.reserve(keep, held)
+    if view.save then
+        Blender.reserve(keep, amounts(view.save.price))
     end
     local function order(entry)
         for _, material in ipairs(entry.craft and entry.missing or {}) do
@@ -639,8 +759,8 @@ local function craft(stats)
         end
         return nil
     end
-    for _, entry in ipairs(short) do
-        if Materials.reachable(entry.materials, stats) then
+    for _, entry in ipairs(view.short) do
+        if Materials.reachable(entry.materials, stats, entry.craft) then
             local item, material = order(entry)
             if item then
                 return item, material
@@ -659,34 +779,29 @@ local function craft(stats)
     return nil
 end
 
--- true when the route has nothing left to do about `item`: owned, skipped, or no better than what is worn
-local function settled(stats, item, category)
-    return progress.skipped[item] == true or AutoProgression.owns(stats, item, category) == true
-        or (Config.get("progression.skipworse") and AutoProgression.isNoBetter(gameName(item, category), category)) or false
-end
-
 --[[
-    The items the route is short of materials for, in route order: { { item, materials = { Type =
-    amount the item costs }, step = index } }. Steps that wait for more bees are left out.
+    The items the route is short of materials for, in the order they are gone about: { { item, materials =
+    { Type = amount the item costs }, step = index } }. Steps that wait for more bees are left out.
 ]]
 function AutoProgression.shortItems()
-    local stats = GameModules.stats()
+    local view = glance()
     local list = {}
-    if type(stats) ~= "table" then
-        return list
-    end
-    for index, step in ipairs(AutoProgression.route()) do
-        if step.Type == "Purchase" and Hive.beeCount() >= (tonumber(step.Bees) or 0) then
-            for _, item in ipairs(Route.dataList(step.Data)) do
-                local category = AutoProgression.category(item)
-                local price = category and not settled(stats, item, category) and GameModules.price(gameName(item, category), category)
-                if price and #missingMaterials(price) > 0 then
-                    table.insert(list, { step = index, item = item, materials = amounts(price) })
-                end
-            end
+    for _, entry in ipairs(view and view.list or {}) do
+        if not entry.gated and #missingMaterials(entry.price) > 0 then
+            table.insert(list, { step = entry.step, item = entry.item, materials = amounts(entry.price), craft = entry.craft })
         end
     end
     return list
+end
+
+-- { [item] = its place } of the open items, in the order they are gone about.
+function AutoProgression.order()
+    local view = glance()
+    local places = {}
+    for place, entry in ipairs(view and view.list or {}) do
+        places[entry.item] = place
+    end
+    return places
 end
 
 -- "owned", "skipped", "better" (something as good is worn) or "open", for the route editor.
@@ -716,33 +831,39 @@ function AutoProgression.task()
     return Config.get("progression.enabled") and workingOn or nil
 end
 
--- The same, or what it would start with: the first thing the route still needs. nil when it is complete.
+-- The same, or what it would start with. nil when the route is complete.
 function AutoProgression.goal()
     local task = AutoProgression.task()
     if task then
         return task
     end
+    local view = glance()
+    local entry = view and (view.buy or view.goal or view.list[1])
     for index, step in ipairs(AutoProgression.route()) do
-        if step.Type == "Purchase" then
-            for _, item in ipairs(Route.dataList(step.Data)) do
-                if AutoProgression.itemState(item) == "open" then
-                    return { step = index, item = item }
-                end
-            end
+        if entry and index >= entry.step then
+            break
         elseif step.Type == "Codes" and not step.Group and #Route.dataList(step.Data) > 0 and not select(2, AutoProgression.stepState(step)) then
             return { step = index }
         end
     end
-    return nil
+    return entry and { step = entry.step, item = entry.item } or nil
 end
 
--- What goal() still costs: { honey, have, rows (Materials.rows) }, nil when it is no item for sale.
+-- What goal() still costs: { honey, have, rows (Materials.rows), materials = { { Type, Amount } }, craft },
+-- nil when it is no item for sale.
 function AutoProgression.goalCost(goal)
     local price = goal.item and AutoProgression.itemPrice(goal.item)
     if not price then
         return nil
     end
-    return { honey = price.honey, have = Player.honey(), rows = Materials.rows(amounts(price), GameModules.stats()) }
+    local step = AutoProgression.route()[goal.step]
+    return {
+        honey = price.honey,
+        have = Player.honey(),
+        rows = Materials.rows(amounts(price), GameModules.stats()),
+        materials = price.materials,
+        craft = step ~= nil and step.Craft == true,
+    }
 end
 
 -- The last thing it said about that, without the step: "Saving for Glider (1.2M / 5M honey)".
@@ -985,9 +1106,12 @@ local function getEventBee(name, stats)
             claimable = name
         end
         return nil
-    elseif buyItem(name .. "Bee", "Eggs") ~= "busy" then
+    end
+    local price = GameModules.price(name .. "Bee", "Eggs")
+    if not price or #missingMaterials(price) > 0 or price.honey > math.max(honeyBudget(), 0) then
         return nil -- not sold now, or the tickets are not there yet
     end
+    purchase(name .. "Bee", name .. "Bee", "Eggs")
     -- told by the stats, so what the server refuses is not tried again in every pass
     task.wait(1)
     return gotEventBee(name)
@@ -1104,8 +1228,18 @@ local function codesStep(step)
     return redeemed and "busy" or "done"
 end
 
--- One pass over the route. Field steps up to the first unfinished step
--- decide the farm field. Returns the index of the step being worked on.
+-- What the goal lacks, as text: "x50 Enzymes, x25 Oil".
+local function missingText(entry)
+    local parts = {}
+    for _, material in ipairs(entry.missing) do
+        table.insert(parts, ("x%d %s"):format(material.Amount, material.Type))
+    end
+    return table.concat(parts, ", ")
+end
+
+-- One pass over the route: the steps beside the shopping as far as it has come, then one purchase or one
+-- order at the Blender. The last Field step on that way decides the farm field.
+-- Returns the index of the step being worked on.
 -- [Atlas] a "Bees" step is a goal worked ALONGSIDE the rest (hive slots and eggs are bought as they
 -- can be afforded), not a gate: "Bees to 50" ahead of the shopping list must not stop the shopping.
 -- What waits for a bee count says so itself (a step's "Bees").
@@ -1114,91 +1248,85 @@ function AutoProgression.cycle()
         setStatus("Disconnected from the server")
         return nil
     end
-    local route = AutoProgression.route()
-    local bees = Hive.beeCount()
+    eventBees()
+    local stats = GameModules.stats()
+    if type(stats) ~= "table" or not GameModules.get("ItemPackages") then
+        setStatus("Waiting for the game's data")
+        return nil
+    end
+    local route, bees = AutoProgression.route(), Hive.beeCount()
+    local view = look(route, stats)
+    for _, entry in ipairs(view.unknown) do
+        if entry.group <= view.group then
+            Logger.warn("Unknown progression item: " .. tostring(entry.item))
+            Config.setLocal("progression.enabled", false) -- Atlas turns the toggle off; here only for this account
+            return nil
+        end
+    end
+    for _, entry in ipairs(view.unsold) do
+        if entry.group <= view.group then
+            progress.skipped[entry.item] = true
+            saveProgress()
+            Logger.warn(("Auto Progression: %s is not sold in a shop that can be used; skipped"):format(entry.item))
+        end
+    end
+
+    local entry = view.buy or view.goal or view.gate and view.list[1] or nil
     local field = nil
     local beesIndex, beesStatus = nil, nil -- the bee goal still being worked on
-    local laterIndex = nil -- the first "Continue" step that lacks materials
-    table.clear(short)
-    held = nil
-    eventBees()
-    -- Only materials are missing: go for the item that can be got to, not simply the first one.
-    local function goForMaterials()
-        local stats = GameModules.stats()
-        local crafting, material = craft(stats)
-        local pick = Materials.pick(short, stats)
-        local parts = {}
-        for _, entry in ipairs(pick.missing) do
-            table.insert(parts, ("x%d %s"):format(entry.Amount, entry.Type))
+    local function done(index, item)
+        currentIndex, workingOn = index, index and { step = index, item = item } or nil
+        if field and Config.get("autofarm.field1") ~= field then
+            Logger.info("Auto Progression: farming " .. field)
+            Config.setLocal("autofarm.field1", field) -- this account's own
         end
-        currentIndex = pick.step
-        workingOn = { step = pick.step, item = pick.item }
-        setStatus(("Auto Progression (%s): Missing %s%s"):format(pick.item, table.concat(parts, ", "),
-            crafting == pick.item and (" (crafting %s)"):format(material) or ""))
-        logOnce(statusText)
-        return pick.step
+        return index
     end
-    for index, step in ipairs(route) do
-        currentIndex = index
-        local result
-        if step.Type == "Purchase" then
-            result = purchaseStep(index, step)
-            if result == "later" then
-                laterIndex = laterIndex or index
-                result = "done"
-            end
-        elseif step.Type == "Bees" then
+    for index = 1, view.reach do
+        local step = route[index]
+        if step.Type == "Bees" then
             if not beesIndex then -- one bee goal per pass
                 local progressMade = beesStep(step)
                 if progressMade == "busy" or progressMade == "wait" then
                     beesIndex, beesStatus = index, statusText
                 end
             end
-            result = "done"
         elseif step.Type == "Field" then
             field = AutoProgression.fieldFor(step, bees) or field
-            result = "done"
         elseif step.Type == "Codes" then
-            result = codesStep(step)
-        elseif step.Type == "Hive" then
-            result = "done" -- the Hive builder does it (AutoProgression.hiveStage)
-        else
-            if not warnedTypes[step.Type] then
-                warnedTypes[step.Type] = true
-                Logger.warn(("Auto Progression: '%s' steps are kept in the route but not run"):format(tostring(step.Type)))
+            if codesStep(step) ~= "done" then
+                return done(index)
             end
-            result = "done"
+        elseif step.Type ~= "Purchase" and step.Type ~= "Hive" and not warnedTypes[step.Type] then -- (the Hive builder does hives)
+            warnedTypes[step.Type] = true
+            Logger.warn(("Auto Progression: '%s' steps are kept in the route but not run"):format(tostring(step.Type)))
         end
+    end
 
-        if result ~= "done" then
-            if field and Config.get("autofarm.field1") ~= field then
-                Logger.info("Auto Progression: farming " .. field)
-                Config.setLocal("autofarm.field1", field) -- this account's own
-            end
-            if result == "short" then
-                return goForMaterials()
-            end
-            workingOn = { step = index, item = step.Type == "Purchase" and workItem or nil }
-            craft(GameModules.stats())
-            return index
+    if view.gate then
+        setStatus(("Waiting for %d bees"):format(view.gate))
+        return done(view.reach)
+    elseif view.buy and entry.price.honey <= math.max(honeyBudget(), 0) then -- a hive slot may have come first
+        purchase(entry.item, entry.name, entry.category)
+        craft(view)
+        return done(entry.step, entry.item)
+    elseif entry then
+        local crafting, material = craft(view)
+        if entry == view.goal and entry.missing then
+            setStatus(("Auto Progression (%s): Missing %s%s"):format(entry.item, missingText(entry),
+                crafting == entry.item and (" (crafting %s)"):format(material) or ""))
+            logOnce(statusText)
+        else
+            setStatus(("Saving for %s (%s / %s honey)"):format(entry.item, Util.formatNumber(Player.honey()), Util.formatNumber(entry.price.honey)))
+            logOnce("Auto Progression: " .. statusText)
         end
-    end
-    if field and Config.get("autofarm.field1") ~= field then
-        Logger.info("Auto Progression: farming " .. field)
-        Config.setLocal("autofarm.field1", field) -- this account's own
-    end
-    if laterIndex then
-        return goForMaterials()
-    end
-    if beesIndex then
-        currentIndex = beesIndex
-        workingOn = { step = beesIndex }
+        return done(entry.step, entry.item)
+    elseif beesIndex then
         setStatus(beesStatus)
-        return beesIndex
+        return done(beesIndex)
     end
-    currentIndex, workingOn = nil, nil
     setStatus("Route complete")
-    return nil
+    return done(nil)
 end
 
 function AutoProgression.status()
@@ -1241,7 +1369,10 @@ function AutoProgression.init()
         table.clear(lastLogged)
         stageAt = -math.huge
         currentIndex, workingOn = nil, nil
-        neededAt = -math.huge
+        neededAt, glanceAt = -math.huge, -math.huge
+    end)
+    Config.onChanged("progression.cheapest", function()
+        workingOn, glanceAt = nil, -math.huge
     end)
 end
 

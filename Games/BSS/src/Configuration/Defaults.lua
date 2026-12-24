@@ -208,6 +208,7 @@ return {
         giftedbasicbees = 35, -- ...with at least this many bees
         keephoney = 0, -- never spend below this much honey
         skipworse = true, -- do not buy gear that is no better than what is worn
+        cheapest = true, -- the cheapest open item next, whatever its place in the route
         bestfield = false, -- unused: became autofarm.fieldchoice, a saved one is taken over
         fieldcolor = "Any", -- unused (see bestfield)
         interval = 20, -- seconds between purchase checks
@@ -366,9 +367,9 @@ return {
 
     vars = {
         movement = "Tween", -- travel between places: Tween / Walk
-        tweenspeed = 8, -- Atlas's 1-12 scale (x10 studs/s); above 8 is not recommended
-        walkspeedenabled = false,
-        walkspeed = 70,
+        tweenspeed = 1, -- Atlas's 1-12 scale (x10 studs/s): new players start at the slowest; above 8 is not recommended
+        walkspeedenabled = true,
+        walkspeed = 40, -- at least: what the game gives (gear, Haste) counts when it is more
         dynamicwalkspeed = false, -- ToT Hub: walk speed = the game's BASE speed (no buffs) x dynamicwalkspeedmult, never below the game's own current speed
         dynamicwalkspeedmult = 1.5, -- 1x - 2x (2x is the speed of a full Haste)
         precisespeedbonus = 0, -- % over the game's own walk speed allowed while a Precise target is up (ToT Hub)
@@ -413,7 +414,6 @@ return {
         console = false, -- show the floating ToT Hub Console window (Debug tab)
         showmissing = true, -- show Atlas features ToT Hub lacks, marked "!" (Debug tab)
         stopkey = "None", -- key that flips Stop Everything (Config > Interface)
-        lasttab = "Home", -- the tab that opens on load (remembered)
         folders = {}, -- folders you opened or closed: { ["Tab/Folder"] = "open" | "closed" }
         windowplace = {}, -- where you dragged the window: { x scale, x px, y scale, y px }
         buttonplace = {}, -- the same for the toggle button

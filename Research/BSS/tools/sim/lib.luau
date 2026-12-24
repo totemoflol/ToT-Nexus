@@ -4,7 +4,9 @@
 
         SIM.boot()                      starts Atlas X the way the executor does; from the bundle when
                                         DIST is set, from the files in src/ otherwise; the test build
-                                        when BETA is set
+                                        when BETA is set. It flies at 80 studs a second and walks at the
+                                        game's own speed, as the tests were written for; SHIPPED = true
+                                        keeps the speeds a new player gets
         SIM.require("Game/Movement")    a module of the running Atlas X
         SIM.settings("a.b=true;c.d=Text")   changes settings, returns the ConfigManager
         SIM.open("Farming", "Field")    opens the tab and the folder of a control, returns its frame
@@ -33,6 +35,17 @@ do
     expose("Test/ToTHub.lua", 'BUNDLED_MODULES["Loading/Bootstrap"]')
     if BETA then
         SIM.http[BASE .. "src/Configuration/Channel.lua"] = 'return "beta"'
+    end
+    for _, file in ipairs(SHIPPED and {} or { "src/Configuration/Defaults.lua", "dist/ToTHub.lua", "Test/ToTHub.lua" }) do
+        for old, new in pairs({ ["tweenspeed = 1, --"] = "tweenspeed = 8, --", ["walkspeedenabled = true,"] = "walkspeedenabled = false," }) do
+            local text = SIM.http[BASE .. file]
+            local first, last = nil, nil
+            if text then
+                first, last = text:find(old, 1, true)
+                assert(first, "no longer in the defaults: " .. old)
+                SIM.http[BASE .. file] = text:sub(1, first - 1) .. new .. text:sub(last + 1)
+            end
+        end
     end
 
     function SIM.logged(text)

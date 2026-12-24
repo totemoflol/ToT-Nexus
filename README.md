@@ -6,7 +6,8 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/
 
 The loader finds the game you are in and runs its script. In any other game it lists the supported ones.
 In Bee Swarm it also decides which build an account gets: the beta for the user ids in `TESTERS`
-(`Games/BSS/Loader.lua`), the normal one for everybody else. Both use the same configs.
+(`Games/BSS/Loader.lua`), the normal one for everybody else. Both use the same configs. Running copies look for a new
+version every few minutes and restart into it, so whatever reaches `main` reaches every player.
 
 ```
 Loader.lua            start here; its address must not change

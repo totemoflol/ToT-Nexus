@@ -4,7 +4,7 @@
     Tabs/ that builds the tab (it returns function(window)), the tab name and
     its options. Title is what the sidebar shows; Name stays as it is (saved
     settings and the code use it). Every button appears at once; the contents
-    are built in this order, the open tab first (Loading/Bootstrap.lua).
+    are built in this order. The first one is the tab every start opens on (Loading/Bootstrap.lua).
 ]]
 
 return {

@@ -884,6 +884,9 @@ do
                 stats.Badges[b] = (stats.Badges[b] or 0) + 1
             end
             if name == "BlenderCommand" and a == "PlaceOrder" then
+                for _, item in ipairs(W.recipes[b.Recipe] and W.recipes[b.Recipe].Ingredients or {}) do
+                    stats.Eggs[item.Type] = (stats.Eggs[item.Type] or 0) - item.Amount * b.Count
+                end
                 stats.BlenderState = { Recipe = b.Recipe, Count = b.Count, StartTime = stats.PlaytimeAtLoad + NOW - 90 }
                 return stats.BlenderState
             end

@@ -26,14 +26,12 @@ local Preferences = {}
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonplace" }
 
--- What the window remembers: the open tab, the folders you opened or closed (folders you never
--- touched keep the default the tab gives them) and where the window and its button are.
+-- What the window remembers: the folders you opened or closed (folders you never touched keep the
+-- default the tab gives them) and where the window and its button are. Not the tab: it opens on Home.
 local State = {}
 
 function State.get(kind, key)
-    if kind == "tab" then
-        return Config.get("ui.lasttab")
-    elseif kind == "place" then
+    if kind == "place" then
         return Config.get(PLACES[key])
     end
     local folders = Config.get("ui.folders")
@@ -47,11 +45,9 @@ function State.get(kind, key)
 end
 
 function State.set(kind, key, value)
-    if kind == "tab" then
-        Config.set("ui.lasttab", value)
-    elseif kind == "place" then
+    if kind == "place" then
         Config.set(PLACES[key], value)
-    else
+    elseif kind == "folder" then
         local folders = Util.deepCopy(Config.get("ui.folders") or {})
         folders[key] = value and "closed" or "open"
         Config.set("ui.folders", folders)

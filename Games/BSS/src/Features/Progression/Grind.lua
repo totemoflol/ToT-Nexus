@@ -3,9 +3,10 @@
     Farm Missing Materials (Progression tab): farms what the goal of Auto Progression is short of
     (AutoProgression.task: the same one View Progress and Next Goal show). While the switch and Auto
     Progression are on:
-        fields      Autofarm is sent where the most needed ingredient drops. Quests, badges and sprouts
-                    go first (their overrides are stronger). A goal that only needs honey is saved for
-                    in the route's own field: nothing sends the farmer away.
+        fields      Autofarm is sent where the most needed ingredient drops that can be put to use now
+                    (Materials.toFetch). Quests, badges and sprouts go first (their overrides are
+                    stronger). A goal that only needs honey is saved for in the route's own field:
+                    nothing sends the farmer away.
         tokens      what the goal is short of is picked first; while honey is saved, what the next item
         dispensers  after it needs. The dispensers that give it are claimed even when they are not ticked
     What neither gives (Stingers, vials ...) is only listed, with where it comes from
@@ -74,10 +75,11 @@ local function step()
             FarmState.grindTokens[token] = true
         end
     end
+    local fetch = #rows > 0 and Materials.toFetch(cost.materials, stats, cost.craft) or {}
     local pick
     for _, row in ipairs(rows) do
         -- the ingredient being farmed is finished before the next one is started
-        if row.field and (not pick or row.material == current) then
+        if row.field and fetch[row.material] and (not pick or row.material == current) then
             pick = row
         end
     end

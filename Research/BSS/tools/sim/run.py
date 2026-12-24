@@ -124,6 +124,9 @@ def whole_round():
         ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ''),
         ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ' NO_PREVIOUS = true'),
         ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ' BETA = true'))]
+    jobs += [('update', 'CASE = "%s"' % case, True) for case in (
+        'same', 'new', 'new" BETA = "yes', 'quiet', 'busy', 'busy" FOREVER = "yes', 'typing', 'broken',
+        'broken" BREAKS = "compile', 'older', 'off', 'shared', 'gone', 'offline')]
     good = True
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         work = [(job, pool.submit(configs, *job[1:]) if job[0] == 'configs' else pool.submit(run, *job))

@@ -15,6 +15,7 @@ local Info = require("Configuration/Info")
 local Env = require("Core/Env")
 local Util = require("Core/Util")
 local Player = require("Game/Player")
+local Updater = require("Loading/Updater")
 local ConvertDialog = require("UI/ConvertDialog")
 
 local CREATE_OPTIONS = { "Default", "Copy Current" }
@@ -28,7 +29,7 @@ return function(window, app)
     local movement = tab:AddSection("Movement")
     movement:AddDropdown({ Text = "Travel By", Flag = "vars.movement", Options = { "Tween", "Walk" }, Wide = true })
     movement:AddSwitch({ Text = "Change Walk Speed", Flag = "vars.walkspeedenabled" })
-    movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100 })
+    movement:AddSlider({ Text = "Walk Speed", Flag = "vars.walkspeed", Min = 16, Max = 100, Tooltip = "How fast you walk. When your gear or Haste makes you faster than this, you keep that" })
     movement:AddSwitch({
         Text = "Scale Walk Speed",
         Flag = "vars.dynamicwalkspeed",
@@ -271,6 +272,10 @@ return function(window, app)
 
     local about = tab:AddSection(Info.Name, true, true)
     about:AddLabel({ Text = ("Version %s - executor: %s"):format(Info.Version, Env.executorName()), Sub = true })
+    local updates = about:AddLabel({ Text = Updater.status(), Sub = true })
+    tab:Loop("ui.config.version", 5, function()
+        updates:Set(Updater.status())
+    end)
     about:AddLabel({
         Text = Env.hasFileSystem() and "Configs, backups and caches are saved in your executor's workspace folder."
             or "This executor has no file API: settings will not be saved.",

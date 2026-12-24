@@ -51,7 +51,6 @@ local HIVE_COLORS = { -- Any stays grey
     White = Color3.fromRGB(226, 226, 230),
 }
 local HINTS = {
-    Purchase = "Bought from top to bottom. Tick more under Choose Items",
     Hive = "The bees to build. Start from a ready-made hive, then tap a cell on the right to change it",
     Field = "Autofarm works in the ticked field that needs the most bees you have",
     Bees = "Buys hive slots and hatches eggs until the hive has this many bees",
@@ -334,6 +333,11 @@ return function(window)
     more:AddTextbox({ Text = "Keep Honey", Flag = "progression.keephoney", Numeric = true, Min = 0, Placeholder = "0", Tooltip = "Auto Progression never spends below this much honey" })
     more:AddSwitch({ Text = "Equip After Buying", Flag = "progression.equip", Tooltip = "Put on a bought collector or accessory when it beats what you wear in that slot" })
     more:AddSwitch({ Text = "Skip Worse Gear", Flag = "progression.skipworse", Tooltip = "Does not buy gear that is no better than what you wear" })
+    more:AddSwitch({
+        Text = "Cheapest First",
+        Flag = "progression.cheapest",
+        Tooltip = "Works through your route from cheap to expensive, whatever the order in it, and gets the materials of cheap items before it saves up for a much dearer one. What it can pay within about 2 hours still goes first. Off: the order of your route, and items that only need honey come first",
+    })
     more:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Starts at 20B honey and stops at 10B, both higher when Keep Honey is above 10B. A try costs about 10M and it takes hundreds. Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out" })
     more:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
     more:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })
@@ -681,7 +685,8 @@ return function(window)
         end
 
         title:Set(("Step %d of %d: %s"):format(index, #route, Route.kindName(step.Type)))
-        hint:Set(HINTS[step.Type] or "")
+        hint:Set(HINTS[step.Type] or step.Type == "Purchase" and (Config.get("progression.cheapest") ~= false
+            and "Bought cheapest first. Tick more under Choose Items" or "Bought from top to bottom. Tick more under Choose Items") or "")
         for _, entry in ipairs(shownFor) do
             card:SetShown(entry[1], entry[2] == step.Type)
         end

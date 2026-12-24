@@ -2,8 +2,9 @@
     Features/Misc/PlayerMods.lua
     Walk speed (fixed, or Dynamic: a multiplier of the base speed) and jump power overrides (Atlas vars.walkspeed). The values
     are re-applied every 0.1 s (walk speed; 0.5 s for jump power) because the
-    game resets them (e.g. on respawn or when speed buffs end). The game's own
-    value is put back when switched off. While a Precise target is up the walk
+    game resets them (e.g. on respawn or when speed buffs end). A fixed walk speed
+    never slows the character down: while the game itself gives more (gear, Haste),
+    that counts. The game's own value is put back when switched off. While a Precise target is up the walk
     speed is limited, see PlayerMods.limited.
 ]]
 
@@ -126,7 +127,7 @@ local function walkTarget()
             return dynamic
         end
     end
-    return Config.get("vars.walkspeed")
+    return math.max(Config.get("vars.walkspeed"), gameValues.WalkSpeed or 0)
 end
 
 local function walkWanted()

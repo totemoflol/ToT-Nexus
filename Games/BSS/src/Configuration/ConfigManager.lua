@@ -58,7 +58,7 @@ local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one
 local SYNC_EVERY = 5 -- seconds between looks at the config file for another account's changes (one read: 0.02 ms)
 local LAST_CONFIG = Info.MainFolder .. "/last-config.txt" -- what a new account starts with
 -- each account's own: what it is looking at, and what it has used up
-local OWN = { "ui.lasttab", "ui.folders", "ui.windowplace", "ui.buttonplace", "hive.rjused", "sprouts.left", "misc.settingsbefore" }
+local OWN = { "ui.folders", "ui.windowplace", "ui.buttonplace", "hive.rjused", "sprouts.left", "misc.settingsbefore" }
 -- ... and the switches that roll away, use up or delete something of the account: one press must not do
 -- that on every account. Loading another config switches them off.
 local ACTIONS = {
@@ -299,7 +299,7 @@ local function writeConfigFile(name, json)
     return FileSystem.write(path, json, false)
 end
 
--- This account's own values out of a settings table: { ["ui.lasttab"] = "Home", ... }
+-- This account's own values out of a settings table: { ["hive.rjused"] = 40, ... }
 local function ownOf(values)
     local out = {}
     for path in pairs(isOwn) do

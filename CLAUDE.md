@@ -6,7 +6,8 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
 
 ## Ground rules (from the owner)
 
-- Work directly on `main`; pushing to `main` is allowed.
+- Work directly on `main`; pushing to `main` is allowed. Since 2026-12-24 a new Bee Swarm version on `main` restarts every
+  running copy into it within about 10 minutes: push there once it is tested, not after every step.
 - Follow `Research/BSS/atlas/AI-WORK-GUIDE.md`. Its key points (Atlas X no longer shares configs with Atlas, see below):
   - If possible, you are allowed to devirtualize or deobfuscate the remaining missing parts.
     internals. In particular, try to recover
@@ -227,8 +228,8 @@ Tested live 2026-12-12 (commit f9b166d, main bundle, Pepper Patch):
 - AX badge shows on the toggle button and title bar.
 - Note: `AtlasX_Dev/run.lua` (the dev loader) is gone; `AtlasX_Dev/` now
   holds config backups and the last test bundle (`AtlasX_Dev/AtlasX.lua`).
-- raw.githubusercontent.com caches branch URLs for minutes; load a test
-  build by commit hash.
+- raw.githubusercontent.com caches branch URLs for minutes (a query behind the address does not help); load a test
+  build by commit hash, with automatic updates off (see "Defaults, updates, cheapest first").
 
 Tested live 2026-12-12 (commits 5ae9a2d, 6a83198):
 - Auto Dig (`Features/Farming/AutoDig.lua`) is its own feature like Atlas's:
@@ -1384,7 +1385,7 @@ Auto Progression, the Hive builder, the egg hatcher and the bee roller. Offline 
 Changed 2026-12-22 (owner: tabs running at once should update each other after ~20 s, applying only differences): `ConfigManager` keeps the
 file text and the settings it holds as last seen. `Config.sync()` (every 15 s, and before every save) reads the current config, and when the text
 changed applies only the settings that differ from what was last seen, telling only those listeners; so a tab's save no longer undoes another's
-change. Per tab, never taken over: ui.lasttab, ui.folders, hive.rjused, sprouts.left (restarts when sprouts.amount changes). `Config.setLocal`
+change. Per tab, never taken over: ui.folders, hive.rjused, sprouts.left (restarts when sprouts.amount changes). `Config.setLocal`
 (Auto Progression's autofarm.field1) applies in that tab only and leaves the file's value. Tabs must use the same config and the same executor
 workspace folder. Offline: two-instance simulation, 13 checks. (Every 5 s and for both builds since 2026-12-24, see "All accounts in step".)
 
@@ -1684,7 +1685,7 @@ Changed 2026-12-23 (owner: badges in Auto Progression, always there and not edit
   `Configuration/Beta.lua` (`Beta.has(name)`) exist only there; take one off the list to release it. Configs are shared with the stable build
   since 2026-12-24; its folder `AtlasXBeta/` only holds its notes. When it fails to start, the stable build runs. Start it with
   `loadstring(game:HttpGet("https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/Test/ToTHub.lua"))()`.
-  Offline: `run.py start --pre 'BETA = true'`. `PREVIOUS_BUILD` of the stable build is 4822fe9.
+  Offline: `run.py start --pre 'BETA = true'`. `PREVIOUS_BUILD` of the stable build is 20a020e since 2026-12-24.
 - Badges (`Features/Farming/Badges.lua`) run whenever Auto Progression or Farm Badges is on. Collected always. Farmed (priority 15, above the
   grinder's 12): always until the Blender's gate opens (15 tiers, all sets added up, read from the game), after that only a badge that takes
   15 min at most at the pace pollen comes in. With Auto Progression they never start farming by themselves. No Stump Field under 25 bees.
@@ -1746,7 +1747,7 @@ files unchanged; the test config was deleted again. NOT seen live: Convert And U
 One goal at a time, 2026-12-23 (owner: stuck at the Blue Clay Planter while View Progress says Silver Soakers): the grinder had picked its own item,
 the first one a field gives something for (that planter also needs 95 Honeysuckle, which no field gives), while the purchases saved honey for
 another. Now `AutoProgression.goal()` / `task()` is the only choice: the farmer (`Grind.lua`), Next Goal, View Progress and the status line follow it.
-- An item that only needs honey comes first (as before) and is saved for in the route's own field. When only materials are missing,
+- (With Cheapest First off, see "Defaults, updates, cheapest first" below.) An item that only needs honey comes first and is saved for in the route's own field. When only materials are missing,
   `Materials.pick` (`Features/Progression/Materials.lua`: fields, dispensers, where things come from) takes the first item that needs nothing from
   planters or quests (those count once `planters.enabled` is on, vials once the Nectar Condenser is).
 - The Blender leaves what items ahead still need (`Blender.reserve`): Moon Charms for the Beekeeper's Mask take Royal Jelly one at a time, the Elite
@@ -1929,6 +1930,31 @@ Live (totemoflol, build aced336): 3 Cloud Vials used in 6 s, all counted; 9 s la
 one visit; 1000 Sunflower Seeds donated and counted; the bars read right; with the Coconut Crab up the white pollen was farmed in the Pumpkin Patch.
 Build 20a020e: Pumpkin Patch pollen 2.9M a second at 3.4M honey a second (Rose 12 to 18M). NOT seen live: a donation after the shrine's hour, Gumdrops for goo.
 
+Defaults, updates, cheapest first, 2026-12-24 (owner: "default config has 40 walkspeed and minimum tween speed ... auto starts at the home tab"; "always check
+the github for a version, if the version is mismatched, i want it to kill itself and automatically execute the new version"; Auto Progression was "targeting diamond
+drenchers, but its 4.44b, huge jump, then the next item after it is 75m, it should maybe be sorted by prices"):
+- New players: walk speed 40 switched on, Flight Speed 1 (10 studs a second, slower than walking: 200 studs take about 20 s). Saved configs hold every setting, so
+  they keep theirs (checked: a config of the build before). A fixed walk speed is a minimum now: gear or Haste that gives more counts (`PlayerMods.walkTarget`).
+  The window always opens on Home; `ui.lasttab` is gone. The offline tests run with the old fast speeds unless `SHIPPED = true`.
+- Version: `src/Configuration/Version.lua`, written by the build script, which raises the last number when the sources are not those of the last build (`Build:` is their
+  digest). Both bundles name it in their first line. For a bigger step write the number there and build.
+- `src/Loading/Updater.lua`: 60 to 90 s after the start and every 5 minutes it reads that file on `main`. Another number: it downloads the bundle and starts it in its own
+  place, the way Reload does (config saved, hidden window, Stop Everything carried over). It waits while a job other than farming runs or somebody types (10 min at most), while
+  GitHub still hands out the old bundle (every file is cached there for 5 min on its own), and 15 min before it takes a lower number. A build that does not compile or
+  start is not tried again: the copy that ran before goes on (`AtlasXBadVersion`, `AtlasX/start-error.txt`). Accounts on one device share the answer (`cache/version.json`).
+  Copies from before this (20a020e and older) have no updater: they need one restart by hand.
+- For a live test by commit hash set `getgenv().AtlasXOptions = { AutoUpdate = false }` first, else the copy replaces itself with main's after a minute. Set it to nil afterwards.
+- Cheapest First (`progression.cheapest`, default on, Progression > More Options; off = the route's order, honey-only items first). `AutoProgression.look`: the open items of the steps the
+  route has come to in one list by honey price. The first that can be paid is bought. The goal (farmer, Next Goal, View Progress) is the cheapest one whose materials can be
+  got to; the first that only lacks honey goes first when that comes in within 2 hours (`JUMP_HOURS`, at this account's honey an hour) or nothing cheaper can be got to. Honey is never held
+  back for an item without its materials. A step without `Continue` is still finished before the next, one with `Bees` still waits.
+- The farmer fetches only fruit that can be put to use (`Materials.toFetch`): what the item takes itself, and what the next 5 crafts take whose Royal Jelly is there; none while the
+  Blender has work for over an hour. Without the Blender (15 badges) items with crafted materials are out of reach.
+- Read live: a Honeycomb Belt is 75M honey, 50 Enzymes, 50 Glue, 25 Oil = 1,250 Royal Jelly, 2,500 Gumdrops, 2,500 Pineapples, 1,250 Sunflower Seeds and 10 h of Blender. Nothing buys Royal Jelly for
+  crafting, so an alt stays at that goal for long and still buys the Drenchers when their honey is there.
+Offline: test `update` (14 cases), scenes `cheapest` (the shop prices of the game) and `steps`, `goal` and `progress` with the switch off, `unload` (Home); full round 101 ok.
+NOT seen live: all of it (the owner did not want his running script touched).
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
@@ -1979,8 +2005,8 @@ A dev loader is installed in the executor workspace:
 
 ## Build and tests
 
-- `python3 Research/BSS/tools/atlasx_build.py Games/BSS` writes `src/Manifest.lua`, `dist/ToTHub.lua` and `Test/ToTHub.lua`. Run it
-  after every change in `src/` or `Main.lua`; a rebuild of unchanged sources is byte-identical.
+- `python3 Research/BSS/tools/atlasx_build.py Games/BSS` writes `src/Manifest.lua`, `src/Configuration/Version.lua`, `dist/ToTHub.lua` and
+  `Test/ToTHub.lua`. Run it after every change in `src/` or `Main.lua` (that raises the version); a rebuild of unchanged sources is byte-identical.
 - Check syntax with `luau-compile` and lint with `luau-analyze` (official Luau release, `luau-ubuntu.zip` from the
   GitHub releases). Unknown Roblox globals are expected.
 - `Research/BSS/tools/sim/` runs the whole of Atlas X offline: `LUAU=<path to luau> python3 Research/BSS/tools/sim/run.py --all`

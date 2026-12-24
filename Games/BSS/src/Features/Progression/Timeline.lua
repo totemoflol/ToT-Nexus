@@ -8,8 +8,8 @@
         view.Done, view.Left    how many tasks
 
     Done: first what was there already, in the order of the route, then what Auto Progression
-    bought, oldest first. It asks the game's modules: call it from a loop or a press, never while
-    the tabs are built.
+    bought, oldest first. To do: in the order it goes about it (AutoProgression.order). It asks the
+    game's modules: call it from a loop or a press, never while the tabs are built.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -95,7 +95,7 @@ function Timeline.build()
             if finished then
                 table.insert(done, { Text = Route.label(step), Note = "", State = "done" })
             elseif not step.Group and #Route.dataList(step.Data) > 0 then
-                local entry = { Text = Route.label(step), Note = fromBees(step) or note }
+                local entry = { Text = Route.label(step), Note = note, Wait = fromBees(step) }
                 table.insert(open, entry)
                 now = mine and entry or now
             end
@@ -127,6 +127,15 @@ function Timeline.build()
             table.insert(done, { Text = itemName(entry.name), Note = ago(entry.at), State = "done" })
         end
     end
+
+    -- codes first, then the items as they are gone about; what no shop sells comes last
+    local places = AutoProgression.order()
+    for index, entry in ipairs(open) do
+        entry.Place = entry.Item and (places[entry.Item] or 1000 + index) or entry.Wait and 2000 + index or index / 1000
+    end
+    table.sort(open, function(a, b)
+        return a.Place < b.Place
+    end)
 
     -- switched off, or between two passes: the first one open is what comes now
     now = now or open[1] or beside[1]

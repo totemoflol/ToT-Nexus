@@ -8,14 +8,15 @@
       2. Configuration: read the autoload profile for this player.
       3. Window: in its saved theme, size and place, with every sidebar
          button (Window:ReserveTab).
-      4. The open tab (the one you had open last time, or Home) is built.
+      4. The Home tab is opened and built: always that one, whatever was open before.
       5. Features: each module's init() (Features/Registry.lua), then the
          Runner starts: farming begins before the rest of the UI is built.
       6. The other tabs are built in the background, one at a time, in
          sidebar order; a tab you click that is not built yet is built
          next. Stages 4 to 6 are paced by Loading/Pacer.lua: a little work
          per frame, so the game never freezes.
-      7. The load latch flips (config saving is unblocked).
+      7. The load latch flips (config saving is unblocked) and the updater
+         starts to look for new versions (Loading/Updater.lua).
 
     The public handle getgenv().AtlasX exposes Unload(), Reload(), Version,
     Config and Logger.
@@ -31,6 +32,7 @@ local Maid = require("Core/Maid")
 local TaskManager = require("Core/TaskManager")
 local Services = require("Core/Services")
 local Pacer = require("Loading/Pacer")
+local Updater = require("Loading/Updater")
 local Library = require("UI/Library")
 local Preferences = require("UI/Preferences")
 local TabOrder = require("Tabs/Order")
@@ -61,6 +63,8 @@ end
         source = "bundle" | "remote" | "local",
         token = {},                   -- identifies the Main.lua run that owns the handle
         startedAt = number,           -- os.clock() when that run began
+        autoUpdate = true,            -- false: no new version is looked for
+        update = { From, Hidden, Minimized, Paused },  -- when it takes the place of another copy
     }
 ]]
 function Bootstrap.start(launcher)
@@ -68,6 +72,8 @@ function Bootstrap.start(launcher)
     local startedAt = tonumber(launcher.startedAt) or os.clock()
     local globals = Env.globals()
     local maid = Maid.new()
+    local update = launcher.update or {}
+    launcher.update = nil -- it holds the whole copy before
     local unloaded = false
     local app = {}
 
@@ -145,6 +151,11 @@ function Bootstrap.start(launcher)
     app.window = window
     handle.Window = window
     protect("Window settings", Preferences.attach, window)
+    if update.Hidden then -- as it was before the update
+        window:SetVisible(false)
+    elseif update.Minimized then
+        window:SetMinimized(true)
+    end
 
     local entries = {}
     for _, entry in ipairs(TabOrder) do
@@ -185,19 +196,16 @@ function Bootstrap.start(launcher)
         requested = tab.Name
     end
 
-    -- 4. The open tab ---------------------------------------------------------------
+    -- 4. The Home tab ---------------------------------------------------------------
     local first = entries[1]
-    local remembered = Config.get("ui.lasttab")
-    for _, entry in ipairs(entries) do
-        if entry.Name == remembered then
-            first = entry
-        end
-    end
     first.Tab:Select()
     requested = nil
     buildTab(first)
 
     -- 5. Features (farming starts before the rest of the UI) ----------------------
+    if update.Paused then
+        Runner.setPaused(true) -- Stop Everything was on
+    end
     for _, path in ipairs(FeatureRegistry) do
         if unloaded then
             return
@@ -255,7 +263,13 @@ function Bootstrap.start(launcher)
     local seconds = os.clock() - startedAt
     Logger.success(("Loaded in %.1f s (%d UI ops)"):format(seconds, Pacer.opsBuilt()))
     local way = Services.UserInputService.KeyboardEnabled and window.ToggleKey.Name or "The cross at the top"
-    window:Notify(Info.Name, ("Loaded in %.1f s. %s hides this window."):format(seconds, way), 5)
+    if update.From then
+        Logger.success(("Updated from version %s to %s"):format(update.From, Info.Number))
+        window:Notify(Info.Name, ("Updated to version %s"):format(Info.Number), 6)
+    else
+        window:Notify(Info.Name, ("Loaded in %.1f s. %s hides this window."):format(seconds, way), 5)
+    end
+    Updater.start(launcher, window)
     return app
 end
 
