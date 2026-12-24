@@ -28,6 +28,7 @@ local Toys = require("Game/Toys")
 local Hive = require("Game/Hive")
 local AutoProgression = require("Features/Progression/AutoProgression")
 local Grind = require("Features/Progression/Grind")
+local QuestFeeding = require("Features/Quests/QuestFeeding")
 
 local Dispensers = {}
 
@@ -36,9 +37,10 @@ local MISSING_RETRY = 30 * 60
 local SKIP_SECONDS = 10 -- a skip decision is kept this long (Ready is asked many times a second)
 local SENT_BACK_SECONDS = 3600 -- after two "sent back"s, unless the hive grows first
 
+local TREATS = "Treat Dispenser"
 -- What the item dispensers give: claimed for Auto Progression only while the route is short of it.
 local GIVES = {
-    ["Treat Dispenser"] = "Treat",
+    [TREATS] = "Treat",
     ["Blueberry Dispenser"] = "Blueberry",
     ["Strawberry Dispenser"] = "Strawberry",
     ["Coconut Dispenser"] = "Coconut",
@@ -84,6 +86,9 @@ local function selectedToys()
             table.insert(list, name)
         end
     end
+    if QuestFeeding.needs.Treat and not table.find(list, TREATS) then -- a quest wants bees fed
+        table.insert(list, TREATS)
+    end
     if Config.get("toys.usebooster") then
         for _, name in ipairs(Util.setToList(Config.get("toys.boosters"))) do
             table.insert(list, name)
@@ -114,6 +119,9 @@ local function unneededReason(name)
         return Config.get("ant.enabled") ~= true and "the Ant Challenge is off" or nil
     end
     local item = GIVES[name]
+    if item and QuestFeeding.needs[item] then
+        return nil
+    end
     local short = item and AutoProgression.materialsNeeded()
     if short and not short[item] then
         return "nothing left in the route needs " .. item

@@ -135,27 +135,69 @@ end
 function GameModules.active(name)
     local _, info = GameModules.item(name)
     local module = GameModules.get("PlayerActives")
-    if not (info and module and type(module.Get) == "function") then
+    if not (module and type(module.Get) == "function") then
         return nil
     end
-    local ok, active = Env.gameCall(module.Get, info.DisplayName)
+    local ok, active = Env.gameCall(module.Get, info and info.DisplayName or name)
     return ok and type(active) == "table" and active or nil
 end
 
+-- The buff an item gives ({ Dur = seconds, OverriddenBy = { names } }) and its name, nil when the game times
+-- none for it (Gumdrops, Glitter, dice).
+local function buffOf(name)
+    local _, info = GameModules.item(name)
+    local module = GameModules.get("Buffs")
+    if not (module and type(module.Get) == "function" and type(module.GetStartTime) == "function") then
+        return nil
+    end
+    local shown = info and info.DisplayName or name
+    local ok, buff = Env.gameCall(module.Get, shown)
+    return ok and type(buff) == "table" and tonumber(buff.Dur) and buff or nil, shown
+end
+
+-- How long it lasts, or nil.
+function GameModules.buffSeconds(name)
+    local buff = buffOf(name)
+    return buff and tonumber(buff.Dur)
+end
+
+-- Seconds the buff an item gives still runs, or one that covers it (a Super Smoothie has the Oil in it);
+-- 0 when none does. nil: it gives none.
+function GameModules.buffLeft(name)
+    local buff, shown = buffOf(name)
+    if not buff then
+        return nil
+    end
+    local names, stats = { shown }, GameModules.stats()
+    for _, other in ipairs(type(buff.OverriddenBy) == "table" and buff.OverriddenBy or {}) do
+        table.insert(names, other)
+    end
+    local left = 0
+    for _, one in ipairs(names) do
+        local seconds = GameModules.buffSeconds(one)
+        local ok, start = Env.gameCall(GameModules.get("Buffs").GetStartTime, stats, one)
+        if ok and tonumber(start) and seconds then
+            left = math.max(left, seconds - (workspace:GetServerTimeNow() - start))
+        end
+    end
+    return left
+end
+
 --[[
-    What the shop asks for one `itemType` of `category`, from
+    What the shop asks for one `itemType` of `category` (or for `amount`:
+    some get dearer with each one bought), from
     ItemPackages.GetCost. The game answers with one cost
     ({ Category = "Honey", Amount = n }) or, for crafted items, a list of
     them: honey plus materials ({ Type = "MoonCharm", Category = "Eggs",
     Amount = 1 }). Returns { honey = n, materials = { { Type, Amount } } },
     or nil when the item is not sold for that category.
 ]]
-function GameModules.price(itemType, category)
+function GameModules.price(itemType, category, amount)
     local module = GameModules.get("ItemPackages")
     if not module or type(module.GetCost) ~= "function" then
         return nil
     end
-    local package = { Type = itemType, Category = category, Amount = 1 }
+    local package = { Type = itemType, Category = category, Amount = amount or 1 }
     local ok, result = Env.gameCall(module.GetCost, package, GameModules.stats())
     if not ok or type(result) ~= "table" then
         return nil

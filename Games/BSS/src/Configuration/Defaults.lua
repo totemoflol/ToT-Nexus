@@ -193,7 +193,10 @@ return {
         ragetokens = false,
         blooms = false,
         windshrine = false,
-        useitems = false, -- "Use Items" tasks: uses them up (hotbar items such as Cloud Vials, never food)
+        useitems = false, -- "Use Items" tasks: uses them up (hotbar items such as Cloud Vials)
+        feedbees = false, -- quests that want bees fed or raised to a level: uses up Treats and fruit (Features/Quests/QuestFeeding.lua)
+        treatlimit = 0, -- ...and buys missing Treats for this much honey per task at most
+        treatspent = {}, -- "quest/task" -> honey this account has spent of it
         oldtool = false, -- wear questtool while a quest's field is farmed
         questtool = "None",
         dupedtokens = false, -- "Duped Ability" tasks: farm duped tokens (needs a Digital Bee)
@@ -218,6 +221,9 @@ return {
         buildhive = true, -- the Hive builder follows the route's hive stages (within hive.rjbudget)
         grind = false, -- farm the fields and dispensers that give what the next item is short of
         blendermessages = false, -- show a message when the Blender takes, finishes or refuses an order
+        buyjelly = false, -- buy the Royal Jelly the goal's crafting lacks (Features/Progression/JellyShop.lua)
+        jellylimit = 1e9, -- ...for this much honey at most, on each account
+        jellyspent = 0, -- what this account has spent of it
     },
 
     puffshrooms = {

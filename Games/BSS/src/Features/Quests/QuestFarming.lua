@@ -19,7 +19,9 @@
                                        field that drops it)
         Use Items                      (off by default, it uses them up) what is used
                                        from the hotbar, such as a Cloud Vial, while
-                                       Autofarm stands in a field. Food is not fed
+                                       Autofarm stands in a field
+        Use Items (food), Have Bees    (off by default as well) bees fed, or raised to a
+        with a level                   level (QuestFeeding)
         Donate To Wind Shrine          give what the quest asks for (Toys/WindShrine)
         Match Pairs                    play a Memory Match (Toys/MemoryMatch)
         ... Puffshrooms                hunt puffshrooms (Combat/Puffshrooms)
@@ -50,6 +52,8 @@ local GameModules = require("Game/GameModules")
 local TokenKinds = require("Game/TokenKinds")
 local Remotes = require("Game/Remotes")
 local Runner = require("Features/Runner")
+
+local QuestFeeding = require("Features/Quests/QuestFeeding")
 
 local QuestFarming = {}
 
@@ -191,10 +195,7 @@ end
 
 -- An item used from the hotbar.
 local function useAction(questTask)
-    local item, info = GameModules.item(questTask.Item)
-    if info and info.TreatValue then
-        return nil, "feeding bees is not done for quests"
-    end
+    local item = GameModules.item(questTask.Item)
     local active = GameModules.active(item)
     if not active then
         return nil, "not something ToT Hub can use"
@@ -210,7 +211,18 @@ local function useAction(questTask)
     }
 end
 
--- Tasks with a switch of their own under "Tasks to do": returns the switch and its name.
+-- Bees to be fed or raised. While the fruit for it is missing: the field that drops it.
+local function feedAction(quest, questTask)
+    local feed, why, farm = QuestFeeding.plan(quest, questTask)
+    if feed then
+        return { action = "feed", along = true, feed = feed }
+    elseif farm then
+        return { action = "field", field = farm.field, token = farm.token }
+    end
+    return nil, why
+end
+
+-- Tasks with a switch of their own under "Tasks To Do": returns the switch and its name.
 local function switchOf(questTask)
     local taskType, tag = tostring(questTask.Type or ""), questTask.Tag
     -- The Ant Field cannot be farmed (it is entered by playing the Ant Challenge): a task for it
@@ -232,6 +244,8 @@ local function switchOf(questTask)
         return "dupedtokens", "Duped Tokens"
     elseif taskType == "Collect Tokens" or taskType == "Collect Items" or taskType == "Catch Falling Coconuts" then
         return "tokens", "Tokens"
+    elseif taskType == "Have Bees" and questTask.Level or taskType == "Use Items" and QuestFeeding.isFood(questTask.Item) then
+        return "feedbees", "Feed Bees"
     elseif taskType == "Use Items" then
         return "useitems", "Use Items"
     elseif taskType == "Donate To Wind Shrine" then
@@ -244,13 +258,13 @@ local function switchOf(questTask)
     return nil
 end
 
--- What to do for one task, or nil and why not.
-function QuestFarming.actionFor(questTask, bees)
+-- What to do for one task of `quest`, or nil and why not.
+function QuestFarming.actionFor(questTask, bees, quest)
     local switch, switchName = switchOf(questTask)
     if not switch then
         return nil, "not something ToT Hub can farm"
     elseif not Config.get("autoquest." .. switch) then
-        return nil, switchName .. " is off under Tasks to do"
+        return nil, switchName .. " is off under Tasks To Do"
     end
     if switch == "ants" then
         if bees >= ANT_MIN_BEES then
@@ -303,6 +317,8 @@ function QuestFarming.actionFor(questTask, bees)
         return { action = "duped", along = true } -- duped tokens turn up in whatever field is farmed
     elseif switch == "useitems" then
         return useAction(questTask)
+    elseif switch == "feedbees" then
+        return feedAction(quest, questTask)
     elseif switch == "windshrine" then
         local item = GameModules.item(questTask.Item)
         local count = math.min(GameModules.itemCount(item), amountLeft(questTask))
@@ -319,14 +335,15 @@ local function describe(quest, questTask)
     if type(tag) == "table" then
         tag = tag[1] == "Petals" and (tostring(tag[3] == "InByColor" and tag[5] or tag[3]) .. " petals") or nil
     end
-    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or questTask.Item or tag or ""
+    local detail = questTask.Zone or questTask.Color or questTask.MonsterType or questTask.Item or tag
+        or questTask.Level and "of level " .. questTask.Level or ""
     local percent = math.floor((questTask.Progress or 0) * 100)
     return ("%s: %s %s (%d%%)"):format(quest.Name, tostring(questTask.Type), tostring(detail), percent)
 end
 
 -- Picks the first unfinished task with a field we can work on. Tasks that need no field of their own
 -- are worked on alongside it: plan.tokens and plan.kinds (what to pick up), plan.wants (other jobs),
--- plan.use and plan.donation (the first of each). A task for a colour comes after those that name
+-- plan.use, plan.donation and plan.feed (the first of each). A task for a colour comes after those that name
 -- their field: white pollen comes in along the way in the Pumpkin Patch.
 function QuestFarming.pick()
     local quests, problem = QuestData.active()
@@ -337,13 +354,14 @@ function QuestFarming.pick()
     local bees = Hive.beeCount()
     local chosen, anyField, along, reasons, others = nil, nil, nil, {}, 0
     local with = { tokens = {}, kinds = {}, wants = {} }
+    table.clear(QuestFeeding.needs)
     for _, quest in ipairs(quests) do
         local asked = quest.NPC == nil or givers[quest.NPC]
         for _, questTask in ipairs(quest.Tasks) do
             if not questTask.Done then
                 local plan, why = nil, nil
                 if asked then
-                    plan, why = QuestFarming.actionFor(questTask, bees)
+                    plan, why = QuestFarming.actionFor(questTask, bees, quest)
                 end
                 local label = describe(quest, questTask)
                 if plan then
@@ -360,6 +378,7 @@ function QuestFarming.pick()
                     end
                     with.use = with.use or plan.use
                     with.donation = with.donation or plan.donation
+                    with.feed = with.feed or plan.feed
                     if plan.along then
                         along = along or plan
                     elseif plan.anyField then
@@ -390,6 +409,7 @@ end
 
 local function apply(plan)
     wants = plan and plan.wants or {}
+    QuestFeeding.want(plan and plan.feed)
     table.clear(FarmState.questKinds)
     table.clear(FarmState.questTokens)
     if plan and plan.blooms then
@@ -600,7 +620,7 @@ function QuestFarming.status()
             return current.label .. " - passive"
         end
         return current.label .. (current.action == "tokens" and " - picked up first in the field you farm"
-            or current.action == "useitem" and " - used in the field you farm" or "")
+            or current.action == "useitem" and " - used in the field you farm" or current.action == "feed" and " - fed at the hive" or "")
     end
     if #skipped == 0 then
         return "Nothing to farm (" .. tostring(lastProblem or "waiting") .. ")"
@@ -627,6 +647,7 @@ function QuestFarming.init()
         TaskManager:Cancel("questfarming")
         TaskManager:Cancel("questfarming.items")
         apply(nil)
+        table.clear(QuestFeeding.needs)
     end)
 end
 

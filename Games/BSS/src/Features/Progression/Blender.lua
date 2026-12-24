@@ -37,6 +37,8 @@ local Notify = require("UI/Notify")
 
 local Blender = {}
 
+local JELLY = "RoyalJelly"
+local ORDER_SECONDS = 3600 -- Royal Jelly is bought for so much work at a time
 local DEPTH = 6 -- levels of ingredients made from other ingredients
 local MAX_COUNT = 100 -- units per order
 local ARRIVE_TOLERANCE = 6
@@ -87,9 +89,13 @@ end
     What to craft so that `amount` of `material` exists: returns
     recipeName, count, or nil, reason. A short ingredient is crafted first.
     `keep` ({ Type = amount }) is left alone: other items need it.
+    `endless`: as if there were Royal Jelly without end.
 ]]
-local function plan(stats, material, amount, depth, keep)
+local function plan(stats, material, amount, depth, keep, endless)
     local function free(kind)
+        if endless and kind == JELLY then
+            return math.huge
+        end
         return math.max(have(stats, kind) - (keep[kind] or 0), 0)
     end
     local info = recipe(material)
@@ -118,7 +124,28 @@ local function plan(stats, material, amount, depth, keep)
         return nil, ("missing %s for %s"):format(tostring(shortIngredient and shortIngredient.Type), material)
     end
     local need = (tonumber(shortIngredient.Amount) or 1) - free(shortIngredient.Type)
-    return plan(stats, shortIngredient.Type, need, depth + 1, keep)
+    return plan(stats, shortIngredient.Type, need, depth + 1, keep, endless)
+end
+
+--[[
+    The Royal Jelly the next order for `amount` of `material` lacks (0: it can be placed as it is), and what one
+    unit of it takes. nil when something else is missing for it. `keep`: see Blender.reserve.
+]]
+function Blender.jellyShort(material, amount, keep)
+    local stats = GameModules.stats()
+    local name, count = nil, 0
+    if stats then
+        name, count = plan(stats, material, amount, 1, keep, true)
+    end
+    if not name then
+        return nil
+    end
+    local info, per = recipe(name), 0
+    for _, ingredient in ipairs(info.Ingredients or {}) do
+        per = ingredient.Type == JELLY and tonumber(ingredient.Amount) or per
+    end
+    count = math.min(count, math.max(ORDER_SECONDS // (tonumber(info.Time) or 300), 1))
+    return math.max(count * per - math.max(have(stats, JELLY) - (keep[JELLY] or 0), 0), 0), per
 end
 
 --[[

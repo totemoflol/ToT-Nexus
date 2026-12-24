@@ -273,6 +273,7 @@ AtlasFormat.SAME = {
     "autoquest.puffshrooms",
     "autoquest.ants",
     "autoquest.ragetokens",
+    "autoquest.feedbees",
     "autoquest.blooms",
     "autoquest.windshrine",
     "autoquest.dupedtokens",

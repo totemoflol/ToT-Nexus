@@ -33,6 +33,7 @@ local HiveBuilder = require("Features/Hive/HiveBuilder")
 local HivePlans = require("Features/Hive/HivePlans")
 local Badges = require("Features/Farming/Badges")
 local AutoProgression = require("Features/Progression/AutoProgression")
+local JellyShop = require("Features/Progression/JellyShop")
 local Route = require("Features/Progression/Route")
 local Timeline = require("Features/Progression/Timeline")
 
@@ -774,6 +775,31 @@ return function(window)
         Text = "Farm Missing Materials",
         Flag = "progression.grind",
         Tooltip = "Farms the fields that drop what this goal needs and claims the dispensers that give it. Quests go first. If it only needs honey, your route's field is farmed",
+    })
+    goalCard:AddFeature({
+        Text = "Buy Royal Jelly",
+        Flag = "progression.buyjelly",
+        Tooltip = "Buys the Royal Jelly the goal's crafting lacks, order by order, once everything else for it is there. The first one costs 250k honey and each one after that 10k more, up to 1M each. A Honeycomb Belt takes 1,250 of them: about 1.2B",
+        Detail = JellyShop.share,
+        Settings = function(page)
+            page:AddTextbox({
+                Text = "Spend At Most",
+                Flag = "progression.jellylimit",
+                Numeric = true,
+                Short = true,
+                Min = 0,
+                Tooltip = "Honey each account may spend on it, counted from when you set this. 500m or 1.5b can be typed. Keep Honey (Options) is never touched",
+            })
+            local status = page:AddLabel({ Text = "-", Sub = true })
+            page:Loop("ui.progression.jelly", 2, function()
+                status:Set(("Spent %s\nLast: %s"):format(JellyShop.share(), JellyShop.status()))
+            end)
+            page:AddButton({
+                Text = "Start Counting Again",
+                Tooltip = "Sets what this account has spent back to 0",
+                Callback = JellyShop.reset,
+            })
+        end,
     })
 
     -- not steps: they run by themselves whenever Auto Progression is on

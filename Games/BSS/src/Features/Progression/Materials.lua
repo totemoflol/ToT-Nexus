@@ -21,6 +21,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Blender = require("Features/Progression/Blender")
+local JellyShop = require("Features/Progression/JellyShop")
 local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
@@ -85,6 +86,9 @@ function Materials.rows(materials, stats)
     for material, missing in pairs(Blender.shortages(materials, stats)) do
         if not Blender.craftable(material) then
             local field, elsewhere = fieldFor(material), ELSEWHERE[material]
+            if material == "RoyalJelly" and JellyShop.on() then
+                elsewhere = "shop, dispenser"
+            end
             local vial = string.find(material, "Vial$") ~= nil
             local have = GameModules.itemCount(material)
             table.insert(rows, {
@@ -143,17 +147,21 @@ function Materials.pick(list, stats)
 end
 
 local AHEAD = 5 -- crafted units the fruit is fetched for at a time
+local JELLY_AHEAD = 100 -- the Royal Jelly for those, and more
 local BUSY_SECONDS = 3600 -- the Blender has that much to do: more fruit would only lie there
 
 --[[
     What to fetch from fields now for an item that costs `needs` ({ { Type, Amount } }): what it takes itself in
     full, and for the Blender only what the next few crafts take whose other ingredients are there. An
     extract is 50 fruit and 10 Royal Jelly: without the jelly a thousand fruit bring the item no closer,
-    and the honey of the better field is lost for them.
+    and the honey of the better field is lost for them. Royal Jelly that can be bought counts as there.
 ]]
 function Materials.toFetch(needs, stats, craft)
     local eggs = type(stats.Eggs) == "table" and stats.Eggs or {}
     local left, fetch = {}, {}
+    if craft ~= false and JellyShop.on() then
+        left.RoyalJelly = (tonumber(eggs.RoyalJelly) or 0) + JellyShop.canPay(JELLY_AHEAD)
+    end
     -- Takes `amount` of `material` out of what is there, what fields give and what can be crafted of it.
     local function get(material, amount, depth)
         local here = left[material] or tonumber(eggs[material]) or 0

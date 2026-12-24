@@ -61,6 +61,7 @@ local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
 local Toys = require("Game/Toys")
 local Blender = require("Features/Progression/Blender")
+local JellyShop = require("Features/Progression/JellyShop")
 local Materials = require("Features/Progression/Materials")
 
 local AutoProgression = {}
@@ -684,6 +685,7 @@ end
         buy       can be bought now
         save      lacks only honey
         goal      what is worked on: an entry of `short`, or `save`
+        near      true when all the goal's materials can be got to
 ]]
 local function look(route, stats)
     local list, groups, unsold, unknown = openItems(route, stats)
@@ -715,7 +717,7 @@ local function look(route, stats)
     end
     view.goal = view.save
     if wanted and (not view.save or reachable and cheapestFirst() and not soon(view.save)) then
-        view.goal = wanted
+        view.goal, view.near = wanted, reachable
     end
     local first = view.buy or view.save
     if first then -- what comes after it in the route waits for it
@@ -777,6 +779,45 @@ local function craft(view)
         end
     end
     return nil
+end
+
+--[[
+    Royal Jelly for the goal's next order at the Blender, or for the goal itself when that is all it lacks
+    (Features/Progression/JellyShop: only while the player allows it). `waiting`: the honey a hive slot or an
+    egg is being saved for. That goes first when it is less than all the jelly the goal still takes.
+]]
+local function buyJelly(view, waiting)
+    local goal = view.goal
+    if not (JellyShop.on() and goal and goal.missing and view.near) or Blender.busy() then
+        return
+    end
+    if waiting then
+        local all = 0
+        for _, row in ipairs(Materials.rows(goal.materials, GameModules.stats())) do
+            all = row.material == "RoyalJelly" and row.missing or all
+        end
+        if waiting < (JellyShop.cost(math.max(all, 1)) or 0) then
+            return
+        end
+    end
+    local keep = {}
+    if view.save then
+        Blender.reserve(keep, amounts(view.save.price))
+    end
+    if goal.craft and not Blender.closed() then
+        for _, material in ipairs(goal.missing) do
+            local short, per = Blender.jellyShort(material.Type, material.Amount, keep)
+            if short then
+                if short > 0 then
+                    JellyShop.supply(short, per)
+                end
+                return
+            end
+        end
+    end
+    if #goal.missing == 1 and goal.missing[1].Type == "RoyalJelly" then
+        JellyShop.supply(goal.missing[1].Amount, goal.missing[1].Amount)
+    end
 end
 
 --[[
@@ -1004,6 +1045,7 @@ local function fillCells(target)
     return hatched
 end
 
+-- Returns "done", "busy" or "wait" and the honey it waits for.
 local function beesStep(step)
     local target = tonumber(step.Data) or 0
     if Hive.beeCount() >= target then
@@ -1014,7 +1056,7 @@ local function beesStep(step)
         if price then
             setStatus(("Saving for a basic egg (%s honey)"):format(Util.formatNumber(price)))
             logOnce("Auto Progression: " .. statusText)
-            return "wait"
+            return "wait", price
         end
         setStatus(("Hatching eggs (%d/%d bees)"):format(Hive.beeCount(), target))
         return "busy"
@@ -1024,7 +1066,7 @@ local function beesStep(step)
     if cost and honeyBudget() < cost then
         setStatus(("Next hive slot: %s honey"):format(Util.formatNumber(cost)))
         logOnce("Auto Progression: " .. statusText)
-        return "wait"
+        return "wait", cost
     end
     Logger.info("Purchasing hive slot")
     Remotes.purchase("Hive Slot", "HiveSlot", 1)
@@ -1273,7 +1315,7 @@ function AutoProgression.cycle()
 
     local entry = view.buy or view.goal or view.gate and view.list[1] or nil
     local field = nil
-    local beesIndex, beesStatus = nil, nil -- the bee goal still being worked on
+    local beesIndex, beesStatus, beesPrice = nil, nil, nil -- the bee goal still being worked on
     local function done(index, item)
         currentIndex, workingOn = index, index and { step = index, item = item } or nil
         if field and Config.get("autofarm.field1") ~= field then
@@ -1286,9 +1328,9 @@ function AutoProgression.cycle()
         local step = route[index]
         if step.Type == "Bees" then
             if not beesIndex then -- one bee goal per pass
-                local progressMade = beesStep(step)
+                local progressMade, price = beesStep(step)
                 if progressMade == "busy" or progressMade == "wait" then
-                    beesIndex, beesStatus = index, statusText
+                    beesIndex, beesStatus, beesPrice = index, statusText, price
                 end
             end
         elseif step.Type == "Field" then
@@ -1311,6 +1353,7 @@ function AutoProgression.cycle()
         craft(view)
         return done(entry.step, entry.item)
     elseif entry then
+        buyJelly(view, beesPrice)
         local crafting, material = craft(view)
         if entry == view.goal and entry.missing then
             setStatus(("Auto Progression (%s): Missing %s%s"):format(entry.item, missingText(entry),
@@ -1342,6 +1385,7 @@ end
 
 function AutoProgression.init()
     loadProgress()
+    JellyShop.init()
     Runner.register({
         Name = "Event Bee",
         Priority = 81, -- a short trip, above the planters (80)

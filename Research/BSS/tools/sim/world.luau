@@ -533,7 +533,9 @@ do
         Honey = { HoneyIcon = "rbxassetid://1472135114" },
         GetCost = function(p)
             local v = PRICES[p.Category] and PRICES[p.Category][p.Type]
-            if type(v) == "table" then
+            if type(v) == "function" then
+                return v(p) -- dearer with each one bought
+            elseif type(v) == "table" then
                 return v -- honey and materials
             elseif v then
                 return { Category = "Honey", Amount = v }
@@ -624,9 +626,15 @@ do
         end) }
     module("LocalFX", localFx)
     W.fx = localFx
+    W.buffs = {} -- name -> { Dur, OverriddenBy, start }: the ones the game times
     module("Buffs", {
         Get = function(n)
-            return { Icon = "rbxassetid://" .. (n == "Precision" and "8172818074" or tostring(#n * 1000)) }
+            local timed = W.buffs[n] or {}
+            return { Icon = "rbxassetid://" .. (n == "Precision" and "8172818074" or tostring(#n * 1000)), Dur = timed.Dur, OverriddenBy = timed.OverriddenBy }
+        end,
+        GetStartTime = function(_, n)
+            local start = W.buffs[n] and W.buffs[n].start
+            return start and workspace:GetServerTimeNow() - start < W.buffs[n].Dur and start or nil, start and 1 or 0
         end,
     })
     module("GateManager", {
@@ -682,7 +690,16 @@ do
         Glue = { DisplayName = "Glue" },
         Pineapple = { DisplayName = "Pineapple", TreatValue = 25 },
         SunflowerSeed = { DisplayName = "Sunflower Seed", TreatValue = 25 },
+        Blueberry = { DisplayName = "Blueberry", TreatValue = 25 },
+        Treat = { DisplayName = "Treat", TreatValue = 10 },
+        StarTreat = { DisplayName = "Star Treat", TreatValue = 1000 },
     }
+    local LEVELS = { 0, 10, 50, 250, 1000, 5000, 20000, 80000 } -- read live 2026-12-24
+    module("BeeStats", {
+        LvlToTotalBond = function(level)
+            return LEVELS[level]
+        end,
+    })
     module("EggTypes", {
         Get = function(name)
             return ITEMS[name]
@@ -694,9 +711,10 @@ do
             return W.shrineAt or 0
         end,
     })
+    W.actives = { ["Cloud Vial"] = 1, ["Field Dice"] = 1 } -- hotbar items: the cooldown
     module("PlayerActives", {
         Get = function(name)
-            return (name == "Cloud Vial" or name == "Field Dice") and { Name = name, Cooldown = 1 } or nil
+            return W.actives[name] and { Name = name, Cooldown = W.actives[name] } or nil
         end,
     })
     local TYPES = {}

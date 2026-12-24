@@ -40,7 +40,7 @@ end
 
 -- Returns a list of active quests, or nil and a reason when the game data
 -- cannot be read. Each quest: { Name, Title, NPC, Tasks = { { Type, Zone, Color,
--- MonsterType, Tag, Item, Source, Index, Progress (0-1), Have, Need, Done, Text } } }
+-- MonsterType, Tag, Item, Source, Level, Amount, Index, Progress (0-1), Have, Need, Done, Text } } }
 -- Text is the game's own ("Collect 313,750,000 Pollen from the Mushroom Field."), only with `texts`.
 function QuestData.active(texts)
     local module = GameModules.get("Quests")
@@ -79,6 +79,8 @@ function QuestData.active(texts)
                     Item = questTask.Item,
                     Source = questTask.Source, -- "Planter": only what planters give counts
                     NectarType = questTask.NectarType,
+                    Level = tonumber(questTask.Level), -- "Have Bees": the level they are to have
+                    Amount = tonumber(questTask.Amount),
                     Text = text,
                     Have = type(entry) == "table" and tonumber(entry[2]) or nil,
                     Need = type(entry) == "table" and tonumber(entry[3]) or tonumber(questTask.Amount),

@@ -58,9 +58,6 @@ local MISSING = {
     { "combat.mondoprep", "Getting ready for the Mondo Chick", "combat.killmondochick" },
     { "convert.festivegift", "Festive Gift while converting" },
     { "convert.useEnzymesBalloon", "Enzymes for the hive balloon" },
-    { "autoquest.feedbees", "Quest tasks: feeding bees", "autoquest.enabled" },
-    { "autoquest.treats", "Quest tasks: treats", "autoquest.enabled" },
-    { "autoquest.levelbees", "Quest tasks: levelling bees", "autoquest.enabled" },
     { "autoquest.sharebeans", "Quest tasks: sharing Jelly Beans", "autoquest.enabled" },
     { "autoquest.toys", "Quest tasks: using toys", "autoquest.enabled" },
     { "autoquest.tools", "Quest tasks: tools", "autoquest.enabled" },
@@ -213,6 +210,7 @@ function AtlasImport.convert(config, current)
     end
     put("autoquest.npcs", givers)
     put("autoquest.farm", get(bare, "autoquest.enabled") == true)
+    put("autoquest.feedbees", isOn(get(bare, "autoquest.feedbees")) or isOn(get(bare, "autoquest.treats")) or isOn(get(bare, "autoquest.levelbees")))
 
     -- dispensers and toys: there is one main switch here
     local toys = setOf(get(values, "toys.list"))

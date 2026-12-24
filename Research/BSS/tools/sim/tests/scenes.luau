@@ -1845,6 +1845,346 @@ function SCENES.cheapest()
     SIM.check("the colour's own order is as before", RoutePresets.get("Blue - Tide Popper")[1].Type == "Codes")
 end
 
+-- quests that want bees raised or fed: Treats to those that lack the least, nothing half done, nothing precious
+function SCENES.feeding()
+    world.noMonsters = true
+    local QF = SIM.require("Features/Quests/QuestFarming")
+    local QuestFeeding = SIM.require("Features/Quests/QuestFeeding")
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    local LEVELS = { 0, 10, 50, 250, 1000, 5000, 20000, 80000 }
+    local eggs, honey, comb = world.stats.Eggs, world.honey.p, {}
+    local function cell(x, y)
+        return comb["x" .. x]["y" .. y]
+    end
+    for x = 1, 5 do
+        comb["x" .. x] = {}
+        for y = 1, 6 do
+            comb["x" .. x]["y" .. y] = { Type = x == 5 and "Tadpole" or "Basic", Bond = 0, Lvl = 1 }
+        end
+    end
+    local function set(x, y, bond)
+        local bee = cell(x, y)
+        bee.Bond = bond
+        for level, need in ipairs(LEVELS) do
+            bee.Lvl = bond >= need and level or bee.Lvl
+        end
+    end
+    set(1, 1, 1200) -- level 5 already
+    set(2, 3, 600)
+    set(4, 2, 300)
+    world.stats.Honeycomb = comb
+    local function reach(level, amount)
+        local count = 0
+        for _, column in pairs(comb) do
+            for _, bee in pairs(column) do
+                count += bee.Lvl >= level and 1 or 0
+            end
+        end
+        return { math.min(count / amount, 1), count, amount }
+    end
+    local fed, refuse = {}, false
+    SIM.invoke.ConstructHiveCellFromEgg = function(x, y, item, amount)
+        table.insert(fed, ("%s x%d %d,%d"):format(item, amount, x, y))
+        if not refuse then
+            assert(eggs[item] >= amount, "not that many")
+            eggs[item] -= amount
+            set(x, y, cell(x, y).Bond + amount * (item == "Treat" and 10 or 25))
+            world.progress.Raise[1] = reach(5, 3)
+            local entry = item ~= "Treat" and world.progress.Food and world.progress.Food[1]
+            if entry then
+                entry[2] += amount
+                entry[1] = math.min(entry[2] / entry[3], 1)
+            end
+        end
+        return eggs[item], true, comb, world.stats.DiscoveredBees, 1
+    end
+    local function list()
+        local text = table.concat(fed, ", ")
+        SIM.print("fed: " .. text .. " | Treats " .. eggs.Treat .. " | " .. QF.status():gsub("\n", " / "))
+        return text
+    end
+    world.quests.Raise = { Name = "Raise", NPC = "Mother Bear", Tasks = { { Type = "Have Bees", Level = 5, Amount = 3, Description = "Raise 3 Bees to Level 5." } } }
+    world.progress.Raise = { reach(5, 3) }
+    world.stats.Quests.Active = { { Name = "Raise" } }
+    eggs.Treat, eggs.StarTreat = 1000, 3
+    local config = SIM.settings("ui.animations=false;autoquest.farm=true;autofarm.enabled=true;autofarm.field1=Dandelion Field;progression.enabled=false;toys.enabled=false")
+    config.set("autoquest.npcs", { ["Mother Bear"] = true })
+    play(15)
+    SIM.check("off, as it comes: no bee is fed", list() == "" and QF.status():find("Feed Bees is off", 1, true) ~= nil)
+
+    config.set("autoquest.feedbees", true)
+    play(30)
+    SIM.check("the two that lack the least, as much as they lack", list() == "Treat x40 2,3, Treat x70 4,2" and eggs.Treat == 890)
+    SIM.check("they are level 5", cell(2, 3).Lvl == 5 and cell(4, 2).Lvl == 5)
+    play(20)
+    SIM.check("the task is done: no more, back to the field", list() == "Treat x40 2,3, Treat x70 4,2" and SIM.require("Features/Runner").current().Name == "Autofarm")
+
+    -- too few Treats
+    table.clear(fed)
+    eggs.Treat = 60
+    set(2, 3, 600)
+    set(4, 2, 300)
+    set(1, 1, 0)
+    world.progress.Raise[1] = reach(5, 3)
+    refuse = false
+    world.quests.Raise.Tasks[1].Amount = 3
+    play(20)
+    SIM.check("40 are there for the closest one, 70 for the next are not", list() == "Treat x40 2,3" and eggs.Treat == 20
+        and QF.status():find("50 Treats short (Buy Treats For is 0)", 1, true) ~= nil)
+    SIM.check("the Treat Dispenser is wanted", QuestFeeding.needs.Treat == true)
+    -- bought within the limit; the price is the game's: 100 more with each one, 10,000 at most
+    local bought, asked = 0, 0
+    local function price(amount)
+        local total = 0
+        for index = bought + 1, bought + amount do
+            total += math.min(100 * index, 10000)
+        end
+        return total
+    end
+    world.prices.Eggs.Treat = function(package)
+        return { Category = "Honey", Amount = price(package.Amount or 1) }
+    end
+    SIM.invoke.ItemPackageEvent = function(_, package)
+        asked += 1
+        honey.Value -= price(package.Amount)
+        eggs.Treat += package.Amount
+        bought += package.Amount
+        return true
+    end
+    honey.Value = 50e6
+    config.set("autoquest.treatlimit", 500000) -- 70 + 100 - 20 = 150 of them cost 1.0M
+    play(15)
+    SIM.check("the whole task costs more than allowed: none is bought", asked == 0 and QF.status():find("more than Buy Treats For allows", 1, true) ~= nil)
+    config.set("autoquest.treatlimit", 1.2e6)
+    play(30)
+    SIM.check("allowed: bought and fed", list() == "Treat x40 2,3, Treat x70 4,2, Treat x100 1,1" and bought == 150 and eggs.Treat == 0)
+    SIM.check("the honey is counted", config.get("autoquest.treatspent")["Raise/1"] == 1005000)
+
+    -- food a quest asks for
+    table.clear(fed)
+    world.quests.Raise.Tasks[1].Amount = 60 -- more bees than there are
+    world.progress.Raise[1] = reach(5, 60)
+    eggs.Treat = 5000
+    play(15)
+    SIM.check("it wants more bees than there are: no Treat for that", list() == "" and QF.status():find("it wants 60 bees, you have 30", 1, true) ~= nil)
+    world.stats.Quests.Active = { { Name = "Food" } }
+    world.quests.Food = { Name = "Food", NPC = "Mother Bear", Tasks = { { Type = "Use Items", Item = "Pineapple", Amount = 100, Description = "Feed 100 Pineapples to your Bees." } } }
+    world.progress.Food = { { 0, 0, 100 } }
+    eggs.Pineapple = 30
+    play(15)
+    SIM.check("too few: they are farmed first", list() == "" and FarmState.override() == "Pineapple Patch" and FarmState.questTokens.Pineapple == true)
+    eggs.Pineapple = 130
+    play(40)
+    SIM.check("then exactly as many, to the rarest bee", #fed == 1 and fed[1]:find("Pineapple x100 ", 1, true) ~= nil and eggs.Pineapple == 30)
+    -- not by itself
+    table.clear(fed)
+    world.quests.Food.Tasks[1] = { Type = "Use Items", Item = "StarTreat", Amount = 1, Description = "Feed a Star Treat." }
+    world.progress.Food = { { 0, 0, 1 } }
+    play(15)
+    SIM.check("a Star Treat is left to the player", list() == "" and eggs.StarTreat == 3)
+    -- one the game does not count
+    refuse = true
+    world.quests.Food.Tasks[1] = { Type = "Use Items", Item = "Pineapple", Amount = 10, Description = "Feed 10 Pineapples to your Bees." }
+    world.progress.Food = { { 0, 0, 10 } }
+    play(60)
+    SIM.check("it did not count: one try, then a wait", #fed == 1 and SIM.logged("[Quest FAIL] feeding") ~= nil)
+end
+
+-- Use Materials: again when the buff has run out, not while a stronger drink covers it (times read live)
+function SCENES.materials()
+    local config = SIM.settings("autofarm.enabled=false;items.interval=60")
+    world.buffs = {
+        Oil = { Dur = 600, OverriddenBy = { "Super Smoothie" } },
+        ["Red Extract"] = { Dur = 600, OverriddenBy = { "Purple Potion", "Super Smoothie" } },
+        ["Purple Potion"] = { Dur = 900, OverriddenBy = { "Super Smoothie" } },
+        ["Super Smoothie"] = { Dur = 1200 },
+    }
+    for name in pairs(world.buffs) do
+        world.actives[name] = 1
+    end
+    world.actives.Glitter = 905
+    world.actives.Gumdrops = 1
+    local eggs, used = world.stats.Eggs, {}
+    for _, name in ipairs({ "Oil", "RedExtract", "PurplePotion", "SuperSmoothie", "Glitter", "Gumdrops" }) do
+        eggs[name] = 50
+    end
+    local command = SIM.invoke.PlayerActivesCommand
+    SIM.invoke.PlayerActivesCommand = function(a, ...)
+        local name = a.Name
+        used[name] = (used[name] or 0) + 1
+        if world.buffs[name] then
+            task.delay(1.5, function() -- the server's answer
+                world.buffs[name].start = workspace:GetServerTimeNow()
+            end)
+        end
+        return command and command(a, ...)
+    end
+    local function read()
+        local list = {}
+        for name, count in pairs(used) do
+            table.insert(list, name .. " " .. count)
+        end
+        table.sort(list)
+        list = table.concat(list, ", ")
+        SIM.print(list)
+        return list
+    end
+    config.set("items.list", { Oil = true, Gumdrops = true, Glitter = true })
+    config.set("items.autouse", true)
+    SIM.run(590, 1 / 4)
+    SIM.check("one Oil in ten minutes, one Glitter in fifteen, Gumdrops every minute", read() == "Glitter 1, Gumdrops 10, Oil 1")
+    SIM.run(30, 1 / 4)
+    SIM.check("the next Oil when it has run out", used.Oil == 2)
+    SIM.run(300, 1 / 4)
+    SIM.check("Glitter after its cooldown", used.Glitter == 2 and used.Oil == 2)
+    -- the drinks that cover others
+    config.set("items.autouse", false)
+    SIM.run(2)
+    table.clear(used)
+    for _, buff in pairs(world.buffs) do
+        buff.start = nil
+    end
+    config.set("items.list", { Oil = true, ["Red Extract"] = true, ["Purple Potion"] = true, ["Super Smoothie"] = true })
+    config.set("items.autouse", true)
+    SIM.run(1100, 1 / 4)
+    SIM.check("a Super Smoothie has the others in it", read() == "Super Smoothie 1")
+    eggs.SuperSmoothie = 0
+    SIM.run(900, 1 / 4)
+    SIM.check("none left: the potion, and the Oil it does not cover", read() == "Oil 2, Purple Potion 1, Super Smoothie 1")
+    -- a longer pause of the player's own is kept
+    config.set("items.list", { Oil = true })
+    config.set("items.interval", 600)
+    world.buffs.Oil.Dur = 120
+    SIM.run(1200, 1 / 4)
+    SIM.check("Use Every is the least", used.Oil <= 4)
+end
+
+-- Royal Jelly for crafting, bought with honey: only what the goal's next order lacks, and within the limit
+function SCENES.jelly()
+    local AP = SIM.require("Features/Progression/AutoProgression")
+    local JellyShop = SIM.require("Features/Progression/JellyShop")
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    local Stats = SIM.require("Features/Home/Stats")
+    local config = SIM.settings("ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.skipworse=false")
+    openShop()
+    table.clear(world.badges)
+    world.noMonsters = true
+    world.stats.Badges = { Old = 15 }
+    Stats.honeyPerHour = function()
+        return 1e6
+    end
+    Stats.uptime = function()
+        return 3600
+    end
+    local eggs, honey = world.stats.Eggs, world.honey.p
+    for name in pairs(eggs) do
+        eggs[name] = 0
+    end
+    -- as the game has it: 250,000 for the first, 10,000 more for each after it, 1,000,000 at most
+    local bought, purchases, refuse = 0, {}, false
+    local function price(amount)
+        local total = 0
+        for index = bought, bought + amount - 1 do
+            total += math.min(250000 + 10000 * index, 1000000)
+        end
+        return total
+    end
+    world.prices.Eggs.RoyalJelly = function(package)
+        return { Category = "Honey", Amount = price(package.Amount or 1) }
+    end
+    local shop, asked = SIM.invoke.ItemPackageEvent, 0
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        if action ~= "Purchase" or package.Type ~= "RoyalJelly" then
+            return shop(action, package)
+        end
+        asked += 1
+        local cost = price(package.Amount)
+        if refuse or honey.Value < cost then
+            return false
+        end
+        honey.Value -= cost
+        eggs.RoyalJelly += package.Amount
+        bought += package.Amount
+        table.insert(purchases, package.Amount)
+        return true
+    end
+    local function list()
+        local text = table.concat(purchases, ", ")
+        SIM.print("bought", text, "/", JellyShop.share(), "/", JellyShop.status(), "/", honey.Value / 1e6)
+        return text
+    end
+    local function finished(units) -- the order is done and claimed
+        SIM.runUntil(function() -- the trip to the Blender may wait for the hive
+            return world.stats.BlenderState ~= nil
+        end, 60)
+        SIM.check("an order for " .. units, world.stats.BlenderState ~= nil and world.stats.BlenderState.Count == units)
+        eggs[world.stats.BlenderState.Recipe] = (eggs[world.stats.BlenderState.Recipe] or 0) + units
+        world.stats.BlenderState = nil
+    end
+    config.set("progression.route", { { Type = "Purchase", Data = { "Honeycomb Belt", "Diamond Mask" }, Craft = true, Continue = true } })
+    honey.Value = 300e6
+    SIM.settings("progression.enabled=true;progression.grind=true")
+    SIM.run(20)
+    SIM.check("no fruit without Royal Jelly", FarmState.override() == nil)
+    eggs.Pineapple = 1000
+    SIM.run(20)
+    SIM.check("off, as it comes: none is bought", #purchases == 0 and config.get("progression.buyjelly") == false)
+
+    SIM.settings("progression.buyjelly=true;progression.jellylimit=100000000")
+    eggs.Pineapple = 0
+    SIM.run(25)
+    SIM.check("on: fruit is fetched, the jelly can be had", FarmState.override() == "Pineapple Patch")
+    SIM.check("but not bought before the rest is there", list() == "")
+    eggs.Pineapple = 1000
+    SIM.run(20)
+    SIM.check("an hour of the Blender's work: 120", list() == "120" and math.abs(honey.Value - (300e6 - 91.5e6)) < 2e6)
+    SIM.check("counted", JellyShop.share() == "91.5M of 100M" and config.get("progression.jellyspent") == 91.5e6)
+    SIM.run(60)
+    SIM.check("no more while that order runs", list() == "120")
+    finished(12)
+    SIM.run(30)
+    SIM.check("8.5M left are not enough for one more", list() == "120" and JellyShop.status():find("limit is used up", 1, true) ~= nil)
+
+    -- a new limit starts the count again; Keep Honey stays
+    config.set("progression.keephoney", honey.Value - 35.5e6)
+    SIM.settings("progression.jellylimit=400000000")
+    SIM.check("counted from now", config.get("progression.jellyspent") == 0 and #purchases == 1)
+    SIM.run(25)
+    SIM.check("35M to spend: for three", list() == "120, 30")
+    finished(3)
+    config.set("progression.keephoney", 0)
+
+    -- a purchase that does not arrive
+    refuse, asked = true, 0
+    SIM.run(40)
+    list()
+    SIM.check("one try, then it waits", asked == 1 and JellyShop.status():find("did not arrive", 1, true) ~= nil)
+    refuse = false
+    SIM.run(45)
+    SIM.check("the next one is a small one", list() == "120, 30, 10")
+    finished(1)
+
+    -- a hive slot that costs less than all the jelly goes first
+    eggs.Pineapple = 1000
+    world.prices.HiveSlot["Hive Slot"] = 500e6
+    config.set("progression.route", { { Type = "Bees", Data = 50 }, { Type = "Purchase", Data = { "Honeycomb Belt", "Diamond Mask" }, Craft = true, Continue = true } })
+    local Hive = SIM.require("Game/Hive")
+    Hive.emptyCells = function()
+        return {}
+    end
+    SIM.run(30)
+    SIM.check("a slot for 500M first", list() == "120, 30, 10" and AP.status():find("Honeycomb Belt", 1, true) ~= nil)
+    world.prices.HiveSlot["Hive Slot"] = 5e9
+    SIM.run(20)
+    SIM.check("one for 5B can wait", list() == "120, 30, 10, 120")
+
+    -- its own count on every account
+    SIM.run(4)
+    local own = FILESYS["AtlasX/cache/own-" .. SIM.require("Game/Player").get().Name .. ".json"] or ""
+    SIM.check("the count is not in the shared config", own:find('"progression.jellyspent":160000000', 1, true) ~= nil
+        and FILESYS["AtlasX/configs/" .. config.currentName() .. ".json"]:find('"jellyspent":0', 1, true) ~= nil)
+end
+
 -- the steps of a route and the cheapest item: what is to be finished, waits, or goes on beside it
 function SCENES.steps()
     local AP = SIM.require("Features/Progression/AutoProgression")
@@ -2941,7 +3281,7 @@ function SCENES.questitems()
     SIM.print("vials:", usedVials, "donated:", table.concat(donated, ","), "/", (QF.status():gsub("\n", " / ")))
     SIM.check("three vials, no more", usedVials == 3 and eggs.CloudVial == 4)
     SIM.check("the quest's own item goes to the shrine, once", #donated == 1 and donated[1] == "Gluex10")
-    SIM.check("food is left to the player", QF.status():find("feeding bees", 1, true) ~= nil)
+    SIM.check("no bee is fed unless switched on", QF.status():find("Feed Bees is off", 1, true) ~= nil)
     text = shown()
     SIM.check("the bars moved", text:find("3 of 4 done", 1, true) ~= nil and text:find("3 / 3", 1, true) ~= nil)
     -- a use the game does not count is not repeated over and over

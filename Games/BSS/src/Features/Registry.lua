@@ -39,6 +39,7 @@ return {
     "Features/Combat/MobAvoidance",
     "Features/Quests/AutoQuest",
     "Features/Quests/QuestFarming",
+    "Features/Quests/QuestFeeding",
     "Features/Quests/QuestTool",
     "Features/Quests/AntChallenge",
     "Features/Farming/CoconutCrab",
