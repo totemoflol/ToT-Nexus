@@ -1479,6 +1479,21 @@ function SCENES.memory()
     SIM.check("what was seen is remembered", pairsMade == 2)
     SIM.check("and it says so", SIM.logged("Memory Match: 2 pairs (no chances left)") ~= nil)
     SIM.check("back to farming", SIM.require("Features/Runner").current().Name == "Autofarm")
+
+    -- the finished board stays below the screen; the next game has its own
+    local old = board
+    local function mega(name, down)
+        local before = world.toyDone["Mega Memory Match"] or 0
+        key(name, down)
+        if (world.toyDone["Mega Memory Match"] or 0) > before then
+            build()
+        end
+    end
+    SIM.onKey = mega
+    SIM.settings("memorymatch.mega=true")
+    play(45)
+    SIM.check("a second game is played on its own board, not on the finished one", board ~= old and old.Parent ~= nil and #picks == 2 * CHANCES and pairsMade == 2
+        and SIM.logged("Mega Memory Match: 2 pairs") ~= nil)
 end
 
 -- Instant Converter: the machines on the map (1 ticket, 15 minutes each) are pressed like any toy

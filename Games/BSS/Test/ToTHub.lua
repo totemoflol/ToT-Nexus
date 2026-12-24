@@ -20148,6 +20148,13 @@ end
 
 -- Board reading ------------------------------------------------------------------
 
+-- The game leaves a finished board below the screen (at a height of 1) for good. Its tiles lie in a grid
+-- within a grid: looked at by the inner one, the old board counted as open, and the hub clicked on it
+-- while the next game waited (seen live). So a board is what has the chances beside its grid.
+local function onScreen(board)
+    return board.Parent ~= nil and board:FindFirstChild("ChancesFrame") ~= nil and board.Position.Y.Scale < 0.95 and Input.isShown(board)
+end
+
 -- The open board frame and its GuiGrid, or nil.
 function MemoryMatch.findBoard()
     local playerGui = Player.get():FindFirstChild("PlayerGui")
@@ -20157,7 +20164,7 @@ function MemoryMatch.findBoard()
     for _, object in ipairs(playerGui:GetDescendants()) do
         if object.Name == "GuiGrid" then
             local board = object.Parent
-            if board and board:IsA("GuiObject") and board.Position.Y.Scale ~= 1 and Input.isShown(board) then
+            if board and board:IsA("GuiObject") and onScreen(board) then
                 return board, object
             end
         end
@@ -20231,7 +20238,7 @@ function MemoryMatch.solve(board, grid, continue)
     local started = os.clock()
 
     local function open()
-        return board.Parent ~= nil and Input.isShown(board) and board.Position.Y.Scale ~= 1
+        return onScreen(board)
     end
 
     -- Flips a tile and waits until it shows its face. Returns the face or nil.
@@ -20389,7 +20396,7 @@ function MemoryMatch.run(job)
     nextPlay[entry.name] = os.time() + entry.cooldown
     save()
     local closed = Pace.clock() + CLOSE_TIMEOUT
-    while Pace.clock() < closed and board.Parent and Input.isShown(board) and board.Position.Y.Scale ~= 1 do
+    while Pace.clock() < closed and onScreen(board) do
         task.wait(0.2)
     end
     lastResult = ("%s: %d pairs (%s)"):format(entry.name, found, stopReason)
