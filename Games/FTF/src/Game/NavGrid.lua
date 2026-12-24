@@ -13,7 +13,7 @@
     the ones right by it closed.
 
         NavGrid.plan(from, to, options) -> { { position, kind } ... } or nil, why
-            kind: nil (walk), "jump", "Window", "Vent", "Door"
+            kind: nil (walk), "jump", "climb" (double jump), "Window", "Vent", "Door"
             options.beast   Vector3 or nil
             options.yield   function, called now and then (the work is spread over frames)
 
@@ -32,14 +32,18 @@ local NavGrid = {}
 local CELL = 2
 local STEP_UP = 1.2
 local JUMP_UP = 3.0 -- a single jump lifts the feet 3.3 studs
+local CLIMB_UP = 6.2 -- the double jump (a second Space in the air) reaches about twice that
 local DROP_MAX = 12
 local BODY = Vector3.new(1.6, 3.9, 1.6) -- from 1 stud above the floor to 4.9 (R6 is 5 tall)
 local BODY_LIFT = 1 + BODY.Y / 2
-local MAX_NODES = 20000
-local WEIGHT = 1.3
+local MAX_NODES = 30000
+local WEIGHT = 1.1 -- a little greedy: fast, routes close to the shortest
+local LOOKAHEAD = 14 -- points a straight leg may skip at once
 local BEAST_CLOSED = 10 -- studs
 local BEAST_COST = 35 -- studs within which cells cost more
-local LINK_COST = { Window = 6, Vent = 14, Door = 4 }
+-- costs in cells (one cell = 2 studs, about 0.125 s of walking): what crossing takes in time
+local LINK_COST = { Window = 8, Vent = 12, OpenDoor = 2, ClosedDoor = 12 }
+local JUMP_COST, CLIMB_COST = 1.5, 6
 local MEMO_SECONDS = 15 -- doors open and close
 local SLICE = 0.004 -- s of work between yields
 local GOAL_REACH = 2.9 -- studs from the goal a cell may be
@@ -77,7 +81,7 @@ end
 
 -- The floor of a cell, looked for from just above `near` (so a floor under a bridge is not taken), or nil.
 local function floorOf(ix, iz, near, ray)
-    local hit = workspace:Raycast(Vector3.new(ix * CELL, near + JUMP_UP + 1, iz * CELL), Vector3.new(0, -(JUMP_UP + 1 + DROP_MAX), 0), ray)
+    local hit = workspace:Raycast(Vector3.new(ix * CELL, near + CLIMB_UP + 1, iz * CELL), Vector3.new(0, -(CLIMB_UP + 1 + DROP_MAX), 0), ray)
     if hit and hit.Normal.Y > 0.6 then
         return hit.Position.Y
     end
@@ -147,7 +151,13 @@ local function linksByCell()
             local bx, bz = cellOf(to)
             local id = ax .. "," .. az
             map[id] = map[id] or {}
-            table.insert(map[id], { bx, bz, to.Y, item.kind, from })
+            local cost = LINK_COST[item.kind] or 6
+            if item.kind == "Door" then
+                local trigger = item.model:FindFirstChild("DoorTrigger", true)
+                local sign = trigger and trigger:FindFirstChild("ActionSign")
+                cost = (sign and sign.Value == 10) and LINK_COST.ClosedDoor or LINK_COST.OpenDoor
+            end
+            table.insert(map[id], { bx, bz, to.Y, item.kind, from, cost })
         end
     end
     return map
@@ -231,12 +241,17 @@ function NavGrid.plan(from, to, options)
                 local floor = floorOf(nx, nz, node.floor, ray)
                 if floor then
                     local rise = floor - node.floor
-                    if rise <= JUMP_UP and rise >= -DROP_MAX and standable(nx, nz, floor, overlap) then
+                    if rise <= CLIMB_UP and rise >= -DROP_MAX and standable(nx, nz, floor, overlap) then
                         local diagonalOk = direction[3] == 1
                             or (standable(node.ix + direction[1], node.iz, node.floor, overlap) and standable(node.ix, node.iz + direction[2], node.floor, overlap))
                         if diagonalOk then
-                            local jump = rise > STEP_UP
-                            offer(nx, nz, floor, direction[3] + (jump and 2 or 0), jump and "jump" or nil)
+                            if rise > JUMP_UP then
+                                offer(nx, nz, floor, direction[3] + CLIMB_COST, "climb")
+                            elseif rise > STEP_UP then
+                                offer(nx, nz, floor, direction[3] + JUMP_COST, "jump")
+                            else
+                                offer(nx, nz, floor, direction[3], nil)
+                            end
                         end
                     end
                 end
@@ -244,7 +259,7 @@ function NavGrid.plan(from, to, options)
             for _, edge in ipairs(links[node.ix .. "," .. node.iz] or {}) do
                 local floor = floorOf(edge[1], edge[2], edge[3], ray)
                 if floor then
-                    offer(edge[1], edge[2], floor, LINK_COST[edge[4]] or 6, edge[4], edge[5])
+                    offer(edge[1], edge[2], floor, edge[6], edge[4], edge[5])
                 end
             end
         end
@@ -253,33 +268,71 @@ function NavGrid.plan(from, to, options)
         return nil, "no way there"
     end
 
-    -- back from the goal; walk cells in a straight line merge
+    -- back from the goal
     local list = {}
     local node = found
     while node and node.parent do
         table.insert(list, 1, node)
         node = nodes[node.parent]
     end
-    local steps = {}
-    for index, item in ipairs(list) do
-        local position = Vector3.new(item.ix * CELL, item.floor, item.iz * CELL)
-        local nextItem = list[index + 1]
-        local straight = false
-        if not item.kind and nextItem and not nextItem.kind then
-            local previous = list[index - 1]
-            local px, pz = previous and previous.ix or sx, previous and previous.iz or sz
-            straight = (item.ix - px) == (nextItem.ix - item.ix) and (item.iz - pz) == (nextItem.iz - item.iz)
-                and math.abs(nextItem.floor - item.floor) < 0.5
-        end
+    local points = { { position = Vector3.new(from.X, startFloor, from.Z) } }
+    for _, item in ipairs(list) do
         if item.kind and item.through then
-            -- walk to the near side of the window / vent / door first
-            table.insert(steps, { position = Vector3.new(item.through.X, item.through.Y, item.through.Z) })
+            table.insert(points, { position = item.through }) -- the near side of the window / vent / door
         end
-        if not straight then
-            table.insert(steps, { position = position, kind = item.kind })
+        table.insert(points, { position = Vector3.new(item.ix * CELL, item.floor, item.iz * CELL), kind = item.kind })
+    end
+    table.insert(points, { position = Vector3.new(to.X, found.floor, to.Z) })
+
+    -- straight legs: from each point to the farthest plain one that can be walked in a line
+    local function clearLine(a, b)
+        if math.abs(a.Y - b.Y) > STEP_UP then
+            return false
+        end
+        local offset = b - a
+        local length = Vector3.new(offset.X, 0, offset.Z).Magnitude
+        if length < 0.1 then
+            return true
+        end
+        local lift = Vector3.new(0, BODY_LIFT, 0)
+        if workspace:Blockcast(CFrame.lookAt(a + lift, b + lift), BODY, offset, ray) then
+            return false
+        end
+        for along = 1.5, length, 1.5 do
+            local point = a + offset * (along / length)
+            local hit = workspace:Raycast(point + Vector3.new(0, 2.5, 0), Vector3.new(0, -5, 0), ray)
+            if not hit or math.abs(hit.Position.Y - point.Y) > 1 then
+                return false -- a hole or a step on the way
+            end
+        end
+        return true
+    end
+    local steps = {}
+    local index = 1
+    while index < #points do
+        local nextIndex = index + 1
+        if not points[nextIndex].kind then
+            for far = math.min(#points, index + LOOKAHEAD), index + 2, -1 do
+                local plain = true
+                for middle = index + 1, far do
+                    if points[middle].kind then
+                        plain = false
+                        break
+                    end
+                end
+                if plain and clearLine(points[index].position, points[far].position) then
+                    nextIndex = far
+                    break
+                end
+            end
+        end
+        table.insert(steps, points[nextIndex])
+        index = nextIndex
+        if os.clock() - sliceAt > SLICE then
+            yield()
+            sliceAt = os.clock()
         end
     end
-    table.insert(steps, { position = Vector3.new(to.X, found.floor, to.Z) })
     return steps, count
 end
 

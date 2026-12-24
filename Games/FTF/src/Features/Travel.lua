@@ -1,7 +1,8 @@
 --[[
     Features/Travel.lua
     Gets the character to a spot, by `farm.mode`:
-      Blatant  sets the character there at once (a teleport)
+      Blatant  tweens the character there in a straight line through walls at `farm.tweenspeed` studs a second
+               (a teleport got the owner kicked, 2026-12-24: never set the character far in one frame)
       Normal   walks a path planned over the map's real geometry (Game/NavGrid): windows are double-jumped through,
                vents crawled through (the crawl key held), closed doors opened with E, and cells near the beast cost
                more. While the beast is within 60 studs the path is planned again every 2 s; a stuck leg is planned
@@ -20,6 +21,7 @@ local NavGrid = require("Game/NavGrid")
 local NavLinks = require("Game/NavLinks")
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 
 local REACH = 3.5 -- studs
 local STEP_LIMIT = 3 -- s to reach one waypoint
@@ -65,18 +67,61 @@ function Travel.floor(position)
     return hit and hit.Position or nil
 end
 
--- Stands the character on the floor under the spot, facing the way it faced.
-function Travel.teleport(position)
+-- Where the root stands on the floor under a spot.
+local function standPoint(position)
+    local floor = Travel.floor(position)
+    return floor and floor + Vector3.new(0, 3, 0) or position
+end
+
+-- Moves the root to the spot in a straight line at `farm.tweenspeed`, through walls (the body does not collide
+-- meanwhile), a little each frame. stop(): give up. True when it got there.
+function Travel.tween(position, stop)
     local root = body()
     if not root then
         return false
     end
-    local floor = Travel.floor(position)
-    local at = floor and floor + Vector3.new(0, 3, 0) or position
-    local look = root.CFrame.LookVector
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.CFrame = CFrame.lookAt(at, at + Vector3.new(look.X, 0, look.Z))
-    return true
+    local goal = standPoint(position)
+    local character = root.Parent
+    local solid = {}
+    for _, part in ipairs(character:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            solid[part] = true
+        end
+    end
+    local noclip = RunService.Stepped:Connect(function()
+        for part in pairs(solid) do
+            if part.Parent then
+                part.CanCollide = false
+            end
+        end
+    end)
+    local arrived = false
+    local ok = pcall(function()
+        while true do
+            local dt = RunService.Heartbeat:Wait()
+            if not root.Parent or (stop and stop()) then
+                return
+            end
+            local offset = goal - root.Position
+            local distance = offset.Magnitude
+            local stepLength = math.max(Config.get("farm.tweenspeed"), 1) * math.min(dt, 0.1)
+            local look = Vector3.new(offset.X, 0, offset.Z)
+            local at = distance <= stepLength and goal or root.Position + offset.Unit * stepLength
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.CFrame = look.Magnitude > 0.1 and CFrame.lookAt(at, at + look) or CFrame.new(at) * root.CFrame.Rotation
+            if distance <= stepLength then
+                arrived = true
+                return
+            end
+        end
+    end)
+    noclip:Disconnect()
+    for part in pairs(solid) do
+        if part.Parent then
+            part.CanCollide = true
+        end
+    end
+    return ok and arrived
 end
 
 local function beastDistance(root)
@@ -128,8 +173,8 @@ end
 
 -- Crosses a link from where the character is to `target`.
 local function cross(kind, human, root, target, stop, from)
-    if kind == "Window" then
-        -- the sill is 4 studs up, a jump lifts 3.3: the game's double jump (a second Space while in the air)
+    if kind == "Window" or kind == "climb" then
+        -- a window sill is 4 studs up, a jump lifts 3.3: the game's double jump (a second Space while in the air)
         human:MoveTo(target)
         if not Input.press(Enum.KeyCode.Space) then
             human.Jump = true
@@ -218,34 +263,32 @@ function Travel.to(position, stop)
         return true
     end
     if Config.get("farm.mode") == "Blatant" then
-        Travel.teleport(position)
-        task.wait(0.15)
+        Travel.tween(position, stop)
         return Travel.near(position, REACH + 1)
     end
     return pathTo(position, stop)
 end
 
--- A short move: a teleport in Blatant, a walk of at most 2 s in Normal.
+-- A short move: a tween in Blatant, a walk of at most 2 s in Normal.
 function Travel.step(position)
     local root, human = body()
     if not root then
         return
     end
     if Config.get("farm.mode") == "Blatant" then
-        Travel.teleport(position)
-        task.wait(0.1)
+        Travel.tween(position)
     else
         walkTo(human, root, position, nil, false, 2)
     end
 end
 
--- Keeps the character on the spot (Blatant puts it back, Normal walks back).
+-- Keeps the character on the spot (Blatant tweens back, Normal walks back).
 function Travel.hold(position)
     if Travel.near(position, 2.5) then
         return
     end
     if Config.get("farm.mode") == "Blatant" then
-        Travel.teleport(position)
+        Travel.tween(position)
     else
         local root, human = body()
         if root then

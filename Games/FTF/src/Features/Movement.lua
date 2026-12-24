@@ -1,9 +1,9 @@
 --[[
     Features/Movement.lua
-    Walk Speed: at least `move.speed` while standing. The game writes the speed itself (16 for a survivor, 8 while
-    crawling, other values for the beast and its powers: LocalPlayerScript); the last value the game wrote is kept
-    and is put back when this is switched off. While crawling, down, frozen or with a faster game speed, the game's
-    value stays.
+    Walk Speed: at least `move.speed` while standing. Anti Slow (`farm.antislow`, while the Autofarm runs): never
+    under the stat NormalWalkSpeed (16 for a survivor), e.g. after a jump through a window. The game writes the speed
+    itself (16, 8 while crawling, other values for the beast and its powers: LocalPlayerScript); the last value the
+    game wrote is kept and put back when both are off. While crawling, down or frozen the game's value stays.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -58,19 +58,35 @@ local function step()
     local normal = gameSpeed[human] or human.WalkSpeed
     local busy = Facility.stat(me, "IsCrawling") == true or Facility.stat(me, "Ragdoll") == true
         or Facility.stat(me, "Captured") == true or normal <= 0
-    local target = busy and normal or math.max(normal, Config.get("move.speed"))
+    local target = normal
+    if not busy then
+        if Config.get("move.walkspeed") then
+            target = math.max(target, Config.get("move.speed"))
+        end
+        if Config.get("farm.enabled") and Config.get("farm.antislow") then
+            target = math.max(target, Facility.stat(me, "NormalWalkSpeed") or 16)
+        end
+    end
     if human.WalkSpeed ~= target then
         written[human] = target
         human.WalkSpeed = target
     end
 end
 
-function Movement.setEnabled(on)
+-- On while Walk Speed is, or Anti Slow with the Autofarm.
+function Movement.refresh()
+    local on = Config.get("move.walkspeed") or (Config.get("farm.enabled") and Config.get("farm.antislow"))
+    if on and not TaskManager:Has("move.walkspeed") then
+        TaskManager:Loop("move.walkspeed", 0.1, step)
+    elseif not on then
+        TaskManager:Cancel("move.walkspeed")
+        forget()
+    end
+end
+
+function Movement.stop()
     TaskManager:Cancel("move.walkspeed")
     forget()
-    if on then
-        TaskManager:Loop("move.walkspeed", 0.1, step)
-    end
 end
 
 return Movement

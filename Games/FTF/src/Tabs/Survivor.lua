@@ -18,14 +18,16 @@ return function(window)
     farm:AddFeature({
         Text = "Autofarm",
         Flag = "farm.enabled",
-        Tooltip = "Hacks the computers one after another, answers the timing checks, then opens an exit and escapes. Normal walks there by pathfinding, Blatant teleports",
+        Tooltip = "Hacks the computers one after another, answers the timing checks, then opens an exit and escapes. Normal walks there by pathfinding, Blatant tweens through walls",
         Detail = function()
             return ("%s, %s"):format(Config.get("farm.mode"), Autofarm.status)
         end,
         Settings = function(page)
-            page:AddChoice({ Text = "Mode", Options = { "Normal", "Blatant" }, Flag = "farm.mode", Tooltip = "Normal walks (pathfinding), Blatant teleports to the computer, the exit or the pod. Also used by the Free buttons" })
+            page:AddChoice({ Text = "Mode", Options = { "Normal", "Blatant" }, Flag = "farm.mode", Tooltip = "Normal walks (pathfinding through windows, vents and doors). Blatant tweens in a straight line through walls. Also used by the Free buttons" })
+            page:AddSlider({ Text = "Tween Speed", Flag = "farm.tweenspeed", Min = 16, Max = 100, Step = 2, Suffix = " studs/s", Tooltip = "Blatant only. Your walk is 16. Faster is more likely to be noticed by the game; where that starts is not known" })
             page:AddSwitch({ Text = "Escape When Done", Flag = "farm.escape", Tooltip = "Once every computer is hacked: open the nearest exit and go through" })
-            page:AddSwitch({ Text = "Avoid Beast", Flag = "farm.avoid", Tooltip = "Leaves computers within 50 studs of the beast for later, and stops hacking when it comes within 25 studs" })
+            page:AddSwitch({ Text = "Avoid Beast", Flag = "farm.avoid", Tooltip = "Leaves computers within 50 studs of the beast for later. Stops hacking when it comes within 25 studs (Blatant 40) and goes to another computer, or as far from it as it can" })
+            page:AddSwitch({ Text = "Anti Slow", Flag = "farm.antislow", Tooltip = "Never slower than your normal walk while the Autofarm runs, for example after a jump through a window. Crawling stays slow" })
         end,
     })
 
@@ -59,7 +61,7 @@ return function(window)
             return tostring(Config.get("move.speed"))
         end,
         Settings = function(page)
-            page:AddSlider({ Text = "Speed", Flag = "move.speed", Min = 16, Max = 30, Step = 1, Tooltip = "The game's own speed is 16" })
+            page:AddSlider({ Text = "Speed", Flag = "move.speed", Min = 16, Max = 100, Step = 1, Tooltip = "The game's own speed is 16. Where the game starts to notice it is not known: higher is riskier" })
         end,
     })
 

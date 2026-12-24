@@ -7,7 +7,8 @@
     ExitDoorTrigger, PodTrigger) sets the stat OnTrigger; E then starts its action and the game goes on by itself
     while the character stays. Hacking shows the timing check now and then: Auto Skill Check answers it (it runs
     while the autofarm does, also with its own switch off).
-    Travel (Features/Travel.lua): Blatant = teleport, Normal = pathfinding.
+    Travel (Features/Travel.lua): Blatant = tween through walls, Normal = pathfinding. With Avoid Beast, Blatant
+    leaves a computer when the beast comes within 40 studs (Normal 25) and tweens to the computer farthest from it.
 
         Autofarm.setEnabled(on)  Autofarm.freeNearest()  Autofarm.freeAll()  Autofarm.status
 ]]
@@ -25,6 +26,7 @@ local Players = game:GetService("Players")
 
 local BEAST_NEAR_COMPUTER = 50 -- studs: such a computer is left for later (Avoid Beast)
 local BEAST_TOO_CLOSE = 25 -- studs: stop and go elsewhere (Avoid Beast)
+local BEAST_TOO_CLOSE_BLATANT = 40 -- a tween gets away sooner, so it leaves sooner
 local SKIP_FOR = 20 -- s a computer left because of the beast is not chosen again
 local UNREACHABLE_FOR = 30 -- s a computer or exit that could not be reached or used is left alone
 local HACK_LIMIT = 120 -- s on one computer at most
@@ -82,7 +84,8 @@ local function beastTooClose()
         return false
     end
     local beast, mine = beastAt(), myPosition()
-    return beast ~= nil and mine ~= nil and (beast - mine).Magnitude < BEAST_TOO_CLOSE
+    local limit = Config.get("farm.mode") == "Blatant" and BEAST_TOO_CLOSE_BLATANT or BEAST_TOO_CLOSE
+    return beast ~= nil and mine ~= nil and (beast - mine).Magnitude < limit
 end
 
 -- Another player stands in it.
@@ -169,6 +172,32 @@ local function pickComputer()
     return byDistance(open, mine, function(computer)
         return computer.screen.Position
     end)[1]
+end
+
+-- Gets away from the beast: to the computer (any state) or exit farthest from it.
+local function flee(stop)
+    local beast = beastAt()
+    if not beast then
+        return
+    end
+    local best, bestDistance = nil, 0
+    local map = Facility.map()
+    for _, computer in ipairs(Facility.computers(map)) do
+        local distance = (computer.screen.Position - beast).Magnitude
+        if distance > bestDistance then
+            best, bestDistance = computer.screen.Position, distance
+        end
+    end
+    for _, exit in ipairs(Facility.exits(map)) do
+        local distance = (exit.part.Position - beast).Magnitude
+        if distance > bestDistance then
+            best, bestDistance = exit.part.Position, distance
+        end
+    end
+    if best then
+        say("Getting away from the beast")
+        Travel.to(best, stop)
+    end
 end
 
 local function hack(computer, stop)
@@ -312,6 +341,8 @@ local function farmLoop()
                 local computer = pickComputer()
                 if computer then
                     hack(computer, stop)
+                elseif beastTooClose() then
+                    flee(stop)
                 else
                     say(beastAt() and Config.get("farm.avoid") and "Waiting: the beast is by every computer left" or "No free computer")
                     task.wait(0.5)

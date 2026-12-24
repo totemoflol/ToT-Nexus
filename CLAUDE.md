@@ -152,7 +152,13 @@ Tested live (BJDHC1, Delta): ESP on three maps; Autofarm Normal walked to a comp
 NavGrid live (BJDHC1 as beast, "School", build 1.0.9): all 5 computers planned in 0.05-0.43 s; a real walk to one through 3 doors (one closed
 double door opened with E) arrived 1.6 studs from the trigger in 13.6 s. Two bugs found there and fixed: a double door's link ran along the wall
 (the axis is now the one with room to stand at both ends), and a computer's PCBarrier blocks the trigger's own cell (a free cell within 2.9 studs counts).
-NOT tested live: windows and vents (that map has none), Blatant, escaping, Free Teammate / Free All, Walk Speed, Fullbright, Auto Update.
+Blatant teleported at first: the owner was kicked for it (2026-12-24). Never set the character far in one frame: Blatant tweens now (`Travel.tween`,
+`farm.tweenspeed`, a few studs per frame, noclip while moving), and leaves a computer when the beast is within 40 studs. Anti Slow (`farm.antislow`)
+keeps the speed at NormalWalkSpeed while the Autofarm runs (the slowdown after a window jump is the owner's report; how the game slows is not read).
+Walk Speed goes to 100 (the old cap of 30 was a guess; where kicks start is not known). The planner: costs in time, double-jump climbs up to 6.2
+studs, straight legs checked with a body Blockcast and floor samples, closed doors costlier than open ones.
+NOT tested live: windows, vents, climbs, the straight legs, the Blatant tween, Anti Slow, escaping, Free Teammate / Free All, Walk Speed, Fullbright,
+Auto Update.
 
 ## The badge (2026-12-23, owner)
 

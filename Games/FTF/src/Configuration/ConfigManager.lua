@@ -34,9 +34,11 @@ local DEFAULTS = {
     ["skill.enabled"] = false,
     ["skill.aim"] = 50, -- % into the window where E is pressed
     ["farm.enabled"] = false,
-    ["farm.mode"] = "Normal", -- "Normal" walks (pathfinding), "Blatant" teleports
+    ["farm.mode"] = "Normal", -- "Normal" walks (pathfinding), "Blatant" tweens through walls
     ["farm.escape"] = true,
     ["farm.avoid"] = true,
+    ["farm.tweenspeed"] = 30, -- studs a second, Blatant
+    ["farm.antislow"] = true,
     ["move.walkspeed"] = false,
     ["move.speed"] = 20,
 
