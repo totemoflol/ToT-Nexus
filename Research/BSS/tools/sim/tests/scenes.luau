@@ -2699,6 +2699,8 @@ function SCENES.questitems()
     world.quests.Goo = { Name = "Goo", NPC = "Spirit Bear", Tasks = { { Type = "Collect Goo", Zone = "Dandelion Field", Amount = 1000 } } }
     world.stats.Quests.Active = { { Name = "Goo" } }
     eggs.Gumdrops = 50
+    world.capacity.p.Value = 1e12 -- no trip to the hive in between
+    play(30)
     world.used = {}
     config.set("autoquest.goomethod", "Gumdrops")
     play(30)
