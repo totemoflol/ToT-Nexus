@@ -1863,6 +1863,24 @@ Live (BJDHC1, test build 6af101a): "Blue Alt" moved over, 358 settings the same,
 started on Blue Alt, edits arrived after 2.5 to 5.0 s in both directions, a config chosen for it from the other one after 4.3 s; its files are deleted again.
 The owner's alts (TOTBALT1 to 4) run in another folder: nothing of them is in this device's. NOT seen live: two real clients, the loader.
 
+Lite Mode, slow clients, other players' bees, 2026-12-24 (owner: accounts at low FPS time out on the way, Lite Mode still lags, "delete the whole map if u
+need to but keep collision", hiding players should hide their bees):
+- Timeouts: Roblox simulates 1/15 s per frame at most (measured: a flight of 80 studs/s made 43 at 8 FPS, 27 at 5), so the time limits were too short.
+  Flights and walks end when they get nowhere for a while, not after a fixed time; flights keep their speed (MaxVelocity x `Pace.slowness`). `Core/Pace.lua`
+  is the clock for every wait on the character, the server or the game's screen (`Util.waitFor` too): never `os.clock()` for those.
+- One module per thing, each reversible and counted by owner name, used by Lite Mode and by the single Less Lag switches: `Game/Scenery` (map invisible but solid,
+  flowers parked with Parent = nil, other hives, a flat plate per field), `Game/BeeModels`, `Game/Characters`, `Game/Calm` (the game's endless animations: one function per
+  game module replaced in its own table), `Game/GameSettings` (the game's settings menu: client cache AND server; the server call alone does nothing before a rejoin).
+  Hide Players / Bees / Flowers / Decorations are undone when switched off now; older notes that call them permanent are out of date.
+- Other players' bees: the game's own setting Hide Other Bees. The server stops sending them (113 messages a second -> 0) and sends all again when it is off.
+- Own bees are not drawn in Lite Mode either; Vector bees stay worked out while Triangulate is on. Deleting is pointless: 41,000 flower objects gave back 9 MB of 1,872.
+- `special.fpslimit`: FPS limit, never under 10.
+- NEVER use Disable / Enable of `getconnections` results: on Delta Enable does not bring them back (it froze all bees in the owner's client). ScriptProfilerService works there
+  and is the way to measure; frame times are cut off at 60.
+Offline: scenes `slow` (with the old code every flight at 10, 5 and 3 FPS times out), `lite`; full round 81 ok. Live (totemoflol, the main, 5 accounts on one server, normal build 9511c1e):
+lite off 38 FPS, 318 ms of scripts a second, physics 5.0 ms; on 60 FPS (the screen's limit), 121 ms, 1.9 ms; switched off again 0 of 14,569 objects different. Capped at 5 and 8 FPS:
+474 studs in 6.2 s, 320 in 4.1 s. NOT seen live: the slow accounts themselves, a phone, how the empty map looks on the screen.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
