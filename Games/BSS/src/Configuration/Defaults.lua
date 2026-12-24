@@ -207,7 +207,7 @@ return {
         keephoney = 0, -- never spend below this much honey
         skipworse = true, -- do not buy gear that is no better than what is worn
         bestfield = false, -- farm the best field the bee count allows
-        fieldcolor = "Any", -- colour preference for bestfield
+        fieldcolor = "Any", -- colour for bestfield; "Any" = the Hive Colour of the route
         interval = 20, -- seconds between purchase checks
         preset = "Balanced", -- the preset or saved route loaded last (its name only)
         saved = {}, -- the player's own routes: name -> route

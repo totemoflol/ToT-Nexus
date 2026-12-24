@@ -2149,7 +2149,7 @@ return {
         keephoney = 0, -- never spend below this much honey
         skipworse = true, -- do not buy gear that is no better than what is worn
         bestfield = false, -- farm the best field the bee count allows
-        fieldcolor = "Any", -- colour preference for bestfield
+        fieldcolor = "Any", -- colour for bestfield; "Any" = the Hive Colour of the route
         interval = 20, -- seconds between purchase checks
         preset = "Balanced", -- the preset or saved route loaded last (its name only)
         saved = {}, -- the player's own routes: name -> route
@@ -9245,9 +9245,10 @@ function Safety.bestField(color, bees)
         or Data.bestField(nil, bees, Safety.avoided)
 end
 
--- The field to farm instead of an avoided one.
+-- The field to farm instead of an avoided one: of the same colour, a blue hive makes little in a red field.
 function Safety.substitute(field)
-    return Safety.bestField(nil, Hive.beeCount()) or field
+    local info = Data.FieldInfo[field]
+    return Safety.bestField(info and info.color ~= "Mixed" and info.color or nil, Hive.beeCount()) or field
 end
 
 return Safety
@@ -16147,14 +16148,22 @@ end
 
 -- Farm field from the bee count ("Farm best field" option) -------------------
 
+-- The colour of the fields to farm: the chosen one, else the hive's (the route's Hive Colour), else nil.
+local function fieldColor()
+    local color = Config.get("progression.fieldcolor")
+    if color == "Any" then
+        color = RoutePresets.parse(Config.get("progression.preset"))
+    end
+    return color ~= RoutePresets.ANY and color or nil
+end
+
 local function updateField()
     if not (Config.get("progression.enabled") and Config.get("progression.bestfield")) then
         FarmState.clearOverride("progression")
         return
     end
-    local color = Config.get("progression.fieldcolor")
     local bees = Hive.beeCount()
-    local field = Safety.bestField(color ~= "Any" and color or nil, bees)
+    local field = Safety.bestField(fieldColor(), bees)
     if field then
         FarmState.setOverride("progression", field, FIELD_PRIORITY, ("best field for %d bees"):format(bees))
     end
@@ -16200,6 +16209,7 @@ function AutoProgression.init()
     end)
     Config.onChanged("progression.bestfield", updateField)
     Config.onChanged("progression.fieldcolor", updateField)
+    Config.onChanged("progression.preset", updateField)
     Config.onChanged("progression.route", function()
         table.clear(lastLogged)
         stageAt = -math.huge
@@ -31843,7 +31853,7 @@ return function(window)
         Flag = "progression.bestfield",
         Tooltip = "Autofarm goes to the best field your bee count allows instead of the route's fields (quest farming comes first)",
     })
-    more:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" } })
+    more:AddDropdown({ Text = "Field Colour", Flag = "progression.fieldcolor", Options = { "Any", "White", "Red", "Blue" }, Tooltip = "For Farm Best Field. Any: the fields of your Hive Colour, and every field when that is Any too" })
     more:AddSwitch({ Text = "Roll Gifted Basic Bee", Flag = "progression.giftedbasic", Tooltip = "Alternates Basic eggs and Royal Jelly on one low bee until a Gifted Basic Bee comes out. Uses what you own, and buys only with honey above 10M" })
     more:AddSlider({ Text = "Gifted Basic From Bees", Flag = "progression.giftedbasicbees", Min = 10, Max = 50, Step = 1 })
     more:AddSlider({ Text = "Check Every", Flag = "progression.interval", Min = 5, Max = 120, Step = 5, Suffix = "s" })

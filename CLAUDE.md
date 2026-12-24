@@ -1805,6 +1805,11 @@ Live (BJDHC1, test build dd636bd, 3 min): the Mondo Chick was up: Cactus Field a
 Stump left out for its snail; order shown and fitting: Mushroom 40 min, Dandelion 52, Cactus 70, so no trip. NOT seen live: a trip to a badge by the
 new order, deaths not closing a field, a lost fight. Open: what killed it on the Mountain Top twice at 11:47, with no Mondo Chick logged.
 
+Blue hives farm blue fields, 2026-12-24 (owner: "this acc and my accs are blue field, so it should do pine tree"): Farm Best Field with Field Colour
+"Any" takes the route's Hive Colour (`fieldColor` in AutoProgression.lua); `Safety.substitute` keeps the colour of the field that is left. "Blue Alt" is
+on Blue now: the owner prefers Pine Tree to the faster Mountain Top measured above, do not change it back. Offline scene `hivecolour`. Live (BJDHC1, only
+the setting, old build): Pine Tree at once, first 595 pollen a second with two Mantises (2 hits, health 66), then 1411 without them, no hit in 50 s.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

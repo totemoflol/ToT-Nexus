@@ -1322,6 +1322,30 @@ function SCENES.badgeorder()
     SIM.check("a death does not change that", (FarmState.override()) == "Stump Field" and world.deaths == 3)
 end
 
+-- a blue hive farms blue fields, also when it has to leave one
+function SCENES.hivecolour()
+    local Autofarm = SIM.require("Features/Farming/Autofarm")
+    local Safety = SIM.require("Features/Farming/Safety")
+    world.noMonsters = true
+    table.clear(world.badges)
+    SIM.settings("progression.grind=false").set("progression.route", { { Type = "Purchase", Data = { "PlasticPlanter" } } })
+    local config = SIM.settings("autofarm.field1=Sunflower Field;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.interval=5;progression.bestfield=true;progression.enabled=true")
+    play(8)
+    SIM.check("no hive colour: the best field of all", Autofarm.currentField() == "Mountain Top Field")
+    config.set("progression.preset", "Blue - Tide Popper")
+    play(2)
+    SIM.check("blue hive: the best blue field, at once", Autofarm.currentField() == "Pine Tree Forest")
+    Safety.flee("Pine Tree Forest")
+    play(6)
+    SIM.check("a lost fight there: another blue one", Autofarm.currentField() == "Bamboo Field")
+    play(65)
+    SIM.check("and back", Autofarm.currentField() == "Pine Tree Forest")
+    config.set("progression.fieldcolor", "White")
+    play(2)
+    SIM.check("a colour chosen by hand goes first", Autofarm.currentField() == "Pumpkin Patch")
+    SIM.check("the substitute keeps the colour", Safety.substitute("Rose Field") == "Rose Field" and Safety.substitute("Bamboo Field") == "Pine Tree Forest")
+end
+
 -- planning on the real hive, saving the plan by name, and the Royal Jelly choice
 function SCENES.hiveeditor()
     local HivePlans = SIM.require("Features/Hive/HivePlans")

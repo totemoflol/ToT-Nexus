@@ -1206,14 +1206,22 @@ end
 
 -- Farm field from the bee count ("Farm best field" option) -------------------
 
+-- The colour of the fields to farm: the chosen one, else the hive's (the route's Hive Colour), else nil.
+local function fieldColor()
+    local color = Config.get("progression.fieldcolor")
+    if color == "Any" then
+        color = RoutePresets.parse(Config.get("progression.preset"))
+    end
+    return color ~= RoutePresets.ANY and color or nil
+end
+
 local function updateField()
     if not (Config.get("progression.enabled") and Config.get("progression.bestfield")) then
         FarmState.clearOverride("progression")
         return
     end
-    local color = Config.get("progression.fieldcolor")
     local bees = Hive.beeCount()
-    local field = Safety.bestField(color ~= "Any" and color or nil, bees)
+    local field = Safety.bestField(fieldColor(), bees)
     if field then
         FarmState.setOverride("progression", field, FIELD_PRIORITY, ("best field for %d bees"):format(bees))
     end
@@ -1259,6 +1267,7 @@ function AutoProgression.init()
     end)
     Config.onChanged("progression.bestfield", updateField)
     Config.onChanged("progression.fieldcolor", updateField)
+    Config.onChanged("progression.preset", updateField)
     Config.onChanged("progression.route", function()
         table.clear(lastLogged)
         stageAt = -math.huge

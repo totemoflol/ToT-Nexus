@@ -92,9 +92,10 @@ function Safety.bestField(color, bees)
         or Data.bestField(nil, bees, Safety.avoided)
 end
 
--- The field to farm instead of an avoided one.
+-- The field to farm instead of an avoided one: of the same colour, a blue hive makes little in a red field.
 function Safety.substitute(field)
-    return Safety.bestField(nil, Hive.beeCount()) or field
+    local info = Data.FieldInfo[field]
+    return Safety.bestField(info and info.color ~= "Mixed" and info.color or nil, Hive.beeCount()) or field
 end
 
 return Safety
