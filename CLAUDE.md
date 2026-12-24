@@ -1923,7 +1923,7 @@ need to but keep collision", hiding players should hide their bees):
   game module replaced in its own table), `Game/GameSettings` (the game's settings menu: client cache AND server; the server call alone does nothing before a rejoin).
   Hide Players / Bees / Flowers / Decorations are undone when switched off now; older notes that call them permanent are out of date.
 - Other players' bees: the game's own setting Hide Other Bees. The server stops sending them (113 messages a second -> 0) and sends all again when it is off.
-- Own bees are not drawn in Lite Mode either; Vector bees stay worked out while Triangulate is on. Deleting is pointless: 41,000 flower objects gave back 9 MB of 1,872.
+- Own bees are not drawn in Lite Mode either (nothing needs a Vector bee's place any more, see "Collecting without stops"). Deleting is pointless: 41,000 flower objects gave back 9 MB of 1,872.
 - `special.fpslimit`: FPS limit, never under 10.
 - NEVER use Disable / Enable of `getconnections` results: on Delta Enable does not bring them back (it froze all bees in the owner's client). ScriptProfilerService works there
   and is the way to measure; frame times are cut off at 60.
@@ -2037,6 +2037,21 @@ the score was only ever fitted to fields with 1 to 4). Measured on it (totemoflo
 - `FieldScore` counts a GeneralMultiplier above 4 as 4 since then: the Pepper Patch still comes first for that hive, the Rose Field second (it was fourth, behind Coconut and Mountain Top, so "Best For My Bees" would
   not have tried it).
 Offline scene `fieldtrial` (with that hive as read in the game). NOT seen live: the trial itself (the owner had changed account and game by then).
+
+Collecting without stops, 2026-12-24 (owner: "why is it like pausing after collecting a token ... make it like smoothly collect the tokens without stuttering"): the main made 39 of its 70 studs a second (trips
+included) and got about half of the tokens. Read and measured on it:
+- The worst of it was Triangles. `LocalFX.Triangulate` draws a Vector Bee's triangle anew EVERY FRAME, so a "Triangle" part lives 40 ms: the farmer picked one, it was gone, the character was halted, the next one,
+  about 5 times a second for 3 s, 7 times a minute. Its corners are the spot of the token (fixed), the bee (flies 54 studs away from there in 3 s) and the CHARACTER, so walking to it also squeezed it flat: 177 square
+  studs when it went off, 11 flowers. Never a target again: the switch is gone, `autofarm.farmtriangulate` stays in the format. Running away from it on purpose brings little more than leaving it alone (worked out on
+  71 s of the main's real drops). No other target kind is made anew each frame (checked: flames, bubbles, petals, crosshairs, fuzz bombs).
+- The rest: it braked on every target and got its next order a frame or two later. The humanoid changes its velocity by about 750 studs/s a second, so a stop from 70 and back costs 0.2 s. A token is picked up at full
+  speed as well (within about 4 studs; the client is told 0.15 s later).
+- `Movement.to` with `flow`: MoveTo aims 12 studs past the target, the leg is over in the frame the target was passed within the tolerance, and the order STAYS until the next one. Whoever uses it gives the next order at once
+  or calls `Movement.rest()`; `bounds` keeps the point it aims at in the field. Autofarm uses it for all targets that are not stood on (Tokens.HOLD) and for patterns of more than one point.
+- `Tokens.nearest(..., motion)`: what is reached soonest, turns counted, instead of what is nearest. Left out: tokens already picked up (they rise and lie on their side for 0.8 s, still solid: `UpVector.Y < 0.97`) and
+  those gone before the character is there (in their last 2 s they fade up to 0.75: `CollectiblesAnimator`).
+Offline scene `flow` (drops, flames and triangles as on the main): 48 -> 64 studs a second, 93 to 101 -> 143 to 158 tokens a minute, triangles 60 to 200 -> 400 to 900 square studs. The offline character has that inertia
+now, so walking tests are stricter than before.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".
