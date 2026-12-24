@@ -537,13 +537,13 @@ function QuestFarming.donation()
     return Config.get("autoquest.farm") == true and current and current.donation or nil
 end
 
--- A task in a few words; its amount stands beside it. "Mushroom Field pollen", "Defeat Ladybugs".
+-- A task in a few words; its amount stands beside it. "Mushroom Field pollen", "Donate Glues".
 local function shortText(questTask)
     local what = questTask.Type == "Collect Pollen" and "pollen" or questTask.Type == "Collect Goo" and "goo"
     if what and (questTask.Zone or questTask.Color) then
         return (questTask.Zone or questTask.Color) .. " " .. what
     elseif questTask.Text then
-        return (questTask.Text:gsub("%s%d[%d,%.]*%s", " ", 1):gsub("%.$", ""))
+        return (questTask.Text:gsub("%s%d[%d,%.]*%s", " ", 1):gsub("%.$", ""):gsub(" to the Wind Shrine$", ""))
     end
     return (describe({ Name = "" }, questTask):gsub("^: ", ""):gsub("%s*%(%d+%%%)$", ""))
 end

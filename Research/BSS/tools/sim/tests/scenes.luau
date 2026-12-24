@@ -2681,7 +2681,7 @@ function SCENES.questitems()
     SIM.print(text)
     SIM.check("the bars: title, open tasks with counts, the done one", text:find("The Sky Over The Stump | 1 of 4 done", 1, true) ~= nil
         and text:find("Use Cloud Vials", 1, true) ~= nil and text:find("0 / 3", 1, true) ~= nil and text:find("[0.50]", 1, true) ~= nil
-        and text:find("Dandelion Field pollen", 1, true) ~= nil and text:find("313.75M / 313.75M", 1, true) ~= nil)
+        and text:find("Dandelion Field pollen", 1, true) ~= nil and text:find("| Donate Glues |", 1, true) ~= nil and text:find("313.75M / 313.75M", 1, true) ~= nil)
     SIM.check("quests of others are only counted", text:find("1 more from quest givers", 1, true) ~= nil and not text:find("Rose", 1, true))
     config.set("autoquest.useitems", true)
     config.set("autoquest.windshrine", true)

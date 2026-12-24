@@ -1926,7 +1926,8 @@ Quest items, donations, progress bars, 2026-12-24 (owner: "below quests section 
 - A colour task ("White pollen") comes after those that name a field: it fills up along the way.
 Offline scene `questitems`; the `look` test has quests to draw now.
 Live (totemoflol, build aced336): 3 Cloud Vials used in 6 s, all counted; 9 s later at Spirit Bear, The Sky Over The Stump turned in and Space Oblivion taken in
-one visit; 1000 Sunflower Seeds donated and counted; the bars read right; with the Coconut Crab up the white pollen was farmed in the Pumpkin Patch (1.9M a second).
+one visit; 1000 Sunflower Seeds donated and counted; the bars read right; with the Coconut Crab up the white pollen was farmed in the Pumpkin Patch.
+Build 20a020e: Pumpkin Patch pollen 2.9M a second at 3.4M honey a second (Rose 12 to 18M). NOT seen live: a donation after the shrine's hour, Gumdrops for goo.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
