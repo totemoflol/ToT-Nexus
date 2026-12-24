@@ -72,7 +72,10 @@ window with a stand-in font and picture. NOT run in Roblox.
   (`ToTHub/main.txt`). A build that does not compile or start is not tried again, the copy before goes on.
 - Bee Swarm waits for the job that runs (10 min at most, `Loading/Updater.lua`), the obby for the end of a run (60 s), Idle Potato only for somebody who is typing.
 - Bee Swarm copies of 1.0.2 to 1.1.0 still ask the raw file every 5 minutes (10 minutes at most), older ones and those of the other games never: one restart by hand.
-Measured live (totemoflol, Delta): the question takes 240 to 370 ms, no longer frame than without.
+Offline: test `update` (16 cases on a small copy of GitHub with commits), `cloneobby` with UPDATE, `idlepotato` (a stand-in for Rayfield), `upgrade` from 1.1.0.
+Live (totemoflol, Delta, watchers that only write down what they would start, the running copy not touched): a question takes 240 to 370 ms and no longer frame than without; 1.1.1 was
+seen 2 s after its push, by both builds, downloaded and compiled 1 to 2 s later; watchers on the newest number of each game stayed. NOT seen live: a copy that really restarts from
+1.1.1 on, the obby and Idle Potato (the one-file script) with it.
 
 ## Idle Potato (`Games/IPG/`): Smart Macro (2026-12-23)
 
