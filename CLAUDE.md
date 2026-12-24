@@ -1771,7 +1771,8 @@ Bugs found and fixed on the way (each with an offline scene or check: `machines`
 - A setting is saved over a value of another type in the file (`putPath`): an old number kept Stay A Bit Longer on for ever.
 - Remove Decorations deleted the stump the Stump Field rests on while its snail is up (owner saw it too): the player ran about 26 studs under the
   flowers. Solid decorations are only made invisible now. It is the only Anti Lag switch that deleted anything solid. What it has already deleted
-  comes back with a rejoin; standing on the stump was NOT seen live.
+  comes back with a rejoin. Live 2026-12-24 (after a rejoin, build 1c8afd2, Remove Decorations on): `Decorations.Stump` stays, solid and invisible;
+  50 s sent to the Stump Field with the snail up: always on top, 915 pollen a second, no damage.
 - The Mondo Chick (from the full hour, about 15 minutes) killed the farmer on the Mountain Top twice, a 227k bag with it: `Safety.avoided` leaves that
   field while it is up (Leave Dangerous Fields on, not hunting it). Live: Cactus meanwhile, back on the Mountain Top when it had gone.
 - A badge whose field gives next to nothing in 40 s there (visits added up) is left for 30 minutes. Live: Stump dropped after 2 visits.
