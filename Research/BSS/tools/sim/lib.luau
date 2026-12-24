@@ -6,7 +6,8 @@
                                         DIST is set, from the files in src/ otherwise; the test build
                                         when BETA is set. It flies at 80 studs a second and walks at the
                                         game's own speed, as the tests were written for; SHIPPED = true
-                                        keeps the speeds a new player gets
+                                        keeps the speeds a new player gets, SETUP = true the questions of
+                                        the very first start
         SIM.require("Game/Movement")    a module of the running Atlas X
         SIM.settings("a.b=true;c.d=Text")   changes settings, returns the ConfigManager
         SIM.open("Farming", "Field")    goes to a control the way the search does: its tab, its folder,
@@ -37,6 +38,9 @@ do
     expose("Test/ToTHub.lua", 'BUNDLED_MODULES["Loading/Bootstrap"]')
     if BETA then
         SIM.http[BASE .. "src/Configuration/Channel.lua"] = 'return "beta"'
+    end
+    if not SETUP then
+        FILESYS["AtlasX/cache/setup.txt"] = "asked" -- the questions of the first start (test `setup`)
     end
     for _, file in ipairs(SHIPPED and {} or { "src/Configuration/Defaults.lua", "dist/ToTHub.lua", "Test/ToTHub.lua" }) do
         for old, new in pairs({ ["tweenspeed = 1, --"] = "tweenspeed = 8, --", ["walkspeedenabled = true,"] = "walkspeedenabled = false," }) do

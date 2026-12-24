@@ -193,6 +193,10 @@ is now only the toggle button. Offline and drawn preview only, not seen in Roblo
   messages), because Roblox redraws a whole ScreenGui when anything in it
   moves. `src/Tabs/*.lua` holds one file per tab; `Tabs/Order.lua` sets
   their order.
+  - A tab is a few cards (`Tab:AddCard`) with ONE ROW PER FEATURE (`Section:AddFeature`: name, short note, switch, arrow). All its other
+    settings go into its mini window (`Settings = function(page) ... end`, `UI/Panel.lua`); many on / off settings together are `AddChips`.
+    Owner, 2026-12-24: the window had too many buttons. Do not put loose controls back into the tabs.
+  - `Build` / `Settings` functions also run with a page that only writes names down (`page.Recording`, for the search): only add controls in them.
   - A feature Atlas X lacks (none now) is drawn in Atlas's place with
     `Section:AddMissing(kind, name)`, shown dimmed with " !".
   - A folder where every control is missing uses `{ Missing = true }`.
@@ -1735,7 +1739,7 @@ features so it looks less like Atlas):
   Atlas Config (the executor's `atlas/` folder, shown only when there is one) and once per player at the start (`cache/atlas-offer.json`).
   Atlas's files are only read; the webhook address is never taken over.
 - Only what the player sees was renamed. Flags, config keys, tab `Name`s (Toys, RBC, Config, Debug) and older notes here keep the old names; `Title` in
-  `Tabs/Order.lua` is what the sidebar shows. Tabs: Toys = Extras, RBC = Robo Bear, Config = Settings, Debug = Tools. Sections: Farm Settings = Field
+  `Tabs/Order.lua` is what the sidebar shows. Tabs: Toys = Extras, Config = Settings (RBC, Debug, Console and Special are gone since 2026-12-24). Sections then: Farm Settings = Field
   Settings, Convert Settings = Converting, Face Settings = Look Direction, Star Settings = Stars, Custom Patterns = My Patterns, Combat = Gear In Fights,
   Main / Repeatable Quest Toggles = Story / Repeating Quests, Quest Settings = Doing Quests, Miscellaneous = Map Machines, Detected Features = Risky,
   Anti Lag = Less Lag (its switch: Lowest Graphics). Controls: "Farm X" = "X", "Face X" = "Look At X", Avoid Mobs = Fight Field Mobs, Destroy X =
@@ -1784,7 +1788,7 @@ second try), then clicks `ScreenGui.NPC.ButtonOverlay` every 0.08 s. The game's 
 bring quest remotes back. Read from the game: a "Dialogue" event (Brown Bear, Polar Bear: a chat before the first quest) counts as had once it was
 open; after it the phase says "Start" whatever the pool says, so `Quests:GetPoolState` must be "New". Dialogues with answers (Bucko and Riley
 Bee's translators, Beesmas presents) are left to the player. Mob tasks: the field only while one of the mobs is up, else the next task.
-"Use Items" tasks (treats, seeds) are not done: feeding needs a remote, the owner put it off (a version is in commit c625106).
+"Use Items" tasks (treats, seeds): see "Mini windows, accounts ..." below (feeding was put off here, asked for later the same day).
 Offline scenes `chat`, `mobtask`, `quest`; the offline world has the chat box now. Full round 73 ok.
 Live (BJDHC1, test build b4bd958): Brown Bear and Polar Bear, both never met, had their first chat and gave a quest (4 chats of 5 to 14 lines, 0.4 to
 1.2 s each, 18 s after the start for both); White As Snow turned in at Black Bear and the next quest taken in the same visit; camera back to normal,
@@ -1917,7 +1921,7 @@ NOT seen live: the ladybug part, a token task, turning it in. The main's disconn
 Quest items, donations, progress bars, 2026-12-24 (owner: "below quests section add like a progress bar thing"; "why is my spirit bear thing not working"):
 - The main's Spirit Bear quest had one task left, 3 Cloud Vials to use, and no item was ever used for a quest. New switch Quests > Use Items
   (`autoquest.useitems`, off by default: it uses them up): an item of the hotbar (`GameModules.active`, read from PlayerActives), one at a time while Autofarm
-  stands in a field, the next only when the quest counted the last. Food (EggTypes TreatValue) is not fed (the owner put feeding off).
+  stands in a field, the next only when the quest counted the last. Food (EggTypes TreatValue): `Features/Quests/QuestFeeding.lua` since later that day.
 - Wind Shrine: a quest gets its own item and amount (it was the item set in Extras). `WindShrineDonation` takes EggTypes keys ("CloudVial"), as the game's own
   window sends; "Cloud Vial" was sent before, also by Give Cloud Vials. The shrine
   takes ONE donation an hour, whatever it is (`StatTools.GetLastCooldownTime(stats, "WindShrine")`, seen live: a second one was refused, nothing lost); no trip before.
@@ -1936,7 +1940,7 @@ drenchers, but its 4.44b, huge jump, then the next item after it is 75m, it shou
 - New players: walk speed 40 switched on, Flight Speed 1 (10 studs a second, slower than walking: 200 studs take about 20 s). Saved configs hold every setting, so
   they keep theirs (checked: a config of the build before). A fixed walk speed is a minimum now: gear or Haste that gives more counts (`PlayerMods.walkTarget`).
   The window always opens on Home; `ui.lasttab` is gone. The offline tests run with the old fast speeds unless `SHIPPED = true`.
-- Version: `src/Configuration/Version.lua`, written by the build script, which raises the last number when the sources are not those of the last build (`Build:` is their
+- Version (the test build has its own number since later that day, see "Mini windows, accounts ..."): `src/Configuration/Version.lua`, written by the build script, which raises the last number when the sources are not those of the last build (`Build:` is their
   digest). Both bundles name it in their first line. For a bigger step write the number there and build.
 - `src/Loading/Updater.lua`: 60 to 90 s after the start and every 5 minutes it reads that file on `main`. Another number: it downloads the bundle and starts it in its own
   place, the way Reload does (config saved, hidden window, Stop Everything carried over). It waits while a job other than farming runs or somebody types (10 min at most), while
@@ -1954,6 +1958,27 @@ drenchers, but its 4.44b, huge jump, then the next item after it is 75m, it shou
   crafting, so an alt stays at that goal for long and still buys the Drenchers when their honey is there.
 Offline: test `update` (14 cases), scenes `cheapest` (the shop prices of the game) and `steps`, `goal` and `progress` with the switch off, `unload` (Home); full round 101 ok.
 NOT seen live: all of it (the owner did not want his running script touched).
+
+Mini windows, accounts, jelly, feeding, 2026-12-24 (owner: "theres starting to have too many buttons ... like u click on a button to open a config mini ui"; not public before Christmas is
+over; Royal Jelly buying yes; levelling bees only for quests that want it; smarter materials "maybe"; an accounts tab "sure"). All of it checked OFFLINE ONLY, plus read-only looks at the game:
+- Window: 10 tabs (Home, Farming, Combat, Quests, Progression, Planters, Hive, Extras, Accounts, Settings) instead of 13; 2,650 GUI objects at the start instead of 6,400, 720 connections instead of
+  1,830. Mini windows are built when first opened and lie on each other (`Window:OpenOverlay` stacks). The search box shows a list of results with the way to each and goes there. Steps of a route
+  have a mini window per kind (`Tabs/Progression.lua`, `BUILD`).
+- Round button: starts at the right edge, 40% down; the window leaves room for it (`Window:_buttonRoom`) and never covers it. Saved as `ui.buttonspot`; the old places (`ui.buttonplace`) are forgotten.
+- Test build with its own number (`Test/Version.lua`): push it to `main` alone and only the testers (and copies of 1.0.2 do not) restart into it; `--release` gives the normal build the same number.
+- Accounts (`Features/Misc/Accounts.lua`, `Tabs/Accounts.lua`): each copy writes `AtlasX/accounts/<player>.json` every 5 s and looks into `<player>.orders.json` every 2 s. Orders: stop / go on, convert, farm in a
+  field (FarmState override "accounts", 45), use a config, reload, rejoin, join a server; nothing else is ever carried out, each once, for 60 s, only when given after that copy started. Only
+  accounts whose executors share a workspace folder see each other.
+- Buy Royal Jelly (`Features/Progression/JellyShop.lua`, `progression.buyjelly`, off): only for the goal's next order at the Blender (an hour of work at most), when nothing else for it is missing, up to
+  `progression.jellylimit` honey per account. Read live: 250k for the first an account buys, 10k more for each one after it, 1M at most, so the 1,250 of a Honeycomb Belt are about 1.2B. A hive slot
+  that costs less than all that jelly goes first.
+- Feed Bees (`Features/Quests/QuestFeeding.lua`, `autoquest.feedbees`, off): "Raise 8 Bees to Level 8" (Mother Bear, `Type = "Have Bees"` with `Level`) gives Treats to the bees that lack least, a bee only
+  when it can be raised all the way; "Feed 25 Blueberries" feeds that many, farming the fruit first when it is short. Treats are bought only when the whole task fits in `autoquest.treatlimit` (0). Read live:
+  `stats.Honeycomb.x5.y4.Bond` counts from the first day, `BeeStats.LvlToTotalBond(8)` = 80,000, a Treat gives 10. Star and Atomic Treats have a TreatValue too: never fed.
+- Use Materials (`Features/Misc/AutoItems.lua`): again when the buff has run out (`Buffs.GetStartTime`, `Dur`), not while a drink of its `OverriddenBy` list runs, never within its cooldown.
+- First start on a device (`UI/Setup.lua`): two questions (hive colour, gear / quests). Only when there was no config at all and no Atlas config.
+Offline: tests `panels`, `settings`, `button`, `roster`, `setup`, `update` ("other"), scenes `jelly`, `feeding`, `materials`, `routeui`. NOT seen live: all of it on a screen, a purchase of more than one jelly at once, a
+feeding, two real accounts, a teleport into another account's server.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
@@ -2005,13 +2030,15 @@ A dev loader is installed in the executor workspace:
 
 ## Build and tests
 
-- `python3 Research/BSS/tools/atlasx_build.py Games/BSS` writes `src/Manifest.lua`, `src/Configuration/Version.lua`, `dist/ToTHub.lua` and
-  `Test/ToTHub.lua`. Run it after every change in `src/` or `Main.lua` (that raises the version); a rebuild of unchanged sources is byte-identical.
+- `python3 Research/BSS/tools/atlasx_build.py Games/BSS` builds the TEST build: `src/Manifest.lua`, `Test/ToTHub.lua` and its number in `Test/Version.lua`. Run it
+  after every change in `src/` or `Main.lua` (that raises the number); a rebuild of unchanged sources is byte-identical. `--release` also writes the
+  normal build (`dist/ToTHub.lua`, `src/Configuration/Version.lua`) with the same number; `--check` says what is not up to date. When `UI/` or `Core/`
+  changed, also `python3 Research/ACO/build.py`.
 - Check syntax with `luau-compile` and lint with `luau-analyze` (official Luau release, `luau-ubuntu.zip` from the
   GitHub releases). Unknown Roblox globals are expected.
 - `Research/BSS/tools/sim/` runs the whole of Atlas X offline: `LUAU=<path to luau> python3 Research/BSS/tools/sim/run.py --all`
-  (start, all switches, four farming sessions, 10 things that go wrong, controls, touch at 4 screen sizes, unload,
-  settings kept, broken bundle; under a minute). One test: `run.py play --pre 'MINUTES = 1'`; the names are the files in
+  (about 140 jobs, four at a time, some minutes: do not change `src/` meanwhile). Bundles are built in memory from the sources, as a release would write them.
+  `panels` opens every mini window and looks for cut-off texts, `settings` checks that every setting has a control the search finds. One test: `run.py play --pre 'MINUTES = 1'`; the names are the files in
   `tests/`. `mock/` is Roblox (classes from the API dump, scheduler, layout, physics, services), `world.luau` a small Bee
   Swarm with stand-ins for the game's modules. Pictures: `run.py look --pictures DIR`, then `node draw.js out.png DIR/*.json`.
   It finds script errors, endless loops, leaks and layout mistakes. It says nothing about the real map, the server's

@@ -948,6 +948,23 @@ function Util.formatNumber(value)
     return (negative and "-" or "") .. tostring(math.floor(magnitude * 100) / 100) .. SUFFIXES[index]
 end
 
+-- "1.5b" -> 1.5e9, "500 M" -> 5e8, "12000" -> 12000; nil for anything else.
+function Util.parseNumber(text)
+    local number, suffix = string.match(string.lower(tostring(text)), "^%s*([%d%.,]+)%s*(%a*)%s*$")
+    number = number and tonumber((string.gsub(number, ",", "")))
+    if not number then
+        return nil
+    elseif suffix == "" then
+        return number
+    end
+    for index, known in ipairs(SUFFIXES) do
+        if string.lower(known) == suffix then
+            return number * 1000 ^ index
+        end
+    end
+    return nil
+end
+
 -- 3725 -> "1h 2m 5s"
 function Util.formatDuration(seconds)
     seconds = math.max(0, math.floor(tonumber(seconds) or 0))
@@ -3323,7 +3340,7 @@ MODULES["UI/Backdrop"] = function(...)
     and a thin lens streak (all white, tinted with ImageColor3). Moving
     parts use looping tweens (run by the engine) and short-lived particles;
     nothing new is spawned while the window is hidden or collapsed, and
-    with animation off (Special > Appearance) only the still picture is drawn.
+    with animation off (Settings > Look) only the still picture is drawn.
 
         local backdrop = Backdrop.new(parent, gui) -- see UI/Chrome
         backdrop:Set(Theme.current().Backdrop) -- nil = no backdrop
@@ -4226,7 +4243,7 @@ function Backdrop:Set(spec)
     end
 end
 
--- Animation on/off (Special > Appearance > Animated Background). Off draws
+-- Animation on/off (Settings > Look > Animated Background). Off draws
 -- the still picture only.
 function Backdrop:SetAnimated(animated)
     animated = animated ~= false
@@ -4959,6 +4976,143 @@ return function(section, options, row)
     return control
 end
 end
+MODULES["UI/Controls/Chips"] = function(...)
+--[[
+    UI/Controls/Chips.lua
+    Many on / off settings in little room: a small button for each, lit while it is on. The "?" beside the
+    title describes all that need it.
+
+        page:AddChips({
+            Text = "Go For",
+            Columns = 3,
+            Items = {
+                { Text = "Bubbles", Flag = "autofarm.farmbubbles" },
+                { Text = "Leaves", Flag = "autofarm.farmleaves", Tooltip = "Walks to flowers with a leaf on them" },
+                { Text = "Black Bear", Flag = "autoquest.npcs", Member = "Black Bear" },
+                { Text = "Precise", Crossed = "why it is off for now" },
+            },
+        })
+
+    An item takes Flag / Member / Compute / Callback like a Switch.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Binding = require("UI/Binding")
+local Create = require("UI/Create")
+local Info = require("UI/Controls/Info")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+
+local CAPTION, HEIGHT, GAP = 19, 25, 5
+local ON = 0.7 -- transparency of the accent on one that is on
+
+return function(section, options)
+    local items = options.Items
+    local columns = options.Columns or 3
+    local control = { Section = section, Chips = {} }
+    local top = options.Text and CAPTION or 0
+
+    local frame = Create("Frame", {
+        Name = "Chips",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, top + math.ceil(#items / columns) * (HEIGHT + GAP) - GAP),
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    })
+    control.Frame = frame
+    if options.Text then
+        Create.text({
+            Name = "Label",
+            Text = options.Text,
+            Font = Theme.Fonts.Bold,
+            TextSize = 11,
+            TextColor3 = "@Hint",
+            Size = UDim2.new(1, 0, 0, CAPTION - 4),
+            Parent = frame,
+        })
+    end
+
+    local notes = {}
+    for _, item in ipairs(items) do
+        if item.Tooltip then
+            table.insert(notes, item.Text .. ": " .. item.Tooltip)
+        end
+    end
+    if options.Tooltip then
+        table.insert(notes, 1, options.Tooltip)
+    end
+    Info.attach(section, frame, { Text = options.Text or "", Tooltip = table.concat(notes, "\n") })
+
+    for index, item in ipairs(items) do
+        local chip = { Section = section }
+        local value, over = false, false
+        local column, line = (index - 1) % columns, (index - 1) // columns
+        local button = Create("TextButton", {
+            Name = "Chip",
+            BorderSizePixel = 0,
+            Position = UDim2.new(column / columns, column * GAP / columns, 0, top + line * (HEIGHT + GAP)),
+            Size = UDim2.new(1 / columns, -GAP * (columns - 1) / columns, 0, HEIGHT),
+            Text = "",
+            AutoButtonColor = false,
+            Parent = frame,
+        }, { Create.corner("Corner") })
+        local label = Create.text({
+            Name = "Label",
+            Text = item.Crossed and "<s>" .. item.Text .. "</s>" or item.Text,
+            RichText = item.Crossed ~= nil,
+            TextSize = 12,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Position = UDim2.fromOffset(3, 0),
+            Size = UDim2.new(1, -6, 1, 0),
+            ZIndex = 2,
+            Parent = button,
+        })
+        Theme.style(button, function(_, style, colors)
+            button.BackgroundColor3 = value and colors.Accent or colors.Control
+            button.BackgroundTransparency = value and (over and ON - 0.12 or ON) or (over and 0.25 or 0.5)
+            Style.paintEdge(button, style, value and colors.Accent or colors.Text, value and 0.45 or 0.93)
+            label.TextColor3 = item.Crossed and colors.Disabled or (value or over) and colors.Text or colors.Hint
+        end)
+        Style.hover(button, function(on)
+            over = on
+            Theme.restyle(button)
+        end)
+
+        local function apply(newValue)
+            newValue = newValue == true
+            if newValue ~= value then
+                value = newValue
+                section:_switched(value and 1 or -1)
+                Theme.restyle(button)
+            end
+        end
+        if not item.Crossed then
+            apply(Binding.attach(chip, item, apply))
+        end
+        function chip:Set(newValue)
+            apply(newValue)
+            Binding.write(chip, item, value)
+        end
+        function chip:Get()
+            return value
+        end
+        button.MouseButton1Click:Connect(function()
+            if item.Crossed then
+                section.Window:Notify(item.Text, item.Crossed, 5)
+            else
+                chip:Set(not value)
+            end
+        end)
+        chip.Frame = button
+        control.Chips[item.Text] = chip
+        section:_register(button, item.Text, item.Tooltip)
+    end
+
+    return control
+end
+end
 MODULES["UI/Controls/Choice"] = function(...)
 --[[
     UI/Controls/Choice.lua
@@ -5117,7 +5271,7 @@ return function(section, options)
         end)
         paint(false)
     end)
-    section:_register(frame, (options.Text or "") .. " " .. table.concat(names, " "), options.Tooltip)
+    section:_register(frame, options.Text, (options.Tooltip or "") .. " " .. table.concat(names, " "))
 
     function control:Set(newValue)
         apply(newValue)
@@ -5352,6 +5506,215 @@ return function(section, options)
     return control
 end
 end
+MODULES["UI/Controls/Feature"] = function(...)
+--[[
+    UI/Controls/Feature.lua
+    One row for a whole feature: its name, a short note, its switch and an arrow. The switch turns it on;
+    the arrow or a press on the name opens a mini window (UI/Panel) with everything else about it, its
+    description on top.
+
+        card:AddFeature({
+            Text = "Make Honey",
+            Flag = "convert.convertHoney",       -- its switch, like a Switch (also Member / Compute); leave it
+                                                 -- out for a row that only opens the mini window
+            Tooltip = "...",                     -- the first line of the mini window
+            Detail = function() return "at 100%", "Good" end,  -- a note (and palette key), asked for every
+                                                 -- second; not shown while the switch is off
+            Settings = function(page) page:AddSlider({ ... }) end,
+            Title = "...", Width = 420, Wide = true,           -- see UI/Panel
+        })
+
+    Returns { Set(value), Get(), SetDetail(text, color), Open(), Panel, Frame }.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Binding = require("UI/Binding")
+local Create = require("UI/Create")
+local Panel = require("UI/Panel")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
+local Toggle = require("UI/Toggle")
+
+local SWITCH = Toggle.WIDTH + 14 -- px that turn it on and off
+local NOTE_SIZE = 11
+
+return function(section, options)
+    local control = { Section = section }
+    local window = section.Window
+    local hasSwitch = options.Flag ~= nil or options.Compute ~= nil
+    local value = false
+    local toggle, label, detail
+    local detailText, detailColor = "", nil
+    local over = false
+
+    local frame = Create("TextButton", {
+        Name = "Feature",
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = Create.nextOrder(),
+        Parent = section.Box,
+    })
+    control.Frame = frame
+
+    local panel = Panel.new(window, {
+        Title = options.Title or options.Text,
+        Note = options.Tooltip,
+        Switch = hasSwitch and control or nil,
+        Width = options.Width,
+        Wide = options.Wide,
+        Build = options.Settings,
+        From = section,
+    })
+    control.Panel = panel
+
+    local function apply(newValue)
+        newValue = newValue == true
+        if newValue ~= value then
+            value = newValue
+            section:_switched(value and 1 or -1)
+        end
+        if toggle then
+            toggle:Set(value, true)
+        end
+        panel:SetSwitch(value)
+        if options.Detail then
+            section:RefreshDetails()
+        end
+    end
+    if hasSwitch then
+        value = Binding.attach(control, options, apply) == true
+        if value then
+            section:_switched(1)
+        end
+    end
+
+    local function paint()
+        label.TextColor3 = Theme.Colors[over and "Text" or "SubText"]
+    end
+    -- the note gets the room the name leaves
+    local function place()
+        local right = hasSwitch and Toggle.WIDTH + 8 or 0
+        local width = detailText ~= "" and Create.textWidth(detailText, NOTE_SIZE, Theme.Fonts.Regular) + 6 or 0
+        detail.Position = UDim2.new(1, -right, 0, 0)
+        detail.Size = UDim2.new(0, width, 1, 0)
+        label.Size = UDim2.new(1, -right - (width > 0 and width + 4 or 0), 1, 0)
+    end
+
+    Theme.layout(frame, function(_, sizes)
+        frame:ClearAllChildren()
+        section:_infoColumn()
+        frame.Size = UDim2.new(1, 0, 0, sizes.ControlHeight)
+        label = Create.text({
+            Name = "Label",
+            Text = tostring(options.Text or ""),
+            TextSize = sizes.TextSize,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = frame,
+        })
+        detail = Create.text({
+            Name = "Detail",
+            Text = detailText,
+            TextSize = NOTE_SIZE,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            AnchorPoint = Vector2.new(1, 0),
+            Parent = frame,
+        })
+        Theme.bind(detail, "TextColor3", detailColor or "Hint")
+        if hasSwitch then
+            toggle = Toggle.new(frame, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5) })
+            toggle:Set(value)
+            local power = Create("TextButton", {
+                Name = "Power",
+                BackgroundTransparency = 1,
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, 4, 0, 0),
+                Size = UDim2.new(0, SWITCH, 1, 0),
+                Text = "",
+                AutoButtonColor = false,
+                ZIndex = 3,
+                Parent = frame,
+            })
+            power.MouseButton1Click:Connect(function()
+                control:Set(not value)
+            end)
+        end
+        -- where the "?" of the other rows is
+        local arrow = Create("TextButton", {
+            Name = "Open",
+            BackgroundTransparency = 1,
+            Position = UDim2.new(1, 4, 0, 0),
+            Size = UDim2.new(0, 22, 1, 0),
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 3,
+            Parent = frame,
+        })
+        Create.arrow({
+            Name = "Arrow",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Rotation = -90,
+            ZIndex = 3,
+            Parent = arrow,
+        })
+        arrow.MouseButton1Click:Connect(function()
+            control:Open()
+        end)
+        place()
+        paint()
+    end)
+    Theme.style(frame, paint)
+    Style.hover(frame, function(on)
+        over = on
+        paint()
+    end)
+    frame.MouseButton1Click:Connect(function()
+        control:Open()
+    end)
+
+    section:_register(frame, options.Text, options.Tooltip)
+
+    function control:Open()
+        panel:Open()
+    end
+
+    function control:Set(newValue)
+        apply(newValue)
+        Binding.write(control, options, value)
+    end
+
+    function control:Get()
+        return value
+    end
+
+    function control:SetDetail(text, color)
+        text = tostring(text or "")
+        if text ~= detailText then
+            detailText = text
+            detail.Text = text
+            place()
+        end
+        if color ~= detailColor then
+            detailColor = color
+            Theme.bind(detail, "TextColor3", color or "Hint")
+        end
+    end
+
+    if options.Detail then
+        section:_detail(function()
+            if hasSwitch and not value then
+                control:SetDetail("")
+            else
+                control:SetDetail(options.Detail())
+            end
+        end)
+    end
+
+    return control
+end
+end
 MODULES["UI/Controls/Field"] = function(...)
 --[[
     UI/Controls/Field.lua
@@ -5466,7 +5829,7 @@ end
 MODULES["UI/Controls/Heading"] = function(...)
 --[[
     UI/Controls/Heading.lua
-    A small title with a fine line after it, for the parts of a long card. Hidden while searching.
+    A small title with a fine line after it, for the parts of a long card.
 
         section:AddHeading("Precise")
 ]]
@@ -5505,7 +5868,6 @@ return function(section, text)
     Theme.layout(frame, function(_, sizes)
         frame.Size = UDim2.new(1, -sizes.SliderInset, 0, 17)
     end)
-    section:_register(frame, "")
     return { Frame = frame }
 end
 end
@@ -5800,7 +6162,6 @@ return function(section, options)
         label.TextSize = options.Sub and modern and sizes.SmallTextSize or sizes.LabelTextSize
     end)
     Theme.style(label, render)
-    section:_register(label, text)
 
     function control:Set(newText)
         newText = tostring(newText)
@@ -5831,7 +6192,7 @@ MODULES["UI/Controls/Missing"] = function(...)
     Atlas puts it and the missing ones are easy to spot.
     Clicking it says the feature is not available yet; it changes no
     setting. Crossed = true: the name struck through instead, for a feature that is switched
-    off for now (Configuration/Paused.lua). Debug > "Show Missing Features" hides them all.
+    off for now (Configuration/Paused.lua). ui.showmissing = false hides them all.
 
         section:AddMissing("Switch", "Auto Star Saw")
         section:AddMissing("Dropdown", "Star Saw Whitelist")
@@ -6190,8 +6551,9 @@ MODULES["UI/Controls/Row"] = function(...)
     apart. Modern: they share the width of the card, evenly when every text fits.
 
         local row = section:AddRow()
-        row:AddButton({ Text = "Save", Callback = save })
-        row:AddButton({ Text = "Load", Callback = load })
+        local save = row:AddButton({ Text = "Save", Callback = fn })
+        row:AddButton({ Text = "Load", Callback = fn })
+        row:SetShown(save, false)       -- the others share its room
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -6215,7 +6577,13 @@ return function(section)
     local row = { Frame = frame, Section = section, Buttons = {} }
 
     local function arrange()
-        local sizes, count = Theme.Sizes, #row.Buttons
+        local sizes, shown = Theme.Sizes, {}
+        for _, control in ipairs(row.Buttons) do
+            if control.Frame.Visible then
+                table.insert(shown, control)
+            end
+        end
+        local count = #shown
         frame.Size = UDim2.new(1, 0, 0, sizes.ControlHeight)
         list.Padding = UDim.new(0, sizes.ControlGap)
         if not Theme.isModern() then
@@ -6223,12 +6591,12 @@ return function(section)
         end
         local gaps = sizes.ControlGap * (count - 1)
         local total, widest = 0, 0
-        for _, control in ipairs(row.Buttons) do
+        for _, control in ipairs(shown) do
             total += control.Needed
             widest = math.max(widest, control.Needed)
         end
         local even = widest * count + gaps <= CARD
-        for _, control in ipairs(row.Buttons) do
+        for _, control in ipairs(shown) do
             local share = even and 1 / count or control.Needed / total
             control.Frame.Size = UDim2.new(share, -gaps * share, 1, 0)
         end
@@ -6243,6 +6611,13 @@ return function(section)
         table.insert(row.Buttons, control)
         arrange()
         return control
+    end
+
+    function row:SetShown(control, visible)
+        if control.Frame.Visible ~= visible then
+            control.Frame.Visible = visible
+            arrange()
+        end
     end
 
     return row
@@ -6639,6 +7014,7 @@ MODULES["UI/Controls/Textbox"] = function(...)
             Text = "Webhook URL", Flag = "webhook.url",
             Placeholder = "https://discord.com/api/webhooks/...",
             Numeric = false,        -- true: only numbers are accepted (Min, Max)
+            Short = false,          -- with Numeric: shown as "500M", and "500m" or "1.2b" can be typed
             Wide = false,           -- true: the whole row instead of 211 px (Classic)
             Secret = false,         -- true: shows dots while not focused
             Callback = function(text) end,
@@ -6653,6 +7029,7 @@ local Style = require("UI/Style")
 local Binding = require("UI/Binding")
 local Field = require("UI/Controls/Field")
 local Info = require("UI/Controls/Info")
+local Util = require("Core/Util")
 
 return function(section, options)
     local control = { Section = section }
@@ -6670,6 +7047,8 @@ return function(section, options)
     local function display()
         if options.Secret and value ~= "" then
             box.Text = string.rep("*", math.min(#value, 16))
+        elseif options.Short then
+            box.Text = Util.formatNumber(value)
         else
             box.Text = tostring(value)
         end
@@ -6692,7 +7071,7 @@ return function(section, options)
     local function commit()
         local text = box.Text
         if options.Numeric then
-            local number = tonumber(text)
+            local number = tonumber(text) or options.Short and Util.parseNumber(text)
             if not number then
                 display() -- not a number: restore the previous value
                 return
@@ -7163,6 +7542,7 @@ MODULES["UI/Library"] = function(...)
         UI/Tab           a tab's button and page
         UI/Section       a folder of controls
         UI/Controls/*    one file per control
+        UI/Panel         a mini window over it, with the settings of one feature
         UI/Tooltip       the description box behind every "?"
         UI/Search        what the search box shows
         UI/Chrome        shadow, border and the animated scene behind the window
@@ -7241,6 +7621,8 @@ function Library.new(options)
     self.Tabs = {}
     self.TabsByName = {}
     self.Controls = {} -- what the search looks through (UI/Search)
+    self.Panels = {} -- every mini window, built or not (UI/Panel)
+    self.Layers = {} -- the panels that are open, the top one last
     self.Hidden = {} -- frames hidden on purpose -> true
     self.Query = ""
     self.MissingFrames = {} -- Atlas features ToT Hub lacks ("!" controls and folders)
@@ -7283,6 +7665,7 @@ function Library.new(options)
         content.Position = UDim2.fromOffset(sizes.SidebarWidth, sizes.TopBarHeight)
         content.Size = UDim2.new(1, -sizes.SidebarWidth, 1, -sizes.TopBarHeight)
     end)
+    Search.build(self)
     self:_buildOverlay()
     self:_buildGrip()
     self.Toggle = ToggleButton.build(self, hud)
@@ -7310,9 +7693,26 @@ function Library.new(options)
     return self
 end
 
--- Pickers and other panels over the window -------------------------------------
+-- Panels over the window: mini windows, pickers, questions -----------------------
 function Window:_buildOverlay()
-    self.Overlay = Create("TextButton", {
+    self.ClosedPanels = Create("Frame", { -- mini windows that were opened before wait here
+        Name = "ClosedPanels",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+        Visible = false,
+        Parent = self.Main,
+    })
+end
+
+--[[
+    Dims the window and shows the panel build(overlay) makes. One that is opened while another is there
+    lies on it. A press beside it closes it. `keep`: it is not destroyed then, but kept for the next time.
+    self.OverlayPanel is the top one.
+]]
+function Window:OpenOverlay(build, onClose, keep)
+    self:HideTooltip()
+    local layer = { Closed = onClose, Keep = keep }
+    layer.Dim = Create("TextButton", {
         Name = "Overlay",
         Active = true,
         AutoButtonColor = false,
@@ -7321,35 +7721,44 @@ function Window:_buildOverlay()
         BorderSizePixel = 0,
         Size = UDim2.fromScale(1, 1),
         Text = "",
-        Visible = false,
-        ZIndex = 20,
+        ZIndex = 20 + #self.Layers,
         Parent = self.Main,
     }, { Create.corner("WindowCorner") })
-    self.Overlay.MouseButton1Click:Connect(function()
-        self:CloseOverlay()
+    layer.Dim.MouseButton1Click:Connect(function()
+        self:CloseOverlay(layer.Panel)
     end)
+    Animate.tween(layer.Dim, { BackgroundTransparency = 0.4 }, 0.15)
+    table.insert(self.Layers, layer)
+    layer.Panel = build(layer.Dim)
+    self.OverlayPanel = layer.Panel
 end
 
--- Dims the window and shows the panel build(overlay) makes; a press beside it closes it.
-function Window:OpenOverlay(build, onClose)
-    self:CloseOverlay()
-    self:HideTooltip()
-    self.Overlay.Visible = true
-    Animate.tween(self.Overlay, { BackgroundTransparency = 0.4 }, 0.15)
-    self.OverlayPanel = build(self.Overlay)
-    self.OnOverlayClosed = onClose
-end
-
-function Window:CloseOverlay()
-    local panel, onClose = self.OverlayPanel, self.OnOverlayClosed
-    self.OverlayPanel, self.OnOverlayClosed = nil, nil
-    if panel then
-        panel:Destroy()
-        self.Overlay.Visible = false
-        self.Overlay.BackgroundTransparency = 1
-        if onClose then
-            onClose()
+-- Closes the top panel, or `panel` and whatever lies on it.
+function Window:CloseOverlay(panel)
+    local first = #self.Layers
+    for index, layer in ipairs(self.Layers) do
+        if layer.Panel == panel then
+            first = index
         end
+    end
+    for index = #self.Layers, math.max(first, 1), -1 do
+        local layer = table.remove(self.Layers)
+        local below = self.Layers[index - 1]
+        self.OverlayPanel = below and below.Panel or nil
+        if layer.Keep and layer.Panel then
+            layer.Panel.Parent = self.ClosedPanels
+        end
+        layer.Dim:Destroy()
+        if layer.Closed then
+            layer.Closed()
+        end
+    end
+    self:HideTooltip()
+end
+
+function Window:CloseOverlays()
+    if #self.Layers > 0 then
+        self:CloseOverlay(self.Layers[1].Panel)
     end
 end
 
@@ -7404,19 +7813,25 @@ function Window:PixelScale()
     return math.max(self.Scale.Scale, 0.01)
 end
 
+-- px kept free on the right for the round button while it stands there.
+function Window:_buttonRoom()
+    return self.Toggle.Enabled and not self.Toggle.Chosen and ToggleButton.ROOM or SCREEN_MARGIN
+end
+
 -- Shrinks the window to a small screen and applies the user's own scale; its middle stays.
 function Window:UpdateScale()
     local screen, size = self.Gui.AbsoluteSize, self.Size
     local fit, most = 1, math.huge
     if screen.X > 1 and screen.Y > 1 then
-        most = math.min((screen.X - SCREEN_MARGIN) / size.X, (screen.Y - SCREEN_MARGIN) / size.Y)
-        fit = math.min(1, (screen.X - 2 * SCREEN_MARGIN) / size.X, (screen.Y - 2 * SCREEN_MARGIN) / size.Y)
+        local width = screen.X - SCREEN_MARGIN - self:_buttonRoom()
+        most = math.min(width / size.X, (screen.Y - SCREEN_MARGIN) / size.Y)
+        fit = math.min(1, width / size.X, (screen.Y - 2 * SCREEN_MARGIN) / size.Y)
     end
     local scale = math.max(0.4, math.min(fit * self.UserScale, most))
     local change = (self.Scale.Scale - scale) / 2
     self.Scale.Scale = scale
     if self.Place and change ~= 0 then
-        self:_put(self.Place + UDim2.fromOffset(size.X * change, size.Y * change))
+        self:_put(self.PlacedByHand and self.Place + UDim2.fromOffset(size.X * change, size.Y * change) or self:_middle())
         self.Toggle:Place()
     end
 end
@@ -7450,9 +7865,15 @@ function Window:_put(place)
     self.Main.Position = place
 end
 
+-- The middle of the screen, moved to the left when the round button needs the room.
+function Window:_middle()
+    local screen, size = self.Gui.AbsoluteSize, self.Size * self.Scale.Scale
+    local left = math.min((screen.X - size.X) / 2, screen.X - self:_buttonRoom() - size.X)
+    return UDim2.new(0.5, math.floor(left - screen.X / 2), 0.5, -math.floor(size.Y / 2))
+end
+
 -- The middle of the screen, or where they were left last time.
 function Window:_restorePlaces()
-    local size = self.Size * self.Scale.Scale / 2
     local places = {}
     if self.State then
         for _, key in ipairs({ "window", "button" }) do
@@ -7462,15 +7883,17 @@ function Window:_restorePlaces()
             end
         end
     end
-    self:_put(places.window or UDim2.new(0.5, -math.floor(size.X), 0.5, -math.floor(size.Y)))
     if places.button then
         self.Toggle:Choose(places.button)
+        self:UpdateScale() -- it needs no room beside the window
     end
+    self.PlacedByHand = places.window ~= nil
+    self:_put(places.window or self:_middle())
     self:_keepOnScreen()
 end
 
 function Window:_keepOnScreen()
-    self:_put(Drag.clamp(self.Main, self.Place))
+    self:_put(Drag.clamp(self.Main, self.PlacedByHand and self.Place or self:_middle()))
     if self.Toggle.Chosen then
         self.Toggle:Choose(Drag.clamp(self.Toggle.Button, self.Toggle.Button.Position))
     else
@@ -7483,6 +7906,7 @@ function Window:_rememberPlace(key, frame)
     local place = frame.Position
     if key == "window" then
         self.Place = place
+        self.PlacedByHand = true
         self.Toggle:Place()
     end
     if self.State then
@@ -7516,11 +7940,8 @@ function Window:SetVisible(visible)
         if self.SelectedTab then
             self.SelectedTab:_refresh()
         end
-    else
-        self:CloseOverlay()
-        if self.SearchBox:IsFocused() then
-            self.SearchBox:ReleaseFocus()
-        end
+    elseif self.SearchBox:IsFocused() then
+        self.SearchBox:ReleaseFocus()
     end
     self:_updateMotion()
     self.Toggle:Update()
@@ -7548,7 +7969,7 @@ function Window:SetMinimized(minimized)
     end
     self.Minimized = minimized
     self:HideTooltip()
-    self:CloseOverlay()
+    self:CloseOverlays()
     self.Grip.Visible = not minimized
     self.TitleBar:SetCollapsed(minimized)
     Animate.tween(self.Main, { Size = UDim2.fromOffset(self.Size.X, minimized and Theme.Sizes.TitleBarHeight or self.Size.Y) }, 0.2)
@@ -7560,7 +7981,7 @@ function Window:SetMinimized(minimized)
 end
 
 -- Lite Mode: no turning rings, no turning border shine (the animated background follows
--- ui.animatedbg and Lite, see Tabs/Special).
+-- ui.animatedbg and Lite, see UI/Preferences).
 function Window:SetLite(enabled)
     Logo.Still = enabled == true
     self.Chrome:SetAnimated(enabled ~= true)
@@ -7603,7 +8024,7 @@ function Window:_trackMissing(frame)
     end
 end
 
--- Shows or hides every "!" control and folder (Debug > Show Missing Features).
+-- Shows or hides every "!" control and folder (ui.showmissing).
 function Window:SetShowMissing(show)
     show = show ~= false
     if show == self.ShowMissing then
@@ -7611,11 +8032,7 @@ function Window:SetShowMissing(show)
     end
     self.ShowMissing = show
     for _, frame in ipairs(self.MissingFrames) do
-        self.Hidden[frame] = not show or nil
-        frame.Visible = show
-    end
-    if self.Query ~= "" then
-        Search.run(self, self.Query)
+        Search.setShown(self, frame, show)
     end
 end
 
@@ -7655,6 +8072,12 @@ end
 
 function Window:Filter(query)
     Search.run(self, query)
+end
+
+function Window:ClearSearch()
+    if self.Query ~= "" then
+        self.SearchBox.Text = "" -- (its text runs the search)
+    end
 end
 
 function Window:Destroy()
@@ -8396,6 +8819,270 @@ end
 
 return OptionList
 end
+MODULES["UI/Panel"] = function(...)
+--[[
+    UI/Panel.lua
+    A mini window over the window: the settings of one feature (UI/Controls/Feature) or any page of its
+    own. It is as high as what is in it, up to most of the window; then it scrolls. Its cross or a press
+    beside it closes it. One that is opened from another lies on it.
+
+        local panel = Panel.new(window, {
+            Title = "Make Honey",
+            Note = "Turns pollen into honey when the bag is full",  -- its first line (optional)
+            Switch = control,       -- a feature row: its switch is in the title bar too
+            Width = 380,            -- UI px
+            Wide = true,            -- two columns: page and page.Right
+            Build = function(page) page:AddSlider({ ... }) end,
+            From = section,         -- the card or page it is opened from (for the search)
+            Unlisted = true,        -- the search leaves it out: it needs more than a press to open
+        })
+        panel:Open()
+
+    What is in it is built when it is opened for the first time and kept, so a window full of features
+    starts with their rows only. `page` takes every control a card takes, and
+
+        page:Loop(name, seconds, fn)   runs while the mini window is on screen, and once when it opens
+        page:Watch(flags, fn)          runs once now and whenever one of the settings changes
+        page:OnClose(fn)
+
+    Build also runs with a page that only writes the names down (page.Recording is true): that is how the
+    search knows what is in a mini window nobody opened yet. So it may do nothing but add controls.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Animate = require("UI/Animate")
+local Create = require("UI/Create")
+local Style = require("UI/Style")
+local TaskManager = require("Core/TaskManager")
+local Theme = require("UI/Theme")
+local Toggle = require("UI/Toggle")
+
+local Panel = {}
+Panel.__index = Panel
+
+local WIDTH, WIDE = 380, 640
+local HEADER = 42
+local MOST = 0.9 -- share of the window it may take
+local RISE = 8
+
+function Panel.new(window, options)
+    local self = setmetatable({
+        Window = window,
+        Title = options.Title,
+        Note = options.Note,
+        Options = options,
+        From = options.From,
+        Loops = {},
+        Closers = {},
+        IsOpen = false,
+    }, Panel)
+    table.insert(window.Panels, self)
+    return self
+end
+
+-- The names from the tab to this one: { "Farming", "Converting", "Make Honey" }.
+function Panel:Path()
+    local from = self.From
+    local path = from and from:Path() or {}
+    table.insert(path, self.Title)
+    return path
+end
+
+local function cross(button)
+    for _, angle in ipairs({ 45, -45 }) do
+        Create("Frame", {
+            Name = "Bar",
+            BorderSizePixel = 0,
+            BackgroundColor3 = "@SubText",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(12, 2),
+            Rotation = angle,
+            Parent = button,
+        }, { Create.corner(1) })
+    end
+end
+
+function Panel:_buildHeader(frame)
+    local right = 40
+    local close = Create("TextButton", {
+        Name = "Close",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -4, 0, 4),
+        Size = UDim2.fromOffset(34, HEADER - 8),
+        Text = "",
+        AutoButtonColor = false,
+        Parent = frame,
+    })
+    cross(close)
+    close.MouseButton1Click:Connect(function()
+        self:Close()
+    end)
+    local switch = self.Options.Switch
+    if switch then
+        local button = Create("TextButton", {
+            Name = "Power",
+            BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -right, 0, 4),
+            Size = UDim2.fromOffset(Toggle.WIDTH + 12, HEADER - 8),
+            Text = "",
+            AutoButtonColor = false,
+            Parent = frame,
+        })
+        self.Toggle = Toggle.new(button, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+        self.Toggle:Set(switch:Get())
+        button.MouseButton1Click:Connect(function()
+            switch:Set(not switch:Get())
+        end)
+        right += Toggle.WIDTH + 16
+    end
+    Create.text({
+        Name = "Title",
+        Text = self.Title,
+        Font = Theme.Fonts.Bold,
+        TextSize = 15,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromOffset(14, 0),
+        Size = UDim2.new(1, -14 - right, 0, HEADER),
+        Parent = frame,
+    })
+    Create("Frame", {
+        Name = "Line",
+        BorderSizePixel = 0,
+        BackgroundColor3 = "@SidebarDivider",
+        Position = UDim2.fromOffset(0, HEADER - 1),
+        Size = UDim2.new(1, 0, 0, 1),
+        Parent = frame,
+    })
+end
+
+-- As high as its content; the window's own size limits it.
+function Panel:_fit()
+    local scale = self.Window:PixelScale()
+    local height = 0
+    for _, page in ipairs(self.Pages) do
+        height = math.max(height, page.Box.AbsoluteSize.Y / scale)
+    end
+    local most = math.floor(self.Window.Size.Y * MOST)
+    height = math.clamp(math.ceil(height) + HEADER, HEADER + 40, most)
+    if height ~= self.Height then
+        self.Height = height
+        self.Frame.Size = UDim2.fromOffset(self.Width, height)
+    end
+end
+
+function Panel:_build()
+    local window, options = self.Window, self.Options
+    self.Width = math.min(options.Width or options.Wide and WIDE or WIDTH, window.Size.X - 20)
+    local frame = Create("Frame", {
+        Name = "Panel",
+        Active = true, -- a press on it must not close it
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(self.Width, HEADER + 40),
+        BackgroundColor3 = "@Section",
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        Parent = window.ClosedPanels,
+    }, { Create.corner("CardCorner") })
+    Style.edge(frame, 0.84)
+    self.Frame = frame
+    self:_buildHeader(frame)
+    self.Scroll = Create("ScrollingFrame", {
+        Name = "Page",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = "@Text",
+        ScrollBarImageTransparency = 0.7,
+        Position = UDim2.fromOffset(0, HEADER),
+        Size = UDim2.new(1, -2, 1, -HEADER),
+        Parent = frame,
+    })
+    local Section = require("UI/Section") -- it builds the rows that open panels
+    local page = Section.page(self, options.Wide and 1 or nil)
+    self.Pages = { page }
+    if options.Wide then
+        page.Right = Section.page(self, 2)
+        table.insert(self.Pages, page.Right)
+    end
+    for _, column in ipairs(self.Pages) do
+        column.Box:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            self:_fit()
+        end)
+    end
+    if self.Note and self.Note ~= "" then
+        page:AddLabel({ Text = self.Note, Sub = true })
+    end
+    options.Build(page)
+    self:_fit()
+end
+
+function Panel:Open()
+    if self.IsOpen then
+        return
+    end
+    if not self.Frame then
+        self:_build()
+    end
+    self.IsOpen = true
+    self:_fit()
+    self.Window:OpenOverlay(function(overlay)
+        self.Frame.Parent = overlay
+        self.Frame.Position = UDim2.new(0.5, 0, 0.5, RISE)
+        Animate.tween(self.Frame, { Position = UDim2.fromScale(0.5, 0.5) }, 0.18)
+        return self.Frame
+    end, function()
+        self.IsOpen = false
+        for _, fn in ipairs(self.Closers) do
+            task.spawn(fn)
+        end
+        if self.From and self.From.RefreshDetails then
+            self.From:RefreshDetails() -- the row may tell what was changed in here
+        end
+    end, true)
+    self:Refresh()
+end
+
+function Panel:Close()
+    if self.IsOpen then
+        self.Window:CloseOverlay(self.Frame)
+    end
+end
+
+-- Runs what is on a Loop now.
+function Panel:Refresh()
+    if self.IsOpen then
+        for _, fn in ipairs(self.Loops) do
+            task.spawn(fn)
+        end
+    end
+end
+
+-- The feature's switch changed.
+function Panel:SetSwitch(value)
+    if self.Toggle then
+        self.Toggle:Set(value, self.IsOpen)
+    end
+end
+
+function Panel:Loop(name, interval, fn)
+    table.insert(self.Loops, fn)
+    TaskManager:Loop(name, interval, function()
+        if self.IsOpen and self.Window:IsOpen() then
+            fn()
+        end
+    end)
+end
+
+return Panel
+end
 MODULES["UI/Picture"] = function(...)
 --[[
     UI/Picture.lua
@@ -8490,23 +9177,37 @@ end
 MODULES["UI/Search"] = function(...)
 --[[
     UI/Search.lua
-    The search box: shows only the controls whose name, or whose folder's name, holds what was
-    typed. When no name does, the descriptions are looked through. Tabs with matches show how many
-    they have; when the open tab has none, the first tab that does is opened.
+    The search box. While something is typed, a list of every control with those words lies over the
+    tabs: its name and the way to it ("Farming > Converting > Make Honey"). A press on one opens its
+    tab, its folder and its mini windows, scrolls to it and marks it for a moment.
 
-    It also decides whether a control is on screen at all: one that is hidden on purpose
-    (Section:SetShown, a missing feature while those are hidden) is never brought up by a search.
+    Every word must be in the name or the way; when nothing has them, the descriptions are looked
+    through. A mini window nobody opened yet is searched as well: its Build function is run once with a
+    page that only writes the names down (UI/Panel).
+
+    A control that is hidden on purpose (Section:SetShown) is left out.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Animate = require("UI/Animate")
+local Create = require("UI/Create")
+local Logger = require("Core/Logger")
+local Style = require("UI/Style")
+local Theme = require("UI/Theme")
 local Util = require("Core/Util")
 
 local Search = {}
 
+local MOST = 40 -- results shown
+local ROW, GAP = 28, 4
+local ARROW = " " .. utf8.char(8250) .. " "
+
+-- a control that was built
 function Search.add(window, section, frame, text, tooltip)
     table.insert(window.Controls, {
         Frame = frame,
+        Name = tostring(text or ""),
         Text = string.lower(tostring(text or "")),
         Tooltip = string.lower(tostring(tooltip or "")),
         Section = section.Root or section,
@@ -8514,82 +9215,341 @@ function Search.add(window, section, frame, text, tooltip)
     })
 end
 
-local function setVisible(window, frame, shown)
-    shown = shown and not window.Hidden[frame]
+-- Hides or shows one control for good.
+function Search.setShown(window, frame, shown)
+    window.Hidden[frame] = not shown or nil
     if frame.Visible ~= shown then
         frame.Visible = shown
     end
 end
 
--- Hides or shows one control for good (whatever the search says).
-function Search.setShown(window, frame, shown)
-    window.Hidden[frame] = not shown or nil
-    if window.Query ~= "" then
-        Search.run(window, window.Query)
-    else
-        frame.Visible = shown
+-- Names in mini windows that are not built -------------------------------------------------
+
+-- Answers everything: a builder may go on with what an Add function gave it.
+local nothing = setmetatable({}, {
+    __index = function(self)
+        return self
+    end,
+    __call = function(self)
+        return self
+    end,
+})
+
+local function recorder(panel, path, list)
+    local page = { Recording = true, Window = panel.Window, Tab = panel.From and panel.From.Tab }
+    local function note(name, tooltip)
+        if name and name ~= "" then
+            table.insert(list, { Name = name, Text = string.lower(name), Tooltip = string.lower(tooltip or ""), Panel = panel, Path = path })
+        end
+    end
+    setmetatable(page, {
+        __index = function(_, method)
+            if method == "Right" then
+                return page
+            elseif method == "AddRow" then
+                return function()
+                    return page
+                end
+            end
+            return function(_, options)
+                if type(options) ~= "table" or method == "AddLabel" then
+                    return nothing
+                end
+                if method == "AddChips" then
+                    for _, item in ipairs(options.Items) do
+                        note(item.Text, item.Tooltip)
+                    end
+                elseif string.sub(method, 1, 3) == "Add" then
+                    local choices = method == "AddChoice" and " " .. table.concat(options.Options, " ") or ""
+                    note(options.Text or options.Placeholder, (options.Tooltip or "") .. choices)
+                    if options.Settings then
+                        local inside = table.clone(path)
+                        table.insert(inside, options.Title or options.Text)
+                        options.Settings(recorder(panel, inside, list))
+                    end
+                end
+                return nothing
+            end
+        end,
+    })
+    return page
+end
+
+-- { Name, Text, Tooltip, Panel, Path }: Path starts at the tab and ends with the mini window it is in.
+local function namesIn(panel)
+    if not panel.Names then
+        panel.Names = {}
+        local ok, problem = pcall(panel.Options.Build, recorder(panel, panel:Path(), panel.Names))
+        if not ok then
+            Logger.warn(("Search: the names in %s could not be read (%s)"):format(panel.Title, tostring(problem)))
+        end
+    end
+    return panel.Names
+end
+
+local function hidden(window, entry)
+    if window.Hidden[entry.Frame] or entry.Group and window.Hidden[entry.Group.Frame] then
+        return true
+    end
+    local section = entry.Section
+    while section do
+        if section.Frame and window.Hidden[section.Frame] or section.Panel and section.Panel.Options.Unlisted then
+            return true
+        end
+        section = section.Panel and section.Panel.From
+    end
+    return false
+end
+
+-- Everything that can be found: { Name, Text, Tooltip, Path, Way (lower case), Entry or Panel }.
+local function everything(window)
+    local list = {}
+    for _, entry in ipairs(window.Controls) do
+        if entry.Text ~= "" and not hidden(window, entry) then
+            table.insert(list, { Name = entry.Name, Text = entry.Text, Tooltip = entry.Tooltip, Path = entry.Section:Path(), Entry = entry })
+        end
+    end
+    for _, panel in ipairs(table.clone(window.Panels)) do
+        if not panel.Frame and not panel.Options.Unlisted then
+            for _, name in ipairs(namesIn(panel)) do
+                table.insert(list, name)
+            end
+        end
+    end
+    return list
+end
+
+-- The results for `query`, best first.
+function Search.find(window, query)
+    local words = {}
+    for word in string.gmatch(string.lower(query), "%S+") do
+        table.insert(words, word)
+    end
+    local found, seen = {}, {}
+    local function look(rankOf)
+        for order, item in ipairs(everything(window)) do
+            local way = string.lower(table.concat(item.Path, " "))
+            local rank = rankOf(item, way)
+            local key = item.Text .. "\0" .. way
+            if rank and not seen[key] then
+                seen[key] = true
+                item.Rank = rank * 10000 + order
+                table.insert(found, item)
+            end
+        end
+    end
+    local function all(text)
+        for _, word in ipairs(words) do
+            if not string.find(text, word, 1, true) then
+                return false
+            end
+        end
+        return true
+    end
+    look(function(item, way)
+        if all(item.Text) then
+            return string.sub(item.Text, 1, #words[1]) == words[1] and 1 or 2
+        end
+        return all(item.Text .. " " .. way) and 3 or nil
+    end)
+    if #found == 0 then
+        look(function(item)
+            return all(item.Tooltip) and 4 or nil
+        end)
+    end
+    table.sort(found, function(a, b)
+        return a.Rank < b.Rank
+    end)
+    return found
+end
+
+-- Going there ------------------------------------------------------------------------------
+
+local function mark(window, frame)
+    local scale, main = window:PixelScale(), window.Main.AbsolutePosition
+    local place, size = frame.AbsolutePosition, frame.AbsoluteSize
+    local light = Create("Frame", {
+        Name = "Found",
+        BackgroundColor3 = "@Accent",
+        BackgroundTransparency = 0.6,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset((place.X - main.X) / scale - 4, (place.Y - main.Y) / scale - 2),
+        Size = UDim2.fromOffset(size.X / scale + 8, size.Y / scale + 4),
+        ZIndex = 39,
+        Parent = window.Main,
+    }, { Create.corner("Corner") })
+    Animate.tween(light, { BackgroundTransparency = 1 }, 1.6)
+    task.delay(1.7, function()
+        light:Destroy()
+    end)
+end
+
+local function scrollTo(frame)
+    local scroll = frame:FindFirstAncestorWhichIsA("ScrollingFrame")
+    if not scroll then
+        return
+    end
+    local above = frame.AbsolutePosition.Y - scroll.AbsolutePosition.Y
+    if above < 0 or above + frame.AbsoluteSize.Y > scroll.AbsoluteSize.Y then
+        scroll.CanvasPosition += Vector2.new(0, above - scroll.AbsoluteSize.Y * 0.3)
+        task.wait()
     end
 end
 
-local function matches(window, query, field)
-    local found, any = {}, false
-    for index, entry in ipairs(window.Controls) do
-        local hit = string.find(entry[field], query, 1, true) ~= nil
-            or (field == "Text" and string.find(entry.Section.SearchName, query, 1, true) ~= nil)
-        if hit and not window.Hidden[entry.Frame] and not window.Hidden[entry.Section.Frame] then
-            found[index] = true
-            any = true
-        end
+-- Opens the mini windows from the outside in; `panel` is the innermost.
+local function openPanels(panel)
+    local chain = {}
+    while panel do
+        table.insert(chain, 1, panel)
+        panel = panel.From and panel.From.Panel
     end
-    return any and found or nil
+    for _, item in ipairs(chain) do
+        item:Open()
+    end
+end
+
+-- Opens whatever leads to the result and returns the control's entry (nil: it is not there any more).
+function Search.reveal(window, item)
+    local entry = item.Entry
+    local panel = entry and entry.Section.Panel or item.Panel
+    local tab = entry and entry.Section.Tab or panel.From.Tab
+    window:CloseOverlays()
+    tab:Select(true)
+    if panel then
+        openPanels(panel)
+    end
+    if not entry then
+        -- built just now; what lies deeper is opened by the names on the way
+        local depth = #panel:Path()
+        for index = depth + 1, #item.Path do
+            local inner = nil
+            for _, other in ipairs(window.Panels) do
+                if other.From and other.From.Panel == panel and other.Title == item.Path[index] then
+                    inner = other
+                end
+            end
+            if not inner then
+                return nil
+            end
+            inner:Open()
+            panel = inner
+        end
+        for _, other in ipairs(window.Controls) do
+            if other.Section.Panel == panel and other.Text == item.Text then
+                entry = other
+            end
+        end
+    elseif not panel then
+        entry.Section:SetCollapsed(false)
+    end
+    if entry then
+        task.wait() -- the new layout
+        task.wait()
+        scrollTo(entry.Frame)
+        mark(window, entry.Frame)
+    end
+    return entry
+end
+
+-- The list ---------------------------------------------------------------------------------
+
+function Search.build(window)
+    local page = Create("Frame", {
+        Name = "Results",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+        Visible = false,
+        Parent = window.Content,
+    })
+    local count = Create.text({
+        Name = "Count",
+        Text = "",
+        TextSize = 12,
+        TextColor3 = "@Hint",
+        Position = UDim2.fromOffset(6, 2),
+        Size = UDim2.new(1, -20, 0, 20),
+        Parent = page,
+    })
+    local scroll = Create("ScrollingFrame", {
+        Name = "List",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(),
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = "@Text",
+        ScrollBarImageTransparency = 0.7,
+        Position = UDim2.fromOffset(1, 26),
+        Size = UDim2.new(1, -8, 1, -34),
+        Parent = page,
+    })
+    window.Results = { Frame = page, Count = count, Scroll = scroll, Rows = {} }
+end
+
+local function makeRow(window, index)
+    local button = Create("TextButton", {
+        Name = "Result",
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, (index - 1) * (ROW + GAP)),
+        Size = UDim2.new(1, -8, 0, ROW),
+        Text = "",
+        AutoButtonColor = false,
+        Parent = window.Results.Scroll,
+    }, { Create.corner("Corner") })
+    Theme.glass(button, "Section")
+    Style.surface(button, "Section", 0.93)
+    Style.hoverFill(button, "Section", "Control")
+    local row = { Button = button }
+    row.Name = Create.text({ Name = "Label", TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(11, 0), Size = UDim2.new(0.5, -15, 1, 0), Parent = button })
+    row.Way = Create.text({
+        Name = "Way",
+        TextSize = 12,
+        TextColor3 = "@Hint",
+        TextXAlignment = Enum.TextXAlignment.Right,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = UDim2.fromScale(0.5, 0),
+        Size = UDim2.new(0.5, -11, 1, 0),
+        Parent = button,
+    })
+    button.MouseButton1Click:Connect(function()
+        local item = row.Item
+        window:ClearSearch()
+        Search.reveal(window, item)
+    end)
+    return row
 end
 
 function Search.run(window, query)
-    query = Util.trim(string.lower(query or ""))
+    query = Util.trim(query or "")
     window.Query = query
-    local all = query == ""
-    local found = not all and (matches(window, query, "Text") or matches(window, query, "Tooltip")) or {}
-
-    local frames, sections, groups, counts = {}, {}, {}, {}
-    for index, entry in ipairs(window.Controls) do
-        local hit = all or found[index] == true
-        frames[entry.Frame] = frames[entry.Frame] or hit -- the buttons of a row share its frame
-        if entry.Group then
-            groups[entry.Group] = groups[entry.Group] or hit
-        end
-        if hit then
-            sections[entry.Section] = true
-            counts[entry.Section.Tab] = (counts[entry.Section.Tab] or 0) + 1
-        end
+    local results = window.Results
+    local searching = query ~= ""
+    results.Frame.Visible = searching
+    if window.SelectedTab then
+        window.SelectedTab.Frame.Visible = not searching
     end
-    for frame, shown in pairs(frames) do
-        setVisible(window, frame, shown)
+    if not searching then
+        return
     end
-    for group, shown in pairs(groups) do
-        setVisible(window, group.Frame, shown)
-        group:Layout()
-    end
-
-    local firstTab
-    for _, tab in ipairs(window.Tabs) do
-        for _, section in ipairs(tab.Sections) do
-            setVisible(window, section.Frame, all or sections[section] == true)
-            if not all and sections[section] and section.Collapsed then
-                section.OpenedBySearch = true
-                section:SetCollapsed(false, true)
-            elseif all and section.OpenedBySearch then
-                section:SetCollapsed(true, true)
-            end
+    window:CloseOverlays()
+    local found = Search.find(window, query)
+    results.Count.Text = #found == 0 and "Nothing is called that" or #found == 1 and "1 result" or #found > MOST and ("The first %d of %d results"):format(MOST, #found) or #found .. " results"
+    for index = 1, math.max(math.min(#found, MOST), #results.Rows) do
+        local item = index <= MOST and found[index] or nil
+        local row = results.Rows[index]
+        if item and not row then
+            row = makeRow(window, index)
+            results.Rows[index] = row
         end
-        local count = counts[tab] or 0
-        tab:SetCount((not all and count > 0) and count or nil)
-        if not all and count > 0 and not firstTab then
-            firstTab = tab
+        row.Button.Visible = item ~= nil
+        row.Item = item
+        if item then
+            row.Name.Text = item.Name
+            row.Way.Text = table.concat(item.Path, ARROW)
         end
     end
-    if firstTab and not counts[window.SelectedTab] then
-        firstTab:Select(true)
-    end
+    results.Scroll.CanvasSize = UDim2.fromOffset(0, math.min(#found, MOST) * (ROW + GAP))
+    results.Scroll.CanvasPosition = Vector2.zero
 end
 
 return Search
@@ -8604,7 +9564,10 @@ MODULES["UI/Section"] = function(...)
       Modern   a glass card; a closed folder tells how many of its switches are on
 
         section:AddSwitch({ Text = "Enabled", Flag = "autofarm.enabled" })
-        section:SetShown(control.Frame, false)    -- hide a control (the search keeps it hidden)
+        section:SetShown(control.Frame, false)    -- hide a control (the search leaves it out)
+
+    A card (Tab:AddCard) is one that is always open: a title and its rows, no arrow. The page of a mini
+    window (Section.page, see UI/Panel) has no header at all and takes the same controls.
 
     Each control lives in UI/Controls/<Name>.lua.
 ]]
@@ -8612,6 +9575,7 @@ MODULES["UI/Section"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Animate = require("UI/Animate")
+local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
 local Pacer = require("Loading/Pacer")
 local Search = require("UI/Search")
@@ -8628,6 +9592,8 @@ local Controls = {
     Dropdown = require("UI/Controls/Dropdown"),
     Modal = require("UI/Controls/Modal"),
     Choice = require("UI/Controls/Choice"),
+    Chips = require("UI/Controls/Chips"),
+    Feature = require("UI/Controls/Feature"),
     Keybind = require("UI/Controls/Keybind"),
     Row = require("UI/Controls/Row"),
     Missing = require("UI/Controls/Missing"),
@@ -8682,6 +9648,7 @@ local function buildHeader(self)
         Name = "Arrow",
         AnchorPoint = Vector2.new(0.5, 0.5),
         Rotation = 0, -- down = open; 90 (pointing left) = collapsed
+        Visible = not self.Fixed,
         ZIndex = 2,
         Parent = header,
     })
@@ -8705,10 +9672,31 @@ local function buildHeader(self)
         title.TextTransparency = (self.Missing and style == "Modern") and 0.5 or 0
     end)
     header.MouseButton1Click:Connect(function()
-        if window.Query ~= "" then
-            self.OpenedBySearch = false -- opened or closed by hand during a search
+        if not self.Fixed then
+            self:SetCollapsed(not self.Collapsed)
         end
-        self:SetCollapsed(not self.Collapsed)
+    end)
+end
+
+-- The box the controls are stacked in.
+local function buildBox(self, parent)
+    local padding = Create.padding(0)
+    self.Padding = padding
+    self.Box = Create("Frame", {
+        Name = "Box",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = 3,
+        Parent = parent,
+    }, { Create.controlList(), padding })
+    Theme.layout(padding, function(_, sizes, modern)
+        local around = sizes.SectionPadding
+        local top = self.Panel and around.Top or modern and 1 or around.Top
+        padding.PaddingTop = UDim.new(0, top)
+        padding.PaddingRight = UDim.new(0, around.Right + (modern and self.HasInfo and INFO_COLUMN or 0))
+        padding.PaddingBottom = UDim.new(0, around.Bottom)
+        padding.PaddingLeft = UDim.new(0, around.Left)
     end)
 end
 
@@ -8716,10 +9704,11 @@ function Section.new(tab, name, column, collapsed, options)
     local window = tab.Window
     local self = setmetatable({
         Name = name,
-        SearchName = string.lower(name),
         Tab = tab,
         Window = window,
         Missing = options.Missing == true,
+        Fixed = options.Fixed == true,
+        Details = {},
         StateKey = tab.Name .. "/" .. name,
         Collapsed = collapsed == true,
         On = 0, -- switches that are on
@@ -8741,24 +9730,8 @@ function Section.new(tab, name, column, collapsed, options)
 
     buildHeader(self)
 
-    local padding = Create.padding(0)
-    self.Box = Create("Frame", {
-        Name = "Box",
-        BackgroundTransparency = 1,
-        Size = UDim2.fromScale(1, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        Visible = not self.Collapsed,
-        LayoutOrder = 3,
-        Parent = self.Frame,
-    }, { Create.controlList(), padding })
-    Theme.layout(padding, function(_, sizes, modern)
-        local around = sizes.SectionPadding
-        padding.PaddingTop = UDim.new(0, modern and 1 or around.Top)
-        padding.PaddingRight = UDim.new(0, around.Right + (modern and self.HasInfo and INFO_COLUMN or 0))
-        padding.PaddingBottom = UDim.new(0, around.Bottom)
-        padding.PaddingLeft = UDim.new(0, around.Left)
-    end)
-    self.Padding = padding
+    buildBox(self, self.Frame)
+    self.Box.Visible = not self.Collapsed
 
     if self.Missing then
         self.Frame:SetAttribute("Missing", name)
@@ -8766,6 +9739,69 @@ function Section.new(tab, name, column, collapsed, options)
     end
     self:_showState()
     return self
+end
+
+-- The page of a mini window (UI/Panel); `column` 1 or 2 when it has two.
+function Section.page(panel, column)
+    local self = setmetatable({
+        Name = panel.Title,
+        Window = panel.Window,
+        Tab = panel.From and panel.From.Tab,
+        Panel = panel,
+        Details = {},
+        On = 0,
+    }, Section)
+    buildBox(self, panel.Scroll)
+    if column then
+        self.Box.Size = UDim2.fromScale(0.5, 0)
+        self.Box.Position = UDim2.fromScale((column - 1) / 2, 0)
+    end
+    return self
+end
+
+-- The names that lead here, from the tab on: { "Farming", "Converting" }.
+function Section:Path()
+    if self.Panel then
+        return self.Panel:Path()
+    end
+    return { self.Tab.Title, self.Name }
+end
+
+-- fn runs every `interval` seconds while this card or page is on screen, and once when it comes up.
+function Section:Loop(name, interval, fn)
+    local owner = self.Panel or self.Tab
+    owner:Loop(name, interval, fn)
+end
+
+-- fn runs once now and whenever one of the settings changes.
+function Section:Watch(flags, fn)
+    for _, flag in ipairs(type(flags) == "table" and flags or { flags }) do
+        self.Window.Maid:Give(Config.onChanged(flag, function()
+            fn()
+        end))
+    end
+    fn()
+end
+
+function Section:OnClose(fn)
+    table.insert(self.Panel.Closers, fn)
+end
+
+-- The notes in the rows of a card or page (UI/Controls/Feature), brought up to date every second.
+function Section:_detail(fn)
+    local owner = self.Root or self
+    table.insert(owner.Details, fn)
+    if #owner.Details == 1 then
+        self:Loop("ui.details." .. table.concat(owner:Path(), "."), 1, function()
+            owner:RefreshDetails()
+        end)
+    end
+end
+
+function Section:RefreshDetails()
+    for _, fn in ipairs((self.Root or self).Details) do
+        fn()
+    end
 end
 
 -- The header's look for open / closed, without animation.
@@ -8787,7 +9823,9 @@ end
 function Section:_switched(change)
     local owner = self.Root or self
     owner.On += change
-    owner:_showOn()
+    if owner.OnLabel then
+        owner:_showOn()
+    end
 end
 
 -- [Modern] makes room for the column of "?" buttons at the right edge (UI/Controls/Info).
@@ -8799,19 +9837,13 @@ function Section:_infoColumn()
     end
 end
 
---[[
-    [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the arrow; ToT Hub folds the
-    folder smoothly. The state is remembered, except when `temporary` (the search opens folders
-    and closes them again).
-]]
-function Section:SetCollapsed(collapsed, temporary)
-    self.Collapsed = collapsed
-    if temporary then
-        Animate.set(self.Box, not collapsed)
-        self.OpenedBySearch = not collapsed
-        self:_showState()
+-- [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the arrow; ToT Hub folds the folder
+-- smoothly and remembers it.
+function Section:SetCollapsed(collapsed)
+    if self.Fixed or collapsed == self.Collapsed then
         return
     end
+    self.Collapsed = collapsed
     if collapsed then
         -- the header keeps its square bottom corners until the folder is closed
         Animate.reveal(self.Box, false, function()
@@ -8831,7 +9863,7 @@ function Section:SetCollapsed(collapsed, temporary)
     end
 end
 
--- Hides or shows one control or branch; a search never brings a hidden one up.
+-- Hides or shows one control or branch; a search leaves a hidden one out.
 function Section:SetShown(frame, shown)
     Search.setShown(self.Window, frame, shown)
 end
@@ -8842,7 +9874,7 @@ function Section:_register(frame, text, tooltip)
 end
 
 -- One method per control. Each counts as one step of the paced start-up (Loading/Pacer).
-for _, kind in ipairs({ "Button", "Switch", "Slider", "Textbox", "Dropdown", "Modal", "Choice", "Keybind", "Row" }) do
+for _, kind in ipairs({ "Button", "Switch", "Slider", "Textbox", "Dropdown", "Modal", "Choice", "Chips", "Feature", "Keybind", "Row" }) do
     local build = Controls[kind]
     Section["Add" .. kind] = function(self, options)
         Pacer.step()
@@ -9356,7 +10388,8 @@ MODULES["UI/Tab"] = function(...)
 
     A split tab has two columns that scroll on their own.
 
-        tab:AddSection("Autofarm", right, collapsed)
+        tab:AddCard("Autofarm", right)                  -- always open
+        tab:AddSection("Autofarm", right, collapsed)    -- a folder with an arrow
         tab:Loop("home.status", 1, fn)     -- runs only while the tab is on screen
 ]]
 
@@ -9394,18 +10427,6 @@ local function buildButton(self, order)
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = button,
     })
-    self.Count = Create.text({ -- how many matches a search has here
-        Name = "Count",
-        Text = "",
-        Font = Theme.Fonts.Bold,
-        TextSize = 11,
-        TextColor3 = "@Good",
-        TextXAlignment = Enum.TextXAlignment.Right,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -7, 0, 0),
-        Size = UDim2.new(0, 24, 1, 0),
-        Parent = button,
-    })
     self.Indicator = Create("Frame", {
         Name = "Indicator",
         BorderSizePixel = 0,
@@ -9430,6 +10451,7 @@ local function buildButton(self, order)
         self:_paint(true)
     end)
     button.MouseButton1Click:Connect(function()
+        window:ClearSearch()
         self:Select(true)
         if window.State then
             window.State.set("tab", "selected", self.Name)
@@ -9524,11 +10546,7 @@ function Tab:_paint(animate)
     end
 end
 
-function Tab:SetCount(count)
-    self.Count.Text = count and tostring(count) or ""
-end
-
--- Opens the tab. `animate` (a click, a search): the page slides up into place.
+-- Opens the tab. `animate` (a click, a search result): the page slides up into place.
 function Tab:Select(animate)
     local window = self.Window
     local previous = window.SelectedTab
@@ -9586,6 +10604,14 @@ function Tab:AddSection(name, right, collapsed, options)
 end
 Tab.AddFolder = Tab.AddSection -- Atlas name
 
+-- A card that is always open: rows of features, each with its details in a mini window (UI/Panel).
+function Tab:AddCard(name, right)
+    Pacer.step()
+    local section = Section.new(self, name, (right and self.Right) or self.Left, false, { Fixed = true })
+    table.insert(self.Sections, section)
+    return section
+end
+
 return Tab
 end
 MODULES["UI/Theme"] = function(...)
@@ -9595,7 +10621,7 @@ MODULES["UI/Theme"] = function(...)
     Atlas's UI.
 
     Change colours here, or add a theme to `Theme.Themes` (and `Theme.Order`)
-    and it appears in Special > Appearance > Theme. Theme.apply(name) changes
+    and it appears in Settings > Theme. Theme.apply(name) changes
     the whole window live: colours bound to a palette key (Theme.bind, or
     "@Key" in Create), glass surfaces (Theme.glass), dressing functions
     (Theme.style) and, between the Classic and the Modern style, sizes
@@ -10523,11 +11549,12 @@ end
 MODULES["UI/ToggleButton"] = function(...)
 --[[
     UI/ToggleButton.lua
-    The round button that opens and hides the window (needed on phones), at the top of the screen
-    where Atlas puts its own [Atlas shot]. Drag it anywhere: it stays there next time. Until then it
-    keeps off the window: on a small screen it stands beside it, and when there is no room at all it
-    waits until the window is hidden. It lives in its own ScreenGui, so its turning ring never makes
-    the game redraw the whole window.
+    The round button that opens and hides the window (needed on phones). It starts at the right edge of
+    the screen, a little above the middle: the game's menus are on the left and the jump button of a phone
+    is further down. The window leaves room for it (Library), so the two never cover each other; a window
+    that was dragged over that place sends it to the left edge. Drag it anywhere: it stays there next
+    time. It lies on top of everything and in its own ScreenGui, so its turning ring never makes the game
+    redraw the whole window.
 
         local toggle = ToggleButton.build(window, hud)
         toggle:SetIcon("Windy Bee")      -- a name from Logo.Icons
@@ -10549,16 +11576,18 @@ local ToggleButton = {}
 ToggleButton.__index = ToggleButton
 
 local SIZE = 48
-local TOP = 52 -- px from the top of the screen
+local EDGE = 8 -- px from the edge of the screen
 local CLEAR = 6 -- px it keeps from the window
-local SIDE_HEIGHT = 0.3 -- beside the window: this far down the screen
+local HEIGHT = 0.4 -- its middle: this far down the screen
+
+ToggleButton.ROOM = SIZE + EDGE + CLEAR -- px the window leaves free for it
 
 function ToggleButton.build(window, hud)
     local self = setmetatable({ Window = window, Enabled = true }, ToggleButton)
     local button = Create("TextButton", {
         Name = "ToggleButton",
-        AnchorPoint = Vector2.new(0.5, 0),
-        Position = UDim2.new(0.5, 0, 0, TOP),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(1, -EDGE - SIZE / 2, HEIGHT, 0),
         Size = UDim2.fromOffset(SIZE, SIZE),
         BackgroundTransparency = 1,
         Text = "",
@@ -10600,32 +11629,26 @@ end
 
 -- The user put it here: it never moves by itself again.
 function ToggleButton:Choose(position)
-    self.Chosen, self.Covering = true, false
+    self.Chosen = true
     self.Button.Position = position
-    self:Update()
 end
 
+-- The right edge, or the left one while the window lies on the right one's place. On a small screen a window
+-- that was dragged can leave too little room on both sides: then the side with more, on top of the window.
 function ToggleButton:Place()
     local screen = self.Window.Hud.AbsoluteSize
     if self.Chosen or screen.X < 2 then
         return
     end
     local left, top, right, bottom = self.Window:Bounds()
-    local place = UDim2.new(0.5, 0, 0, TOP)
-    local middle, half = screen.X / 2, SIZE / 2 + CLEAR
-    self.Covering = middle + half > left and middle - half < right and TOP - CLEAR < bottom and TOP + SIZE + CLEAR > top
-    if self.Covering then
-        local room = SIZE + 2 * CLEAR
-        local x = left >= room and left / 2 or screen.X - right >= room and (screen.X + right) / 2 or nil
-        if x then
-            place = UDim2.fromOffset(math.floor(x), math.floor(screen.Y * SIDE_HEIGHT))
-            self.Covering = false
-        end
-    end
+    local y = screen.Y * HEIGHT
+    local beside = y + SIZE / 2 + CLEAR > top and y - SIZE / 2 - CLEAR < bottom
+    local free = screen.X - right -- px on the right of the window
+    local onLeft = beside and free < ToggleButton.ROOM and left > free
+    local place = UDim2.new(onLeft and 0 or 1, (onLeft and 1 or -1) * (EDGE + SIZE / 2), HEIGHT, 0)
     if place ~= self.Button.Position then
         self.Moving = Animate.tween(self.Button, { Position = place }, 0.2)
     end
-    self:Update()
 end
 
 function ToggleButton:SetEnabled(enabled)
@@ -10635,9 +11658,8 @@ end
 
 -- Shown or not. Without a keyboard it always comes back while the window is hidden.
 function ToggleButton:Update()
-    local window = self.Window
-    local needed = not window.Visible and not Services.UserInputService.KeyboardEnabled
-    self.Button.Visible = needed or (self.Enabled and not (self.Covering and window:IsOpen()))
+    local needed = not self.Window.Visible and not Services.UserInputService.KeyboardEnabled
+    self.Button.Visible = needed or self.Enabled
 end
 
 -- A name from Logo.Icons ("ToT Hub", "Windy Bee" ...); anything else is the ToT Hub badge.

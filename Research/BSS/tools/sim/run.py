@@ -120,6 +120,14 @@ def whole_round():
             ('loader', 'WANT = "normal"', True), ('loader', 'SIM_ID, WANT = 4862936905, "beta"', True),
             ('loader', 'SIM_ID, WANT, BROKEN_TEST = 4862936905, "normal", true', True)]
     jobs += [('cloneobby', 'STYLE = "%s"' % style, False) for style in ('Tween', 'Walk')]
+    jobs += [('roster', '', False), ('roster', 'BETA = true', False)]
+    jobs += [('setup', 'SETUP, ' + given, False) for given in (
+        'ANSWER = true, "start"', 'ANSWER = true, "myself"', 'ANSWER = true, "beside"', 'AGAIN = true, true', 'ATLAS = true, true')]
+    jobs += [('button', given, False) for given in (
+        'VIEWX, VIEWY = 1920, 1080', 'VIEWX, VIEWY, OLD = 890, 500, true', 'VIEWX, VIEWY = 1180, 820',
+        'TOUCH, VIEWX, VIEWY = true, 844, 390', 'TOUCH, VIEWX, VIEWY = true, 667, 375', 'TOUCH, VIEWX, VIEWY = true, 390, 844')]
+    jobs += [('panels', 'PART, PARTS = %d, 4' % part, False) for part in range(4)]
+    jobs += [('settings', '', False), ('settings', 'BETA = true', False)]
     jobs += [('switches', 'PART, PARTS = %d, 4' % part, False) for part in range(4)]
     farm = 'autofarm.enabled=true;autofarm.field1=Sunflower Field'
     jobs += [('play', 'SET = "%s"' % setting, False) for setting in (

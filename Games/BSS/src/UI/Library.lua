@@ -289,14 +289,14 @@ function Window:UpdateScale()
     local fit, most = 1, math.huge
     if screen.X > 1 and screen.Y > 1 then
         local width = screen.X - SCREEN_MARGIN - self:_buttonRoom()
-        most = math.min((screen.X - SCREEN_MARGIN) / size.X, (screen.Y - SCREEN_MARGIN) / size.Y)
+        most = math.min(width / size.X, (screen.Y - SCREEN_MARGIN) / size.Y)
         fit = math.min(1, width / size.X, (screen.Y - 2 * SCREEN_MARGIN) / size.Y)
     end
     local scale = math.max(0.4, math.min(fit * self.UserScale, most))
     local change = (self.Scale.Scale - scale) / 2
     self.Scale.Scale = scale
     if self.Place and change ~= 0 then
-        self:_put(self.Place + UDim2.fromOffset(size.X * change, size.Y * change))
+        self:_put(self.PlacedByHand and self.Place + UDim2.fromOffset(size.X * change, size.Y * change) or self:_middle())
         self.Toggle:Place()
     end
 end

@@ -28,7 +28,8 @@ local FieldChoice = {}
 
 FieldChoice.Flag = "autofarm.fieldchoice"
 FieldChoice.OWN = "The Field Above"
-FieldChoice.Options = { FieldChoice.OWN, "Best For My Bees", "Best Blue Field", "Best Red Field", "Best White Field" }
+FieldChoice.BEST = "Best For My Bees"
+FieldChoice.Options = { FieldChoice.OWN, FieldChoice.BEST, "Best Blue Field", "Best Red Field", "Best White Field" }
 
 local LOOK_SECONDS = 5
 local BETTER = 1.05 -- a field has to be this much better to be changed to: no going back and forth

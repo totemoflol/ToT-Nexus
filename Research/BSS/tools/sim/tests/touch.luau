@@ -51,7 +51,10 @@ local place = window.Main.AbsolutePosition
 SIM.drag(place.X + size.X * 0.4, place.Y + 12, place.X + size.X * 0.4 + 40, place.Y + 32, 8, true)
 SIM.run(0.5)
 SIM.check("the window moves with the finger", (window.Main.AbsolutePosition - place).Magnitude > 20)
-SIM.check("the round button is still off it", not overlap(round, window.Main))
+local place, right = round.AbsolutePosition, window.Main.AbsolutePosition + window.Main.AbsoluteSize
+local room = math.max(window.Main.AbsolutePosition.X, VIEWX - right.X) >= 62
+SIM.check("the round button is still off it, or on top at the side with more room", not overlap(round, window.Main) or not room
+    and window.Hud.DisplayOrder > window.Gui.DisplayOrder and (place.X < VIEWX / 2) == (window.Main.AbsolutePosition.X > VIEWX - right.X))
 
 window:SetVisible(false)
 SIM.run(0.5)

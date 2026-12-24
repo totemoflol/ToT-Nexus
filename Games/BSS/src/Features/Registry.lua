@@ -66,5 +66,6 @@ return {
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",
     "Features/Misc/SessionLog",
+    "Features/Misc/Accounts",
     -- "Features/Webhook/Webhook", -- hidden for now (owner): the tab is off in Tabs/Order.lua too
 }

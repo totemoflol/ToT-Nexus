@@ -94,6 +94,7 @@ local seen = nil -- the config file's text as this account last read or wrote it
 local shared = nil -- the settings that text holds
 local localOnly = {} -- path -> true: set by a feature for this account alone (Config.setLocal)
 local syncing = false -- the sync loop is running
+local isNew = false -- there was no config at all when this copy started
 
 -------------------------------------------------------------------------------
 -- Values
@@ -237,6 +238,11 @@ end
 
 function Config.currentName()
     return currentName
+end
+
+-- True on the very first start on this device.
+function Config.isNew()
+    return isNew
 end
 
 function Config.exists(name)
@@ -974,6 +980,7 @@ function Config.initialize(player)
         Logger.warn("Could not load config " .. name .. ": " .. tostring(err))
     end
     -- First start with a config of its own: ToT Hub's own extras once, the rest defaults.
+    isNew = new and #FileSystem.list(AtlasFormat.Folder, ".json") == 0
     currentName = name
     base = {}
     local extras = sharedExtras(playerName)

@@ -4,8 +4,9 @@
     apart. Modern: they share the width of the card, evenly when every text fits.
 
         local row = section:AddRow()
-        row:AddButton({ Text = "Save", Callback = save })
-        row:AddButton({ Text = "Load", Callback = load })
+        local save = row:AddButton({ Text = "Save", Callback = fn })
+        row:AddButton({ Text = "Load", Callback = fn })
+        row:SetShown(save, false)       -- the others share its room
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -29,7 +30,13 @@ return function(section)
     local row = { Frame = frame, Section = section, Buttons = {} }
 
     local function arrange()
-        local sizes, count = Theme.Sizes, #row.Buttons
+        local sizes, shown = Theme.Sizes, {}
+        for _, control in ipairs(row.Buttons) do
+            if control.Frame.Visible then
+                table.insert(shown, control)
+            end
+        end
+        local count = #shown
         frame.Size = UDim2.new(1, 0, 0, sizes.ControlHeight)
         list.Padding = UDim.new(0, sizes.ControlGap)
         if not Theme.isModern() then
@@ -37,12 +44,12 @@ return function(section)
         end
         local gaps = sizes.ControlGap * (count - 1)
         local total, widest = 0, 0
-        for _, control in ipairs(row.Buttons) do
+        for _, control in ipairs(shown) do
             total += control.Needed
             widest = math.max(widest, control.Needed)
         end
         local even = widest * count + gaps <= CARD
-        for _, control in ipairs(row.Buttons) do
+        for _, control in ipairs(shown) do
             local share = even and 1 / count or control.Needed / total
             control.Frame.Size = UDim2.new(share, -gaps * share, 1, 0)
         end
@@ -57,6 +64,13 @@ return function(section)
         table.insert(row.Buttons, control)
         arrange()
         return control
+    end
+
+    function row:SetShown(control, visible)
+        if control.Frame.Visible ~= visible then
+            control.Frame.Visible = visible
+            arrange()
+        end
     end
 
     return row

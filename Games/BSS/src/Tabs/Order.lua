@@ -18,6 +18,7 @@ return {
     { Module = "Tabs/Planters", Name = "Planters" },
     { Module = "Tabs/Hive", Name = "Hive" },
     { Module = "Tabs/Toys", Name = "Toys", Title = "Extras" },
+    { Module = "Tabs/Accounts", Name = "Accounts" },
     -- { Module = "Tabs/Webhook", Name = "Webhook" }, -- hidden for now (owner); the code is kept
     { Module = "Tabs/Config", Name = "Config", Title = "Settings" },
 }

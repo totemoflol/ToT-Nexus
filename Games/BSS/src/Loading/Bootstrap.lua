@@ -15,8 +15,9 @@
          sidebar order; a tab you click that is not built yet is built
          next. Stages 4 to 6 are paced by Loading/Pacer.lua: a little work
          per frame, so the game never freezes.
-      7. The load latch flips (config saving is unblocked) and the updater
-         starts to look for new versions (Loading/Updater.lua).
+      7. The load latch flips (config saving is unblocked), a new player
+         gets two questions (UI/Setup.lua) and the updater starts to look
+         for new versions (Loading/Updater.lua).
 
     The public handle getgenv().AtlasX exposes Unload(), Reload(), Version,
     Config and Logger.
@@ -35,6 +36,7 @@ local Pacer = require("Loading/Pacer")
 local Updater = require("Loading/Updater")
 local Library = require("UI/Library")
 local Preferences = require("UI/Preferences")
+local Setup = require("UI/Setup")
 local TabOrder = require("Tabs/Order")
 local FeatureRegistry = require("Features/Registry")
 local Runner = require("Features/Runner")
@@ -269,6 +271,7 @@ function Bootstrap.start(launcher)
     else
         window:Notify(Info.Name, ("Loaded in %.1f s. %s hides this window."):format(seconds, way), 5)
     end
+    protect("First start", Setup.offer, window, player.Name)
     Updater.start(launcher, window)
     return app
 end

@@ -84,7 +84,8 @@ function ToggleButton:Choose(position)
     self.Button.Position = position
 end
 
--- The right edge, or the left one while the window lies on the right one's place.
+-- The right edge, or the left one while the window lies on the right one's place. On a small screen a window
+-- that was dragged can leave too little room on both sides: then the side with more, on top of the window.
 function ToggleButton:Place()
     local screen = self.Window.Hud.AbsoluteSize
     if self.Chosen or screen.X < 2 then
@@ -93,7 +94,8 @@ function ToggleButton:Place()
     local left, top, right, bottom = self.Window:Bounds()
     local y = screen.Y * HEIGHT
     local beside = y + SIZE / 2 + CLEAR > top and y - SIZE / 2 - CLEAR < bottom
-    local onLeft = beside and right > screen.X - ToggleButton.ROOM and left >= ToggleButton.ROOM
+    local free = screen.X - right -- px on the right of the window
+    local onLeft = beside and free < ToggleButton.ROOM and left > free
     local place = UDim2.new(onLeft and 0 or 1, (onLeft and 1 or -1) * (EDGE + SIZE / 2), HEIGHT, 0)
     if place ~= self.Button.Position then
         self.Moving = Animate.tween(self.Button, { Position = place }, 0.2)

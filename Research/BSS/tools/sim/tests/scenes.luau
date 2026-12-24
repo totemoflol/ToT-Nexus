@@ -662,7 +662,7 @@ function SCENES.standing()
     play(45)
     SIM.check("the ripe one of the last session is harvested where it stands", world.collectedPlanters == 1 and SIM.logged("Pesticide Planter stands in Strawberry Field") ~= nil)
     SIM.check("...and planted anew in the slot's field", table.concat(world.plantedLog, "; ") == "Pesticide Planter in Spider Field")
-    SIM.check("one that was not planted does not count as planted", SIM.logged("Candy Planter was not planted") ~= nil and AutoPlanters.describe():find("Planter 2: not planted", 1, true) ~= nil)
+    SIM.check("one that was not planted does not count as planted", SIM.logged("Candy Planter was not planted") ~= nil and AutoPlanters.slots()[2].Text == "not planted" and AutoPlanters.slots()[2].Grown == nil)
     local tried = world.used["Candy Planter"]
     play(60)
     SIM.check(("nor is it tried again and again (%d)"):format(world.used["Candy Planter"]), world.used["Candy Planter"] == tried)
