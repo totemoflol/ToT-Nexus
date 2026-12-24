@@ -70,7 +70,7 @@ SIM.check("the search knew all of it before: " .. table.concat(unknown, ", "), #
 -- every setting has a control, except these
 local WITHOUT = {
     -- kept so that config files keep Atlas's keys, or taken over from old configs
-    "autofarm.field2", "autofarm.field3", "autofarm.rotate", "autofarm.fieldinterval", "convert.convertField",
+    "autofarm.field2", "autofarm.field3", "autofarm.rotate", "autofarm.fieldinterval", "autofarm.farmtriangulate", "convert.convertField",
     "progression.bestfield", "progression.fieldcolor", "ui.showmissing",
     -- what the script or the window remembers, or a button does
     "autofarm.standspots", "misc.settingsbefore", "sprouts.left", "progression.route", "progression.openstep", "progression.saved",

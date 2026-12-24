@@ -53,7 +53,7 @@ return {
         farmfireflies = false,
         farmblooms = false,
         farmpetals = true,
-        farmtriangulate = false,
+        farmtriangulate = false, -- no longer used (Game/Tokens.lua says why); kept so that config files keep Atlas's key
         farmcoconuts = true,
         farmcombococonuts = true,
         comboamount = 0, -- combo coconuts: only this combo or higher (0 = any)

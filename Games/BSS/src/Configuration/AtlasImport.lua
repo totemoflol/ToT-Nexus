@@ -49,6 +49,7 @@ local MOBS = {
 local MISSING = {
     { "autofarm.farmpuppyball", "Puppy balls" },
     { "autofarm.autoxflame", "Auto X Flame" },
+    { "autofarm.farmtriangulate", "Walking to triangles (left alone, they get bigger)" },
     { "autofarm.combofield", "A field of its own for combo coconuts" },
     { "misc.farmmultiplefields", "Farming several fields in turn" },
     { "combat.killAphid", "Aphids" },

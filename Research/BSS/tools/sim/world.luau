@@ -1085,10 +1085,10 @@ do
         "rbxassetid://1442859163",
         "rbxassetid://9000003",
     }
-    function W.token(x, y, z, icon)
+    function W.token(x, y, z, icon, life)
         local c, r = box("C", x, y, z, 3, 0.4, 3, W.Collectibles, { CanCollide = false })
         mk("Decal", { Name = "FrontDecal", Texture = icon or ICONS[math.random(#ICONS)] }, c)
-        table.insert(W.tokens, { rec = r, at = NOW })
+        table.insert(W.tokens, { rec = r, at = NOW, life = life or 9 })
         return r
     end
     local function charPos()
@@ -1138,8 +1138,11 @@ do
         end
     end
     function W.die()
-        W.deaths += 1
         local ch = SIM.ch
+        if P(ch.hum, "Health") <= 0 then
+            return -- two hits in the same frame: one death
+        end
+        W.deaths += 1
         rawSetProp(ch.hum, "Health", 0)
         setState(ch, "Dead")
         fireEvent(ch.hum, "Died")
@@ -1255,15 +1258,24 @@ do
         for i = #W.tokens, 1, -1 do
             local t = W.tokens[i]
             local c = cfOf(t.rec).Position
-            local got = mathabs(c.X - p.X) < 4 and mathabs(c.Z - p.Z) < 4 and mathabs(c.Y - p.Y) < 8
-            if t.rec.dead or got or NOW - t.at > 9 then
-                if got and not t.rec.dead then
-                    W.collected += 1
-                end
+            -- as the game does it (CollectiblesAnimator): picked up at any speed; told a little later; then it rises on its
+            -- side, as solid as before, and goes after a second. Its last two seconds it fades.
+            local got = not t.got and mathabs(c.X - p.X) < 4 and mathabs(c.Z - p.Z) < 4 and mathabs(c.Y - p.Y) < 8
+            if got and not t.rec.dead then
+                W.collected += 1
+                t.got = NOW + 0.12
+            end
+            if t.rec.dead or t.got and NOW > t.got + 1 or not t.got and NOW - t.at > t.life then
                 if not t.rec.dead then
                     destroyRec(t.rec)
                 end
                 table.remove(W.tokens, i)
+            elseif t.got and NOW >= t.got and not t.risen then
+                t.risen = true
+                rawSetProp(t.rec, "CFrame", (cfOf(t.rec) + V3(0, 3.5, 0)) * CFrame.Angles(0, 0, math.pi / 2))
+                rawSetProp(t.rec, "Transparency", 0)
+            elseif not t.got and NOW - t.at > t.life - 2 then
+                rawSetProp(t.rec, "Transparency", 0.75 * (NOW - t.at - t.life + 2) / 2)
             end
         end
         -- monsters: spawn near a ready spawner, chase, hit every second, die to the bees
