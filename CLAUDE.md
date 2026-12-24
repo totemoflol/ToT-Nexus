@@ -1837,6 +1837,13 @@ on the screen, a phone.
   Offline scene `hiveeditor`, full round 75 ok. Live (BJDHC1, test build fb1cd3b): in 842 frames of the open editor nothing of the bees was drawn;
   Buoyant over the gifted Ninja Bee: nothing of the old cell left, all back after Undo and Done. Show Plan On My Hive (477b64b): both planned cells
   there, the other 26 bees as they were, all back when switched off. The flying bees stay in that preview, on purpose.
+- Hide Old Faces (owner: "a button that can make all original faces disappear so they dont get overloaded"): beside the editor's title, remembered as
+  `hive.hidefaces` (default off), only in the editor, not in the preview. Faces, levels and the gifted star of all bees that are there go
+  (`HiveCells.hideFaces`), rims and plates stay, planned bees keep their face, also bees already as planned lose theirs (their green edge stays).
+  `OffScreen.hide(instance, wanted)` returns the function that brings it back and counts per object, so hiding a cell and hiding its face do not
+  undo each other. Offline scene `hiveeditor` (also at 640 x 360 to 1280 x 720, 390 x 844), full round 75 ok. Live (BJDHC1, test build b07a5d9, real
+  mouse presses too): 28 faces -> 0 with 28 cells left; Buoyant over Ninja and out again: no old face came back; all back when closed; off again
+  when reopened. The setting was put back to off. NOT seen: how it looks on the screen, a finger.
 
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
