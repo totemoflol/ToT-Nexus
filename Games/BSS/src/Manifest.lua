@@ -44,6 +44,7 @@ return {
     "Features/Farming/FarmState",
     "Features/Farming/FastTween",
     "Features/Farming/FieldChoice",
+    "Features/Farming/FieldTrial",
     "Features/Farming/NatroPatterns",
     "Features/Farming/Patterns",
     "Features/Farming/Safety",

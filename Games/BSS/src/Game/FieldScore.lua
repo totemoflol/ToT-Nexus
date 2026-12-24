@@ -21,6 +21,8 @@ local FieldScore = {}
 local COLORS = { "Red", "White", "Blue" }
 local SIZES = { Small = 1, Medium = 2, Large = 3, Huge = 4 }
 local SPREAD = 0.35 -- the power GeneralMultiplier counts with
+local MOST = 4 -- GeneralMultiplier above it counts as this: the seven fields have 1 to 4, and the 50 of the Pepper Patch
+-- did not make it better than the Rose Field with 3 (2026-12-24, Features/Farming/FieldTrial.lua)
 local TOGETHER = 2
 local LEVEL, GIFTED = 0.05, 0.5
 local PATCHES = 10 -- of a collector that does not say
@@ -117,7 +119,7 @@ function FieldScore.of(zone, power)
     if shares <= 0 or sizes <= 0 then
         return nil
     end
-    return flowers / shares * size / sizes * math.max(number(zone, "GeneralMultiplier"), 1) ^ SPREAD
+    return flowers / shares * size / sizes * math.clamp(number(zone, "GeneralMultiplier"), 1, MOST) ^ SPREAD
 end
 
 return FieldScore

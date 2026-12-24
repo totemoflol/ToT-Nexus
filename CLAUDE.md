@@ -2020,6 +2020,18 @@ feeding, two real accounts, a teleport into another account's server.
 How such a probe works: load the bundle by commit hash with its last `run()` replaced by `return createRequire()`, `Library.new({ GuiName = "ToTProbe" })` and the tabs' modules with it, `window:_put` far off the screen, measure,
 then `TaskManager:CancelAll()` and `window:Destroy()` of that same `require`. Without `Bootstrap` nothing farms, saves or hooks.
 
+Field Choice tries the fields, 2026-12-24 (the owner asked for Farm Precise again; see "Farm Precise stays off" below): the main farmed the Pepper Patch, "Best Red Field" by `Game/FieldScore` (GeneralMultiplier 50,
+the score was only ever fitted to fields with 1 to 4). Measured on it (totemoflol, 1.0.0, Rose and Pepper in turns, 150 s each, `Config.setLocal`, put back): Rose 11.0, 10.1, 3.1M honey a second, Pepper 4.4,
+3.1, 9.6M: 8.05M against 5.71M in all, with 40 and 95 s of hive trips. Very noisy (a Scorching Star that runs, the bag): one short sample of a field says nothing, older notes with 50 s samples included.
+- `Features/Farming/FieldTrial.lua`: the best three by the score are farmed in turn, three tries of 150 to 300 s each, the one with the most honey a second stays and is measured on (last 30 minutes count); a field
+  is tried again after a day, all once more when the hive changed (5 bees, 10% levels, another collector). Quests, badges, boosted fields and other jobs do not count. `cache/fieldtrial-<player>.json`.
+- `FieldScore` counts a GeneralMultiplier above 4 as 4 since then: the Pepper Patch still comes first for that hive, the Rose Field second (it was fourth, behind Coconut and Mountain Top, so "Best For My Bees" would
+  not have tried it).
+Offline scene `fieldtrial` (with that hive as read in the game). NOT seen live: the trial itself (the owner had changed account and game by then).
+
+Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
+touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas

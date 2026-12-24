@@ -95,7 +95,7 @@ return function(window)
         Flag = FieldChoice.Flag,
         Options = FieldChoice.Options,
         Wide = true,
-        Tooltip = "The Field Above: farms the field you picked, or your route's while Auto Progression is on. Best For My Bees: checks your bees, their levels and colours, your collector and bonuses, and farms the field that gives them the most. It moves on by itself as your hive grows. Best Blue, Red or White: the best open field of that colour",
+        Tooltip = "The Field Above: farms the field you picked, or your route's while Auto Progression is on. Best For My Bees: checks your bees, their levels and colours, your collector and bonuses, tries the three best fields in turn for about half an hour and stays in the one that makes the most honey. It tries again after a day and when your hive has grown. Best Blue, Red or White: the same with the open fields of that colour",
     })
     local choiceNote = farm:AddLabel({ Text = FieldChoice.status(), Sub = true })
     farm:SetShown(choiceNote.Frame, FieldChoice.status() ~= "")

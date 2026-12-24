@@ -2434,7 +2434,7 @@ function SCENES.fieldchoice()
     SIM.check("The Field Above: the player's own", Autofarm.currentField() == "Dandelion Field")
     config.set("autofarm.fieldchoice", "Best For My Bees")
     play(30)
-    SIM.check("this hive: the Mountain Top", Autofarm.currentField() == "Mountain Top Field" and SIM.logged("Mountain Top Field is the best field for your bees (28 bees: 8 blue, 9 red, 0 white)") ~= nil)
+    SIM.check("this hive: the Mountain Top", Autofarm.currentField() == "Mountain Top Field" and SIM.logged("trying Mountain Top Field, 1 of 9 (28 bees: 8 blue, 9 red, 0 white)") ~= nil)
     SIM.check("it is really farmed", world.fieldAt(game:GetService("Players").LocalPlayer.Character.HumanoidRootPart.Position) == "Mountain Top Field")
     for color, field in pairs({ Blue = "Pine Tree Forest", Red = "Rose Field", White = "Pumpkin Patch" }) do
         config.set("autofarm.fieldchoice", ("Best %s Field"):format(color))
@@ -2460,6 +2460,159 @@ function SCENES.fieldchoice()
     config.set("progression.fieldcolor", "Blue")
     config.save()
     SIM.check("an old Farm Best Field is taken over", config.load(id) ~= false and config.get("autofarm.fieldchoice") == "Best Blue Field" and config.get("progression.bestfield") == false)
+end
+
+-- Field Choice farms the best few by its score in turn and keeps the one that makes the most honey (as on the owner's red
+-- hive: the Pepper Patch fills the bag, the flames of the Rose Field make honey at once)
+function SCENES.fieldtrial()
+    local Autofarm = SIM.require("Features/Farming/Autofarm")
+    local FieldTrial = SIM.require("Features/Farming/FieldTrial")
+    local FieldChoice = SIM.require("Features/Farming/FieldChoice")
+    local FarmState = SIM.require("Features/Farming/FarmState")
+    local PLAYER = game:GetService("Players").LocalPlayer
+    world.noMonsters = true
+    world.noTokens = true
+    SIM.bees = 45
+    for _, cell in ipairs(SIM.require("Game/Hive").owned().Cells:GetChildren()) do -- enough bees for the Pepper Patch
+        local index = (cell.CellY.Value - 1) * 5 + cell.CellX.Value
+        cell.CellLocked.Value = index > 45
+        if index <= 45 and cell.CellType.Value == "Empty" then
+            cell.CellType.Value = "BasicBee"
+        end
+    end
+    local types = { Spicy = { GatherAmount = 14, GatherTime = 4, ColorType = "Red", RedGatherBonus = 2 }, Hasty = { GatherAmount = 10, GatherTime = 3, ColorType = "Colorless" } }
+    world.module("BeeTypes", { GetTypes = function()
+        return types
+    end, Get = function(name)
+        return types[name]
+    end })
+    local function hive(red, level)
+        local comb = {}
+        for index = 0, 44 do
+            local x, y = "x" .. index % 5 + 1, "y" .. index // 5 + 1
+            comb[x] = comb[x] or {}
+            comb[x][y] = { Type = index < red and "Spicy" or "Hasty", Lvl = level, Traits = {} }
+        end
+        world.stats.Honeycomb = comb
+    end
+    hive(35, 15)
+    world.capacity.p.Value = 3000000
+    world.convertRate = 60000
+    world.fieldRates = { ["Pepper Patch"] = 40000, ["Rose Field"] = 8000, ["Strawberry Field"] = 15000, ["Mushroom Field"] = 5000 }
+    local flames = { ["Rose Field"] = 90000, ["Pepper Patch"] = 10000, ["Strawberry Field"] = 5000 }
+    local seen, order = {}, {}
+    world.onStep = function(dt)
+        local field = world.fieldAt(PLAYER.Character.HumanoidRootPart.Position)
+        if flames[field] then
+            world.honey.p.Value += flames[field] * dt
+        end
+        local now = Autofarm.currentField()
+        if now ~= order[#order] then
+            table.insert(order, now)
+        end
+        seen[field or "away"] = (seen[field or "away"] or 0) + dt
+    end
+    local link = game:GetService("RunService").Heartbeat:Connect(function(dt)
+        world.onStep(dt)
+    end)
+    FieldTrial.LEAST, FieldTrial.MOST, FieldTrial.MEMORY = 40, 80, 200
+    -- the owner's red hive, as read in the game: the Rose Field is among the three that are tried, whatever the colour asked for
+    do
+        local FieldScore = SIM.require("Game/FieldScore")
+        local bees = { -- kind = { how many, amount, seconds, colour }
+            Precise = { 13, 20, 4, "Red" }, Spicy = { 11, 14, 4, "Red" }, Vector = { 9, 18, 4 }, Festive = { 1, 40, 4, "Red" }, Crimson = { 1, 10, 4, "Red" }, Riley = { 1, 10, 2, "Red" },
+            Cobalt = { 1, 10, 4, "Blue" }, Vicious = { 1, 10, 4, "Blue" }, Carpenter = { 2, 10, 3 }, Fuzzy = { 1, 100, 6 }, Photon = { 1, 20, 2 }, Music = { 1, 16, 4 }, Commander = { 1, 15, 4 },
+            Bear = { 1, 15, 2 }, Hasty = { 1, 10, 3 }, Tabby = { 1, 10, 4 }, Gummy = { 1, 10, 4 }, Basic = { 1, 10, 4 }, Baby = { 1, 10, 5 },
+        }
+        local kinds, comb, index = {}, {}, 0
+        for name, data in pairs(bees) do
+            kinds[name] = { GatherAmount = data[2], GatherTime = data[3], ColorType = data[4] or "Colorless", [(data[4] or "White") .. "GatherBonus"] = data[4] and 2 or 1 }
+            for _ = 1, data[1] do
+                local x, y = "x" .. index % 5 + 1, "y" .. index // 5 + 1
+                comb[x] = comb[x] or {}
+                comb[x][y] = { Type = name, Lvl = 15, Traits = {} }
+                index += 1
+            end
+        end
+        local function add(...)
+            local mods = {}
+            for _, value in ipairs({ ... }) do
+                table.insert(mods, { Op = "Add", Value = value })
+            end
+            return { Mods = mods }
+        end
+        local power = FieldScore.hive({ Honeycomb = comb, Modifiers = { PollenBonus = {
+            ["Color:Red,"] = add(0.25, 0.5, 0.24, 0.15, 0.59), ["Color:White,"] = add(0.3, 1, 0.23, 0.42, 0.61, 0.05), ["Color:Blue,"] = add(0.25, 0.5, 0.53), _ = add(0.1, 0.25, 0.15, 0.12, 0.01),
+        } } }, kinds, { Powers = { Red = 0, White = 0, Blue = 0 }, Cooldown = 0.47 })
+        local list = {}
+        for _, zone in ipairs(workspace.FlowerZones:GetChildren()) do
+            if zone.Name ~= "Stump Field" and zone.Name ~= "Ant Field" then
+                table.insert(list, { zone.Name, FieldScore.of(zone, power) or 0 })
+            end
+        end
+        table.sort(list, function(a, b)
+            return a[2] > b[2]
+        end)
+        local first = {}
+        for place = 1, 5 do
+            table.insert(first, ("%s %d%%"):format(list[place][1], list[place][2] / list[1][2] * 100))
+        end
+        SIM.print("a red hive of 50:", table.concat(first, ", "))
+        SIM.check("a red hive of 50 tries the Rose Field too", list[1][1] == "Rose Field" or list[2][1] == "Rose Field" or list[3][1] == "Rose Field")
+    end
+    local config = SIM.settings("autofarm.field1=Dandelion Field;autofarm.fieldchoice=Best Red Field;autofarm.enabled=true")
+    play(5)
+    SIM.check("the best by its score first", Autofarm.currentField() == "Pepper Patch" and FieldChoice.status() == "Trying the best fields, 1 of 9: Pepper Patch")
+    -- a quest in between does not count
+    FarmState.setOverride("quest", "Clover Field", 20, "a quest")
+    play(60)
+    FarmState.clearOverride("quest")
+    play(5)
+    SIM.check("back to the trial after a quest", Autofarm.currentField() == "Pepper Patch" and FieldTrial.rate("Pepper Patch") == nil)
+    local limit = NOW + 1600
+    while NOW < limit and not (FieldTrial.rate("Pepper Patch") and FieldTrial.rate("Rose Field") and FieldTrial.rate("Strawberry Field")) do
+        play(10)
+    end
+    SIM.print("in turn", table.concat(order, ", "))
+    for _, field in ipairs({ "Pepper Patch", "Rose Field", "Strawberry Field" }) do
+        SIM.print(field, math.floor(FieldTrial.rate(field) or -1), "honey a second")
+    end
+    play(10)
+    SIM.check("in turns, three times", table.concat(order, ", "):find(("Pepper Patch, Rose Field, Strawberry Field, "):rep(3), 1, true) ~= nil)
+    SIM.check("each was tried", FieldTrial.rate("Pepper Patch") ~= nil and FieldTrial.rate("Rose Field") ~= nil and FieldTrial.rate("Strawberry Field") ~= nil)
+    SIM.check("the rates are what they made", FieldTrial.rate("Rose Field") > 70000 and FieldTrial.rate("Rose Field") < 98000 and FieldTrial.rate("Pepper Patch") > 20000 and FieldTrial.rate("Pepper Patch") < 50000)
+    SIM.check("the one that pays most is kept", Autofarm.currentField() == "Rose Field")
+    SIM.print(FieldChoice.status())
+    SIM.check("the tab says so", FieldChoice.status():find("^Now: Rose Field, about [%d%.]+k honey a second$") ~= nil)
+    table.clear(order)
+    play(400)
+    SIM.check("and it stays there", #order == 1 and order[1] == "Rose Field")
+    SIM.check("the tab has room for the line", #FieldChoice.status() < 70)
+    -- it is measured on: when it no longer pays, the next best one is farmed
+    flames["Rose Field"] = 0
+    local drop = NOW + 900
+    while NOW < drop and Autofarm.currentField() == "Rose Field" do
+        play(10)
+    end
+    SIM.print(("Rose Field given up after %d s"):format(NOW - drop + 900))
+    SIM.check("a field that stops paying is left", Autofarm.currentField() == "Pepper Patch")
+    flames["Pepper Patch"] = 90000
+    -- the next start knows it
+    getgenv().AtlasX.Reload()
+    SIM.runUntil(function()
+        return getgenv().AtlasX and not getgenv().AtlasX.Loading
+    end, 60)
+    Autofarm, FieldTrial, FieldChoice = SIM.require("Features/Farming/Autofarm"), SIM.require("Features/Farming/FieldTrial"), SIM.require("Features/Farming/FieldChoice")
+    play(8)
+    SIM.check("after a restart it goes there at once", Autofarm.currentField() == "Pepper Patch" and FieldTrial.rate("Pepper Patch") ~= nil)
+    -- a hive that has grown is tried again, the player's own choice ends it
+    hive(35, 17)
+    play(7)
+    SIM.check("a hive that has changed: once more each", FieldTrial.rate("Rose Field") == nil and FieldChoice.status():find("Trying the best fields, 7 of 9", 1, true) ~= nil)
+    SIM.settings("autofarm.fieldchoice=The Field Above")
+    play(200)
+    SIM.check("The Field Above: no trial", Autofarm.currentField() == "Dandelion Field" and FieldChoice.status() == "" and FieldTrial.rate("Pepper Patch") == nil)
+    link:Disconnect()
 end
 
 -- planning on the real hive, saving the plan by name, and the Royal Jelly choice
