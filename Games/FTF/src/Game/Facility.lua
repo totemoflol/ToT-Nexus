@@ -158,6 +158,34 @@ function Facility.pods(map)
     return list
 end
 
+-- The trigger parts of a model whose name starts with `prefix` (ComputerTrigger1-3, ExitDoorTrigger, PodTrigger).
+-- Standing in one (the Torso's Touched) and pressing E does its action (LocalPlayerScript TriggerTouch).
+function Facility.triggers(model, prefix)
+    local list = {}
+    for _, child in ipairs(model:GetDescendants()) do
+        if child:IsA("BasePart") and child.Name:sub(1, #prefix) == prefix then
+            table.insert(list, child)
+        end
+    end
+    return list
+end
+
+-- The part a survivor walks into to escape through an exit.
+function Facility.exitArea(exit)
+    local area = exit:FindFirstChild("ExitArea", true)
+    return area and area:IsA("BasePart") and area or nil
+end
+
+-- The pod a player is frozen in, or nil.
+function Facility.podOf(player, map)
+    for _, pod in ipairs(Facility.pods(map)) do
+        if pod.frozen == player then
+            return pod
+        end
+    end
+    return nil
+end
+
 -- The game's timing check on the screen: { circle, base, pin } while it is there.
 function Facility.timing(player)
     local gui = player:FindFirstChildOfClass("PlayerGui")

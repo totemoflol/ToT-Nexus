@@ -9,6 +9,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Alerts = require("Features/Alerts")
+local Autofarm = require("Features/Autofarm")
 local AntiAfk = require("Features/AntiAfk")
 local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
@@ -58,6 +59,9 @@ end
 -- What goes into the title bar and beside the round button.
 local function status()
     local round = Facility.round()
+    if Config.get("farm.enabled") then
+        return "Autofarm: " .. Autofarm.status, round.active and "run" or "idle"
+    end
     local text = round.status and round.status ~= "" and round.status or "In the lobby"
     if round.active and round.computersLeft and round.computersLeft > 0 then
         text = ("%s  -  %d computers left"):format(text, round.computersLeft)
@@ -113,6 +117,7 @@ return function(launcher)
         end
         closed = true
         Esp.stop()
+        Autofarm.setEnabled(false)
         SkillCheck.setEnabled(false)
         Movement.setEnabled(false)
         Lighting.setEnabled(false)
@@ -145,7 +150,15 @@ return function(launcher)
         end)
     end
     Config.watch("esp.tracers", Esp.setTracers)
-    Config.watch("skill.enabled", SkillCheck.setEnabled)
+    -- the autofarm needs the timing check answered, also with Auto Skill Check off
+    local function skill()
+        SkillCheck.setEnabled(Config.get("skill.enabled") or Config.get("farm.enabled"))
+    end
+    Config.watch("skill.enabled", skill)
+    Config.watch("farm.enabled", function(on)
+        skill()
+        Autofarm.setEnabled(on)
+    end)
     Config.watch("move.walkspeed", Movement.setEnabled)
     Config.watch("world.fullbright", Lighting.setEnabled)
     Config.watch("misc.antiafk", AntiAfk.setEnabled)
@@ -191,6 +204,7 @@ return function(launcher)
         Window = window,
         Esp = Esp,
         SkillCheck = SkillCheck,
+        Autofarm = Autofarm,
         Stop = app.unload,
     }
 end

@@ -1,6 +1,6 @@
 --[[
     Tabs/Visuals.lua
-    left   ESP: one row per kind of thing (computers, survivors, beast, freeze pods, exits)
+    left   ESP: computers, survivors, beast, freeze pods, exits; an arrow only where there is more to set
     right  How it looks (labels, tracers, range and fill) and the world (Fullbright)
 ]]
 
@@ -26,10 +26,10 @@ return function(window)
             page:AddSwitch({ Text = "Show Hacked Ones", Flag = "esp.hacked", Tooltip = "Off: a computer disappears from the ESP once it is done" })
         end,
     })
-    esp:AddFeature({ Text = "Survivors", Flag = "esp.survivors", Tooltip = "Your teammates in blue, with what they are doing: hacking, crawling, down (yellow) or frozen (light blue)" })
-    esp:AddFeature({ Text = "Beast", Flag = "esp.beast", Tooltip = "The beast in red, with its power and whether the power is in use" })
-    esp:AddFeature({ Text = "Freeze Pods", Flag = "esp.pods", Tooltip = "Every pod. One with a survivor in it is lit and named; an empty one only has its label" })
-    esp:AddFeature({ Text = "Exits", Flag = "esp.exits", Tooltip = "Both exit doors, green once they are open" })
+    esp:AddSwitch({ Text = "Survivors", Flag = "esp.survivors", Tooltip = "Your teammates in blue, with what they are doing: hacking, crawling, down (yellow) or frozen (light blue)" })
+    esp:AddSwitch({ Text = "Beast", Flag = "esp.beast", Tooltip = "The beast in red, with its power and whether the power is in use" })
+    esp:AddSwitch({ Text = "Freeze Pods", Flag = "esp.pods", Tooltip = "Every pod. One with a survivor in it is lit and named; an empty one only has its label" })
+    esp:AddSwitch({ Text = "Exits", Flag = "esp.exits", Tooltip = "Both exit doors, green once they are open" })
 
     local look = tab:AddCard("Look", true)
     look:AddFeature({
@@ -65,5 +65,5 @@ return function(window)
     })
 
     local world = tab:AddCard("World", true)
-    world:AddFeature({ Text = "Fullbright", Flag = "world.fullbright", Tooltip = "The map as bright as at noon, no fog, shadows or haze. Switched off, the map's own light comes back" })
+    world:AddSwitch({ Text = "Fullbright", Flag = "world.fullbright", Tooltip = "The map as bright as at noon, no fog, shadows or haze. Switched off, the map's own light comes back" })
 end

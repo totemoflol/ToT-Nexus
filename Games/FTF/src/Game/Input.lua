@@ -1,0 +1,43 @@
+--[[
+    Game/Input.lua
+    Presses E (the game's Action key, bound by the character's LocalPlayerScript) through VirtualInputManager, the
+    way a player's key press arrives.
+
+        Input.available() -> bool      Input.pressE(hold)    hold in seconds, default 0.05
+]]
+
+local UserInputService = game:GetService("UserInputService")
+
+local Input = {}
+local manager = nil
+
+local function keyManager()
+    if manager == nil then
+        local ok, service = pcall(game.GetService, game, "VirtualInputManager")
+        manager = ok and service or false
+    end
+    return manager or nil
+end
+
+function Input.available()
+    return keyManager() ~= nil
+end
+
+-- False when it could not be sent (no VirtualInputManager, or a text box has the keyboard).
+function Input.pressE(hold)
+    local keys = keyManager()
+    if not keys or UserInputService:GetFocusedTextBox() then
+        return false
+    end
+    local ok = pcall(function()
+        keys:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+    end)
+    task.delay(hold or 0.05, function()
+        pcall(function()
+            keys:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+        end)
+    end)
+    return ok
+end
+
+return Input

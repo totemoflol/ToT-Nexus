@@ -16,11 +16,11 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Facility = require("Game/Facility")
+local Input = require("Game/Input")
 local Logger = require("Core/Logger")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 
 local WINDOW = 90 -- degrees the game accepts after the goal
 local EDGE = 4 -- degrees kept off the window's end
@@ -29,31 +29,6 @@ local SkillCheck = { pressed = 0, missed = 0, last = nil }
 local connection = nil
 local pressedFor = nil -- the circle's goal angle the key was pressed for
 local lastPin, lastStep = nil, 0
-
-local inputManager = nil
-local function keyManager()
-    if inputManager == nil then
-        local ok, service = pcall(game.GetService, game, "VirtualInputManager")
-        inputManager = ok and service or false
-    end
-    return inputManager or nil
-end
-
-local function press()
-    local manager = keyManager()
-    if not manager then
-        return false
-    end
-    local ok = pcall(function()
-        manager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-    end)
-    task.delay(0.05, function()
-        pcall(function()
-            manager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-        end)
-    end)
-    return ok
-end
 
 -- The angle at which to press: pure, so it can be checked on its own.
 function SkillCheck.pressAt(goal, aim, step)
@@ -76,12 +51,9 @@ local function frame()
     if pressedFor == goal or goal <= 0 then
         return
     end
-    if UserInputService:GetFocusedTextBox() then
-        return -- the key would go into the chat
-    end
     if pin >= SkillCheck.pressAt(goal, Config.get("skill.aim"), lastStep) and pin <= goal + WINDOW - EDGE then
         pressedFor = goal
-        if press() then
+        if Input.pressE() then
             SkillCheck.pressed += 1
             SkillCheck.last = ("pressed at %.0f of %.0f-%.0f"):format(pin, goal, goal + WINDOW)
         end
@@ -99,7 +71,7 @@ function SkillCheck.setEnabled(on)
     end
     pressedFor, lastPin, lastStep = nil, nil, 0
     if on then
-        if not keyManager() then
+        if not Input.available() then
             Logger.warn("Auto Skill Check: VirtualInputManager is not there on this executor")
             return
         end

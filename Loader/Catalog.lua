@@ -37,4 +37,11 @@ return {
         UniverseId = 10748155432,
         Accent = Color3.fromRGB(78, 228, 44),
     },
+    {
+        Name = "Flee the Facility",
+        About = "ESP, autofarm, skill checks and freeing",
+        Path = "Games/FTF/Main.lua",
+        PlaceIds = { 893973440 },
+        Accent = Color3.fromRGB(70, 150, 255),
+    },
 }

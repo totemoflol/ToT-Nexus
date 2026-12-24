@@ -170,7 +170,7 @@ local function gather(eye)
                 if Facility.isBeast(player) then
                     if Config.get("esp.beast") then
                         local power = round.power and round.power ~= "" and round.power or nil
-                        local state = power and (round.powerActive and power .. " on" or power) or "beast"
+                        local state = power and ("beast, " .. power .. (round.powerActive and " on" or "")) or "beast"
                         add(player, character, root, COLORS.beast, player.DisplayName, state, true, true)
                     end
                 elseif Config.get("esp.survivors") then

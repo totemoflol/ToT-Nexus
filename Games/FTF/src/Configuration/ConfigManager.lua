@@ -30,9 +30,13 @@ local DEFAULTS = {
     ["esp.tracers"] = false,
     ["esp.tracerfrom"] = "Bottom", -- or "Centre"
 
-    -- Survivor (Features/SkillCheck.lua, Features/Movement.lua)
+    -- Survivor (Features/SkillCheck.lua, Features/Autofarm.lua, Features/Movement.lua)
     ["skill.enabled"] = false,
     ["skill.aim"] = 50, -- % into the window where E is pressed
+    ["farm.enabled"] = false,
+    ["farm.mode"] = "Normal", -- "Normal" walks (pathfinding), "Blatant" teleports
+    ["farm.escape"] = true,
+    ["farm.avoid"] = true,
     ["move.walkspeed"] = false,
     ["move.speed"] = 20,
 
