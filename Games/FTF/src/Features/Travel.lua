@@ -2,10 +2,10 @@
     Features/Travel.lua
     Gets the character to a spot, by `farm.mode`:
       Blatant  sets the character there at once (a teleport)
-      Normal   walks a PathfindingService path that knows the map's windows (jumped through), vents (crawled through,
-               the crawl key held) and doors (opened with E when closed) and keeps away from the beast
-               (Game/NavLinks). While the beast is within 60 studs the path is worked out again every 2 s; a stuck
-               leg is worked out again too, up to 4 times, then it walks straight.
+      Normal   walks a path planned over the map's real geometry (Game/NavGrid): windows are double-jumped through,
+               vents crawled through (the crawl key held), closed doors opened with E, and cells near the beast cost
+               more. While the beast is within 60 studs the path is planned again every 2 s; a stuck leg is planned
+               again too, up to 4 times. When nothing is found it walks straight.
 
         Travel.to(position, stop) -> true when the character stands within REACH studs of it
         stop: optional function, true = give up now
@@ -16,17 +16,16 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Facility = require("Game/Facility")
 local Input = require("Game/Input")
+local NavGrid = require("Game/NavGrid")
 local NavLinks = require("Game/NavLinks")
 
 local Players = game:GetService("Players")
-local PathfindingService = game:GetService("PathfindingService")
 
 local REACH = 3.5 -- studs
 local STEP_LIMIT = 3 -- s to reach one waypoint
 local REPATHS = 4
 local BEAST_WATCH = 60 -- studs: closer than this, the path is worked out again every REPLAN s
 local REPLAN = 2
-local AROUND = { Vector3.zero, Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0), Vector3.new(0, 0, 3), Vector3.new(0, 0, -3) }
 
 local Travel = { lastRoute = "" }
 
@@ -130,7 +129,17 @@ end
 -- Crosses a link from where the character is to `target`.
 local function cross(kind, human, root, target, stop, from)
     if kind == "Window" then
-        return walkTo(human, root, target, stop, true, 3)
+        -- the sill is 4 studs up, a jump lifts 3.3: the game's double jump (a second Space while in the air)
+        human:MoveTo(target)
+        if not Input.press(Enum.KeyCode.Space) then
+            human.Jump = true
+        end
+        task.wait(0.3)
+        Input.press(Enum.KeyCode.Space)
+        return walkTo(human, root, target, stop, false, 3)
+    elseif kind == "jump" then
+        human.Jump = true
+        return walkTo(human, root, target, stop, false, 3)
     elseif kind == "Vent" then
         Input.hold(Enum.KeyCode.LeftShift, true)
         local ok = walkTo(human, root, target, stop, false, 6)
@@ -143,40 +152,22 @@ local function cross(kind, human, root, target, stop, from)
     return walkTo(human, root, target, stop)
 end
 
-local function compute(root, goal)
-    NavLinks.ensure(Facility.map())
-    NavLinks.placeBeast()
-    for _, offset in ipairs(AROUND) do
-        local path = PathfindingService:CreatePath({
-            AgentRadius = 1.5,
-            AgentHeight = 5,
-            AgentCanJump = true,
-            WaypointSpacing = 4,
-            Costs = NavLinks.COSTS,
-        })
-        local ok = pcall(function()
-            path:ComputeAsync(root.Position, goal + offset)
-        end)
-        if ok and path.Status == Enum.PathStatus.Success then
-            local points = path:GetWaypoints()
-            table.insert(points, { Position = goal, Action = Enum.PathWaypointAction.Walk, Label = "" })
-            return points
-        end
-    end
-    return nil
+local function beastPosition()
+    local beast = Facility.beast()
+    local theirs = beast and beast ~= Players.LocalPlayer and Facility.root(beast)
+    return theirs and theirs.Position or nil
 end
 
-local function describe(points)
+local function describe(steps)
     local counts = {}
-    for _, point in ipairs(points) do
-        local label = point.Label
-        if label and label ~= "" and point.Action == Enum.PathWaypointAction.Custom then
-            counts[label] = (counts[label] or 0) + 1
+    for _, step in ipairs(steps) do
+        if step.kind then
+            counts[step.kind] = (counts[step.kind] or 0) + 1
         end
     end
-    local text = #points .. " steps"
-    for label, count in pairs(counts) do
-        text ..= (", %d %s"):format(count, label:lower())
+    local text = #steps .. " steps"
+    for kind, count in pairs(counts) do
+        text ..= (", %d %s"):format(count, kind:lower())
     end
     return text
 end
@@ -188,34 +179,31 @@ local function pathTo(position, stop)
         if not root then
             return false
         end
-        local points = compute(root, goal)
-        Travel.lastRoute = points and describe(points) or "no path, walking straight"
-        points = points or { { Position = goal, Action = Enum.PathWaypointAction.Walk, Label = "" } }
+        NavLinks.ensure(Facility.map())
+        local steps, why = NavGrid.plan(root.Position, goal + Vector3.new(0, 3, 0), { beast = beastPosition() })
+        Travel.lastRoute = steps and describe(steps) or ("walking straight: " .. tostring(why))
+        steps = steps or { { position = goal } }
+        if stop and stop() or human.Health <= 0 then
+            return false
+        end
         local planned, again = os.clock(), false
-        for index, point in ipairs(points) do
-            if index > 1 or #points == 1 then
-                local before = points[index - 1]
-                local kind = before and before.Action == Enum.PathWaypointAction.Custom and before.Label or nil
-                local ok
-                if kind and kind ~= "" and kind ~= "Beast" then
-                    ok = cross(kind, human, root, point.Position, stop, before.Position)
-                else
-                    if point.Action == Enum.PathWaypointAction.Jump then
-                        human.Jump = true
-                    end
-                    ok = walkTo(human, root, point.Position, stop)
-                end
-                if stop and stop() or human.Health <= 0 then
-                    return false
-                end
-                if not ok then
-                    again = true -- stuck: a new path from here
-                    break
-                end
-                if os.clock() - planned > REPLAN and beastDistance(root) < BEAST_WATCH then
-                    again = true -- the beast moved: a new path around it
-                    break
-                end
+        for _, step in ipairs(steps) do
+            local ok
+            if step.kind then
+                ok = cross(step.kind, human, root, step.position, stop, root.Position)
+            else
+                ok = walkTo(human, root, step.position, stop)
+            end
+            if stop and stop() or human.Health <= 0 then
+                return false
+            end
+            if not ok then
+                again = true -- stuck: plan again from here
+                break
+            end
+            if os.clock() - planned > REPLAN and beastDistance(root) < BEAST_WATCH then
+                again = true -- the beast moved: a new way around it
+                break
             end
         end
         if not again and Travel.near(position) then

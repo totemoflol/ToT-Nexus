@@ -94,6 +94,7 @@ return function(launcher)
         window:SetMinimized(true)
     end
 
+    local app = {}
     local watch = VersionWatch.new({
         Number = Info.Version,
         VersionFile = Info.VersionFile,
@@ -102,6 +103,11 @@ return function(launcher)
         Say = Logger.info,
         -- not while the timing check is on the screen
         Ready = function()
+            if app.updateNow then
+                return true
+            elseif not Config.get("ui.autoupdate") then
+                return false -- Settings > Update Now starts it
+            end
             local timing = Facility.timing(game:GetService("Players").LocalPlayer)
             return not (timing and timing.circle.Visible)
         end,
@@ -112,7 +118,7 @@ return function(launcher)
     })
 
     local closed = false
-    local app = { watch = watch }
+    app.watch = watch
     function app.unload()
         if closed then
             return

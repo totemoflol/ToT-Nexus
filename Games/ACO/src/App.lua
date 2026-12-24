@@ -97,6 +97,7 @@ return function(launcher)
     end
 
     local runs = 0 -- finished when a new version was there
+    local app = {}
     local watch = VersionWatch.new({
         Number = Info.Version,
         VersionFile = Info.VersionFile,
@@ -107,6 +108,11 @@ return function(launcher)
             if waited < 0.1 then
                 runs = brain.info.runs
             end
+            if app.updateNow then
+                return true
+            elseif not Config.get("ui.autoupdate") then
+                return false -- Settings > Update Now starts it
+            end
             return not Config.get("auto.run") or brain.info.runs > runs or waited >= WAIT_MOST
         end,
         Handover = function()
@@ -116,7 +122,7 @@ return function(launcher)
     })
 
     local closed = false
-    local app = { watch = watch }
+    app.watch = watch
     function app.unload()
         if closed then
             return

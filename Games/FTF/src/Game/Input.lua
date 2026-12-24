@@ -41,6 +41,23 @@ function Input.pressE(hold)
     return ok
 end
 
+-- One short press of any key.
+function Input.press(key)
+    local keys = keyManager()
+    if not keys or UserInputService:GetFocusedTextBox() then
+        return false
+    end
+    local ok = pcall(function()
+        keys:SendKeyEvent(true, key, false, game)
+    end)
+    task.delay(0.05, function()
+        pcall(function()
+            keys:SendKeyEvent(false, key, false, game)
+        end)
+    end)
+    return ok
+end
+
 -- Holds a key down (true) or lets it go (false): LeftShift is the game's crawl key while held.
 function Input.hold(key, down)
     local keys = keyManager()

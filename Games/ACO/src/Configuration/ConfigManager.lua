@@ -29,6 +29,7 @@ local DEFAULTS = {
     ["auto.claims"] = true,
     ["auto.afk"] = true,
 
+    ["ui.autoupdate"] = true, -- start a new version from GitHub by itself (Loading/VersionWatch)
     ["ui.theme"] = "Neon",
     ["ui.animatedbg"] = true,
     ["ui.toggleicon"] = "ToT Hub",

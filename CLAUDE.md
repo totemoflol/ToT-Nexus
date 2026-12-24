@@ -135,6 +135,22 @@ Offline (`run.py cloneobby`, a small copy of the game with a trap bar): Walk and
 NOT seen live: the low lift over a trap (before it was the full arc, at z -205 in Room 2), Rooms 4 to 8, gear / rewards / chests through the
 switches, the start through the hub.
 
+## Flee the Facility (`Games/FTF/`, place 893973440), 2026-12-24
+
+Built like the Clone Obby: `Games/FTF/src` + the Bee Swarm window, `python3 Research/build.py FTF` -> `Games/FTF/Main.lua`; in the hub's catalog.
+Tabs Home, Visuals (ESP: computers, survivors, beast, freeze pods, exits; labels, tracers, range; Fullbright), Survivor (Autofarm, Auto Skill
+Check, Walk Speed, Beast Alert, Free Teammate / Free All, Anti AFK), Settings (Auto Update + Update Now). Arrows only on rows with settings (owner).
+Read from the game (client scripts decompiled on Delta, `Game/Facility.lua` has the names): stats in `Player.TempPlayerStatsModule` (IsBeast,
+Captured, Escaped, Ragdoll, OnTrigger, ActionInput, ActionProgress, TimingGoalPosition); a part named *Trigger + E does an action (ActionSign 10/11
+door, 12 exit, 20 hack, 30 trap, 31 free); the timing check passes when TimingPin is within [goal, goal+90] when E goes down (checked by the client).
+Screen blue 13,105,172 = not hacked, green 40,127,71 = hacked (watched turning green as ComputersLeft fell); ComputersLeft counts those still needed.
+A pod with somebody in it: PodTrigger ActionSign 31; the frozen character is not inside the pod model.
+Pathfinding: PathfindingService ignores links and modifiers a client makes (measured), so `Game/NavGrid.lua` plans its own (2-stud grid, overlap with
+collision group PLAYERS_BODIES, windows = double jump, vents = crawl with LeftShift, doors = E; beast cost). Gravity 196.2, JumpPower 36 (3.3 studs),
+window sills 4 studs up.
+Tested live (BJDHC1, Delta): ESP on three maps; Autofarm Normal walked to a computer and hacked to 86%, one timing check pressed at 179 of 135-225.
+NOT tested live: NavGrid (written after), Blatant, escaping, Free Teammate / Free All, Walk Speed, Fullbright, Auto Update.
+
 ## The badge (2026-12-23, owner)
 
 `Assets/ToT.png` (the owner's green T, cut to its circle) is the toggle button's and title bar's picture in every game except IPG. `UI/Picture.lua`

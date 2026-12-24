@@ -46,6 +46,7 @@ local DEFAULTS = {
     ["world.fullbright"] = false,
     ["misc.antiafk"] = true,
 
+    ["ui.autoupdate"] = true, -- start a new version from GitHub by itself (Loading/VersionWatch)
     ["ui.theme"] = "ToT",
     ["ui.animatedbg"] = true,
     ["ui.toggleicon"] = "ToT Hub",
