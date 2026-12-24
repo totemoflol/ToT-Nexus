@@ -160,6 +160,20 @@ studs, straight legs checked with a body Blockcast and floor samples, closed doo
 NOT tested live: windows, vents, climbs, the straight legs, the Blatant tween, Anti Slow, escaping, Free Teammate / Free All, Walk Speed, Fullbright,
 Auto Update.
 
+## Lumber Tycoon 2 (`Games/LT2/`, place 13822889), 2026-12-24
+
+Built like the obby: `Games/LT2/src` + the Bee Swarm window, `python3 Research/build.py LT2`; in the hub's catalog. Tabs Home, Gifts (Ball Opener, Anti AFK), Settings.
+Read live (BJDHC1, Delta; `Game/Gifts.lua` has the names): items are models in `workspace.PlayerModels` (ItemName, Type, Owner = ObjectValue, Main). Dragging
+(`PlayerGui.ItemDraggingGUI.Dragger`): `Interaction.ClientIsDragging:FireServer(item)` every 0.5 s gives the client the physics, a BodyPosition moves it; reach 11 studs.
+A gift opens with `Interaction.RemoteProxy:FireServer(gift.ButtonRemote_Main)` (prompt "Open Gift") and becomes a model "Box" at the same spot (PurchasedBoxItemName
+"TealBall", Type "Loose Item"); `Interaction.ClientInteracted:FireServer(box, "Open box")` gives the item (ItemName "TealBall"). Done once by hand on a 2020CGift_Teal.
+The owner's target, 2026CGift_White ("Gift of Pearlescence", hundreds on his plot), had NO ButtonRemote_Main on 2026-12-24: not openable yet. The Ball Opener watches
+every own gift in range for the button (ChildAdded) and presses it in that moment, then every 0.2 s until it is gone, then opens the box; one budget for all sends
+(`opener.rate`, default 150 a second, half a second of it at once). Range drawn as a sphere, outlines on the gifts. The game's reach is 9 studs; a server check of
+the distance is not known. Never touch the save slot: `LoadSaveClient` kicks and logs "Exploit" when its value is changed. No game script kicks for idling, so the
+long-session disconnect is Roblox's 20 minutes (Anti AFK: Idled + a click every 4 min).
+NOT run in the game at all (owner: no test): the whole script, the opener, the range view, the box opening on white gifts (assumed to work like the teal one).
+
 ## The badge (2026-12-23, owner)
 
 `Assets/ToT.png` (the owner's green T, cut to its circle) is the toggle button's and title bar's picture in every game except IPG. `UI/Picture.lua`

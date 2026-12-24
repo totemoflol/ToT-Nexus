@@ -20,7 +20,7 @@ local DEFAULTS = {
     ["opener.enabled"] = false,
     ["opener.range"] = 9, -- studs around the character
     ["opener.showrange"] = true,
-    ["opener.rate"] = 60, -- sends a second at most, all gifts and boxes together
+    ["opener.rate"] = 150, -- sends a second at most, all gifts and boxes together
     ["opener.boxes"] = true, -- also open the box a gift turns into (the ball comes out)
     ["opener.gifts"] = "White Gifts", -- or "All Gifts"
 

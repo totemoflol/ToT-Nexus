@@ -4,8 +4,8 @@
     one turns into, so the ball (the gift's contents) comes out. How the game opens them: Game/Gifts.lua.
 
     A gift can only be pressed once the game has given it its button (ButtonRemote_*): the 2026 white gifts had none on
-    2026-12-24. Every gift in range is watched for that button (ChildAdded) and pressed the moment it comes, then again every
-    PER_TARGET seconds until it is gone. All sends share one budget of `opener.rate` a second, spent frame by frame, so a burst
+    2026-12-24. Every gift in range is watched for that button (ChildAdded) and pressed in the moment it arrives on this client
+    (not a frame later), then again every PER_TARGET seconds until it is gone. All sends share one budget of `opener.rate` a second, spent frame by frame, so a burst
     of hundreds of gifts never floods the connection.
 
         Opener.setEnabled(on)    Opener.stats    Opener.inRange -> { gifts, boxes }
@@ -26,6 +26,7 @@ local PER_TARGET = 0.2 -- s between two presses of the same gift
 local BOX_EVERY = 0.25 -- s between two opens of the same box
 local BOX_NEAR = 3 -- studs: a box this near a gift that was opened came out of it
 local REMEMBER = 60 -- s an opened gift's spot is kept for its box
+local BURST = 0.5 -- s of the budget that may go out at once (when many gifts open together)
 
 local Opener = {
     stats = { sent = 0, giftsOpened = 0, boxesOpened = 0, ready = 0, waiting = 0, boxes = 0, perSecond = 0 },
@@ -52,6 +53,16 @@ local function root()
     return character and character:FindFirstChild("HumanoidRootPart")
 end
 
+local function send(remote, ...)
+    local ok = pcall(remote.FireServer, remote, ...)
+    if ok then
+        tokens -= 1
+        Opener.stats.sent += 1
+        table.insert(sentWindow, os.clock())
+    end
+    return ok
+end
+
 local function forget(gift)
     local entry = watched[gift]
     if entry then
@@ -66,10 +77,17 @@ local function watch(gift, part)
         return
     end
     local entry = { lastTry = 0, pressed = false, part = part }
-    -- the button arriving: try at once (the sender looks at lastTry)
+    -- the button arriving: pressed in the same moment, before the next frame (with budget left), else by the sender
     entry.connection = gift.ChildAdded:Connect(function(child)
-        if child.Name:sub(1, 13) == "ButtonRemote_" then
-            entry.lastTry = 0
+        if child.Name:sub(1, 13) ~= "ButtonRemote_" or not child:IsA("BindableEvent") then
+            return
+        end
+        entry.lastTry = 0
+        local proxy = running and tokens >= 1 and Gifts.remote("RemoteProxy")
+        if proxy then
+            entry.lastTry = os.clock()
+            entry.pressed = true
+            send(proxy, child)
         end
     end)
     entry.gone = gift.AncestryChanged:Connect(function(_, parent)
@@ -135,19 +153,9 @@ local function scan()
     Opener.stats.ready, Opener.stats.waiting, Opener.stats.boxes = ready, #gifts - ready, #openable
 end
 
-local function send(remote, ...)
-    local ok = pcall(remote.FireServer, remote, ...)
-    if ok then
-        tokens -= 1
-        Opener.stats.sent += 1
-        table.insert(sentWindow, os.clock())
-    end
-    return ok
-end
-
 local function step(dt)
     local rate = math.max(Config.get("opener.rate"), 1)
-    tokens = math.min(tokens + rate * dt, math.max(rate * 0.25, 1))
+    tokens = math.min(tokens + rate * dt, math.max(rate * BURST, 1))
     local now = os.clock()
     while sentWindow[1] and now - sentWindow[1] > 1 do
         table.remove(sentWindow, 1)
@@ -211,7 +219,7 @@ function Opener.setEnabled(on)
     if not Gifts.remote("RemoteProxy") then
         Logger.warn("Ball Opener: ReplicatedStorage.Interaction.RemoteProxy is not there")
     end
-    tokens = 0
+    tokens = math.max(Config.get("opener.rate") * BURST, 1) -- ready for a burst at once
     TaskManager:Loop("opener.scan", SCAN_EVERY, scan)
     sender = RunService.Heartbeat:Connect(function(dt)
         if not running then
