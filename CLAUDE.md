@@ -1820,6 +1820,17 @@ Live (BJDHC1, test build 17c509d): the saved Farm Best Field became Best For My 
 2483 pollen a second over 25 s; Best Blue / Red / White picked Pine Tree, Rose, Pumpkin. NOT seen live: a hive of one colour, 35+ bees, Mountain Top
 closed by the Mondo Chick with this choice.
 
+A planned bee looks like its honeycomb cell, 2026-12-24 (owner: "when players pick the bee it should show the bees honeycomb look, not a photo of the
+bee itself"): `Game/BeeLook.lua` (plate = BeeTypes RarityColor3, sign = FaceOutline, tint by ColorType: blue 3b8ed1, red f3492d, colourless 141417, Looker
+untinted; cells seen on the server go first) and `Game/HiveCells.lua`: an empty slot holds no parts in the game, so Cell, Backplate and Faceplate are
+copied from any hive's cell, dressed, and set into the slot 0.5 studs before a bee that is there (its LevelPart sign is switched off meanwhile and back
+on afterwards). Used by the Hive Editor and Show Plan On My Hive (`UI/HiveOverlay` keeps edges, names and buttons; draws the cell flat when no hive on
+the server has a bee). Faint in a slot that is not unlocked. The bee lists (`UI/BeePicker`) show the same cell in small; two columns in the editor.
+Offline scene `hiveeditor`. Full round 75 ok.
+Live (BJDHC1, test build 741f7ce, the editor's own buttons): Bumble in locked slot 1,7 and Tadpole over a Hasty Bee; the made Bumble has the same plate,
+sign, tint and rim as the real one; all 35 signs load, no name cut off; undone and closed, nothing left behind, plan as before. NOT seen: how it looks
+on the screen, Show Plan On My Hive with the new cells, a phone.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
