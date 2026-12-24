@@ -10,7 +10,8 @@
 
 local OffScreen = {}
 
-local FADING = { "BasePart", "Decal", "ParticleEmitter", "Trail", "Beam" } -- drawn things with a LocalTransparencyModifier
+-- everything drawn that has a LocalTransparencyModifier
+local FADING = { "BasePart", "Decal", "ParticleEmitter", "Trail", "Beam", "Fire", "Smoke", "Sparkles" }
 
 local hidden = {} -- instance -> { Count = 1, Before = { [object] = what it was } }
 

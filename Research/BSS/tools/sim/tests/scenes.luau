@@ -1483,10 +1483,12 @@ function SCENES.hiveeditor()
         local body = world.mk("Part", { Name = name, Anchored = true, CanCollide = false }, bees)
         world.mk("Decal", { Name = "FaceTexture" }, body)
         world.mk("Trail", { Name = "Trail" }, body)
+        world.mk("Fire", { Name = "Fire" }, world.mk("Attachment", { Name = "FireAttachment" }, body)) -- a Fire Bee's
         return body
     end
     local function onScreen(body)
         return body.LocalTransparencyModifier < 1 or body.FaceTexture.LocalTransparencyModifier < 1 or body.Trail.LocalTransparencyModifier < 1
+            or body.FireAttachment.Fire.LocalTransparencyModifier < 1
     end
     local first = flying("Hasty")
     first.Trail.LocalTransparencyModifier = 0.25
@@ -1570,7 +1572,8 @@ function SCENES.hiveeditor()
     tap(SIM.named(panel, "Done"))
     SIM.run(3)
     SIM.check("no cell stays, every bee is back", camera:FindFirstChild("HivePlanCells") == nil and allDrawn())
-    SIM.check("the flying ones too, as they were", first.LocalTransparencyModifier == 0 and first.FaceTexture.LocalTransparencyModifier == 0 and first.Trail.LocalTransparencyModifier == 0.25)
+    SIM.check("the flying ones too, as they were", first.LocalTransparencyModifier == 0 and first.FaceTexture.LocalTransparencyModifier == 0 and first.Trail.LocalTransparencyModifier == 0.25
+        and first.FireAttachment.Fire.LocalTransparencyModifier == 0)
     SIM.check("done: window, camera and farming are back", window.Visible and camera.CameraType == Enum.CameraType.Custom and not Editor.isOpen() and not World.held())
     SIM.run(6)
     SIM.check("not held any more", Runner.current() ~= nil and Runner.current().Name ~= "Hive Editor")
