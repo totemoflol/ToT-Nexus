@@ -200,7 +200,7 @@ function Dispensers.timers()
     return list
 end
 
--- "Wealth Clock: ready" style lines for the Toys tab.
+-- "Wealth Clock: ready" style lines for the Dispensers window.
 function Dispensers.describe()
     local lines = {}
     for _, toy in ipairs(Dispensers.timers()) do
@@ -208,7 +208,7 @@ function Dispensers.describe()
         table.insert(lines, toy.Name .. ": " .. state)
     end
     if #lines == 0 then
-        return "No toys selected (or Toys is off)"
+        return "Nothing is ticked, or Dispensers is off"
     end
     return table.concat(lines, "\n")
 end

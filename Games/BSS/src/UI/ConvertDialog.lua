@@ -7,7 +7,7 @@
         ConvertDialog.offer(window, playerName)                  -- once per player: there are Atlas configs
 
     The offer comes when the window is open and nothing else lies over it. Whatever the answer, it is
-    not asked again; Config > Atlas Configs does the same at any time.
+    not asked again; Settings > Create And Rename does the same at any time.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)

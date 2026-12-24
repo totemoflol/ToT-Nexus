@@ -34,6 +34,23 @@ function Util.formatNumber(value)
     return (negative and "-" or "") .. tostring(math.floor(magnitude * 100) / 100) .. SUFFIXES[index]
 end
 
+-- "1.5b" -> 1.5e9, "500 M" -> 5e8, "12000" -> 12000; nil for anything else.
+function Util.parseNumber(text)
+    local number, suffix = string.match(string.lower(tostring(text)), "^%s*([%d%.,]+)%s*(%a*)%s*$")
+    number = number and tonumber((string.gsub(number, ",", "")))
+    if not number then
+        return nil
+    elseif suffix == "" then
+        return number
+    end
+    for index, known in ipairs(SUFFIXES) do
+        if string.lower(known) == suffix then
+            return number * 1000 ^ index
+        end
+    end
+    return nil
+end
+
 -- 3725 -> "1h 2m 5s"
 function Util.formatDuration(seconds)
     seconds = math.max(0, math.floor(tonumber(seconds) or 0))

@@ -4,7 +4,7 @@
     Atlas's UI.
 
     Change colours here, or add a theme to `Theme.Themes` (and `Theme.Order`)
-    and it appears in Special > Appearance > Theme. Theme.apply(name) changes
+    and it appears in Settings > Theme. Theme.apply(name) changes
     the whole window live: colours bound to a palette key (Theme.bind, or
     "@Key" in Create), glass surfaces (Theme.glass), dressing functions
     (Theme.style) and, between the Classic and the Modern style, sizes

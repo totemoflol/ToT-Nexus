@@ -89,7 +89,7 @@ function TokenKinds.options()
     return list
 end
 
--- Rares List (Debug > Detected Features): stickers and every item but honey.
+-- Rare Tokens (Settings > Risky): stickers and every item but honey.
 function TokenKinds.rareOptions()
     local list = { "Sticker" }
     for _, entry in ipairs(ITEMS) do

@@ -7,6 +7,7 @@
         UI/Tab           a tab's button and page
         UI/Section       a folder of controls
         UI/Controls/*    one file per control
+        UI/Panel         a mini window over it, with the settings of one feature
         UI/Tooltip       the description box behind every "?"
         UI/Search        what the search box shows
         UI/Chrome        shadow, border and the animated scene behind the window
@@ -85,6 +86,8 @@ function Library.new(options)
     self.Tabs = {}
     self.TabsByName = {}
     self.Controls = {} -- what the search looks through (UI/Search)
+    self.Panels = {} -- every mini window, built or not (UI/Panel)
+    self.Layers = {} -- the panels that are open, the top one last
     self.Hidden = {} -- frames hidden on purpose -> true
     self.Query = ""
     self.MissingFrames = {} -- Atlas features ToT Hub lacks ("!" controls and folders)
@@ -127,6 +130,7 @@ function Library.new(options)
         content.Position = UDim2.fromOffset(sizes.SidebarWidth, sizes.TopBarHeight)
         content.Size = UDim2.new(1, -sizes.SidebarWidth, 1, -sizes.TopBarHeight)
     end)
+    Search.build(self)
     self:_buildOverlay()
     self:_buildGrip()
     self.Toggle = ToggleButton.build(self, hud)
@@ -154,9 +158,26 @@ function Library.new(options)
     return self
 end
 
--- Pickers and other panels over the window -------------------------------------
+-- Panels over the window: mini windows, pickers, questions -----------------------
 function Window:_buildOverlay()
-    self.Overlay = Create("TextButton", {
+    self.ClosedPanels = Create("Frame", { -- mini windows that were opened before wait here
+        Name = "ClosedPanels",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+        Visible = false,
+        Parent = self.Main,
+    })
+end
+
+--[[
+    Dims the window and shows the panel build(overlay) makes. One that is opened while another is there
+    lies on it. A press beside it closes it. `keep`: it is not destroyed then, but kept for the next time.
+    self.OverlayPanel is the top one.
+]]
+function Window:OpenOverlay(build, onClose, keep)
+    self:HideTooltip()
+    local layer = { Closed = onClose, Keep = keep }
+    layer.Dim = Create("TextButton", {
         Name = "Overlay",
         Active = true,
         AutoButtonColor = false,
@@ -165,35 +186,44 @@ function Window:_buildOverlay()
         BorderSizePixel = 0,
         Size = UDim2.fromScale(1, 1),
         Text = "",
-        Visible = false,
-        ZIndex = 20,
+        ZIndex = 20 + #self.Layers,
         Parent = self.Main,
     }, { Create.corner("WindowCorner") })
-    self.Overlay.MouseButton1Click:Connect(function()
-        self:CloseOverlay()
+    layer.Dim.MouseButton1Click:Connect(function()
+        self:CloseOverlay(layer.Panel)
     end)
+    Animate.tween(layer.Dim, { BackgroundTransparency = 0.4 }, 0.15)
+    table.insert(self.Layers, layer)
+    layer.Panel = build(layer.Dim)
+    self.OverlayPanel = layer.Panel
 end
 
--- Dims the window and shows the panel build(overlay) makes; a press beside it closes it.
-function Window:OpenOverlay(build, onClose)
-    self:CloseOverlay()
-    self:HideTooltip()
-    self.Overlay.Visible = true
-    Animate.tween(self.Overlay, { BackgroundTransparency = 0.4 }, 0.15)
-    self.OverlayPanel = build(self.Overlay)
-    self.OnOverlayClosed = onClose
-end
-
-function Window:CloseOverlay()
-    local panel, onClose = self.OverlayPanel, self.OnOverlayClosed
-    self.OverlayPanel, self.OnOverlayClosed = nil, nil
-    if panel then
-        panel:Destroy()
-        self.Overlay.Visible = false
-        self.Overlay.BackgroundTransparency = 1
-        if onClose then
-            onClose()
+-- Closes the top panel, or `panel` and whatever lies on it.
+function Window:CloseOverlay(panel)
+    local first = #self.Layers
+    for index, layer in ipairs(self.Layers) do
+        if layer.Panel == panel then
+            first = index
         end
+    end
+    for index = #self.Layers, math.max(first, 1), -1 do
+        local layer = table.remove(self.Layers)
+        local below = self.Layers[index - 1]
+        self.OverlayPanel = below and below.Panel or nil
+        if layer.Keep and layer.Panel then
+            layer.Panel.Parent = self.ClosedPanels
+        end
+        layer.Dim:Destroy()
+        if layer.Closed then
+            layer.Closed()
+        end
+    end
+    self:HideTooltip()
+end
+
+function Window:CloseOverlays()
+    if #self.Layers > 0 then
+        self:CloseOverlay(self.Layers[1].Panel)
     end
 end
 
@@ -248,13 +278,19 @@ function Window:PixelScale()
     return math.max(self.Scale.Scale, 0.01)
 end
 
+-- px kept free on the right for the round button while it stands there.
+function Window:_buttonRoom()
+    return self.Toggle.Enabled and not self.Toggle.Chosen and ToggleButton.ROOM or SCREEN_MARGIN
+end
+
 -- Shrinks the window to a small screen and applies the user's own scale; its middle stays.
 function Window:UpdateScale()
     local screen, size = self.Gui.AbsoluteSize, self.Size
     local fit, most = 1, math.huge
     if screen.X > 1 and screen.Y > 1 then
+        local width = screen.X - SCREEN_MARGIN - self:_buttonRoom()
         most = math.min((screen.X - SCREEN_MARGIN) / size.X, (screen.Y - SCREEN_MARGIN) / size.Y)
-        fit = math.min(1, (screen.X - 2 * SCREEN_MARGIN) / size.X, (screen.Y - 2 * SCREEN_MARGIN) / size.Y)
+        fit = math.min(1, width / size.X, (screen.Y - 2 * SCREEN_MARGIN) / size.Y)
     end
     local scale = math.max(0.4, math.min(fit * self.UserScale, most))
     local change = (self.Scale.Scale - scale) / 2
@@ -294,9 +330,15 @@ function Window:_put(place)
     self.Main.Position = place
 end
 
+-- The middle of the screen, moved to the left when the round button needs the room.
+function Window:_middle()
+    local screen, size = self.Gui.AbsoluteSize, self.Size * self.Scale.Scale
+    local left = math.min((screen.X - size.X) / 2, screen.X - self:_buttonRoom() - size.X)
+    return UDim2.new(0.5, math.floor(left - screen.X / 2), 0.5, -math.floor(size.Y / 2))
+end
+
 -- The middle of the screen, or where they were left last time.
 function Window:_restorePlaces()
-    local size = self.Size * self.Scale.Scale / 2
     local places = {}
     if self.State then
         for _, key in ipairs({ "window", "button" }) do
@@ -306,15 +348,17 @@ function Window:_restorePlaces()
             end
         end
     end
-    self:_put(places.window or UDim2.new(0.5, -math.floor(size.X), 0.5, -math.floor(size.Y)))
     if places.button then
         self.Toggle:Choose(places.button)
+        self:UpdateScale() -- it needs no room beside the window
     end
+    self.PlacedByHand = places.window ~= nil
+    self:_put(places.window or self:_middle())
     self:_keepOnScreen()
 end
 
 function Window:_keepOnScreen()
-    self:_put(Drag.clamp(self.Main, self.Place))
+    self:_put(Drag.clamp(self.Main, self.PlacedByHand and self.Place or self:_middle()))
     if self.Toggle.Chosen then
         self.Toggle:Choose(Drag.clamp(self.Toggle.Button, self.Toggle.Button.Position))
     else
@@ -327,6 +371,7 @@ function Window:_rememberPlace(key, frame)
     local place = frame.Position
     if key == "window" then
         self.Place = place
+        self.PlacedByHand = true
         self.Toggle:Place()
     end
     if self.State then
@@ -360,11 +405,8 @@ function Window:SetVisible(visible)
         if self.SelectedTab then
             self.SelectedTab:_refresh()
         end
-    else
-        self:CloseOverlay()
-        if self.SearchBox:IsFocused() then
-            self.SearchBox:ReleaseFocus()
-        end
+    elseif self.SearchBox:IsFocused() then
+        self.SearchBox:ReleaseFocus()
     end
     self:_updateMotion()
     self.Toggle:Update()
@@ -392,7 +434,7 @@ function Window:SetMinimized(minimized)
     end
     self.Minimized = minimized
     self:HideTooltip()
-    self:CloseOverlay()
+    self:CloseOverlays()
     self.Grip.Visible = not minimized
     self.TitleBar:SetCollapsed(minimized)
     Animate.tween(self.Main, { Size = UDim2.fromOffset(self.Size.X, minimized and Theme.Sizes.TitleBarHeight or self.Size.Y) }, 0.2)
@@ -404,7 +446,7 @@ function Window:SetMinimized(minimized)
 end
 
 -- Lite Mode: no turning rings, no turning border shine (the animated background follows
--- ui.animatedbg and Lite, see Tabs/Special).
+-- ui.animatedbg and Lite, see UI/Preferences).
 function Window:SetLite(enabled)
     Logo.Still = enabled == true
     self.Chrome:SetAnimated(enabled ~= true)
@@ -447,7 +489,7 @@ function Window:_trackMissing(frame)
     end
 end
 
--- Shows or hides every "!" control and folder (Debug > Show Missing Features).
+-- Shows or hides every "!" control and folder (ui.showmissing).
 function Window:SetShowMissing(show)
     show = show ~= false
     if show == self.ShowMissing then
@@ -455,11 +497,7 @@ function Window:SetShowMissing(show)
     end
     self.ShowMissing = show
     for _, frame in ipairs(self.MissingFrames) do
-        self.Hidden[frame] = not show or nil
-        frame.Visible = show
-    end
-    if self.Query ~= "" then
-        Search.run(self, self.Query)
+        Search.setShown(self, frame, show)
     end
 end
 
@@ -499,6 +537,12 @@ end
 
 function Window:Filter(query)
     Search.run(self, query)
+end
+
+function Window:ClearSearch()
+    if self.Query ~= "" then
+        self.SearchBox.Text = "" -- (its text runs the search)
+    end
 end
 
 function Window:Destroy()

@@ -1,7 +1,7 @@
 --[[
     Features/Misc/FollowPlayer.lua
     Atlas "Follow Player" (Farming > Follow Player): follows another player
-    in the server, walking or tweening as set in Config > Movement
+    in the server, walking or tweening as set in Settings > Movement
     (vars.movement). It stops following while that player is in a field
     on the blacklist, and Autofarm takes over again.
 

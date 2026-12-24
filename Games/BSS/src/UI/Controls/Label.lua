@@ -60,7 +60,6 @@ return function(section, options)
         label.TextSize = options.Sub and modern and sizes.SmallTextSize or sizes.LabelTextSize
     end)
     Theme.style(label, render)
-    section:_register(label, text)
 
     function control:Set(newText)
         newText = tostring(newText)

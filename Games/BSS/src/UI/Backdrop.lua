@@ -22,7 +22,7 @@
     and a thin lens streak (all white, tinted with ImageColor3). Moving
     parts use looping tweens (run by the engine) and short-lived particles;
     nothing new is spawned while the window is hidden or collapsed, and
-    with animation off (Special > Appearance) only the still picture is drawn.
+    with animation off (Settings > Look) only the still picture is drawn.
 
         local backdrop = Backdrop.new(parent, gui) -- see UI/Chrome
         backdrop:Set(Theme.current().Backdrop) -- nil = no backdrop
@@ -925,7 +925,7 @@ function Backdrop:Set(spec)
     end
 end
 
--- Animation on/off (Special > Appearance > Animated Background). Off draws
+-- Animation on/off (Settings > Look > Animated Background). Off draws
 -- the still picture only.
 function Backdrop:SetAnimated(animated)
     animated = animated ~= false

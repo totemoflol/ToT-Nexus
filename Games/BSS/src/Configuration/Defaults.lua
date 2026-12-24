@@ -39,7 +39,7 @@ return {
         autosprinkler = true,
         sprinklerpos = "Center", -- one-sprinkler spot: Top / Center / Bottom (Atlas)
         movement = "Walk", -- how to move inside the field: Walk / Tween
-        -- Farm Settings target types (Game/Tokens.lua); defaults are Atlas's
+        -- what the farmer goes for (Game/Tokens.lua); defaults are Atlas's
         -- default.json values
         farmballoons2 = false,
         farmleaves = false,
@@ -281,7 +281,7 @@ return {
 
     toys = {
         enabled = true, -- master switch for dispensers, toys and boosters
-        list = {}, -- the toys to use; Atlas has one toggle per toy (Toys tab)
+        list = {}, -- the toys to use; Atlas has one toggle per toy
         onlyneeded = true, -- with Auto Progression, skip dispensers the route has no use for
         usebooster = false, -- also use field boosters
         boosters = {
@@ -396,7 +396,7 @@ return {
     },
 
     special = {
-        lite = false, -- Lite Mode: reversible heavy optimisation (Special tab)
+        lite = false, -- Lite Mode: reversible heavy optimisation
         fpslimit = 0, -- frames a second at most; 0 = no limit
     },
     ui = {
@@ -411,12 +411,12 @@ return {
         width = 790, -- window size in pixels, Atlas's size (resize from the bottom-right corner)
         height = 420,
         debuglog = false,
-        console = false, -- show the floating ToT Hub Console window (Debug tab)
-        showmissing = true, -- show Atlas features ToT Hub lacks, marked "!" (Debug tab)
-        stopkey = "None", -- key that flips Stop Everything (Config > Interface)
+        console = false, -- show the floating ToT Hub Console window
+        showmissing = true, -- show Atlas features ToT Hub lacks, marked "!"
+        stopkey = "None", -- key that flips Stop Everything
         folders = {}, -- folders you opened or closed: { ["Tab/Folder"] = "open" | "closed" }
         windowplace = {}, -- where you dragged the window: { x scale, x px, y scale, y px }
-        buttonplace = {}, -- the same for the toggle button
+        buttonspot = {}, -- the same for the toggle button (buttonplace until 2026-12-24: old places were at the top, under things)
     },
 
     sprouts = {
@@ -438,7 +438,7 @@ return {
         distance = 8, -- studs to keep from the player
     },
 
-    -- Debug > Detected Features (Features/Farming/FastTween.lua): flights at 300 studs/s.
+    -- Settings > Risky (Features/Farming/FastTween.lua): flights at 300 studs/s.
     -- Atlas calls these detected: they can get the player kicked.
     detected = {
         alone = false, -- fly to them with Autofarm off too, in the field you stand in

@@ -1,6 +1,6 @@
 --[[
     Features/Misc/FpsLimit.lua
-    FPS Limit (Special > Lite, special.fpslimit; 0 = none). Several accounts on one device: each client
+    FPS Limit (Settings > Performance, special.fpslimit; 0 = none). Several accounts on one device: each client
     takes all it can get, so the one in front runs at 60 and the others crawl. With a limit each, the
     device has something left for all of them. Not below 10: Roblox simulates at most 1/15 s per frame,
     so under 15 frames a second everything on the client slows down.

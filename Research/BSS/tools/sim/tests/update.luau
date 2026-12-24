@@ -2,8 +2,12 @@
 SIM.layoutEvery = 0
 DIST = true
 local ROOT = "https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/BSS/"
-local BUNDLE = ROOT .. (BETA and "Test" or "dist") .. "/ToTHub.lua"
-local VERSION = ROOT .. "src/Configuration/Version.lua"
+-- each build has its own number
+local BUNDLE, OTHER_BUNDLE = ROOT .. (BETA and "Test" or "dist") .. "/ToTHub.lua", ROOT .. (BETA and "dist" or "Test") .. "/ToTHub.lua"
+local VERSION, OTHER_VERSION = ROOT .. "src/Configuration/Version.lua", ROOT .. "Test/Version.lua"
+if BETA then
+    VERSION, OTHER_VERSION = OTHER_VERSION, VERSION
+end
 local GOOD = "99.0.1"
 local plain, asked = SIM.http, {}
 local current = plain[BUNDLE]
@@ -76,6 +80,14 @@ function CASES.new()
     SIM.check("nothing is handed on for good", getgenv().AtlasXUpdate == nil and getgenv().AtlasXBadVersion == nil)
     minutes(20)
     SIM.check("and stays", getgenv().AtlasX == handle)
+end
+
+-- the test build gets something new: the normal one goes on, and the other way round
+function CASES.other()
+    plain[OTHER_VERSION] = plain[OTHER_VERSION]:gsub('return "[%d%.]+"', 'return "' .. GOOD .. '"')
+    plain[OTHER_BUNDLE] = plain[OTHER_BUNDLE]:gsub(number:gsub("%.", "%%."), GOOD, 1)
+    minutes(20)
+    SIM.check("another build's version is not ours", running() == number and asked[OTHER_VERSION] == nil and asked[BUNDLE] == nil and asked[VERSION] >= 3)
 end
 
 -- a hidden window stays hidden, Stop Everything stays on
@@ -169,7 +181,7 @@ end
 
 -- what another account on the device found counts too
 function CASES.shared()
-    FILESYS["AtlasX/cache/version.json"] = '{"version":"' .. GOOD .. '","at":' .. os.time() .. "}"
+    FILESYS[(BETA and "AtlasXBeta" or "AtlasX") .. "/cache/version.json"] = '{"version":"' .. GOOD .. '","at":' .. os.time() .. "}"
     plain[BUNDLE] = numbered(GOOD)
     SIM.run(110, 1 / 10)
     SIM.check("it did not ask itself", running() == GOOD and asked[VERSION] == nil)

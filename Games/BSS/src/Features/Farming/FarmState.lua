@@ -19,7 +19,7 @@ local overrides = {} -- source -> { field, priority, reason }
 local noConvert = {} -- source -> true
 
 -- Extra target kinds (Tokens kinds) and token names (Game/TokenKinds) a quest wants farmed
--- while its task is being done (Quest Settings: Farm Blooms, Farm Rage Tokens).
+-- while its task is being done (Quests > Farm Quests: Blooms, Rage Tokens).
 FarmState.questKinds = {} -- kind -> true
 FarmState.questTokens = {} -- token name -> true
 

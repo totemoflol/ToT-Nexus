@@ -1,6 +1,7 @@
 --[[
     Configuration/Info.lua
-    Project identity. The version is in Configuration/Version.lua: the build raises it.
+    Project identity. The version is in Configuration/Version.lua: the build writes it, and puts the test
+    build's own number there in the test build.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -24,7 +25,7 @@ return {
     -- Where this build is downloaded from (Auto Rejoin and Loading/Updater start it again), and the version
     -- it has there.
     Address = ROOT .. (BETA and "Test/ToTHub.lua" or "dist/ToTHub.lua"),
-    VersionAddress = ROOT .. "src/Configuration/Version.lua",
+    VersionAddress = ROOT .. (BETA and "Test/Version.lua" or "src/Configuration/Version.lua"),
     -- Game the feature set targets (Bee Swarm Simulator place id).
     PlaceIds = { 1537690962 },
 }

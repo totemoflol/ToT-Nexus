@@ -1,6 +1,6 @@
 --[[
     Features/Misc/Honeystorm.lua
-    Debug > Anti Lag, both undone when switched off:
+    Settings > Less Lag, both undone when switched off:
 
       antilag.removehoney  Remove Honey Tokens: plain honey tokens are never drawn
       antilag.honeystorm   Anti Honeystorm: no fog, and no honey tokens while a Honeystorm runs

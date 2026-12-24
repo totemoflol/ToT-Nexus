@@ -1,6 +1,6 @@
 --[[
     Features/Farming/FastTween.lua
-    Debug > Detected Features: Fast Shower Tween, Fast Coconut Tween, Fast
+    Settings > Risky: Fast Shower Tween, Fast Coconut Tween, Fast
     Tween To Rares.
 
     While one is on, Autofarm flies (Atlas's fast tween: the same AlignPosition

@@ -74,7 +74,7 @@ function Autofarm.currentField()
     return Autofarm.chosenField(nil)
 end
 
--- Target kinds enabled in Farm Settings (Game/Tokens.lua SettingKeys).
+-- Target kinds switched on under Go For (Game/Tokens.lua SettingKeys).
 -- Read at most every KINDS_TTL seconds: the loops below ask every frame, and
 -- each answer was a new table plus ~20 settings reads.
 local KINDS_TTL = 0.3

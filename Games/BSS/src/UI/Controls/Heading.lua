@@ -1,6 +1,6 @@
 --[[
     UI/Controls/Heading.lua
-    A small title with a fine line after it, for the parts of a long card. Hidden while searching.
+    A small title with a fine line after it, for the parts of a long card.
 
         section:AddHeading("Precise")
 ]]
@@ -39,6 +39,5 @@ return function(section, text)
     Theme.layout(frame, function(_, sizes)
         frame.Size = UDim2.new(1, -sizes.SliderInset, 0, 17)
     end)
-    section:_register(frame, "")
     return { Frame = frame }
 end

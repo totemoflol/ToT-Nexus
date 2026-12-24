@@ -112,7 +112,7 @@ local YOURSELF = {
     { "amulet.moon4", "Rolling Moon Amulets" },
     { "toys.stackselect", "The stickers for the Sticker Stack", "toys.stickerstacker" },
     { "misc.follow", "Following a player (type the name)" },
-    { "autofarm.farmposenabled", "Standing on one spot (Farming > Stand and Face)" },
+    { "autofarm.farmposenabled", "Standing on one spot (Farming > Stand Still)" },
     { "autoquest.oldtool", "The collector for quests" },
     { "misc.custompatterns", "Your own patterns" },
 }

@@ -1,6 +1,6 @@
 --[[
     UI/Console.lua
-    The floating console (Atlas's "Show Atlas Console", Debug > Show Console): ToT Hub's log in a
+    The floating console (Atlas's "Show Atlas Console", Settings > Console > Show Console): ToT Hub's log in a
     window of its own that can be dragged.
 
     It holds a Frame named "Console" with a ScrollingFrame named "ScrollingFrame" and one TextLabel

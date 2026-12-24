@@ -1,9 +1,9 @@
 --[[
     Loading/Updater.lua
-    Keeps ToT Hub on the version GitHub has. While it runs it looks at the version file of the main branch
-    (src/Configuration/Version.lua) every CHECK_EVERY seconds. When that names another version than this
-    copy's, the new build is started in its place: it ends this copy the way Reload does, so the config is
-    saved and the new copy goes on with the same one.
+    Keeps ToT Hub on the version GitHub has. While it runs it looks at its build's version file on the main
+    branch (Info.VersionAddress; the test build has its own and gets everything first) every CHECK_EVERY
+    seconds. When that names another version than this copy's, the new build is started in its place: it ends
+    this copy the way Reload does, so the config is saved and the new copy goes on with the same one.
 
     Before this copy lets go:
       * the new build is downloaded, is the one that was announced, and compiles. GitHub hands out copies up
@@ -16,7 +16,7 @@
     goes into getgenv().AtlasXBadVersion). A lower number counts too, for taking a version back, but only
     after OLDER_FOR seconds: until then it can be an old copy.
 
-    Accounts on one device share the answer (AtlasX/cache/version.json): GitHub limits how often one
+    Accounts on one device share the answer (cache/version.json of the build's folder): GitHub limits how often one
     address may ask. getgenv().AtlasXOptions = { AutoUpdate = false } before starting keeps a copy as it is.
 ]]
 
@@ -41,7 +41,7 @@ local RETRY, RETRIES = 90, 4 -- s to the next look while GitHub still hands out 
 local OLDER_FOR = 900
 local WAIT_MOST = 600
 local ANSWER_SECONDS = 90
-local NOTE = Info.MainFolder .. "/cache/version.json"
+local NOTE = Info.Folder .. "/cache/version.json"
 local HARMLESS = { Autofarm = true, ["Following player"] = true } -- jobs a restart may interrupt
 
 local status = "Looks for a new version every few minutes"
@@ -119,7 +119,7 @@ end
 
 local function goodMoment(window)
     local job = Runner.current()
-    return (job == nil or HARMLESS[job.Name] == true) and window.OverlayPanel == nil
+    return (job == nil or HARMLESS[job.Name] == true) and (window.OverlayPanel == nil or not window.Visible)
         and Services.UserInputService:GetFocusedTextBox() == nil
 end
 

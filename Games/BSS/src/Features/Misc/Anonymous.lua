@@ -1,6 +1,6 @@
 --[[
     Features/Misc/Anonymous.lua
-    Anonymous Mode (Debug tab, setting misc.anonymous): the player's own
+    Anonymous Mode (Settings > Tools, misc.anonymous): the player's own
     username and display name are shown as "X" wherever the game writes them,
     so a screenshot or a stream does not give the account away. Only the text
     on this client changes; nothing is sent to the game.

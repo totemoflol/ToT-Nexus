@@ -8,7 +8,8 @@
 
     A split tab has two columns that scroll on their own.
 
-        tab:AddSection("Autofarm", right, collapsed)
+        tab:AddCard("Autofarm", right)                  -- always open
+        tab:AddSection("Autofarm", right, collapsed)    -- a folder with an arrow
         tab:Loop("home.status", 1, fn)     -- runs only while the tab is on screen
 ]]
 
@@ -46,18 +47,6 @@ local function buildButton(self, order)
         TextTruncate = Enum.TextTruncate.AtEnd,
         Parent = button,
     })
-    self.Count = Create.text({ -- how many matches a search has here
-        Name = "Count",
-        Text = "",
-        Font = Theme.Fonts.Bold,
-        TextSize = 11,
-        TextColor3 = "@Good",
-        TextXAlignment = Enum.TextXAlignment.Right,
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -7, 0, 0),
-        Size = UDim2.new(0, 24, 1, 0),
-        Parent = button,
-    })
     self.Indicator = Create("Frame", {
         Name = "Indicator",
         BorderSizePixel = 0,
@@ -82,6 +71,7 @@ local function buildButton(self, order)
         self:_paint(true)
     end)
     button.MouseButton1Click:Connect(function()
+        window:ClearSearch()
         self:Select(true)
         if window.State then
             window.State.set("tab", "selected", self.Name)
@@ -176,11 +166,7 @@ function Tab:_paint(animate)
     end
 end
 
-function Tab:SetCount(count)
-    self.Count.Text = count and tostring(count) or ""
-end
-
--- Opens the tab. `animate` (a click, a search): the page slides up into place.
+-- Opens the tab. `animate` (a click, a search result): the page slides up into place.
 function Tab:Select(animate)
     local window = self.Window
     local previous = window.SelectedTab
@@ -237,5 +223,13 @@ function Tab:AddSection(name, right, collapsed, options)
     return section
 end
 Tab.AddFolder = Tab.AddSection -- Atlas name
+
+-- A card that is always open: rows of features, each with its details in a mini window (UI/Panel).
+function Tab:AddCard(name, right)
+    Pacer.step()
+    local section = Section.new(self, name, (right and self.Right) or self.Left, false, { Fixed = true })
+    table.insert(self.Sections, section)
+    return section
+end
 
 return Tab

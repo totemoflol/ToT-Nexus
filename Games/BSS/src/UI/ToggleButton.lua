@@ -1,10 +1,11 @@
 --[[
     UI/ToggleButton.lua
-    The round button that opens and hides the window (needed on phones), at the top of the screen
-    where Atlas puts its own [Atlas shot]. Drag it anywhere: it stays there next time. Until then it
-    keeps off the window: on a small screen it stands beside it, and when there is no room at all it
-    waits until the window is hidden. It lives in its own ScreenGui, so its turning ring never makes
-    the game redraw the whole window.
+    The round button that opens and hides the window (needed on phones). It starts at the right edge of
+    the screen, a little above the middle: the game's menus are on the left and the jump button of a phone
+    is further down. The window leaves room for it (Library), so the two never cover each other; a window
+    that was dragged over that place sends it to the left edge. Drag it anywhere: it stays there next
+    time. It lies on top of everything and in its own ScreenGui, so its turning ring never makes the game
+    redraw the whole window.
 
         local toggle = ToggleButton.build(window, hud)
         toggle:SetIcon("Windy Bee")      -- a name from Logo.Icons
@@ -26,16 +27,18 @@ local ToggleButton = {}
 ToggleButton.__index = ToggleButton
 
 local SIZE = 48
-local TOP = 52 -- px from the top of the screen
+local EDGE = 8 -- px from the edge of the screen
 local CLEAR = 6 -- px it keeps from the window
-local SIDE_HEIGHT = 0.3 -- beside the window: this far down the screen
+local HEIGHT = 0.4 -- its middle: this far down the screen
+
+ToggleButton.ROOM = SIZE + EDGE + CLEAR -- px the window leaves free for it
 
 function ToggleButton.build(window, hud)
     local self = setmetatable({ Window = window, Enabled = true }, ToggleButton)
     local button = Create("TextButton", {
         Name = "ToggleButton",
-        AnchorPoint = Vector2.new(0.5, 0),
-        Position = UDim2.new(0.5, 0, 0, TOP),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(1, -EDGE - SIZE / 2, HEIGHT, 0),
         Size = UDim2.fromOffset(SIZE, SIZE),
         BackgroundTransparency = 1,
         Text = "",
@@ -77,32 +80,24 @@ end
 
 -- The user put it here: it never moves by itself again.
 function ToggleButton:Choose(position)
-    self.Chosen, self.Covering = true, false
+    self.Chosen = true
     self.Button.Position = position
-    self:Update()
 end
 
+-- The right edge, or the left one while the window lies on the right one's place.
 function ToggleButton:Place()
     local screen = self.Window.Hud.AbsoluteSize
     if self.Chosen or screen.X < 2 then
         return
     end
     local left, top, right, bottom = self.Window:Bounds()
-    local place = UDim2.new(0.5, 0, 0, TOP)
-    local middle, half = screen.X / 2, SIZE / 2 + CLEAR
-    self.Covering = middle + half > left and middle - half < right and TOP - CLEAR < bottom and TOP + SIZE + CLEAR > top
-    if self.Covering then
-        local room = SIZE + 2 * CLEAR
-        local x = left >= room and left / 2 or screen.X - right >= room and (screen.X + right) / 2 or nil
-        if x then
-            place = UDim2.fromOffset(math.floor(x), math.floor(screen.Y * SIDE_HEIGHT))
-            self.Covering = false
-        end
-    end
+    local y = screen.Y * HEIGHT
+    local beside = y + SIZE / 2 + CLEAR > top and y - SIZE / 2 - CLEAR < bottom
+    local onLeft = beside and right > screen.X - ToggleButton.ROOM and left >= ToggleButton.ROOM
+    local place = UDim2.new(onLeft and 0 or 1, (onLeft and 1 or -1) * (EDGE + SIZE / 2), HEIGHT, 0)
     if place ~= self.Button.Position then
         self.Moving = Animate.tween(self.Button, { Position = place }, 0.2)
     end
-    self:Update()
 end
 
 function ToggleButton:SetEnabled(enabled)
@@ -112,9 +107,8 @@ end
 
 -- Shown or not. Without a keyboard it always comes back while the window is hidden.
 function ToggleButton:Update()
-    local window = self.Window
-    local needed = not window.Visible and not Services.UserInputService.KeyboardEnabled
-    self.Button.Visible = needed or (self.Enabled and not (self.Covering and window:IsOpen()))
+    local needed = not self.Window.Visible and not Services.UserInputService.KeyboardEnabled
+    self.Button.Visible = needed or self.Enabled
 end
 
 -- A name from Logo.Icons ("ToT Hub", "Windy Bee" ...); anything else is the ToT Hub badge.

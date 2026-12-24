@@ -1,6 +1,6 @@
 --[[
     Features/Misc/Lite.lua
-    Lite Mode (Special tab, setting special.lite): the game as light as it gets while it still farms
+    Lite Mode (Settings > Performance, special.lite): the game as light as it gets while it still farms
     and still shows what matters. Nothing is deleted; switched off, everything comes back.
 
       graphics       quality level 1, no shadows, fog, post effects, lamps or grass, still water

@@ -1,22 +1,18 @@
 --[[
-    Tabs/Toys.lua
-    Atlas's Toys tab (Auto Progression has its own tab, Tabs/Progression.lua).
-    Folder order and the open folder (Miscellaneous) are from screenshots of Atlas v1.0; closed folders are
-    filled from Atlas's toys.* / dispensers.* / amulet.* config keys and
-    handlers. ToT Hub's own extras follow Atlas's controls in the same folder.
+    Tabs/Toys.lua (Extras)
+    left   Machines: dispensers, boosters, Memory Match, the Wind Shrine, the Nectar Condenser
+    right  Items: what is used up by itself; Amulets
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
-local Pacer = require("Loading/Pacer")
 local Config = require("Configuration/ConfigManager")
 local Data = require("Game/Data")
 local Fields = require("Game/Fields")
 local GameModules = require("Game/GameModules")
 local StickerNames = require("Game/StickerNames")
-local Hive = require("Game/Hive")
 local MemoryMatch = require("Features/Toys/MemoryMatch")
 local Dispensers = require("Features/Toys/Dispensers")
 local StickerStacker = require("Features/Toys/StickerStacker")
@@ -24,234 +20,237 @@ local WindShrine = require("Features/Toys/WindShrine")
 local NectarCondenser = require("Features/Toys/NectarCondenser")
 local Amulets = require("Features/Toys/Amulets")
 local DapperShop = require("Features/Toys/DapperShop")
-local Beequips = require("Features/Hive/Beequips")
-local Mutations = require("Features/Hive/Mutations")
+local Notes = require("Tabs/Notes")
 
--- Atlas has one switch per toy; each is one entry of ToT Hub's toys.list.
-local function toySwitch(section, text, toy)
-    section:AddSwitch({
-        Text = text,
-        Flag = "toys.list",
-        Member = toy,
-        Callback = function(on)
-            if on and not Config.get("toys.enabled") then
-                Config.set("toys.enabled", true) -- the master switch follows
-            end
-        end,
-    })
-end
+-- { shown, toys.list }: each toy is one member of ToT Hub's list
+local DISPENSERS = {
+    { "Honey", "Honey Dispenser" },
+    { "Treat", "Treat Dispenser" },
+    { "Royal Jelly", "Free Royal Jelly Dispenser" },
+    { "Blueberry", "Blueberry Dispenser" },
+    { "Strawberry", "Strawberry Dispenser" },
+    { "Coconut", "Coconut Dispenser" },
+    { "Glue", "Glue Dispenser" },
+    { "Ant Pass", "Free Ant Pass Dispenser" },
+    { "Robo Pass", "Free Robo Pass Dispenser" },
+}
+local MACHINES = {
+    { "Wealth Clock", "Wealth Clock" },
+    { "Honeystorm", "Honeystorm" },
+    { "Sprout Summoner", "Sprout Summoner" },
+    { "Meteor Shower", "Mythic Meteor Shower" },
+}
+local GAMES = {
+    { "Normal", "memorymatch.basic" },
+    { "Mega", "memorymatch.mega" },
+    { "Extreme", "memorymatch.extreme" },
+    { "Winter", "memorymatch.winter" },
+    { "Night", "memorymatch.night" },
+}
 
--- Atlas's Memory Match switches work on their own; ToT Hub's master switch
--- follows when one is turned on.
-local function gameSwitch(section, text, flag)
-    section:AddSwitch({
-        Text = text,
-        Flag = flag,
-        Callback = function(on)
-            if on and not Config.get("memorymatch.enabled") then
-                Config.set("memorymatch.enabled", true)
-            end
-        end,
-    })
-end
-
--- Atlas's "Auto Royal Jelly" / "Auto Gifted Basic Bee" are ToT Hub's bee
--- roller in that mode.
-local function rollerSwitch(section, text, mode)
-    section:AddSwitch({
-        Text = text,
-        Tooltip = "Rolls the cell set under Bee Roller until a target is rolled",
-        Compute = {
-            Flags = { "hive.roller", "hive.rollermode" },
-            Get = function()
-                return Config.get("hive.roller") == true and Config.get("hive.rollermode") == mode
-            end,
-            Set = function(on)
-                if on then
-                    Config.set("hive.rollermode", mode)
-                    Config.set("hive.roller", true)
-                elseif Config.get("hive.rollermode") == mode then
-                    Config.set("hive.roller", false)
+-- chips for a list above; ticking one also switches `master` on
+local function chips(list, master, flag)
+    local items = {}
+    for _, entry in ipairs(list) do
+        table.insert(items, {
+            Text = entry[1],
+            Flag = flag or entry[2],
+            Member = flag and entry[2] or nil,
+            Callback = function(on)
+                if on and not Config.get(master) then
+                    Config.set(master, true)
                 end
             end,
-        },
-    })
+        })
+    end
+    return items
+end
+local DISPENSER_CHIPS = chips(DISPENSERS, "toys.enabled", "toys.list")
+local MACHINE_CHIPS = chips(MACHINES, "toys.enabled", "toys.list")
+local GAME_CHIPS = chips(GAMES, "memorymatch.enabled")
+local ALL_TOYS = table.clone(DISPENSER_CHIPS)
+for _, item in ipairs(MACHINE_CHIPS) do
+    table.insert(ALL_TOYS, item)
+end
+
+-- a line with what a feature is doing
+local function statusLine(page, name, status)
+    local label = page:AddLabel({ Text = "Status: -", Sub = true })
+    page:Loop("ui.toys." .. name, 2, function()
+        label:Set("Status: " .. status())
+    end)
 end
 
 return function(window)
     local tab = window:AddTab({ Name = "Toys", Split = true })
 
     -- Left column ------------------------------------------------------------
-    local toys = tab:AddSection("Dispensers", false, true)
-    toys:AddSwitch({ Text = "Use Dispensers", Flag = "toys.enabled", Tooltip = "Master switch for every toy, dispenser and booster on this tab" })
-    toys:AddSwitch({
-        Text = "Only What Progression Needs",
-        Flag = "toys.onlyneeded",
-        Tooltip = "With Auto Progression on, skip dispensers the route has no use for. Ones you cannot use or reach are always skipped",
-    })
-    toys:AddHeading("Claim")
-    toySwitch(toys, "Treat Dispenser", "Treat Dispenser")
-    toySwitch(toys, "Strawberry Dispenser", "Strawberry Dispenser")
-    toySwitch(toys, "Coconut Dispenser", "Coconut Dispenser")
-    toySwitch(toys, "Glue Dispenser", "Glue Dispenser")
-    toySwitch(toys, "Royal Jelly Dispenser", "Free Royal Jelly Dispenser")
-    toySwitch(toys, "Ant Pass Dispenser", "Free Ant Pass Dispenser")
-    toySwitch(toys, "Robo Pass Dispenser", "Free Robo Pass Dispenser")
-    -- ToT Hub
-    toySwitch(toys, "Honey Dispenser", "Honey Dispenser")
-    toySwitch(toys, "Blueberry Dispenser", "Blueberry Dispenser")
-    toys:AddHeading("Boosters")
-    toys:AddSwitch({ Text = "Use Field Boosters", Flag = "toys.usebooster" })
-    toys:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
-    toys:AddSwitch({ Text = "Farm Boosted Field", Flag = "toys.farmboosted", Tooltip = "While a field has a boost of yours (boosters, dice), Autofarm works there. It goes before quests and badges, they can wait 15 minutes" })
-    toys:AddModal({ Text = "Ignore Boosts In", Flag = "toys.boosterblacklist", Options = Fields.names, Tooltip = "Boosts of these fields are ignored" })
-    toys:AddHeading("Timers")
-    local timers = toys:AddLabel({ Text = Dispensers.describe(), Sub = true })
-    toys:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
-
-    local memory = tab:AddSection("Memory Match", false, true)
-    memory:AddSwitch({ Text = "Play Memory Match", Flag = "memorymatch.enabled", Tooltip = "Master switch: play the games switched on below when they are ready" })
-    memory:AddHeading("Games")
-    gameSwitch(memory, "Memory Match", "memorymatch.basic")
-    gameSwitch(memory, "Mega Memory Match", "memorymatch.mega")
-    gameSwitch(memory, "Extreme Memory Match", "memorymatch.extreme")
-    gameSwitch(memory, "Winter Memory Match", "memorymatch.winter")
-    -- ToT Hub
-    gameSwitch(memory, "Night Memory Match", "memorymatch.night")
-    local memoryStatus = memory:AddLabel({ Text = MemoryMatch.status(), Sub = true })
-    memory:AddButton({ Text = "Reset Timers", Callback = MemoryMatch.resetTimers })
-
-    local shrine = tab:AddSection("Wind Shrine", false, true)
-    shrine:AddSwitch({ Text = "Donate To Wind Shrine", Flag = "toys.windshrine" })
-    shrine:AddDropdown({ Text = "Item", Flag = "toys.windshrineitem", Options = Data.WindShrineItems })
-    shrine:AddSlider({ Text = "Amount", Flag = "toys.windshrineamount", Min = 1, Max = 100 })
-    -- Atlas handler 66 displays the player's cached Wind Shrine favour.
-    local favour = shrine:AddLabel({ Text = "Favour: -", Sub = true })
-    local warnedFavour = false
-    tab:Loop("ui.toys.favour", 5, function()
-        if shrine.Collapsed or not Pacer.isComplete() then
-            return
-        end
-        local stats = GameModules.stats()
-        local wind = stats and stats.WindShrine
-        local value = type(wind) == "table" and tonumber(wind.WindyFavor)
-        if value then
-            favour:Set("Favour: " .. Util.formatNumber(value))
-        else
-            favour:Set("Favour: Unavailable")
-            if not warnedFavour then
-                warnedFavour = true
-                Logger.warn("[Wind Shrine Favour FAIL] Favour is unavailable in player stats")
-            end
-        end
-    end)
-    -- ToT Hub
-    shrine:AddSlider({ Text = "Every", Flag = "toys.windshrineinterval", Min = 5, Max = 240, Step = 5, Suffix = "m" })
-    shrine:AddButton({
-        Text = "Donate Now",
-        Kind = "primary",
-        Callback = function()
-            WindShrine.donate(nil)
+    local machines = tab:AddCard("Machines")
+    machines:AddFeature({
+        Text = "Dispensers",
+        Flag = "toys.enabled",
+        Tooltip = "Goes to the ticked machines whenever they are ready",
+        Detail = Notes.on(ALL_TOYS),
+        Settings = function(page)
+            page:AddSwitch({
+                Text = "Only What Progression Needs",
+                Flag = "toys.onlyneeded",
+                Tooltip = "With Auto Progression on, skip dispensers the route has no use for. Ones you cannot use or reach are always skipped",
+            })
+            page:AddChips({ Text = "Dispensers", Items = DISPENSER_CHIPS })
+            page:AddChips({ Text = "Map Machines", Columns = 2, Items = MACHINE_CHIPS })
+            page:AddHeading("Timers")
+            local timers = page:AddLabel({ Text = Dispensers.describe(), Sub = true })
+            page:Loop("ui.toys.timers", 2, function()
+                timers:Set(Dispensers.describe())
+            end)
+            page:AddButton({ Text = "Reset Timers", Callback = Dispensers.resetTimers })
         end,
     })
-
-    -- Atlas toys.materials (Atlas logs "Using material:"); ToT Hub uses items on a timer
-    local materials = tab:AddSection("Materials", false, true)
-    materials:AddSwitch({ Text = "Use Materials", Flag = "items.autouse" })
-    materials:AddModal({ Text = "Materials", Flag = "items.list", Options = Data.UsableItems })
-    materials:AddSlider({ Text = "Use Every", Flag = "items.interval", Min = 5, Max = 600, Step = 5, Suffix = "s" })
-
-    local stickers = tab:AddSection("Stickers", false, true)
-    stickers:AddSwitch({ Text = "Use Sticker Stack", Flag = "toys.stickerstacker" })
-    stickers:AddDropdown({ Text = "Pay With", Flag = "toys.stackselect", Options = Data.StickerStackItems })
-    stickers:AddModal({ Text = "Stickers To Stack", Flag = "toys.stackstickers", Options = StickerNames, Tooltip = "For Pay With Stickers: the stickers that may be used up. Vouchers, skins and star signs never are" })
-    -- ToT Hub
-    stickers:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
-    stickers:AddButton({
-        Text = "Activate Now",
-        Callback = function()
-            local _, message = StickerStacker.activate()
-            window:Notify("Sticker Stacker", message)
+    machines:AddFeature({
+        Text = "Field Boosters",
+        Flag = "toys.usebooster",
+        Tooltip = "Uses the field boosters on the map whenever they are ready (needs Dispensers to be on)",
+        Settings = function(page)
+            page:AddModal({ Text = "Boosters", Flag = "toys.boosters", Options = Data.toyNames(Data.Boosters) })
+            page:AddSwitch({ Text = "Farm Boosted Field", Flag = "toys.farmboosted", Tooltip = "While a field has a boost of yours (boosters, dice), Autofarm works there. It goes before quests and badges, they can wait 15 minutes" })
+            page:AddModal({ Text = "Ignore Boosts In", Flag = "toys.boosterblacklist", Options = Fields.names, Tooltip = "Boosts of these fields are ignored" })
         end,
     })
-    stickers:AddHeading("Deleting (for good)")
-    stickers:AddSwitch({ Text = "Delete Stickers", Flag = "toys.autodelete", Tooltip = "Deletes the ticked stickers from your book and keeps Keep Of Each. They cannot be brought back" })
-    stickers:AddModal({ Text = "Stickers To Delete", Flag = "toys.deletestickers", Options = StickerNames })
-    stickers:AddSlider({ Text = "Keep Of Each", Flag = "toys.deletekeep", Min = 0, Max = 10 })
+    machines:AddFeature({
+        Text = "Memory Match",
+        Flag = "memorymatch.enabled",
+        Tooltip = "Plays the ticked games when they are ready",
+        Detail = Notes.on(GAME_CHIPS),
+        Settings = function(page)
+            page:AddChips({ Text = "Games", Items = GAME_CHIPS })
+            local status = page:AddLabel({ Text = MemoryMatch.status(), Sub = true })
+            page:Loop("ui.toys.memory", 2, function()
+                status:Set(MemoryMatch.status())
+            end)
+            page:AddButton({ Text = "Reset Timers", Callback = MemoryMatch.resetTimers })
+        end,
+    })
+    machines:AddFeature({
+        Text = "Wind Shrine",
+        Flag = "toys.windshrine",
+        Tooltip = "Donates the chosen item again and again. The shrine takes one donation an hour",
+        Detail = Notes.value("toys.windshrineitem"),
+        Settings = function(page)
+            page:AddDropdown({ Text = "Item", Flag = "toys.windshrineitem", Options = Data.WindShrineItems })
+            page:AddSlider({ Text = "Amount", Flag = "toys.windshrineamount", Min = 1, Max = 100 })
+            page:AddSlider({ Text = "Every", Flag = "toys.windshrineinterval", Min = 5, Max = 240, Step = 5, Suffix = "m" })
+            page:AddSwitch({ Text = "Give Cloud Vials", Flag = "combat.donatevials", Tooltip = "With 3 or more Cloud Vials, give them all to the Wind Shrine. Works with the switch above off too" })
+            -- the player's favour, as the game keeps it
+            local favour = page:AddLabel({ Text = "Favour: -", Sub = true })
+            local warned = false
+            page:Loop("ui.toys.favour", 5, function()
+                local stats = GameModules.stats()
+                local wind = stats and stats.WindShrine
+                local value = type(wind) == "table" and tonumber(wind.WindyFavor)
+                favour:Set("Favour: " .. (value and Util.formatNumber(value) or "Unavailable"))
+                if not value and not warned then
+                    warned = true
+                    Logger.warn("[Wind Shrine Favour FAIL] Favour is unavailable in player stats")
+                end
+            end)
+            page:AddButton({
+                Text = "Donate Now",
+                Kind = "primary",
+                Callback = function()
+                    WindShrine.donate(nil)
+                end,
+            })
+        end,
+    })
+    machines:AddFeature({
+        Text = "Nectar Condenser",
+        Flag = "toys.nectarcondenser",
+        Tooltip = "Turns 12 hours of a ticked nectar into a vial whenever its buff has that much left (35 bees, 10 vials of a kind at most)",
+        Detail = Notes.names("toys.nectars", "no nectar ticked"),
+        Settings = function(page)
+            page:AddModal({ Text = "Nectars", Flag = "toys.nectars", Options = NectarCondenser.Nectars })
+            statusLine(page, "nectar", NectarCondenser.status)
+        end,
+    })
 
     -- Right column -----------------------------------------------------------
-    -- [Atlas shot] open, these four
-    local misc = tab:AddSection("Map Machines", true)
-    toySwitch(misc, "Honeystorm", "Honeystorm")
-    toySwitch(misc, "Wealth Clock", "Wealth Clock")
-    toySwitch(misc, "Sprout Summoner", "Sprout Summoner")
-    toySwitch(misc, "Meteor Shower", "Mythic Meteor Shower")
+    local items = tab:AddCard("Items", true)
+    items:AddFeature({
+        Text = "Use Materials",
+        Flag = "items.autouse",
+        Tooltip = "Uses the ticked items by itself. One that gives a buff for a time is used again when the buff has run out, and not while a stronger drink covers it",
+        Detail = Notes.names("items.list", "nothing ticked"),
+        Settings = function(page)
+            page:AddModal({ Text = "Materials", Flag = "items.list", Options = Data.UsableItems })
+            page:AddSlider({ Text = "Use Every", Flag = "items.interval", Min = 5, Max = 600, Step = 5, Suffix = "s", Tooltip = "The shortest time between two uses of the same item" })
+        end,
+    })
+    items:AddFeature({
+        Text = "Sticker Stack",
+        Flag = "toys.stickerstacker",
+        Tooltip = "Boosts at the Sticker Stack",
+        Detail = Notes.value("toys.stackselect", function(value)
+            return "with " .. string.lower(tostring(value))
+        end),
+        Settings = function(page)
+            page:AddDropdown({ Text = "Pay With", Flag = "toys.stackselect", Options = Data.StickerStackItems })
+            page:AddModal({ Text = "Stickers To Stack", Flag = "toys.stackstickers", Options = StickerNames, Tooltip = "For Pay With Stickers: the stickers that may be used up. Vouchers, skins and star signs never are" })
+            page:AddSlider({ Text = "Every", Flag = "toys.stackinterval", Min = 1, Max = 120, Suffix = "m" })
+            page:AddButton({
+                Text = "Activate Now",
+                Callback = function()
+                    local _, message = StickerStacker.activate()
+                    window:Notify("Sticker Stack", message)
+                end,
+            })
+        end,
+    })
+    items:AddFeature({
+        Text = "Delete Stickers",
+        Flag = "toys.autodelete",
+        Tooltip = "Deletes the ticked stickers from your book and keeps Keep Of Each. They cannot be brought back",
+        Settings = function(page)
+            page:AddModal({ Text = "Stickers To Delete", Flag = "toys.deletestickers", Options = StickerNames })
+            page:AddSlider({ Text = "Keep Of Each", Flag = "toys.deletekeep", Min = 0, Max = 10 })
+        end,
+    })
+    items:AddFeature({
+        Text = "Dapper Bear Shop",
+        Flag = "toys.dappershop",
+        Tooltip = "Buys the ticked planters you do not have. Honey stays above Progression > Keep Honey. Wear a mask and boots: the door asks for them",
+        Settings = function(page)
+            page:AddModal({ Text = "Planters To Buy", Flag = "toys.dapperitems", Options = DapperShop.Planters })
+            statusLine(page, "dapper", DapperShop.status)
+        end,
+    })
 
-    local dapper = tab:AddSection("Dapper Bear Shop", true, true)
-    dapper:AddSwitch({ Text = "Shop At Dapper Bear", Flag = "toys.dappershop", Tooltip = "Buys the ticked planters you do not have. Honey stays above Progression > Keep Honey. Wear a mask and boots: the door asks for them" })
-    dapper:AddModal({ Text = "Planters To Buy", Flag = "toys.dapperitems", Options = DapperShop.Planters })
-    local dapperStatus = dapper:AddLabel({ Text = "Status: Off", Sub = true })
-
-    local nectar = tab:AddSection("Nectar Condenser", true, true)
-    nectar:AddSwitch({ Text = "Use Nectar Condenser", Flag = "toys.nectarcondenser", Tooltip = "Turns 12 hours of a ticked nectar into a vial whenever its buff has that much left (35 bees, 10 vials of a kind at most)" })
-    nectar:AddModal({ Text = "Nectars", Flag = "toys.nectars", Options = NectarCondenser.Nectars })
-    local nectarStatus = nectar:AddLabel({ Text = "Status: Off", Sub = true })
-
-    local moon = tab:AddSection("Moon Amulet", true, true)
-    moon:AddSwitch({ Text = "Roll Moon Amulets", Flag = "amulet.moon", Tooltip = "Rolls (100 Moon Charms each) until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Others are turned down" })
-    moon:AddModal({ Text = "Moon Amulet Stats", Flag = "amulet.moonstats", Options = Amulets.MoonStats })
-    moon:AddSlider({ Text = "Stats Needed", Flag = "amulet.moonneed", Min = 1, Max = 4, Tooltip = "How many of the ticked stats the amulet must have" })
-    moon:AddSlider({ Text = "Max Rolls", Flag = "amulet.maxrolls", Min = 1, Max = 50, Tooltip = "Most rolls each time a switch is turned on (moon and star alike)" })
-
-    local star = tab:AddSection("Star Amulet", true, true)
-    star:AddSwitch({ Text = "Roll Star Amulets", Flag = "amulet.star", Tooltip = "Rolls until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Per roll: Bronze 25M honey, Silver 50M, Gold 250M, Diamond 1B, Supreme 10B" })
-    star:AddDropdown({ Text = "Amulet", Flag = "amulet.startier", Options = Amulets.Tiers })
-    star:AddModal({ Text = "Star Amulet Stats", Flag = "amulet.starstats", Options = Amulets.StarStats })
-    star:AddSlider({ Text = "Stats Needed", Flag = "amulet.starneed", Min = 1, Max = 8, Tooltip = "How many of the ticked stats the amulet must have" })
-    star:AddSlider({ Text = "Max Rolls", Flag = "amulet.maxrolls", Min = 1, Max = 50, Tooltip = "Most rolls each time a switch is turned on (moon and star alike)" })
-    star:AddSwitch({ Text = "Roll Double", Flag = "amulet.rolldouble", Tooltip = "Supreme with over 500 billion honey: answer the generator's question with Yes. Off: No" })
-    local amuletStatus = star:AddLabel({ Text = "Status: Off", Sub = true })
-
-    -- Atlas hive.* / "Auto Royal Jelly" / "Auto Gifted Basic Bee" / "Feed For Mutations"
-    local hive = tab:AddSection("Hive", true, true)
-    rollerSwitch(hive, "Auto Royal Jelly", "Royal Jelly")
-    rollerSwitch(hive, "Auto Gifted Basic Bee", "Gifted Basic")
-    hive:AddSwitch({ Text = "Feed For Mutations", Flag = "hive.mutate", Tooltip = "Feeds the bee in the cell below until it has a ticked mutation or Max Uses is reached. The bee itself does not change" })
-    -- ToT Hub
-    hive:AddSlider({ Text = "Cell X (column)", Flag = "hive.cellx", Min = 1, Max = 5 })
-    hive:AddSlider({ Text = "Cell Y (row)", Flag = "hive.celly", Min = 1, Max = 10 })
-    hive:AddModal({ Text = "Targets", Flag = "hive.targets", Options = Data.beeTargetOptions })
-    hive:AddSwitch({ Text = "Require Gifted", Flag = "hive.requiregifted" })
-    hive:AddSlider({ Text = "Max Uses", Flag = "hive.maxuses", Min = 1, Max = 500 })
-    hive:AddModal({ Text = "Mutations", Flag = "hive.mutations", Options = Mutations.Names })
-    hive:AddDropdown({ Text = "Mutation Food", Flag = "hive.mutatefood", Options = Mutations.Foods, Tooltip = "Bitterberry: small chance. Atomic Treat: always a random mutation. Neonberry: makes the bee radioactive for a while" })
-    hive:AddHeading("Slots and eggs")
-    hive:AddSwitch({ Text = "Claim A Hive", Flag = "hive.autoclaim" })
-    hive:AddSwitch({ Text = "Buy Hive Slots", Flag = "hive.buyslots", Tooltip = "Buys slots until 50 or out of honey" })
-    hive:AddSwitch({ Text = "Hatch Into Empty Cells", Flag = "hive.hatch" })
-    hive:AddDropdown({ Text = "Egg", Flag = "hive.hatchegg", Options = Data.Eggs })
-    local cellsLabel = hive:AddLabel({ Text = "Cells: -", Sub = true })
-
-    hive:AddHeading("Beequips")
-    hive:AddSwitch({ Text = "Buy Beequips", Flag = "hive.bqbuy", Tooltip = "Buys the ticked beequips when Dapper Bear offers them with enough potential (honey and tickets)" })
-    hive:AddModal({ Text = "Beequips To Buy", Flag = "hive.bqbuytypes", Options = Beequips.Names })
-    hive:AddSlider({ Text = "Buy From Potential", Flag = "hive.bqbuyquality", Min = 0, Max = 100, Step = 5, Suffix = "%" })
-    hive:AddSwitch({ Text = "Delete Beequips", Flag = "hive.bqdelete", Tooltip = "Deletes ticked beequips below that potential from storage and inbox, for good. Worn, cased, waxed and permanent ones are kept" })
-    hive:AddModal({ Text = "Beequips To Delete", Flag = "hive.bqdeletetypes", Options = Beequips.Names })
-    hive:AddSlider({ Text = "Delete Below Potential", Flag = "hive.bqdeletebelow", Min = 5, Max = 100, Step = 5, Suffix = "%" })
-
-    tab:Loop("ui.toys", 2, function()
-        dapperStatus:Set("Status: " .. DapperShop.status())
-        nectarStatus:Set("Status: " .. NectarCondenser.status())
-        amuletStatus:Set("Status: " .. Amulets.status())
-        timers:Set(Dispensers.describe())
-        memoryStatus:Set(MemoryMatch.status())
-        if Hive.owned() then
-            cellsLabel:Set(("Cells unlocked: %d, empty: %d"):format(Hive.unlockedCount(), #Hive.emptyCells()))
-        else
-            cellsLabel:Set("No hive claimed")
-        end
-    end)
+    local amulets = tab:AddCard("Amulets", true)
+    amulets:AddFeature({
+        Text = "Roll Moon Amulets",
+        Flag = "amulet.moon",
+        Tooltip = "Rolls (100 Moon Charms each) until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Others are turned down",
+        Settings = function(page)
+            page:AddModal({ Text = "Moon Amulet Stats", Flag = "amulet.moonstats", Options = Amulets.MoonStats })
+            page:AddSlider({ Text = "Stats Needed", Flag = "amulet.moonneed", Min = 1, Max = 4, Tooltip = "How many of the ticked stats the amulet must have" })
+            page:AddSlider({ Text = "Max Rolls", Flag = "amulet.maxrolls", Min = 1, Max = 50, Tooltip = "Most rolls each time a switch is turned on (moon and star alike)" })
+            statusLine(page, "moon", Amulets.status)
+        end,
+    })
+    amulets:AddFeature({
+        Text = "Roll Star Amulets",
+        Flag = "amulet.star",
+        Tooltip = "Rolls until an amulet has enough of the ticked stats, then leaves it on screen for you to answer. Per roll: Bronze 25M honey, Silver 50M, Gold 250M, Diamond 1B, Supreme 10B",
+        Detail = Notes.value("amulet.startier"),
+        Settings = function(page)
+            page:AddDropdown({ Text = "Amulet", Flag = "amulet.startier", Options = Amulets.Tiers })
+            page:AddModal({ Text = "Star Amulet Stats", Flag = "amulet.starstats", Options = Amulets.StarStats })
+            page:AddSlider({ Text = "Stats Needed", Flag = "amulet.starneed", Min = 1, Max = 8, Tooltip = "How many of the ticked stats the amulet must have" })
+            page:AddSlider({ Text = "Max Rolls", Flag = "amulet.maxrolls", Min = 1, Max = 50, Tooltip = "Most rolls each time a switch is turned on (moon and star alike)" })
+            page:AddSwitch({ Text = "Roll Double", Flag = "amulet.rolldouble", Tooltip = "Supreme with over 500 billion honey: answer the generator's question with Yes. Off: No" })
+            statusLine(page, "star", Amulets.status)
+        end,
+    })
 
     return tab
 end

@@ -72,7 +72,7 @@ function Blender.order()
     local info = recipe(state.Recipe)
     -- ReplicatedStorage.OsTime is just workspace:GetServerTimeNow(). It is not
     -- required here: running a game module from the UI-building thread
-    -- lowered that thread's permissions (the Toys tab then failed to build).
+    -- lowered that thread's permissions (the tab then failed to build).
     local now = workspace:GetServerTimeNow()
     local playtime = tonumber(stats.PlaytimeAtLoad)
     local loaded = tonumber(stats.LoadTime)

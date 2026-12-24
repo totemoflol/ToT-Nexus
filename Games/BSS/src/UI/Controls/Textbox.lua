@@ -7,6 +7,7 @@
             Text = "Webhook URL", Flag = "webhook.url",
             Placeholder = "https://discord.com/api/webhooks/...",
             Numeric = false,        -- true: only numbers are accepted (Min, Max)
+            Short = false,          -- with Numeric: shown as "500M", and "500m" or "1.2b" can be typed
             Wide = false,           -- true: the whole row instead of 211 px (Classic)
             Secret = false,         -- true: shows dots while not focused
             Callback = function(text) end,
@@ -21,6 +22,7 @@ local Style = require("UI/Style")
 local Binding = require("UI/Binding")
 local Field = require("UI/Controls/Field")
 local Info = require("UI/Controls/Info")
+local Util = require("Core/Util")
 
 return function(section, options)
     local control = { Section = section }
@@ -38,6 +40,8 @@ return function(section, options)
     local function display()
         if options.Secret and value ~= "" then
             box.Text = string.rep("*", math.min(#value, 16))
+        elseif options.Short then
+            box.Text = Util.formatNumber(value)
         else
             box.Text = tostring(value)
         end
@@ -60,7 +64,7 @@ return function(section, options)
     local function commit()
         local text = box.Text
         if options.Numeric then
-            local number = tonumber(text)
+            local number = tonumber(text) or options.Short and Util.parseNumber(text)
             if not number then
                 display() -- not a number: restore the previous value
                 return

@@ -1,6 +1,6 @@
 --[[
     UI/IconThemes.lua
-    A look for every picture on the toggle button (Special > Appearance > Toggle
+    A look for every picture on the toggle button (Settings > Look > Toggle
     Icon). A theme says how the icon is dressed and how it behaves:
 
         picture   the bee's own thumbnail (ReplicatedStorage.BeeTypes)

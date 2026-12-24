@@ -156,25 +156,18 @@ SIM.settings("autofarm.enabled=false")
 -- pasted
 SIM.check("an Atlas config is told by its text", Config.pastedAtlas(MINE) ~= nil)
 SIM.check("our own is not one", Config.pastedAtlas(Config.encode()) == nil and Config.pastedAtlas("{}") == nil and Config.pastedAtlas("hello") == nil)
-local page = window.TabsByName.Config
-page:Select()
+local box = SIM.find(SIM.open("Config", "Import Config"), function(object)
+    return object:IsA("TextBox")
+end)
+box:CaptureFocus()
+box.Text = MINE
+SIM.unfocus(true)
 SIM.run(1)
-for _, box in ipairs(page.Frame:GetDescendants()) do
-    if box:IsA("TextBox") and box.PlaceholderText == "Import Config" then
-        box:CaptureFocus()
-        box.Text = MINE
-        SIM.unfocus(true)
-    end
-end
-SIM.run(1)
-SIM.check("pasting it asks too", dialog() ~= nil)
+SIM.check("pasting it asks too, over the mini window", dialog() ~= nil and #window.Layers == 2)
 press("Cancel")
-SIM.check("Cancel does nothing", dialog() == nil and not Config.exists("Preset 2"))
-local picker = false
-for _, label in ipairs(page.Frame:GetDescendants()) do
-    picker = picker or label:IsA("TextLabel") and label.Text == "Convert Atlas Config"
-end
-SIM.check("the Config tab has the list", picker)
+SIM.check("Cancel does nothing", dialog() == nil and not Config.exists("Preset 2") and #window.Layers == 1)
+SIM.check("Settings has the list", SIM.open("Config", "Convert Atlas Config") ~= nil)
+window:CloseOverlays()
 
 for path, text in pairs(before) do
     SIM.check("untouched: " .. path, FILESYS[path] == text)

@@ -3,7 +3,7 @@
 
     run.py start                          one test (tests/start.luau), printed in full
     run.py play --pre 'MINUTES = 1'       Lua run first; the globals are named in the tests
-    run.py start --dist                   dist/ToTHub.lua instead of the files in src/
+    run.py start --dist                   the bundle a release made now would be, not the files in src/
     run.py start --pre 'BETA = true'      the test build
     run.py --all                          the whole round, four at a time, ok or FAIL per test
     run.py look --pictures DIR            also writes the screens as JSON for draw.js
@@ -11,9 +11,12 @@
 Needs the Luau command line (github.com/luau-lang/luau, releases): $LUAU, or `luau` on the PATH.
 What passes here still has to be looked at in the game: map, server and looks are stand-ins.
 """
-import argparse, concurrent.futures, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, concurrent.futures, functools, json, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import atlasx_build  # noqa: E402
+
 SOURCE = os.path.normpath(os.path.join(HERE, *['..'] * 4, 'Games', 'BSS'))
 RAW = 'https://raw.githubusercontent.com/totemoflol/ToT-Nexus/'
 MOCK = ['classes', 'fonts', 'values', 'engine', 'physics', 'services']
@@ -40,6 +43,11 @@ def previous_build():
     return RAW + commit + '/' + path, text
 
 
+@functools.lru_cache(None)
+def candidates():
+    return atlasx_build.candidates(SOURCE)
+
+
 def run(test, pre='', dist=False, source=SOURCE, pictures=None):
     luau = os.environ.get('LUAU') or shutil.which('luau')
     if not luau:
@@ -51,6 +59,9 @@ def run(test, pre='', dist=False, source=SOURCE, pictures=None):
             path = os.path.relpath(os.path.join(folder, name), source).replace(os.sep, '/')
             if name.endswith('.lua') and (dist or not path.startswith(('dist/', 'Test/'))):
                 files[RAW + 'main/Games/BSS/' + path] = read(os.path.join(source, path))
+    if dist and os.path.abspath(source) == SOURCE:
+        for path, text in candidates().items():
+            files[RAW + 'main/Games/BSS/' + path] = text
     top = os.path.join(HERE, *['..'] * 4)
     for path in ('Games/ACO/Main.lua', 'Loader.lua', 'Loader/Catalog.lua', 'Loader/Interface.lua', 'Loader/Whitelist.lua'):
         files[RAW + 'main/' + path] = read(os.path.join(top, *path.split('/')))
@@ -126,8 +137,11 @@ def whole_round():
         ('BUNDLED_MODULES["Loading/Bootstrap"] = function(...)', ' BETA = true'))]
     jobs += [('update', 'CASE = "%s"' % case, True) for case in (
         'same', 'new', 'new" BETA = "yes', 'quiet', 'busy', 'busy" FOREVER = "yes', 'typing', 'broken',
-        'broken" BREAKS = "compile', 'older', 'off', 'shared', 'gone', 'offline')]
-    good = True
+        'broken" BREAKS = "compile', 'older', 'off', 'shared', 'gone', 'offline',
+        'other', 'other" BETA = "yes')]
+    old = atlasx_build.stale(SOURCE, ('src/Manifest.lua',) + atlasx_build.TEST_FILES)
+    good = not old
+    print('%-5sthe test build is made from these sources %s' % ('FAIL' if old else 'ok', ' '.join(old)), flush=True)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         work = [(job, pool.submit(configs, *job[1:]) if job[0] == 'configs' else pool.submit(run, *job))
                 for job in jobs]

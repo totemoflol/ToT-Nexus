@@ -155,7 +155,7 @@ return function(section, options)
         end)
         paint(false)
     end)
-    section:_register(frame, (options.Text or "") .. " " .. table.concat(names, " "), options.Tooltip)
+    section:_register(frame, options.Text, (options.Tooltip or "") .. " " .. table.concat(names, " "))
 
     function control:Set(newValue)
         apply(newValue)

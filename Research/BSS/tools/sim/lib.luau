@@ -9,7 +9,9 @@
                                         keeps the speeds a new player gets
         SIM.require("Game/Movement")    a module of the running Atlas X
         SIM.settings("a.b=true;c.d=Text")   changes settings, returns the ConfigManager
-        SIM.open("Farming", "Field")    opens the tab and the folder of a control, returns its frame
+        SIM.open("Farming", "Field")    goes to a control the way the search does: its tab, its folder,
+                                        its mini windows. Returns its frame
+        SIM.panel("Farming", "Make Honey")  opens that mini window (and those it is opened from)
         SIM.check("what", ok)           one expectation
         SIM.report()                    last line of every test: the errors so far
 ]]
@@ -129,24 +131,60 @@ do
         end)
     end
 
-    function SIM.control(tab, text)
-        for _, entry in ipairs(SIM.window().Controls) do
-            if entry.Text == text:lower() and entry.Section.Tab.Name == tab then
-                return entry
+    -- a control as the window keeps it ({ Frame, Text, Section }), brought on the screen. `inside`: a name
+    -- on the way to it, when a tab has several of that name
+    function SIM.control(tabName, text, inside)
+        local window = SIM.window()
+        local Search = SIM.require("UI/Search")
+        local title = window.TabsByName[tabName].Title
+        for _, item in ipairs(Search.find(window, text)) do
+            if item.Text == text:lower() and item.Path[1] == title and (not inside or table.find(item.Path, inside)) then
+                local entry
+                task.spawn(function()
+                    entry = Search.reveal(window, item)
+                end)
+                SIM.run(0.6)
+                return assert(entry, "not there after all: " .. text)
             end
         end
         error("no control " .. text)
     end
 
-    function SIM.open(tabName, text)
-        local tab = SIM.window().TabsByName[tabName]
-        tab:Select()
-        local entry = SIM.control(tabName, text)
-        for _, section in ipairs(tab.Sections) do
-            section:SetCollapsed(section ~= entry.Section)
+    function SIM.open(tabName, text, inside)
+        return SIM.control(tabName, text, inside).Frame
+    end
+
+    -- every mini window of a tab, those inside others too (they are made when the outer one is built)
+    function SIM.panels(tabName)
+        local list = {}
+        for _, panel in ipairs(SIM.window().Panels) do
+            if panel.From and panel.From.Tab.Name == tabName then
+                table.insert(list, panel)
+            end
         end
-        SIM.run(0.6)
-        return entry.Frame
+        return list
+    end
+
+    function SIM.panel(tabName, title)
+        local window = SIM.window()
+        window.TabsByName[tabName]:Select()
+        for _, panel in ipairs(SIM.panels(tabName)) do
+            if panel.Title == title then
+                window:CloseOverlays()
+                local chain = {}
+                local at = panel
+                while at do
+                    table.insert(chain, 1, at)
+                    at = at.From.Panel
+                end
+                for _, one in ipairs(chain) do
+                    one:Open()
+                    SIM.run(0.4)
+                end
+                return panel
+            end
+        end
+        error("no mini window " .. title)
     end
 
     -- the names of all ScreenGuis, the game's own "ScreenGui" included

@@ -1,8 +1,7 @@
 --[[
     UI/Preferences.lua
     Connects the window to its settings (`ui.*` and Lite Mode): theme, size, scale, place, keys,
-    toggle button, messages. The controls for them are in Config > Interface, Special > Appearance
-    and Debug.
+    toggle button, messages. The controls for them are in Settings.
 
         local window = Library.new(Preferences.windowOptions())   -- applies the theme first, so the
                                                                   -- window is built in it
@@ -24,7 +23,7 @@ local Util = require("Core/Util")
 
 local Preferences = {}
 
-local PLACES = { window = "ui.windowplace", button = "ui.buttonplace" }
+local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
 
 -- What the window remembers: the folders you opened or closed (folders you never touched keep the
 -- default the tab gives them) and where the window and its button are. Not the tab: it opens on Home.

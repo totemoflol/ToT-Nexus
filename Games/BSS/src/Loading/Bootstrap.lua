@@ -185,7 +185,7 @@ function Bootstrap.start(launcher)
             -- the module failed before AddTab: drop the placeholder text
             entry.Tab.Built = true
             if entry.Tab.Placeholder then
-                entry.Tab.Placeholder.Text = "This tab failed to load (see Tools > Show Console)"
+                entry.Tab.Placeholder.Text = "This tab failed to load (see Settings > Console)"
             end
         end
     end

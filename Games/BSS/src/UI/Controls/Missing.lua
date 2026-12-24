@@ -6,7 +6,7 @@
     Atlas puts it and the missing ones are easy to spot.
     Clicking it says the feature is not available yet; it changes no
     setting. Crossed = true: the name struck through instead, for a feature that is switched
-    off for now (Configuration/Paused.lua). Debug > "Show Missing Features" hides them all.
+    off for now (Configuration/Paused.lua). ui.showmissing = false hides them all.
 
         section:AddMissing("Switch", "Auto Star Saw")
         section:AddMissing("Dropdown", "Star Saw Whitelist")

@@ -64,7 +64,7 @@ return function(window)
             stopSwitch:Set(paused)
         end
     end)
-    -- [QoL] Config > Interface > Stop Everything Key
+    -- [QoL] Settings > Keys > Stop Everything Key
     window.OnStopKey = function()
         Runner.setPaused(not Runner.isPaused())
         window:Notify("Stop Everything", Runner.isPaused() and "Paused" or "Resumed", 2)

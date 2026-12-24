@@ -7,7 +7,10 @@
       Modern   a glass card; a closed folder tells how many of its switches are on
 
         section:AddSwitch({ Text = "Enabled", Flag = "autofarm.enabled" })
-        section:SetShown(control.Frame, false)    -- hide a control (the search keeps it hidden)
+        section:SetShown(control.Frame, false)    -- hide a control (the search leaves it out)
+
+    A card (Tab:AddCard) is one that is always open: a title and its rows, no arrow. The page of a mini
+    window (Section.page, see UI/Panel) has no header at all and takes the same controls.
 
     Each control lives in UI/Controls/<Name>.lua.
 ]]
@@ -15,6 +18,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Animate = require("UI/Animate")
+local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
 local Pacer = require("Loading/Pacer")
 local Search = require("UI/Search")
@@ -31,6 +35,8 @@ local Controls = {
     Dropdown = require("UI/Controls/Dropdown"),
     Modal = require("UI/Controls/Modal"),
     Choice = require("UI/Controls/Choice"),
+    Chips = require("UI/Controls/Chips"),
+    Feature = require("UI/Controls/Feature"),
     Keybind = require("UI/Controls/Keybind"),
     Row = require("UI/Controls/Row"),
     Missing = require("UI/Controls/Missing"),
@@ -85,6 +91,7 @@ local function buildHeader(self)
         Name = "Arrow",
         AnchorPoint = Vector2.new(0.5, 0.5),
         Rotation = 0, -- down = open; 90 (pointing left) = collapsed
+        Visible = not self.Fixed,
         ZIndex = 2,
         Parent = header,
     })
@@ -108,10 +115,31 @@ local function buildHeader(self)
         title.TextTransparency = (self.Missing and style == "Modern") and 0.5 or 0
     end)
     header.MouseButton1Click:Connect(function()
-        if window.Query ~= "" then
-            self.OpenedBySearch = false -- opened or closed by hand during a search
+        if not self.Fixed then
+            self:SetCollapsed(not self.Collapsed)
         end
-        self:SetCollapsed(not self.Collapsed)
+    end)
+end
+
+-- The box the controls are stacked in.
+local function buildBox(self, parent)
+    local padding = Create.padding(0)
+    self.Padding = padding
+    self.Box = Create("Frame", {
+        Name = "Box",
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = 3,
+        Parent = parent,
+    }, { Create.controlList(), padding })
+    Theme.layout(padding, function(_, sizes, modern)
+        local around = sizes.SectionPadding
+        local top = self.Panel and around.Top or modern and 1 or around.Top
+        padding.PaddingTop = UDim.new(0, top)
+        padding.PaddingRight = UDim.new(0, around.Right + (modern and self.HasInfo and INFO_COLUMN or 0))
+        padding.PaddingBottom = UDim.new(0, around.Bottom)
+        padding.PaddingLeft = UDim.new(0, around.Left)
     end)
 end
 
@@ -119,10 +147,11 @@ function Section.new(tab, name, column, collapsed, options)
     local window = tab.Window
     local self = setmetatable({
         Name = name,
-        SearchName = string.lower(name),
         Tab = tab,
         Window = window,
         Missing = options.Missing == true,
+        Fixed = options.Fixed == true,
+        Details = {},
         StateKey = tab.Name .. "/" .. name,
         Collapsed = collapsed == true,
         On = 0, -- switches that are on
@@ -144,24 +173,8 @@ function Section.new(tab, name, column, collapsed, options)
 
     buildHeader(self)
 
-    local padding = Create.padding(0)
-    self.Box = Create("Frame", {
-        Name = "Box",
-        BackgroundTransparency = 1,
-        Size = UDim2.fromScale(1, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        Visible = not self.Collapsed,
-        LayoutOrder = 3,
-        Parent = self.Frame,
-    }, { Create.controlList(), padding })
-    Theme.layout(padding, function(_, sizes, modern)
-        local around = sizes.SectionPadding
-        padding.PaddingTop = UDim.new(0, modern and 1 or around.Top)
-        padding.PaddingRight = UDim.new(0, around.Right + (modern and self.HasInfo and INFO_COLUMN or 0))
-        padding.PaddingBottom = UDim.new(0, around.Bottom)
-        padding.PaddingLeft = UDim.new(0, around.Left)
-    end)
-    self.Padding = padding
+    buildBox(self, self.Frame)
+    self.Box.Visible = not self.Collapsed
 
     if self.Missing then
         self.Frame:SetAttribute("Missing", name)
@@ -169,6 +182,69 @@ function Section.new(tab, name, column, collapsed, options)
     end
     self:_showState()
     return self
+end
+
+-- The page of a mini window (UI/Panel); `column` 1 or 2 when it has two.
+function Section.page(panel, column)
+    local self = setmetatable({
+        Name = panel.Title,
+        Window = panel.Window,
+        Tab = panel.From and panel.From.Tab,
+        Panel = panel,
+        Details = {},
+        On = 0,
+    }, Section)
+    buildBox(self, panel.Scroll)
+    if column then
+        self.Box.Size = UDim2.fromScale(0.5, 0)
+        self.Box.Position = UDim2.fromScale((column - 1) / 2, 0)
+    end
+    return self
+end
+
+-- The names that lead here, from the tab on: { "Farming", "Converting" }.
+function Section:Path()
+    if self.Panel then
+        return self.Panel:Path()
+    end
+    return { self.Tab.Title, self.Name }
+end
+
+-- fn runs every `interval` seconds while this card or page is on screen, and once when it comes up.
+function Section:Loop(name, interval, fn)
+    local owner = self.Panel or self.Tab
+    owner:Loop(name, interval, fn)
+end
+
+-- fn runs once now and whenever one of the settings changes.
+function Section:Watch(flags, fn)
+    for _, flag in ipairs(type(flags) == "table" and flags or { flags }) do
+        self.Window.Maid:Give(Config.onChanged(flag, function()
+            fn()
+        end))
+    end
+    fn()
+end
+
+function Section:OnClose(fn)
+    table.insert(self.Panel.Closers, fn)
+end
+
+-- The notes in the rows of a card or page (UI/Controls/Feature), brought up to date every second.
+function Section:_detail(fn)
+    local owner = self.Root or self
+    table.insert(owner.Details, fn)
+    if #owner.Details == 1 then
+        self:Loop("ui.details." .. table.concat(owner:Path(), "."), 1, function()
+            owner:RefreshDetails()
+        end)
+    end
+end
+
+function Section:RefreshDetails()
+    for _, fn in ipairs((self.Root or self).Details) do
+        fn()
+    end
 end
 
 -- The header's look for open / closed, without animation.
@@ -190,7 +266,9 @@ end
 function Section:_switched(change)
     local owner = self.Root or self
     owner.On += change
-    owner:_showOn()
+    if owner.OnLabel then
+        owner:_showOn()
+    end
 end
 
 -- [Modern] makes room for the column of "?" buttons at the right edge (UI/Controls/Info).
@@ -202,19 +280,13 @@ function Section:_infoColumn()
     end
 end
 
---[[
-    [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the arrow; ToT Hub folds the
-    folder smoothly. The state is remembered, except when `temporary` (the search opens folders
-    and closes them again).
-]]
-function Section:SetCollapsed(collapsed, temporary)
-    self.Collapsed = collapsed
-    if temporary then
-        Animate.set(self.Box, not collapsed)
-        self.OpenedBySearch = not collapsed
-        self:_showState()
+-- [Atlas] atlasToggleCollapsibleSection: hide the contents and turn the arrow; ToT Hub folds the folder
+-- smoothly and remembers it.
+function Section:SetCollapsed(collapsed)
+    if self.Fixed or collapsed == self.Collapsed then
         return
     end
+    self.Collapsed = collapsed
     if collapsed then
         -- the header keeps its square bottom corners until the folder is closed
         Animate.reveal(self.Box, false, function()
@@ -234,7 +306,7 @@ function Section:SetCollapsed(collapsed, temporary)
     end
 end
 
--- Hides or shows one control or branch; a search never brings a hidden one up.
+-- Hides or shows one control or branch; a search leaves a hidden one out.
 function Section:SetShown(frame, shown)
     Search.setShown(self.Window, frame, shown)
 end
@@ -245,7 +317,7 @@ function Section:_register(frame, text, tooltip)
 end
 
 -- One method per control. Each counts as one step of the paced start-up (Loading/Pacer).
-for _, kind in ipairs({ "Button", "Switch", "Slider", "Textbox", "Dropdown", "Modal", "Choice", "Keybind", "Row" }) do
+for _, kind in ipairs({ "Button", "Switch", "Slider", "Textbox", "Dropdown", "Modal", "Choice", "Chips", "Feature", "Keybind", "Row" }) do
     local build = Controls[kind]
     Section["Add" .. kind] = function(self, options)
         Pacer.step()

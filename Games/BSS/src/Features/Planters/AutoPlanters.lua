@@ -457,31 +457,29 @@ function AutoPlanters.timers()
     return list
 end
 
--- "Planter N: <state>" lines for the Planters tab.
-function AutoPlanters.describe()
-    local lines = {}
+--[[
+    How the slots stand, for the Planters tab: { { On, Name = "Paper Planter", Field, Text, Grown }, ... }.
+    Grown is 0 to 1 (nil: nothing planted): by the game's own count where it can be read, else by the time.
+]]
+function AutoPlanters.slots()
+    local list = {}
     for index = 1, SLOT_COUNT do
-        local slot = slotConfig(index)
-        local entry = state[index]
-        local text
-        if not slot.enabled then
-            text = "off"
-        elseif entry and entry.planted then
-            local remaining = (tonumber(slot.hours) or 1) * 3600 - (os.time() - (entry.plantedAt or 0))
-            text = ("%s in %s, %s"):format(
-                tostring(entry.planter),
-                tostring(entry.field),
-                remaining > 0 and ("ready in " .. Util.formatDuration(remaining)) or "ready"
-            )
-        else
-            text = "not planted"
+        local slot, entry = slotConfig(index), state[index]
+        local row = { On = slot.enabled == true, Name = slot.planter, Field = slot.field, Text = slot.enabled and "not planted" or "off" }
+        if slot.enabled and entry and entry.planted then
+            local whole = math.max(tonumber(slot.hours) or 1, 0.1) * 3600
+            local passed = os.time() - (entry.plantedAt or 0)
+            local one = standing(entry.planter)
+            row.Name, row.Field = tostring(entry.planter), tostring(entry.field)
+            row.Grown = math.clamp(math.max(passed / whole, one and tonumber(one.GrowthPercent) or 0), 0, 1)
+            row.Text = row.Grown >= 1 and "ready" or "ready in " .. Util.formatDuration(whole - passed)
         end
         if slot.enabled and cycles() > 1 then
-            text ..= (" (cycle %d of %d)"):format(math.min(steps[index] or 1, cycles()), cycles())
+            row.Text ..= (" (step %d of %d)"):format(math.min(steps[index] or 1, cycles()), cycles())
         end
-        table.insert(lines, ("Planter %d: %s"):format(index, text))
+        list[index] = row
     end
-    return table.concat(lines, "\n")
+    return list
 end
 
 function AutoPlanters.init()
