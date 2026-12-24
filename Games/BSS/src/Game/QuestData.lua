@@ -5,6 +5,7 @@
     Same source as Atlas's quest farming (recovered handler 101):
         stats.Quests.Active          list of { Name = questName, ... }
         Quests:Get(questName)        { Name, NPC, Tasks = { { Type, Zone, Color, MonsterType, Tag, Amount } } }
+                                     (Tasks can be a function of the stats: the Sticker-Seeker's quest)
         Quests:Progress(name, stats) { [taskIndex] = { fraction, ... } }
     Task types Atlas handled: "Collect Pollen", "Collect Goo",
     "Defeat Monsters", "Collect Tokens", "Match Pairs", "... Puffshrooms",
@@ -13,6 +14,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local GameModules = require("Game/GameModules")
 
 local QuestData = {}
@@ -25,6 +27,15 @@ local function fraction(entry)
         return entry[1]
     end
     return 0
+end
+
+local function tasksOf(quest, stats)
+    local tasks = quest.Tasks
+    if type(tasks) == "function" then
+        local ok, made = Env.gameCall(tasks, stats)
+        tasks = ok and made
+    end
+    return type(tasks) == "table" and tasks or {}
 end
 
 -- Returns a list of active quests, or nil and a reason when the game data
@@ -49,7 +60,7 @@ function QuestData.active()
             local _, progress = GameModules.call(module, "Progress", name, stats)
             progress = type(progress) == "table" and progress or {}
             local tasks = {}
-            for index, questTask in ipairs(quest.Tasks or {}) do
+            for index, questTask in ipairs(tasksOf(quest, stats)) do
                 local done = fraction(progress[index])
                 table.insert(tasks, {
                     Index = index,
@@ -59,6 +70,7 @@ function QuestData.active()
                     MonsterType = questTask.MonsterType,
                     Tag = questTask.Tag,
                     Item = questTask.Item,
+                    Source = questTask.Source, -- "Planter": only what planters give counts
                     NectarType = questTask.NectarType,
                     Amount = questTask.Amount,
                     Progress = done,

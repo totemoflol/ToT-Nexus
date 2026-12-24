@@ -2583,6 +2583,20 @@ function SCENES.tokentask()
     text = quest("Riley Bee", { { Type = "Collect Tokens", Tag = "Stick Nymph", Amount = 9 }, { Type = "Defeat Monsters", MonsterType = "Giant Ant", Amount = 9 } })
     SIM.check("what it cannot do is named, and why", text:find("Stick Nymph", 1, true) and text:find("not something", 1, true)
         and text:find("Ants is off", 1, true) and FarmState.override() == nil and next(FarmState.questTokens) == nil)
+    quest("Riley Bee", { { Type = "Collect Tokens", Tag = "Red Ability", Amount = 100 }, { Type = "Collect Tokens", Tag = "Bomb", Amount = 100 } })
+    SIM.check("the names Riley and Bucko Bee use", FarmState.questTokens["All Ability Tokens"] == true and FarmState.questTokens["Buzz Bomb"] == true)
+    text = quest("Riley Bee", { { Type = "Collect Items", Item = "Strawberry", Source = "Planter", Amount = 25 } })
+    SIM.check("a fruit out of planters: no field", text:find("only from a planter", 1, true) ~= nil and FarmState.override() == nil)
+    -- a quest whose tasks are a function stood before it (seen live: the Sticker-Seeker's stopped all quest farming)
+    world.quests.Seeker = { Name = "Sticker-Seeker", NPC = "Sticker-Seeker", Tasks = function(stats)
+        return { { Type = stats and "Collect Pollen", Zone = "Clover Field", Amount = 100000 } }
+    end }
+    world.quests.Riley.Tasks = { { Type = "Collect Pollen", Zone = "Mushroom Field", Amount = 1000 } }
+    world.stats.Quests.Active = { { Name = "Seeker" }, { Name = "Riley" } }
+    play(8)
+    SIM.check("tasks that are a function do not stop it", FarmState.override() == "Mushroom Field")
+    local seeker = SIM.require("Game/QuestData").active()[1]
+    SIM.check("...and are read", seeker.Name == "Sticker-Seeker" and seeker.Tasks[1].Zone == "Clover Field")
     config.set("autoquest.tokens", false)
     text = quest("Riley Bee", { { Type = "Collect Tokens", Tag = "Haste", Amount = 100 } })
     SIM.check("switched off: it says so", text:find("Tokens is off", 1, true) ~= nil and next(FarmState.questTokens) == nil)

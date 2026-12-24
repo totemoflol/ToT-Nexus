@@ -189,7 +189,7 @@ function TokenKinds.resolve(selected)
     return any and ids or nil
 end
 
--- The name used here for what a quest calls a token ("Red Boost", "SunflowerSeed", "... Ability"),
+-- The name used here for what a quest calls a token ("Red Boost", "Strawberry", "Red Ability", "Bomb"),
 -- nil when no token goes by that name (loot of a boss, for one). Reads game data: only from loops.
 function TokenKinds.known(tag)
     if type(tag) ~= "string" then
@@ -201,8 +201,10 @@ function TokenKinds.known(tag)
             return entry[1]
         end
     end
-    if string.find(tag, "Abilit") then
+    if string.find(tag, "Ability") then
         return GROUP_ABILITIES
+    elseif tag == "Bomb" then
+        return "Buzz Bomb" -- the bombs of all colours share its picture
     end
     local ids = {}
     idsOfAbility(tag, ids)

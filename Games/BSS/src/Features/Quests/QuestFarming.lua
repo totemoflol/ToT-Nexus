@@ -157,6 +157,8 @@ local function tokenAction(questTask, bees)
     local field = validField(questTask.Zone)
     if field and not enterable(field, bees) then
         return nil, noField(field, bees)
+    elseif questTask.Source then
+        return nil, ("only from a %s"):format(string.lower(tostring(questTask.Source)))
     end
     local token = TokenKinds.known(questTask.Tag) or TokenKinds.known(questTask.Item)
     field = field or token and Materials.fieldOfToken(token)

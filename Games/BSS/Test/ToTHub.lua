@@ -18666,6 +18666,8 @@ local function tokenAction(questTask, bees)
     local field = validField(questTask.Zone)
     if field and not enterable(field, bees) then
         return nil, noField(field, bees)
+    elseif questTask.Source then
+        return nil, ("only from a %s"):format(string.lower(tostring(questTask.Source)))
     end
     local token = TokenKinds.known(questTask.Tag) or TokenKinds.known(questTask.Item)
     field = field or token and Materials.fieldOfToken(token)
@@ -28175,6 +28177,7 @@ BUNDLED_MODULES["Game/QuestData"] = function(...)
     Same source as Atlas's quest farming (recovered handler 101):
         stats.Quests.Active          list of { Name = questName, ... }
         Quests:Get(questName)        { Name, NPC, Tasks = { { Type, Zone, Color, MonsterType, Tag, Amount } } }
+                                     (Tasks can be a function of the stats: the Sticker-Seeker's quest)
         Quests:Progress(name, stats) { [taskIndex] = { fraction, ... } }
     Task types Atlas handled: "Collect Pollen", "Collect Goo",
     "Defeat Monsters", "Collect Tokens", "Match Pairs", "... Puffshrooms",
@@ -28183,6 +28186,7 @@ BUNDLED_MODULES["Game/QuestData"] = function(...)
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local GameModules = require("Game/GameModules")
 
 local QuestData = {}
@@ -28195,6 +28199,15 @@ local function fraction(entry)
         return entry[1]
     end
     return 0
+end
+
+local function tasksOf(quest, stats)
+    local tasks = quest.Tasks
+    if type(tasks) == "function" then
+        local ok, made = Env.gameCall(tasks, stats)
+        tasks = ok and made
+    end
+    return type(tasks) == "table" and tasks or {}
 end
 
 -- Returns a list of active quests, or nil and a reason when the game data
@@ -28219,7 +28232,7 @@ function QuestData.active()
             local _, progress = GameModules.call(module, "Progress", name, stats)
             progress = type(progress) == "table" and progress or {}
             local tasks = {}
-            for index, questTask in ipairs(quest.Tasks or {}) do
+            for index, questTask in ipairs(tasksOf(quest, stats)) do
                 local done = fraction(progress[index])
                 table.insert(tasks, {
                     Index = index,
@@ -28229,6 +28242,7 @@ function QuestData.active()
                     MonsterType = questTask.MonsterType,
                     Tag = questTask.Tag,
                     Item = questTask.Item,
+                    Source = questTask.Source, -- "Planter": only what planters give counts
                     NectarType = questTask.NectarType,
                     Amount = questTask.Amount,
                     Progress = done,
@@ -29853,7 +29867,7 @@ function TokenKinds.resolve(selected)
     return any and ids or nil
 end
 
--- The name used here for what a quest calls a token ("Red Boost", "SunflowerSeed", "... Ability"),
+-- The name used here for what a quest calls a token ("Red Boost", "Strawberry", "Red Ability", "Bomb"),
 -- nil when no token goes by that name (loot of a boss, for one). Reads game data: only from loops.
 function TokenKinds.known(tag)
     if type(tag) ~= "string" then
@@ -29865,8 +29879,10 @@ function TokenKinds.known(tag)
             return entry[1]
         end
     end
-    if string.find(tag, "Abilit") then
+    if string.find(tag, "Ability") then
         return GROUP_ABILITIES
+    elseif tag == "Bomb" then
+        return "Buzz Bomb" -- the bombs of all colours share its picture
     end
     local ids = {}
     idsOfAbility(tag, ids)
