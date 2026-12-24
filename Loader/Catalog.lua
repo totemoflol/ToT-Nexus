@@ -44,4 +44,11 @@ return {
         PlaceIds = { 893973440 },
         Accent = Color3.fromRGB(70, 150, 255),
     },
+    {
+        Name = "Lumber Tycoon 2",
+        About = "Ball Opener for the Christmas gifts",
+        Path = "Games/LT2/Main.lua",
+        PlaceIds = { 13822889 },
+        Accent = Color3.fromRGB(120, 200, 90),
+    },
 }
