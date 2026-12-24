@@ -246,9 +246,11 @@ function Util.parseLevel(name)
 end
 
 -- Waits until `predicate()` is true or `timeout` seconds pass. Returns the result.
+Util.clock = os.clock -- what waits are measured with (Core/Pace puts its own here)
+
 function Util.waitFor(predicate, timeout, step)
-    local deadline = os.clock() + (timeout or 5)
-    while os.clock() < deadline do
+    local deadline = Util.clock() + (timeout or 5)
+    while Util.clock() < deadline do
         local ok, result = pcall(predicate)
         if ok and result then
             return result

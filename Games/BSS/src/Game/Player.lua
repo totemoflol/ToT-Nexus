@@ -10,6 +10,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Pace = require("Core/Pace")
 
 local Player = {}
 
@@ -47,8 +48,8 @@ end
 
 -- Waits for a living character (after a reset/death). Returns the root part or nil.
 function Player.waitForCharacter(timeout)
-    local deadline = os.clock() + (timeout or 15)
-    while os.clock() < deadline do
+    local deadline = Pace.clock() + (timeout or 15)
+    while Pace.clock() < deadline do
         if Player.alive() then
             return Player.root()
         end

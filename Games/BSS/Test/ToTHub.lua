@@ -1223,7 +1223,7 @@ local SAVE_DELAY = 1.5 -- seconds; batches rapid changes (slider drags) into one
 local SYNC_EVERY = 5 -- seconds between looks at the config file for another account's changes (one read: 0.02 ms)
 local LAST_CONFIG = Info.MainFolder .. "/last-config.txt" -- what a new account starts with
 -- each account's own: what it is looking at, and what it has used up
-local OWN = { "ui.lasttab", "ui.folders", "ui.windowplace", "ui.buttonplace", "hive.rjused", "sprouts.left" }
+local OWN = { "ui.lasttab", "ui.folders", "ui.windowplace", "ui.buttonplace", "hive.rjused", "sprouts.left", "misc.settingsbefore" }
 -- ... and the switches that roll away, use up or delete something of the account: one press must not do
 -- that on every account. Loading another config switches them off.
 local ACTIONS = {
@@ -2534,6 +2534,7 @@ return {
         safetriggers = false, -- disable dangerous touch triggers (Atlas native helper)
         autorejoin = false,
         codes = "",
+        settingsbefore = {}, -- the account's own: its game settings before Game/GameSettings changed them
     },
 
     vars = {
@@ -2568,6 +2569,7 @@ return {
 
     special = {
         lite = false, -- Lite Mode: reversible heavy optimisation (Special tab)
+        fpslimit = 0, -- frames a second at most; 0 = no limit
     },
     ui = {
         togglekey = "RightShift",
@@ -2795,6 +2797,10 @@ Env.makefolder = firstFunction(makefolder)
 Env.listfiles = firstFunction(listfiles)
 Env.delfile = firstFunction(delfile)
 Env.customAsset = firstFunction(getcustomasset, getsynasset) -- a file as a picture address
+
+-- Frame rate limit of the client (optional).
+Env.setfpscap = firstFunction(setfpscap, set_fps_cap)
+Env.getfpscap = firstFunction(getfpscap, get_fps_cap)
 
 function Env.hasFileSystem()
     return Env.readfile ~= nil and Env.writefile ~= nil and Env.isfile ~= nil
@@ -3386,6 +3392,55 @@ end
 
 return Overrides
 end
+BUNDLED_MODULES["Core/Pace"] = function(...)
+--[[
+    Core/Pace.lua
+    Time as a slow client gets it. Roblox simulates at most 1/15 s of physics per frame, however long
+    the frame takes. Measured with a character that was to move at 80 studs a second: 80 at 15 frames a
+    second, 43 at 8, 27 at 5. A limit in real seconds is unfair to such a client, so whatever waits for
+    the character, the server or the game's screen measures it with this clock: like the real one at
+    15 frames a second or more, a third of it at 5, and a freeze counts as one frame.
+
+        local from = Pace.clock()
+        if Pace.clock() - from > 4 then ... end     -- 4 s; 12 s at 5 frames a second
+        Pace.frame()                                -- s a frame takes at the moment
+        Pace.slowness()                             -- 1, or how many times too slow the physics runs
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Services = require("Core/Services")
+local TaskManager = require("Core/TaskManager")
+local Util = require("Core/Util")
+
+local Pace = {}
+
+local STEP = 1 / 15 -- s of physics in one frame at most
+local MOST = 5 -- slowness is not told above this
+
+local now, frame = os.clock(), 1 / 60
+
+TaskManager:Add("core.pace", Services.RunService.Heartbeat:Connect(function(dt)
+    now += math.min(dt, STEP)
+    frame += (math.min(dt, STEP * MOST) - frame) * 0.25
+end))
+
+function Pace.clock()
+    return now
+end
+
+Util.clock = Pace.clock
+
+function Pace.frame()
+    return frame
+end
+
+function Pace.slowness()
+    return math.clamp(frame / STEP, 1, MOST)
+end
+
+return Pace
+end
 BUNDLED_MODULES["Core/Services"] = function(...)
 --[[
     Core/Services.lua
@@ -3877,9 +3932,11 @@ function Util.parseLevel(name)
 end
 
 -- Waits until `predicate()` is true or `timeout` seconds pass. Returns the result.
+Util.clock = os.clock -- what waits are measured with (Core/Pace puts its own here)
+
 function Util.waitFor(predicate, timeout, step)
-    local deadline = os.clock() + (timeout or 5)
-    while os.clock() < deadline do
+    local deadline = Util.clock() + (timeout or 5)
+    while Util.clock() < deadline do
         local ok, result = pcall(predicate)
         if ok and result then
             return result
@@ -6070,6 +6127,7 @@ local Config = require("Configuration/ConfigManager")
 local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local Trip = require("Features/Trip")
 local FightItems = require("Features/Combat/FightItems")
@@ -6147,8 +6205,8 @@ local function start(job)
     end
     if arrived then
         Remotes.event("SelectNPCOption", "StartFreeStickBugEvent")
-        local deadline = os.clock() + 8
-        while not StickBug.running() and os.clock() < deadline do
+        local deadline = Pace.clock() + 8
+        while not StickBug.running() and Pace.clock() < deadline do
             task.wait(0.25)
         end
         if StickBug.running() then
@@ -7720,6 +7778,7 @@ local FarmState = require("Features/Farming/FarmState")
 local Stats = require("Features/Home/Stats")
 local Binder = require("Features/Binder")
 local TaskManager = require("Core/TaskManager")
+local Pace = require("Core/Pace")
 local GameModules = require("Game/GameModules")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
@@ -7776,8 +7835,8 @@ end
 -- Instant Converter: an item (Micro-Converter, works anywhere) or one of the machines on the map
 -- (workspace.Toys: 1 ticket, 15 minutes each, used like any toy: stand there and press Activate).
 local function bagEmptied(before, job)
-    local deadline = os.clock() + 3
-    while os.clock() < deadline and Runner.shouldContinue(job) do
+    local deadline = Pace.clock() + 3
+    while Pace.clock() < deadline and Runner.shouldContinue(job) do
         if Player.pollen() < before * 0.5 then
             return true
         end
@@ -7865,8 +7924,8 @@ local function resetToHive(hivePosition)
     Runner.setStatus("Resetting to reach the hive")
     Logger.info("Reset: respawning at the hive to convert")
     humanoid.Health = 0
-    local deadline = os.clock() + RESPAWN_WAIT
-    while os.clock() < deadline do
+    local deadline = Pace.clock() + RESPAWN_WAIT
+    while Pace.clock() < deadline do
         local character = Player.character()
         if character and character ~= before and Player.alive() then
             task.wait(0.6) -- let the new character settle
@@ -9636,6 +9695,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
+local Pace = require("Core/Pace")
 local Fields = require("Game/Fields")
 local GameModules = require("Game/GameModules")
 local Movement = require("Game/Movement")
@@ -9719,13 +9779,13 @@ local function gadgetNear(sprinkler, point)
 end
 
 local function waitForGadget(sprinkler, point)
-    local deadline = os.clock() + CONFIRM_SECONDS
+    local deadline = Pace.clock() + CONFIRM_SECONDS
     repeat
         if gadgetNear(sprinkler, point) then
             return true
         end
         task.wait(0.2)
-    until os.clock() > deadline
+    until Pace.clock() > deadline
     return false
 end
 
@@ -10892,6 +10952,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Pace = require("Core/Pace")
 local Binder = require("Features/Binder")
 local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
@@ -10984,8 +11045,8 @@ local function step()
     Logger.info(("Applying %s to cell %d,%d (%d)"):format(item, x, y, uses))
 
     -- Wait for the cell to update (type change or gifted flag).
-    local deadline = os.clock() + 3
-    while os.clock() < deadline do
+    local deadline = Pace.clock() + 3
+    while Pace.clock() < deadline do
         local now = Hive.cellAt(x, y)
         if now and (now.type ~= beforeType or now.gifted ~= cell.gifted or BeeRoller.matches(now)) then
             unchanged = 0
@@ -13203,6 +13264,61 @@ end
 
 return FollowPlayer
 end
+BUNDLED_MODULES["Features/Misc/FpsLimit"] = function(...)
+--[[
+    Features/Misc/FpsLimit.lua
+    FPS Limit (Special > Lite, special.fpslimit; 0 = none). Several accounts on one device: each client
+    takes all it can get, so the one in front runs at 60 and the others crawl. With a limit each, the
+    device has something left for all of them. Not below 10: Roblox simulates at most 1/15 s per frame,
+    so under 15 frames a second everything on the client slows down.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Binder = require("Features/Binder")
+local Env = require("Core/Env")
+local Logger = require("Core/Logger")
+local TaskManager = require("Core/TaskManager")
+
+local FpsLimit = {}
+
+local LOWEST = 10
+
+local before = nil -- the limit the executor had
+
+local function apply(limit)
+    limit = tonumber(limit) or 0
+    if limit <= 0 then
+        if before then
+            pcall(Env.setfpscap, before)
+            before = nil
+        end
+        return
+    end
+    if not Env.setfpscap then
+        Logger.warn("FPS Limit: this executor cannot limit the frame rate")
+        return
+    end
+    if not before then
+        local ok, now = pcall(Env.getfpscap or function() end)
+        before = ok and tonumber(now) or 60
+    end
+    pcall(Env.setfpscap, math.max(limit, LOWEST))
+end
+
+function FpsLimit.possible()
+    return Env.setfpscap ~= nil
+end
+
+function FpsLimit.init()
+    Binder.watch("special.fpslimit", apply)
+    TaskManager:Add("fpslimit", function()
+        apply(0) -- unload: as it was
+    end)
+end
+
+return FpsLimit
+end
 BUNDLED_MODULES["Features/Misc/Honeystorm"] = function(...)
 --[[
     Features/Misc/Honeystorm.lua
@@ -13453,52 +13569,57 @@ end
 BUNDLED_MODULES["Features/Misc/Lite"] = function(...)
 --[[
     Features/Misc/Lite.lua
-    Lite Mode (Special tab, setting special.lite): one switch that makes the
-    game as light as it can be made WITHOUT deleting anything, so it can be
-    switched off again and everything comes back:
+    Lite Mode (Special tab, setting special.lite): the game as light as it gets while it still farms
+    and still shows what matters. Nothing is deleted; switched off, everything comes back.
 
-      graphics       quality level 1, no shadows, no fog
-      post effects   Bloom, Blur, SunRays, DepthOfField, ColorCorrection and
-                     the Atmosphere haze in Lighting are turned off
-      water / grass  flat still water, no grass decoration on the terrain
-      particles      every ParticleEmitter, Beam and Trail is turned off
-                     (and new ones as they appear)
-      effects        the game's own effects are not played (the filter in
-                     Features/Misc/Performance.lua reads special.lite);
-                     ToT Hub still sees them, so Precise tracking, bubbles
-                     and flames keep working
-      pop-ups        pollen pop-ups off (PollenPopUps player setting)
-      this window    no animated background, no turning logo rings, no
-                     turning border (Tabs/Special.lua)
+      graphics       quality level 1, no shadows, fog, post effects, lamps or grass, still water
+      map            not drawn, but as solid as before (Game/Scenery): flowers, trees, buildings,
+                     leaderboards, other players' hives. Bears, machines, shops, gates, tokens,
+                     planters and your hive stay in sight, every field is one flat plate
+      players        other players' characters are out of this client's world (Game/Characters)
+      bees           none are drawn or worked out here, yours neither (Game/BeeModels): the server
+                     flies them and they collect as before
+      animations     what the game moves every frame for the eye alone stands still (Game/Calm)
+      effects        particles, beams and trails off; the game's own effects are not played (the
+                     filter in Features/Misc/Performance.lua reads special.lite). ToT Hub still sees
+                     them, so bubbles and flames keep working
+      numbers        no pollen and honey numbers over the field
+      this window    no animated background, no turning logo rings, no turning border
 
-    What it cannot do: remove the work the game itself does when tokens are
-    picked up. The permanent clean-ups (Hide Flowers, Hide Bees, ...) stay in
-    Debug > Anti Lag, because they cannot be undone before a rejoin.
-
-    Every changed value is saved first and put back when Lite is turned off.
+    Measured 2026-12-24 with five accounts (200 bees) in one field, before -> after: scripts 305 ->
+    100 ms a second, physics 3.5 -> 1.4 ms a frame, moving parts 1,390 -> 250.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Binder = require("Features/Binder")
+local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Services = require("Core/Services")
 local Overrides = require("Core/Overrides")
 local Util = require("Core/Util")
-local Config = require("Configuration/ConfigManager")
-local Remotes = require("Game/Remotes")
+local BeeModels = require("Game/BeeModels")
+local Calm = require("Game/Calm")
+local Characters = require("Game/Characters")
+local GameSettings = require("Game/GameSettings")
+local Scenery = require("Game/Scenery")
 
 local Lite = {}
 
 local SCAN_CHUNK = 2000 -- instances looked at per frame during the first sweep
 
 local active = false
-local looks = Util.instanceMap() -- emitter / beam / trail -> true
+local mapBack = nil -- puts the map back
+local looks = Util.instanceMap() -- emitter / beam / trail / lamp -> true
 
 local function isLook(instance)
     return (instance:IsA("ParticleEmitter") and instance.Name ~= "PuffshroomSpores")
         or instance:IsA("Beam")
         or instance:IsA("Trail")
+        or instance:IsA("Light")
+        or instance:IsA("Fire")
+        or instance:IsA("Smoke")
+        or instance:IsA("Sparkles")
 end
 
 local function switchOff(instance)
@@ -13512,11 +13633,8 @@ local function hold(instance, property, value)
     Overrides.set("lite", instance, property, value)
 end
 
-local function start()
-    active = true
+local function graphics()
     local lighting = Services.Lighting
-
-    -- graphics
     pcall(function()
         hold(settings().Rendering, "QualityLevel", Enum.QualityLevel.Level01)
     end)
@@ -13549,11 +13667,15 @@ local function start()
         hold(terrain, "WaterReflectance", 0)
         hold(terrain, "Decoration", false)
     end
+end
 
-    -- pollen pop-ups
-    Remotes.setPlayerSetting("PollenPopUps", false)
-
-    -- particles
+-- Lights, particles and the like, now and as they appear.
+local function particles()
+    TaskManager:Add("lite.particles", workspace.DescendantAdded:Connect(function(instance)
+        if isLook(instance) then
+            task.defer(switchOff, instance)
+        end
+    end))
     task.spawn(function()
         for index, instance in ipairs(workspace:GetDescendants()) do
             if not active then
@@ -13565,31 +13687,84 @@ local function start()
             end
         end
     end)
-    TaskManager:Add("lite.particles", workspace.DescendantAdded:Connect(function(instance)
-        if isLook(instance) then
-            task.defer(switchOff, instance)
-        end
-    end))
 end
 
-local function stop()
+local function particlesBack()
     TaskManager:Cancel("lite.particles")
-    if not active then
-        return
-    end
-    active = false
-    Overrides.release("lite")
-    -- the bees' trails stay off while Hide Bees hides them for good
-    local bees = Config.get("antilag.hidebees") == true and workspace:FindFirstChild("Bees") or nil
     for instance in pairs(looks) do
-        if instance.Parent and not (bees and instance:IsDescendantOf(bees)) then
+        if instance.Parent then
             pcall(function()
                 instance.Enabled = true
             end)
         end
     end
     table.clear(looks)
-    Remotes.setPlayerSetting("PollenPopUps", Config.get("misc.disablepopups") ~= true)
+end
+
+-- { what, on, off }: switched on one after the other, a frame each, the ones that save the most first.
+-- Every `off` may also be called when its `on` never ran or was cut short.
+local STAGES = {
+    { "graphics", graphics, function()
+        Overrides.release("lite")
+    end },
+    { "other players' bees", function()
+        BeeModels.hideOthers("lite")
+    end, function()
+        BeeModels.showOthers("lite")
+    end },
+    { "your bees", function()
+        BeeModels.hideMine("lite")
+    end, function()
+        BeeModels.showMine("lite")
+    end },
+    { "other players", function()
+        Characters.hide("lite")
+    end, function()
+        Characters.show("lite")
+    end },
+    { "pollen numbers", function()
+        GameSettings.hold("lite", "PollenPopUps", false)
+    end, function()
+        GameSettings.release("lite", "PollenPopUps")
+    end },
+    { "animations", Calm.on, Calm.off },
+    { "the map", function()
+        mapBack = Scenery.map()
+    end, function()
+        if mapBack then
+            mapBack()
+            mapBack = nil
+        end
+    end },
+    { "particles", particles, particlesBack },
+}
+
+local function try(stage, step)
+    local ok, problem = pcall(stage[step])
+    if not ok then
+        Logger.warn(("Lite Mode, %s: %s"):format(stage[1], tostring(problem)))
+    end
+end
+
+local function start()
+    active = true
+    TaskManager:Spawn("lite.start", function()
+        for _, stage in ipairs(STAGES) do
+            try(stage, 2)
+            task.wait()
+        end
+    end)
+end
+
+local function stop()
+    if not active then
+        return
+    end
+    active = false
+    TaskManager:Cancel("lite.start")
+    for index = #STAGES, 1, -1 do
+        try(STAGES[index], 3)
+    end
 end
 
 function Lite.active()
@@ -13598,7 +13773,6 @@ end
 
 function Lite.init()
     Binder.toggle("special.lite", start, stop, { automation = false })
-    TaskManager:Add("lite.restore", stop) -- unload gives everything back
 end
 
 return Lite
@@ -13703,8 +13877,9 @@ BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
     Features/Misc/Performance.lua
     Anti-lag options (Atlas "anti-lag" handlers):
 
-      misc.disablepopups  PlayerSettingsEvent("PollenPopUps", false), the
-                          same call Atlas makes; restored when switched off.
+      misc.disablepopups  the game's own setting Pollen Text (Game/GameSettings). The server call
+                          alone, as Atlas makes it, changes nothing before a rejoin: the client goes
+                          by its own copy of the setting.
       misc.hideparticles  Atlas "particles" (handler 326): the game's
                           effects (fires, ripples, ability effects ...)
                           are not drawn, by filtering
@@ -13721,37 +13896,32 @@ BUNDLED_MODULES["Features/Misc/Performance"] = function(...)
                           Both are reversible (the hook is removed).
       antilag.disable3d   Atlas "Disable 3D Rendering":
                           RunService:Set3dRenderingEnabled(false).
-      antilag.hideplayers Atlas "Hide Other Players": other characters get
-                          LocalTransparencyModifier 1 (only for you).
+      antilag.hideplayers Atlas "Hide Other Players": their characters (Game/Characters) and
+                          their bees (Game/BeeModels).
       antilag.hidebssui   Atlas "Hide BSS UI": the game's own ScreenGuis are
                           disabled; ToT Hub's window stays.
-      antilag.hidetokens / hidebees / hideflowers / hideballoons /
-      hidedecorations     Atlas "Hide Tokens", "Hide Bees", "Hide Flowers",
-                          "Destroy Balloons", "Destroy Decorations": the
-                          parts and decals in workspace.Collectibles / Bees /
-                          Flowers / Balloons / Decorations are made
-                          invisible for you only (LocalTransparencyModifier).
-                          They are hidden rather than destroyed so switching
-                          off brings them back; features still see them.
+      antilag.hidebees    Atlas "Hide Bees": all of them, yours too (Game/BeeModels)
+      antilag.hideflowers Atlas "Hide Flowers" (Game/Scenery; not while Leaves are farmed)
+      antilag.hidedecorations  Atlas "Destroy Decorations" (Game/Scenery: invisible, still solid:
+                          the Stump Field had no floor any more when they were deleted)
+      antilag.hidetokens  Atlas "Hide Tokens": invisible, still collectable
+      antilag.hideballoons  Atlas "Destroy Balloons"
       antilag.textures    Atlas "Destroy Textures": every Texture and Decal
                           outside the token folder is made transparent.
       antilag.enabled     Atlas "Anti Lag" (readable handler 18): rendering
                           quality Level01, still water, no shadows, no fog,
                           brightness 0, kept that way while on.
-    What a removal option took away only comes back when you rejoin; a switch
-    turned off counts from then on. Two kinds, chosen by whether the game's own
-    scripts keep using the object (deleting those made the game throw
-    "X is not a valid member of Y" errors hundreds of times a second, which
-    froze it):
-      deleted (Instance:Destroy): Flowers, Balloons, Decorations nobody can
-        stand on (the others are made invisible), particle
-        emitters, textures and decals on the static map, mark towers (never
-        built: the StationsListener Spawn hook, as in Atlas)
+    What the options under "Gone until you rejoin" took away only comes back
+    when you rejoin; a switch turned off counts from then on. Two kinds, chosen
+    by whether the game's own scripts keep using the object (deleting those
+    made the game throw "X is not a valid member of Y" errors hundreds of times
+    a second, which froze it):
+      deleted (Instance:Destroy): Balloons, particle emitters, textures and
+        decals on the static map, mark towers (never built: the
+        StationsListener Spawn hook, as in Atlas)
       hidden for good (drawn invisible, emitters off, kept so the game's
-        scripts keep working): Tokens (they must stay collectable), Bees,
-        Other Players, Fuzz Bombs
-    Mode options (Anti Lag graphics, Disable 3D Rendering, Hide BSS UI,
-    Hide Precise, Pollen Pop-ups) are still undone when switched off.
+        scripts keep working): Tokens (they must stay collectable), Fuzz Bombs
+    All others are undone when switched off.
       antilag.hidemarks   Atlas "stations": mark towers are not built.
                           Precise-mark towers are built while Farm Precise
                           Mark is on.
@@ -13765,13 +13935,16 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Env = require("Core/Env")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
-local Remotes = require("Game/Remotes")
 local Services = require("Core/Services")
 local Overrides = require("Core/Overrides")
 local Util = require("Core/Util")
 local Player = require("Game/Player")
 local Config = require("Configuration/ConfigManager")
+local BeeModels = require("Game/BeeModels")
+local Characters = require("Game/Characters")
 local Effects = require("Game/Effects")
+local GameSettings = require("Game/GameSettings")
+local Scenery = require("Game/Scenery")
 local Notify = require("UI/Notify")
 local GameModules = require("Game/GameModules")
 local Logger = require("Core/Logger")
@@ -13867,6 +14040,19 @@ local function permanent(flag, label, start)
     end)
 end
 
+-- Binds `flag` to something of the map that comes back: hide() returns the function that shows it again.
+local function away(flag, hide)
+    local back = nil
+    Binder.toggle(flag, function()
+        back = hide()
+    end, function()
+        if back then
+            back()
+            back = nil
+        end
+    end, { automation = false })
+end
+
 local function inFolder(name)
     return workspace:FindFirstChild(name)
 end
@@ -13885,18 +14071,6 @@ local function hideLooks(instance)
     end
 end
 
-local function solid(instance)
-    if instance:IsA("BasePart") and instance.CanCollide then
-        return true
-    end
-    for _, part in ipairs(instance:GetDescendants()) do
-        if part:IsA("BasePart") and part.CanCollide then
-            return true
-        end
-    end
-    return false
-end
-
 -- Folder wipes: { flag, label, folder, wanted(child) }
 local function ownsBalloon(balloon)
     local owner = balloon:FindFirstChild("PlayerName")
@@ -13904,24 +14078,6 @@ local function ownsBalloon(balloon)
 end
 
 local FOLDER_WIPES = {
-    { "antilag.hideflowers", "Hide Flowers", "Flowers", function()
-        -- Farm Leaves finds its flowers here
-        return not Config.get("autofarm.farmleaves")
-    end },
-    { "antilag.hidedecorations", "Remove Decorations", "Decorations", function(child)
-        if child.Name == "Diamond Mask Hall" or child.Name == "30BeeZone" then -- Safe Triggers' parts
-            return false
-        elseif solid(child) then
-            -- something to stand on or run into is only made invisible: the Stump Field had no floor
-            -- any more while its snail lifts it, and the farmer collected nothing under it
-            hideLooks(child)
-            for _, part in ipairs(child:GetDescendants()) do
-                hideLooks(part)
-            end
-            return false
-        end
-        return true
-    end },
     { "antilag.hideballoons", "Remove Balloons", "Balloons", function(child)
         return child.Name ~= "HiveBalloons" and child.Name ~= "FieldBalloons" -- hive balloon conversion / Farm Balloons
     end },
@@ -14129,15 +14285,6 @@ local function wipeTextures()
     end
 end
 
--- Other players: hidden for good (their characters' scripts keep running).
-local function hideCharacter(character)
-    if character then
-        for _, part in ipairs(character:GetDescendants()) do
-            hideLooks(part)
-        end
-    end
-end
-
 -- Effect filter (LocalFX.ClientRun hook) ---------------------------------------
 
 -- [Atlas handler 326] Precise effects: shown unless antilag.precise.
@@ -14201,10 +14348,30 @@ function Performance.init()
     updateEffectHook()
     TaskManager:Add("antilag.effects", Effects.shutdown) -- unload removes the hook
     Binder.toggle("misc.disablepopups", function()
-        Remotes.setPlayerSetting("PollenPopUps", false)
+        GameSettings.hold("popups", "PollenPopUps", false)
     end, function()
-        Remotes.setPlayerSetting("PollenPopUps", Config.get("special.lite") ~= true)
+        GameSettings.release("popups", "PollenPopUps")
     end, { automation = false })
+
+    -- the same parts Lite Mode uses, one by one
+    Binder.toggle("antilag.hideplayers", function()
+        Characters.hide("antilag")
+        BeeModels.hideOthers("antilag.players")
+    end, function()
+        Characters.show("antilag")
+        BeeModels.showOthers("antilag.players")
+    end, { automation = false })
+    Binder.toggle("antilag.hidebees", function()
+        BeeModels.hideOthers("antilag.bees")
+        BeeModels.hideMine("antilag.bees")
+    end, function()
+        BeeModels.showOthers("antilag.bees")
+        BeeModels.showMine("antilag.bees")
+    end, { automation = false })
+    away("antilag.hideflowers", Scenery.flowers)
+    away("antilag.hidedecorations", function()
+        return Scenery.hide("Decorations")
+    end)
 
     -- Hide Particles: the effects are filtered above; emitters are destroyed.
     permanent("misc.hideparticles", "Hide Particles", function()
@@ -14224,26 +14391,10 @@ function Performance.init()
         end)
     end
     permanent("antilag.textures", "Remove Textures", wipeTextures)
-    permanent("antilag.hidebees", "Hide Bees", function()
-        local bees = inFolder("Bees")
-        if bees then
-            hideDescendants("antilag.hidebees", bees)
-        end
-    end)
     permanent("antilag.hidemarks", "Hide Marks", hideMarks)
     permanent("antilag.hidefuzz", "Hide Fuzz Bombs", hideFuzzBombs)
     permanent("antilag.hideprecisetargets", "Hide Precise Targets", hidePreciseTargets)
     permanent("antilag.hideduped", "Hide Duped Tokens", hideDupedTokens)
-    permanent("antilag.hideplayers", "Hide Other Players", function()
-        local me = Player.get()
-        TaskManager:Loop("antilag.hideplayers", 2, function()
-            for _, other in ipairs(Services.Players:GetPlayers()) do
-                if other ~= me then
-                    hideCharacter(other.Character)
-                end
-            end
-        end)
-    end)
 
     Binder.toggle("antilag.enabled", function()
         for property, value in pairs(LIGHTING) do
@@ -17578,6 +17729,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local FarmState = require("Features/Farming/FarmState")
 local FightItems = require("Features/Combat/FightItems")
@@ -17883,9 +18035,9 @@ local function play(job)
         return
     end
     -- The game spends the pass and moves the character into the arena.
-    local deadline = os.clock() + ENTER_WAIT
+    local deadline = Pace.clock() + ENTER_WAIT
     local entered = false
-    while os.clock() < deadline and continue() do
+    while Pace.clock() < deadline and continue() do
         local position = Player.position()
         if position and Fields.contains(ANT_FIELD, position, 4) then
             entered = true
@@ -18795,6 +18947,7 @@ return {
     "Features/Misc/Performance",
     "Features/Misc/Honeystorm",
     "Features/Misc/Lite",
+    "Features/Misc/FpsLimit",
     "Features/Misc/Anonymous",
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",
@@ -19116,6 +19269,7 @@ local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Backoff = require("Core/Backoff")
 local Util = require("Core/Util")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local Trip = require("Features/Trip")
 local GameModules = require("Game/GameModules")
@@ -19217,8 +19371,8 @@ local function answerQuestion()
 end
 
 local function waitForPopup(seconds)
-    local deadline = os.clock() + seconds
-    while os.clock() < deadline do
+    local deadline = Pace.clock() + seconds
+    while Pace.clock() < deadline do
         local frame = popup()
         if frame then
             task.wait(0.6) -- its buttons work half a second after it opened
@@ -19233,8 +19387,8 @@ end
 local function turnDown(frame)
     for _ = 1, 5 do
         Input.clickGui(frame.NoButton)
-        local deadline = os.clock() + 1.5
-        while frame.Visible and os.clock() < deadline do
+        local deadline = Pace.clock() + 1.5
+        while frame.Visible and Pace.clock() < deadline do
             task.wait(0.1)
         end
         if not frame.Visible then
@@ -19373,6 +19527,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Backoff = require("Core/Backoff")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local Trip = require("Features/Trip")
 local AutoProgression = require("Features/Progression/AutoProgression")
@@ -19542,8 +19697,8 @@ local function visit(job)
         local before = owned(item)
         tried[item.key] = true
         Remotes.purchase(item.type, item.category, 1)
-        local deadline = os.clock() + 4
-        while owned(item) <= before and os.clock() < deadline do
+        local deadline = Pace.clock() + 4
+        while owned(item) <= before and Pace.clock() < deadline do
             task.wait(0.25)
         end
         if owned(item) > before then
@@ -19849,6 +20004,7 @@ local Info = require("Configuration/Info")
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local FileSystem = require("Core/FileSystem")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local QuestFarming = require("Features/Quests/QuestFarming")
 local Data = require("Game/Data")
@@ -20009,10 +20165,10 @@ function MemoryMatch.solve(board, grid, continue)
 
     -- Flips a tile and waits until it shows its face. Returns the face or nil.
     local function flip(index)
-        local deadline, clickAt = os.clock() + REVEAL_TIMEOUT, 0
+        local deadline, clickAt = Pace.clock() + REVEAL_TIMEOUT, 0
         repeat
-            if os.clock() >= clickAt then
-                clickAt = os.clock() + CLICK_AGAIN
+            if Pace.clock() >= clickAt then
+                clickAt = Pace.clock() + CLICK_AGAIN
                 Input.activate(tiles[index].Button)
             end
             task.wait(0.05)
@@ -20021,7 +20177,7 @@ function MemoryMatch.solve(board, grid, continue)
                 seen[index] = face
                 return face
             end
-        until os.clock() > deadline or not open()
+        until Pace.clock() > deadline or not open()
         return nil
     end
 
@@ -20057,8 +20213,8 @@ function MemoryMatch.solve(board, grid, continue)
 
     -- The two are compared, and turned down again when they differ: over when an attempt is gone.
     local function compared(chances)
-        local deadline = os.clock() + COMPARE_TIMEOUT
-        while os.clock() < deadline and open() and MemoryMatch.chancesLeft(board) == chances do
+        local deadline = Pace.clock() + COMPARE_TIMEOUT
+        while Pace.clock() < deadline and open() and MemoryMatch.chancesLeft(board) == chances do
             task.wait(0.05)
         end
     end
@@ -20099,8 +20255,8 @@ end
 -- Job ----------------------------------------------------------------------------------
 
 local function waitForBoard(continue)
-    local deadline = os.clock() + OPEN_TIMEOUT
-    while os.clock() < deadline and continue() do
+    local deadline = Pace.clock() + OPEN_TIMEOUT
+    while Pace.clock() < deadline and continue() do
         local board, grid = MemoryMatch.findBoard()
         if board then
             return board, grid
@@ -20161,8 +20317,8 @@ function MemoryMatch.run(job)
     end)
     nextPlay[entry.name] = os.time() + entry.cooldown
     save()
-    local closed = os.clock() + CLOSE_TIMEOUT
-    while os.clock() < closed and board.Parent and Input.isShown(board) and board.Position.Y.Scale ~= 1 do
+    local closed = Pace.clock() + CLOSE_TIMEOUT
+    while Pace.clock() < closed and board.Parent and Input.isShown(board) and board.Position.Y.Scale ~= 1 do
         task.wait(0.2)
     end
     lastResult = ("%s: %d pairs (%s)"):format(entry.name, found, stopReason)
@@ -20217,6 +20373,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Backoff = require("Core/Backoff")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local Trip = require("Features/Trip")
 local Boosts = require("Game/Boosts")
@@ -20302,8 +20459,8 @@ local function condense(job)
     end
     local before = vials(nectar)
     Remotes.event("NectarCondenser", nectar)
-    local deadline = os.clock() + 5
-    while vials(nectar) <= before and os.clock() < deadline do
+    local deadline = Pace.clock() + 5
+    while vials(nectar) <= before and Pace.clock() < deadline do
         task.wait(0.25)
     end
     if vials(nectar) > before then
@@ -21328,6 +21485,198 @@ end
 
 return BeeLook
 end
+BUNDLED_MODULES["Game/BeeModels"] = function(...)
+--[[
+    Game/BeeModels.lua
+    The bees flying about, off this screen and out of this device's work. The server flies them: they
+    collect, convert and fight the same whether the client draws them or not.
+
+        BeeModels.hideOthers(owner) / showOthers(owner)
+        BeeModels.hideMine(owner)   / showMine(owner)
+
+    Measured on five accounts with 200 bees together: the game's client works out every bee's way,
+    wings and place each frame, 305 ms of scripts a second with all of them, 169 with the own 28,
+    130 with none.
+
+    Others: the game's own setting "Hide Other Bees". The server then stops sending them (113
+    messages a second before, none after) and sends them all again when it is off.
+    Your own: taken out of the two lists the game goes through each frame (LocalFlyingEntity and
+    LocalAnimation/LocalBees) and put back later. Some effects start at a bee and are not drawn
+    without it: Farm Triangulate and Farm Precise keep yours.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Env = require("Core/Env")
+local TaskManager = require("Core/TaskManager")
+local GameModules = require("Game/GameModules")
+local GameSettings = require("Game/GameSettings")
+local Player = require("Game/Player")
+local Remotes = require("Game/Remotes")
+
+local BeeModels = {}
+
+local LOOK_EVERY = 3 -- s: new bees (hatched, a player who joined)
+
+local othersFor, mineFor = {}, {} -- who wants them hidden: owner -> true
+local away = {} -- FlyingEntity.ID -> the game's record of an own bee that is not drawn
+
+local function myId()
+    return Player.get().UserId
+end
+
+-- Other players' ------------------------------------------------------------------
+
+local function removeOthers()
+    local bees = GameModules.get("LocalAnimation/LocalBees")
+    if not bees or type(bees.GetOwnerBeeArrays) ~= "function" then
+        return
+    end
+    local ok, lists = Env.gameCall(bees.GetOwnerBeeArrays)
+    if not ok or type(lists) ~= "table" then
+        return
+    end
+    for id, list in pairs(table.clone(lists)) do
+        if id ~= myId() then
+            for _, bee in ipairs(table.clone(list)) do
+                local entity = bee.FlyingEntity
+                if entity and entity.Alive then
+                    Env.gameCall(entity.Destroy, entity) -- what the game's own menu does; its next frame clears the rest
+                end
+            end
+        end
+    end
+end
+
+function BeeModels.hideOthers(owner)
+    local first = next(othersFor) == nil
+    othersFor[owner] = true
+    if first then
+        GameSettings.hold("beemodels", "HideOtherBees", true)
+        TaskManager:Loop("beemodels.others", LOOK_EVERY, removeOthers)
+    end
+end
+
+function BeeModels.showOthers(owner)
+    if othersFor[owner] then
+        othersFor[owner] = nil
+        if next(othersFor) == nil then
+            TaskManager:Cancel("beemodels.others")
+            GameSettings.release("beemodels", "HideOtherBees")
+        end
+    end
+end
+
+-- Your own -------------------------------------------------------------------------
+
+-- The game's lists: entities by id, and the bees drawn now by id (a new table every frame).
+local function lists()
+    local bees = GameModules.get("LocalAnimation/LocalBees")
+    local entities = GameModules.get("LocalFlyingEntity")
+    local getupvalue = debug and debug.getupvalue
+    if not bees or not entities or type(getupvalue) ~= "function" or type(bees.GetByFEID) ~= "function" or type(entities.GetEntities) ~= "function" then
+        return nil
+    end
+    local okFlying, flying = Env.gameCall(entities.GetEntities)
+    local okDrawn, drawn = pcall(getupvalue, bees.GetByFEID, 1)
+    local okOwners, owners = Env.gameCall(bees.GetOwnerBeeArrays)
+    if okFlying and okDrawn and okOwners and type(flying) == "table" and type(drawn) == "table" and type(owners) == "table" then
+        return flying, drawn, owners
+    end
+    return nil
+end
+
+local function neededForEffects()
+    return Config.get("autofarm.farmtriangulate") == true or Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true
+end
+
+local function place(bee, parent)
+    pcall(function()
+        bee.Body.Parent = parent
+    end)
+end
+
+local function giveBack()
+    if next(away) == nil then
+        return
+    end
+    local flying, drawn = lists()
+    if not flying then
+        return
+    end
+    for id, bee in pairs(away) do
+        if bee.FlyingEntity.Alive and flying[id] == nil then
+            flying[id], drawn[id] = bee.FlyingEntity, bee
+            place(bee, workspace:FindFirstChild("Bees"))
+        end
+    end
+    table.clear(away)
+end
+
+local function takeMine()
+    if neededForEffects() then
+        giveBack()
+        return
+    end
+    local flying, drawn, owners = lists()
+    if not flying then
+        return
+    end
+    for _, bee in ipairs(owners[myId()] or {}) do
+        local entity = bee.FlyingEntity
+        if entity and entity.Alive and flying[entity.ID] == entity then
+            flying[entity.ID], drawn[entity.ID] = nil, nil
+            away[entity.ID] = bee
+            place(bee, nil)
+        end
+    end
+end
+
+-- The server took a bee away that is not drawn: the game no longer knows it, so it ends here.
+local function onDestroyed(id)
+    local bee = away[id]
+    if not bee then
+        return
+    end
+    away[id] = nil
+    local _, _, owners = lists()
+    local list = owners and owners[myId()]
+    local index = list and table.find(list, bee)
+    if index then
+        table.remove(list, index)
+    end
+    Env.gameCall(bee.FlyingEntity.Destroy, bee.FlyingEntity)
+    pcall(function()
+        bee.Body:Destroy()
+    end)
+end
+
+function BeeModels.hideMine(owner)
+    local first = next(mineFor) == nil
+    mineFor[owner] = true
+    if first then
+        local gone = Remotes.find("FlyingEntityDestroy")
+        if gone and gone:IsA("RemoteEvent") then
+            TaskManager:Add("beemodels.destroyed", gone.OnClientEvent:Connect(onDestroyed))
+        end
+        TaskManager:Loop("beemodels.mine", LOOK_EVERY, takeMine)
+    end
+end
+
+function BeeModels.showMine(owner)
+    if mineFor[owner] then
+        mineFor[owner] = nil
+        if next(mineFor) == nil then
+            TaskManager:Cancel("beemodels.mine")
+            TaskManager:Cancel("beemodels.destroyed")
+            giveBack()
+        end
+    end
+end
+
+return BeeModels
+end
 BUNDLED_MODULES["Game/Boosts"] = function(...)
 --[[
     Game/Boosts.lua
@@ -21699,6 +22048,355 @@ function Bugs.status(typeName, bees)
 end
 
 return Bugs
+end
+BUNDLED_MODULES["Game/Calm"] = function(...)
+--[[
+    Game/Calm.lua
+    What the game's client moves and redraws every frame only for the eye, made to stand still. The
+    server works all of it out by itself; nothing here changes what the player earns.
+
+        Calm.on()  / Calm.off()        -- everything goes on as before
+
+    Each part changes one function of one game module (in the module's own table, where the game
+    looks it up for every call) or stops something that is played for ever, and undoes just that. A
+    part whose place the game has changed is left out. Measured with five accounts in one field,
+    ms of scripts a second at 60 frames, before -> after: mark towers 20 -> 0, countdowns 11 -> 1,
+    planters 5 -> 0, the Sticker Stack's lamp 4 -> 0.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Env = require("Core/Env")
+local Logger = require("Core/Logger")
+local Overrides = require("Core/Overrides")
+local Services = require("Core/Services")
+local TaskManager = require("Core/TaskManager")
+local GameModules = require("Game/GameModules")
+local Player = require("Game/Player")
+
+local Calm = {}
+
+-- Puts make(original) in the place of module[key]; returns what undoes it. Should somebody else have
+-- put a function over ours by then, ours stays underneath and only passes the call on.
+local function replace(module, key, make)
+    local original = module and module[key]
+    if type(original) ~= "function" or table.isfrozen(module) then
+        return nil
+    end
+    local on, ours = true, make(original)
+    local function entry(...)
+        if on then
+            return ours(...)
+        end
+        return original(...)
+    end
+    module[key] = entry
+    return function()
+        on = false
+        if module[key] == entry then
+            module[key] = original
+        end
+    end
+end
+
+local function weak()
+    return setmetatable({}, { __mode = "k" })
+end
+
+-- Mark towers rise and then turn, the whole model moved for every step. The server has put them where
+-- they belong before, so without this they simply stand there.
+local function towers()
+    local listener = GameModules.get("ClientScripts/Listeners/StationsListener")
+    return replace(listener and listener.Actions, "AnimCreate", function()
+        return function() end
+    end)
+end
+
+-- The rings with a countdown over blooms: once a second.
+local function countdowns()
+    local drawn = weak()
+    return replace(GameModules.get("Gui/RadialTimer"), "Update", function(original)
+        return function(timer, ...)
+            local now = os.clock()
+            if now - (drawn[timer] or -1) >= 1 then
+                drawn[timer] = now
+                original(timer, ...)
+            end
+        end
+    end)
+end
+
+-- Every planter on the map grows in steps of a second, each drawn as a movement: drawn every 5 s
+-- and when it is ready. How far it is stays exact (Auto Planters reads it).
+local function planters()
+    local drawn = weak()
+    return replace(GameModules.get("LocalPlanters"), "SetPlanterGrowthPercent", function(original)
+        return function(planter, percent, ...)
+            local now = os.clock()
+            if type(percent) == "number" and percent < 1 and planter.Active and now - (drawn[planter] or -5) < 5 then
+                planter.GrowthPercent = math.clamp(percent, 0, 1)
+                return
+            end
+            drawn[planter] = now
+            return original(planter, percent, ...)
+        end
+    end)
+end
+
+-- Blooms and puffshrooms grow for two seconds, every part of them resized for every step.
+local GROWING = { "LocalPoppablePlants", "LocalBrickBlooms", "LocalPuffshrooms" }
+
+local function growing()
+    return replace(GameModules.get("NumberTween"), "new", function(original)
+        return function(how, ...)
+            local caller = tostring(debug.info(3, "s"))
+            for _, name in ipairs(GROWING) do
+                if type(how) == "table" and string.find(caller, name, 1, true) then
+                    how.Dur = 0.05
+                end
+            end
+            return original(how, ...)
+        end
+    end)
+end
+
+-- Tokens turn, sparkle and ring; here they only appear.
+local function tokens()
+    local animator = GameModules.get("CollectiblesAnimator")
+    local getupvalue = debug.getupvalue
+    return replace(animator, "Spawn", function(original)
+        return function(data, ...)
+            if type(data) == "table" then
+                data.SilentSpawn, data.Sparkles, data.Rainbow = true, nil, nil
+            end
+            original(data, ...)
+            pcall(function()
+                getupvalue(animator.Update, 1)[data.ID].Tweens[1]:Cancel() -- the turning; the game cancels it again later
+            end)
+        end
+    end)
+end
+
+-- Parts that run through all colours (the lamp of the Sticker Stack). Rainbow sprouts keep theirs.
+local function rainbow()
+    local animator = GameModules.get("RainbowPartAnimator")
+    if not animator or type(animator.RemovePart) ~= "function" or type(animator.Update) ~= "function" then
+        return nil
+    end
+    local kept = {}
+    local function wanted(part)
+        local sprouts = workspace:FindFirstChild("Sprouts")
+        return sprouts ~= nil and part:IsDescendantOf(sprouts)
+    end
+    local undo = replace(animator, "AddPart", function(original)
+        return function(part, how)
+            if wanted(part) then
+                original(part, how)
+            else
+                kept[part] = how or {}
+            end
+        end
+    end)
+    local ok, parts = pcall(debug.getupvalue, animator.Update, 1)
+    for part, how in pairs(ok and type(parts) == "table" and table.clone(parts) or {}) do
+        if not wanted(part) then
+            kept[part] = how
+            Env.gameCall(animator.RemovePart, part)
+        end
+    end
+    return function()
+        if undo then
+            undo()
+        end
+        for part in pairs(kept) do
+            if part.Parent then
+                Env.gameCall(animator.AddPart, part, { SkipParticles = true })
+            end
+        end
+    end
+end
+
+-- Bears and other figures breathe and dance for ever: they stand still. Monsters and players do not count.
+local function figures()
+    local stopped = {} -- track -> true
+    local function still(root)
+        for _, object in ipairs(root:GetDescendants()) do
+            if object:IsA("Animator") then
+                for _, track in ipairs(object:GetPlayingAnimationTracks()) do
+                    if track.Looped then
+                        track:Stop(0)
+                        stopped[track] = true
+                    end
+                end
+            end
+        end
+    end
+    TaskManager:Loop("calm.figures", 10, function()
+        for _, child in ipairs(workspace:GetChildren()) do
+            local standing = child:IsA("Model") and child:FindFirstChildOfClass("Humanoid") ~= nil
+                and Services.Players:GetPlayerFromCharacter(child) == nil
+            if standing or child.Name == "NPCs" or child.Name == "GummyBox" then
+                still(child)
+            end
+        end
+    end)
+    return function()
+        TaskManager:Cancel("calm.figures")
+        for track in pairs(stopped) do
+            pcall(track.Play, track)
+        end
+    end
+end
+
+-- Footsteps: the game goes through every character for them each frame.
+local function footsteps()
+    local scripts = Player.get():FindFirstChild("PlayerScripts")
+    local sounds = scripts and scripts:FindFirstChild("RbxCharacterSounds")
+    return sounds and Overrides.set("calm", sounds, "Disabled", true) and function() end or nil
+end
+
+-- The buff bar: its tiles run down all the time, and with each step Roblox draws the game's whole
+-- screen anew. The hub reads the tiles all the same.
+local function buffBar()
+    TaskManager:Loop("calm.buffbar", 10, function()
+        local gui = Player.get():FindFirstChild("PlayerGui")
+        local screen = gui and gui:FindFirstChild("ScreenGui")
+        for _, child in ipairs(screen and screen:GetChildren() or {}) do
+            if child.Name == "TileGrid" and child:IsA("GuiObject") and child.Visible then
+                Overrides.set("calm", child, "Visible", false)
+            end
+        end
+    end)
+    return function()
+        TaskManager:Cancel("calm.buffbar")
+    end
+end
+
+local PARTS = {
+    { "mark towers", towers },
+    { "countdowns", countdowns },
+    { "planters", planters },
+    { "blooms", growing },
+    { "tokens", tokens },
+    { "rainbow parts", rainbow },
+    { "figures", figures },
+    { "footsteps", footsteps },
+    { "the buff bar", buffBar },
+}
+
+local undos = nil
+
+function Calm.on()
+    if undos then
+        return
+    end
+    undos = {}
+    local missing = {}
+    for _, part in ipairs(PARTS) do
+        local ok, undo = pcall(part[2])
+        if ok and undo then
+            table.insert(undos, undo)
+        else
+            table.insert(missing, part[1])
+        end
+    end
+    if #missing > 0 then
+        Logger.info("Lite Mode: the game has changed these, they go on as always: " .. table.concat(missing, ", "))
+    end
+end
+
+function Calm.off()
+    if not undos then
+        return
+    end
+    for _, undo in ipairs(undos) do
+        pcall(undo)
+    end
+    undos = nil
+    Overrides.release("calm")
+end
+
+return Calm
+end
+BUNDLED_MODULES["Game/Characters"] = function(...)
+--[[
+    Game/Characters.lua
+    Other players' characters, out of this client's world: not drawn, not animated, nothing to run
+    into. Only here; the server and the other players see everything as before.
+
+        Characters.hide(owner) / Characters.show(owner)
+
+    The player followed with Follow Player stays: the hub goes by where they stand.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Services = require("Core/Services")
+local TaskManager = require("Core/TaskManager")
+local Player = require("Game/Player")
+
+local Characters = {}
+
+local LOOK_EVERY = 1.5 -- s: somebody joined or came back to life
+
+local hiddenFor = {} -- owner -> true
+local away = {} -- player -> the character that was taken out
+
+local function put(character, parent)
+    return (pcall(function()
+        character.Parent = parent
+    end))
+end
+
+local function followed(player)
+    return Config.get("follow.enabled") == true and Config.get("follow.player") == player.Name
+end
+
+local function look()
+    for player, character in pairs(away) do
+        if player.Parent == nil or player.Character ~= character then
+            away[player] = nil -- left, or has a new one: the game cleans the old one up
+        elseif followed(player) then
+            away[player] = nil
+            put(character, workspace)
+        end
+    end
+    local me = Player.get()
+    for _, player in ipairs(Services.Players:GetPlayers()) do
+        local character = player ~= me and player.Character or nil
+        if character and character.Parent == workspace and not followed(player) and put(character, nil) then
+            away[player] = character
+        end
+    end
+end
+
+function Characters.hide(owner)
+    local first = next(hiddenFor) == nil
+    hiddenFor[owner] = true
+    if first then
+        TaskManager:Loop("characters", LOOK_EVERY, look)
+    end
+end
+
+function Characters.show(owner)
+    if not hiddenFor[owner] then
+        return
+    end
+    hiddenFor[owner] = nil
+    if next(hiddenFor) ~= nil then
+        return
+    end
+    TaskManager:Cancel("characters")
+    for player, character in pairs(away) do
+        if player.Parent and player.Character == character then
+            put(character, workspace)
+        end
+    end
+    table.clear(away)
+end
+
+return Characters
 end
 BUNDLED_MODULES["Game/Data"] = function(...)
 --[[
@@ -22906,6 +23604,128 @@ end
 
 return GameModules
 end
+BUNDLED_MODULES["Game/GameSettings"] = function(...)
+--[[
+    Game/GameSettings.lua
+    The game's own settings menu (Pollen Text, Hide Other Bees ...), set the way the menu does it:
+    in the client's stat cache, which the game's drawing code reads, and on the server.
+
+        GameSettings.hold("lite", "PollenPopUps", false)
+        GameSettings.release("lite", "PollenPopUps")      -- the player's own choice again
+
+    More than one feature may hold a setting; the player's choice comes back when the last one lets
+    go. The server keeps these settings, so a client that was closed or kicked meanwhile starts with
+    ours: what the player had before is remembered in the account's own file (misc.settingsbefore).
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local TaskManager = require("Core/TaskManager")
+local GameModules = require("Game/GameModules")
+local Remotes = require("Game/Remotes")
+
+local GameSettings = {}
+
+-- What the game goes by while a setting was never touched.
+local UNSET = { PollenPopUps = true, HideOtherBees = false }
+
+local BEFORE = "misc.settingsbefore"
+
+local holders = {} -- setting -> { { owner, value }, ... }, the last one counts
+
+local function settings()
+    local stats = GameModules.stats()
+    local list = stats and stats.Settings
+    return type(list) == "table" and list or nil
+end
+
+local function write(name, value)
+    local list = settings()
+    if list then
+        list[name] = value
+    end
+    Remotes.event("PlayerSettingsEvent", name, value)
+end
+
+function GameSettings.get(name)
+    local list = settings()
+    local value = list and list[name]
+    if value == nil then
+        return UNSET[name]
+    end
+    return value
+end
+
+local function setBefore(name, value)
+    local before = table.clone(Config.get(BEFORE) or {})
+    before[name] = value
+    Config.set(BEFORE, before)
+end
+
+-- Sets it now, or as soon as the game has loaded the player's settings.
+local function apply(name)
+    local task_ = "gamesettings." .. name
+    TaskManager:Cancel(task_)
+    local function try()
+        local held = holders[name] and holders[name][#holders[name]]
+        if not held then
+            return true
+        elseif not settings() then
+            return false
+        end
+        if (Config.get(BEFORE) or {})[name] == nil then
+            setBefore(name, GameSettings.get(name))
+        end
+        if GameSettings.get(name) ~= held.value then
+            write(name, held.value)
+        end
+        return true
+    end
+    if not try() then
+        TaskManager:Loop(task_, 2, function()
+            return not try()
+        end)
+    end
+end
+
+function GameSettings.hold(owner, name, value)
+    local list = holders[name] or {}
+    holders[name] = list
+    for index, held in ipairs(list) do
+        if held.owner == owner then
+            table.remove(list, index)
+            break
+        end
+    end
+    table.insert(list, { owner = owner, value = value })
+    apply(name)
+end
+
+function GameSettings.release(owner, name)
+    local list = holders[name]
+    for index, held in ipairs(list or {}) do
+        if held.owner == owner then
+            table.remove(list, index)
+            if #list > 0 then
+                apply(name)
+                return
+            end
+            holders[name] = nil
+            local before = (Config.get(BEFORE) or {})[name]
+            if before ~= nil then
+                setBefore(name, nil)
+                if GameSettings.get(name) ~= before then
+                    write(name, before)
+                end
+            end
+            return
+        end
+    end
+end
+
+return GameSettings
+end
 BUNDLED_MODULES["Game/Glide"] = function(...)
 --[[
     Game/Glide.lua
@@ -22955,6 +23775,7 @@ local Player = require("Game/Player")
 local Input = require("Game/Input")
 local GameModules = require("Game/GameModules")
 local Logger = require("Core/Logger")
+local Pace = require("Core/Pace")
 
 local Glide = {}
 
@@ -23217,8 +24038,8 @@ function Glide.open()
             return false
         end
         Input.pressKey(Enum.KeyCode.Space)
-        local until_ = os.clock() + OPEN_GAP
-        while os.clock() < until_ do
+        local until_ = Pace.clock() + OPEN_GAP
+        while Pace.clock() < until_ do
             task.wait(0.03)
             if steering() then
                 return true
@@ -23530,8 +24351,8 @@ function Glide.descend(goal, options)
     if humanoid.FloorMaterial ~= Enum.Material.Air then
         -- the first jump press (the game counts it) and a little time in the air
         Input.pressKey(Enum.KeyCode.Space)
-        local until_ = os.clock() + 1.2
-        while os.clock() < until_ do
+        local until_ = Pace.clock() + 1.2
+        while Pace.clock() < until_ do
             task.wait(0.03)
             humanoid = Player.humanoid()
             if not humanoid or humanoid:GetState() == Enum.HumanoidStateType.Freefall then
@@ -23834,8 +24655,11 @@ local function readPattern()
                     pattern = {}
                     for _, name in ipairs(PARTS) do
                         local part = cell[name]:Clone()
+                        part.LocalTransparencyModifier = 0 -- the hive it is copied from may be hidden (Lite Mode)
                         for _, child in ipairs(part:GetChildren()) do
-                            if not (name == "Faceplate" and child:IsA("Decal")) then
+                            if name == "Faceplate" and child:IsA("Decal") then
+                                child.LocalTransparencyModifier = 0
+                            else
                                 child:Destroy()
                             end
                         end
@@ -24957,6 +25781,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
 local Env = require("Core/Env")
+local Pace = require("Core/Pace")
 local Player = require("Game/Player")
 
 local Input = {}
@@ -25021,8 +25846,8 @@ local function waitForButton(timeout)
     if not button then
         return nil
     end
-    local deadline = os.clock() + (timeout or 2)
-    while button.Position.Y.Offset < 0 and os.clock() < deadline do
+    local deadline = Pace.clock() + (timeout or 2)
+    while button.Position.Y.Offset < 0 and Pace.clock() < deadline do
         Services.RunService.Heartbeat:Wait()
     end
     if button.Position.Y.Offset < 0 then
@@ -25335,6 +26160,7 @@ BUNDLED_MODULES["Game/Movement"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Pace = require("Core/Pace")
 local Config = require("Configuration/ConfigManager")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
@@ -25600,6 +26426,21 @@ local function flightStop(token, options, align)
     return nil
 end
 
+-- A flight goes on for as long as it gets anywhere: a slow client needs longer for the same way. Returns
+-- a function that is asked every frame with the studs still to go; false: nothing happened for too long.
+local GIVE_UP, SETTLE = 5, 1 -- s (Core/Pace) without getting nearer: on the way, and beside the target
+
+local function patience()
+    local best, since = math.huge, Pace.clock()
+    return function(remaining)
+        local now = Pace.clock()
+        if remaining < best - (remaining > ARRIVE_DISTANCE and 1.5 or 0.2) then
+            best, since = remaining, now
+        end
+        return now - since <= (remaining > ARRIVE_DISTANCE and GIVE_UP or SETTLE)
+    end
+end
+
 local function landFlight(target, options)
     clearTween()
     local root = Player.root()
@@ -25617,12 +26458,13 @@ local function glide(token, target, options, speed)
         return false, "no character"
     end
     local root = Player.root()
-    local deadline = os.clock() + (root.Position - target).Magnitude / speed * 1.5 + 3
+    local goingOn = patience()
     local settled = false
     local lastPosition = root.Position
     local lastRemaining = (lastPosition - target).Magnitude
     local lastTime = os.clock()
-    while os.clock() < deadline do
+    while goingOn(lastRemaining) do
+        align.MaxVelocity = speed * Pace.slowness() -- so many studs in real seconds, also at 5 frames a second
         local why = flightStop(token, options, align)
         if why then
             clearTween()
@@ -25660,6 +26502,8 @@ end
 ]]
 local LEAD_MIN = 1.5 -- studs the target is always ahead of the character
 local LEAD_SECONDS = 0.05 -- ...and at most this much flying time ahead
+local LEAD_FRAMES = 1.6 -- on a slow client: as far as it flies in this many frames, else it would wait there for the next one
+local SLOW_FRAME = 1 / 25 -- s
 
 local function followPath(token, points, options, speed)
     local root = Player.root()
@@ -25692,13 +26536,13 @@ local function followPath(token, points, options, speed)
     if not align then
         return false, "no character"
     end
-    local leadMax = math.max(3, speed * LEAD_SECONDS)
     local segment, progress, carrot = 1, 0, 0
-    local deadline = os.clock() + total / speed * 1.5 + 3
+    local goingOn = patience()
     local settled = false
     local lastPosition = root.Position
     local lastTime = os.clock()
-    while os.clock() < deadline do
+    while goingOn(math.max(total - progress, (lastPosition - target).Magnitude)) do
+        align.MaxVelocity = speed * Pace.slowness()
         local why = flightStop(token, options, align)
         if why then
             clearTween()
@@ -25726,7 +26570,8 @@ local function followPath(token, points, options, speed)
         if bestAt > progress then
             progress, segment = bestAt, bestSegment
         end
-        carrot = math.min(total, math.max(carrot + speed * dt, progress + LEAD_MIN), progress + leadMax)
+        local slow = Pace.frame() > SLOW_FRAME and speed * Pace.frame() * LEAD_FRAMES or 0
+        carrot = math.min(total, math.max(carrot + speed * dt, progress + math.max(LEAD_MIN, slow)), progress + math.max(3, speed * LEAD_SECONDS, slow))
         align.Position = pointAt(carrot, segment)
         local remaining = (position - target).Magnitude
         if carrot >= total and remaining <= ARRIVE_DISTANCE then
@@ -25876,13 +26721,13 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
         return false, "no character"
     end
     local lastIssue = 0
-    local lastCheck = os.clock()
+    local lastCheck = Pace.clock()
     local lastDistance = distance(root.Position, target)
     local lastPosition = root.Position
     local startY = root.Position.Y
     local attempts = 0
 
-    while os.clock() < deadline do
+    while Pace.clock() < deadline do
         if not Movement.isCurrent(token) or not Player.alive() then
             return false, "cancelled"
         end
@@ -25913,12 +26758,12 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
         -- stopped short anyway, the order is sent again at once instead of
         -- waiting for the 2 s refresh (Roblox drops MoveTo after 8 s).
         local stopped = root.AssemblyLinearVelocity.Magnitude < STOPPED_SPEED
-        local refresh = os.clock() - lastIssue > 2 or (stopped and os.clock() - lastIssue > REISSUE_WHEN_STOPPED)
+        local refresh = Pace.clock() - lastIssue > 2 or (stopped and Pace.clock() - lastIssue > REISSUE_WHEN_STOPPED)
         if refresh then
             humanoid:MoveTo(Vector3.new(target.X, position.Y, target.Z))
-            lastIssue = os.clock()
+            lastIssue = Pace.clock()
         end
-        if os.clock() - lastCheck > STUCK_CHECK then
+        if Pace.clock() - lastCheck > STUCK_CHECK then
             local gained = lastDistance - remaining
             if gained < STUCK_PROGRESS then
                 attempts += 1
@@ -25930,7 +26775,7 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
                     if toward.Magnitude > 0.1 then
                         local side = Vector3.new(-toward.Unit.Z, 0, toward.Unit.X)
                         humanoid:MoveTo(position + side * 6 * (token % 2 == 0 and 1 or -1))
-                        lastIssue = os.clock()
+                        lastIssue = Pace.clock()
                     end
                 else
                     return false, "stuck", position
@@ -25939,7 +26784,7 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
                 attempts = 0
             end
             lastDistance = remaining
-            lastCheck = os.clock()
+            lastCheck = Pace.clock()
         end
         task.wait(0.05)
     end
@@ -25950,8 +26795,8 @@ end
 -- for in mid-air (just after the landing of the one before) is lost, which used
 -- to leave the character standing on a ledge for two seconds.
 local function waitGrounded(token, limit)
-    local until_ = os.clock() + limit
-    while os.clock() < until_ and Movement.isCurrent(token) do
+    local until_ = Pace.clock() + limit
+    while Pace.clock() < until_ and Movement.isCurrent(token) do
         local humanoid = Player.humanoid()
         if not humanoid or humanoid.FloorMaterial ~= Enum.Material.Air then
             return
@@ -25970,16 +26815,16 @@ local function jumpTo(token, landing, options)
         return
     end
     humanoid:MoveTo(Vector3.new(landing.X, landing.Y, landing.Z))
-    local started = os.clock()
+    local started = Pace.clock()
     local until_ = started + 1.6
     local left = false -- off the ground
-    while os.clock() < until_ and Movement.isCurrent(token) do
+    while Pace.clock() < until_ and Movement.isCurrent(token) do
         humanoid = Player.humanoid()
         if humanoid and not left then
             local state = humanoid:GetState()
             if state == Enum.HumanoidStateType.Jumping or state == Enum.HumanoidStateType.Freefall then
                 left = true
-            elseif os.clock() - started < JUMP_ASK then
+            elseif Pace.clock() - started < JUMP_ASK then
                 humanoid.Jump = true
             end
         end
@@ -26059,15 +26904,15 @@ local function useTransport(token, step)
     if not Input.pressActivateButton(2) then
         return false, "not ready"
     end
-    local started = os.clock()
+    local started = Pace.clock()
     -- a landing other than Mountain Top is a glide's (cannonLanding)
     local gliding = step.landing ~= RED_CANNON_LANDING and Glide.stats() ~= nil
     local launched, armed, pressed = false, false, false
-    while os.clock() - started < 9 and Movement.isCurrent(token) do
+    while Pace.clock() - started < 9 and Movement.isCurrent(token) do
         task.wait(0.05)
         local root, humanoid = Player.root(), Player.humanoid()
         if root and humanoid then
-            local elapsed = os.clock() - started
+            local elapsed = Pace.clock() - started
             local velocity = root.AssemblyLinearVelocity
             if gliding then
                 if not launched and velocity.Magnitude > LAUNCH_SPEED then
@@ -26122,7 +26967,7 @@ local function walkTo(token, target, options)
     local tolerance = options.tolerance or 4
     local walkSpeed = math.max(humanoid.WalkSpeed, 8)
     local startDistance = distance(root.Position, target)
-    local deadline = os.clock() + (options.timeout or (startDistance / walkSpeed * 2 + 4))
+    local deadline = Pace.clock() + (options.timeout or (startDistance / walkSpeed * 2 + 4))
 
     -- Planning: only for real trips whose straight line is not walkable.
     local steps = { { position = target } }
@@ -26159,7 +27004,7 @@ local function walkTo(token, target, options)
     if baked then
         steps = baked
         Logger.info(("Walk route: %s (baked), %d steps, %d studs"):format(bakedName, #baked, bakedLength))
-        deadline = math.max(deadline, os.clock() + bakedLength / walkSpeed * 2 + 6)
+        deadline = math.max(deadline, Pace.clock() + bakedLength / walkSpeed * 2 + 6)
     elseif planned then
         local okStraight, straight = pcall(WalkPath.straightOk, root.Position, target, planYield(token, options))
         if okStraight and not straight then
@@ -26175,7 +27020,7 @@ local function walkTo(token, target, options)
                 Logger.info(("Walk route: %d steps (%d jumps), %d studs (straight %d)"):format(
                     #result, jumps, info.length, info.direct))
                 -- the planned way is longer than the straight line: more time
-                deadline = math.max(deadline, os.clock() + info.length / walkSpeed * 2 + 6)
+                deadline = math.max(deadline, Pace.clock() + info.length / walkSpeed * 2 + 6)
             end
             if not Movement.isCurrent(token) or info == "cancelled" then
                 return false, "cancelled"
@@ -26243,7 +27088,7 @@ local function walkTo(token, target, options)
                         return false, info == "cancelled" and info or "stuck"
                     end
                     steps, index = result, 1
-                    deadline = math.max(deadline, os.clock() + 12)
+                    deadline = math.max(deadline, Pace.clock() + 12)
                     continue
                 end
             elseif step.jump and step.landing then
@@ -26259,7 +27104,7 @@ local function walkTo(token, target, options)
             end
             Logger.info(("Walk: the %s went wrong at step %d, starting it again (%d/2)"):format(step.route, step.routeIndex or 0, routeRetries[step.route]))
             index = restart
-            deadline = math.max(deadline, os.clock() + 20)
+            deadline = math.max(deadline, Pace.clock() + 20)
         elseif reason == "stuck" and planned and replans < MAX_REPLANS then
             replans += 1
             local current = Player.root()
@@ -26275,7 +27120,7 @@ local function walkTo(token, target, options)
                 return false, info == "cancelled" and info or "stuck"
             end
             steps, index = result, 1
-            deadline = math.max(deadline, os.clock() + 12)
+            deadline = math.max(deadline, Pace.clock() + 12)
         else
             -- only a teleport back is a zone lock; "stuck" and "timed out" are not
             return false, reason, reason == "sent back by the game" and where or nil
@@ -26481,8 +27326,14 @@ BUNDLED_MODULES["Game/OffScreen"] = function(...)
 
         local show = OffScreen.hide(instance)           -- it, everything in it and whatever the game puts into it meanwhile
         local show = OffScreen.hide(instance, wanted)   -- of all that only the objects wanted(object) is true for
+        local show = OffScreen.hide(instance, wanted, true) -- a big one: spread over frames
+        local show = OffScreen.hideAll(list)            -- things that stay as they are: nothing is watched
         show()                                          -- as it was; what two have hidden is back when both have shown it
 ]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Slice = require("Core/Slice")
 
 local OffScreen = {}
 
@@ -26498,7 +27349,9 @@ local function take(object)
         return true
     end
     local property, value = nil, nil
-    if object:IsA("LayerCollector") then
+    if object:IsA("GuiObject") then
+        return false -- its screen is hidden as a whole
+    elseif object:IsA("LayerCollector") then
         property, value = "Enabled", false
     else
         for _, class in ipairs(FADING) do
@@ -26525,10 +27378,11 @@ local function give(object)
     end
 end
 
-function OffScreen.hide(instance, wanted)
+function OffScreen.hide(instance, wanted, gently)
     local mine = {} -- object -> true
+    local over = false
     local function add(object)
-        if not mine[object] and (not wanted or wanted(object)) then
+        if not over and not mine[object] and (not wanted or wanted(object)) then
             mine[object] = take(object) or nil
         end
     end
@@ -26541,15 +27395,51 @@ function OffScreen.hide(instance, wanted)
     local added = instance.DescendantAdded:Connect(add) -- a boosted bee gets new sparkles all the time
     local removing = instance.DescendantRemoving:Connect(remove) -- the game may want it somewhere else
     add(instance)
-    for _, object in ipairs(instance:GetDescendants()) do
-        add(object)
+    local function sweep(slice)
+        for _, object in ipairs(instance:GetDescendants()) do
+            if over then
+                return
+            end
+            if not slice or object:IsDescendantOf(instance) then -- it may be gone since the last frame
+                add(object)
+            end
+            if slice then
+                slice()
+            end
+        end
+    end
+    if gently then
+        task.spawn(sweep, Slice.new())
+    else
+        sweep()
     end
     return function()
+        if over then
+            return
+        end
+        over = true
         added:Disconnect()
         removing:Disconnect()
         for object in pairs(mine) do
             remove(object)
         end
+    end
+end
+
+function OffScreen.hideAll(list)
+    local mine = {}
+    for _, instance in ipairs(list) do
+        for _, object in ipairs({ instance, table.unpack(instance:GetDescendants()) }) do
+            if take(object) then
+                table.insert(mine, object)
+            end
+        end
+    end
+    return function()
+        for _, object in ipairs(mine) do
+            give(object)
+        end
+        table.clear(mine)
     end
 end
 
@@ -26568,6 +27458,7 @@ BUNDLED_MODULES["Game/Player"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Pace = require("Core/Pace")
 
 local Player = {}
 
@@ -26605,8 +27496,8 @@ end
 
 -- Waits for a living character (after a reset/death). Returns the root part or nil.
 function Player.waitForCharacter(timeout)
-    local deadline = os.clock() + (timeout or 15)
-    while os.clock() < deadline do
+    local deadline = Pace.clock() + (timeout or 15)
+    while Pace.clock() < deadline do
         if Player.alive() then
             return Player.root()
         end
@@ -28206,6 +29097,227 @@ end
 
 return RoutePresets
 end
+BUNDLED_MODULES["Game/Scenery"] = function(...)
+--[[
+    Game/Scenery.lua
+    What of the map is only there to be looked at, off this screen. Whatever is solid stays solid
+    and where it is (the ground, walls, a cactus): it is walked on, and the route planner goes by it.
+
+        local back = Scenery.hide("Decorations")   -- one folder of workspace, not drawn any more
+        local back = Scenery.flowers()             -- all flowers out of the world (not while Leaves are farmed)
+        local back = Scenery.map()                 -- all of it: Lite Mode
+        back()
+
+    Kept in sight by Scenery.map(): bears and every other figure, the machines, shops, gates, tokens,
+    planters, your own hive, monsters, players. The fields are drawn as one flat plate each, in the
+    colour of their flowers, so that there is something under your feet.
+
+    Hidden, not deleted: deleting all 41,000 flower objects gave back 9 MB of 1,870 (measured), so it
+    would only cost the way back.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Services = require("Core/Services")
+local TaskManager = require("Core/TaskManager")
+local Hive = require("Game/Hive")
+local OffScreen = require("Game/OffScreen")
+
+local Scenery = {}
+
+-- Folders of workspace with nothing in them a player needs to see.
+local LOOKS = {
+    "Map", "FieldDecos", "Decorations", "HiveDeco", "Paths", "Cave", "Platforms", "Leaderboards",
+    "ClassicMinigame", "RetroEvent", "BearShop1", "GummyBox", "Badge Guild",
+}
+
+-- Out of the world as a whole: nothing in them is solid, and no script of the game asks for them
+-- once it runs. The server goes on changing them, which costs nothing out there.
+local function parking(name)
+    local folder, users = nil, 0
+    local self = {}
+
+    function self.find()
+        return workspace:FindFirstChild(name) or folder
+    end
+
+    function self.update(wanted)
+        if wanted and users > 0 then
+            local there = workspace:FindFirstChild(name)
+            if there then
+                folder = there
+                folder.Parent = nil
+            end
+        elseif folder then
+            folder.Parent = workspace
+            folder = nil
+        end
+    end
+
+    function self.use(wanted)
+        users += 1
+        self.update(wanted())
+        local done = false
+        return function()
+            if not done then
+                done = true
+                users -= 1
+                self.update(wanted())
+            end
+        end
+    end
+
+    return self
+end
+
+local flowers = parking("Flowers")
+local goo = parking("Goo")
+
+local function always()
+    return true
+end
+
+-- Leaves (Farming) are found on the flowers.
+local function flowersNotNeeded()
+    return Config.get("autofarm.farmleaves") ~= true
+end
+
+Config.onChanged("autofarm.farmleaves", function()
+    flowers.update(flowersNotNeeded())
+end)
+
+function Scenery.flowers()
+    return flowers.use(flowersNotNeeded)
+end
+
+-- The flowers' folder, also while it is out of the world.
+function Scenery.flowerFolder()
+    return flowers.find()
+end
+
+-- true for everything but figures (a bear in its room stays when the room goes)
+local function notAFigure(root)
+    local figures = {}
+    for _, object in ipairs(root:GetDescendants()) do
+        if object:IsA("Humanoid") and object.Parent and object.Parent ~= root then
+            table.insert(figures, object.Parent)
+        end
+    end
+    if #figures == 0 then
+        return nil
+    end
+    return function(object)
+        for _, figure in ipairs(figures) do
+            if object == figure or object:IsDescendantOf(figure) then
+                return false
+            end
+        end
+        return true
+    end
+end
+
+local function nothing() end
+
+function Scenery.hide(name)
+    local root = workspace:FindFirstChild(name)
+    if not root then
+        return nothing
+    end
+    return OffScreen.hide(root, notAFigure(root), true)
+end
+
+-- Parts and models that lie in workspace itself: pieces of the ground, display stands.
+local function isLoose(object)
+    if object:IsA("Terrain") then
+        return false
+    elseif object:IsA("BasePart") or object:IsA("Accessory") or object:IsA("Tool") then
+        return true
+    end
+    return object:IsA("Model") and object:FindFirstChildOfClass("Humanoid") == nil and Services.Players:GetPlayerFromCharacter(object) == nil
+end
+
+-- One plate per field, on the ground where its flowers stood (the zone parts begin there). Only on this
+-- screen: nothing to stand on, run into or plan a route around.
+local PLATES = { Red = Color3.fromRGB(150, 74, 70), Blue = Color3.fromRGB(70, 104, 150), White = Color3.fromRGB(150, 150, 138) }
+local THICK = 0.2 -- studs
+
+local function plates()
+    local folder = Instance.new("Folder")
+    folder.Name = "FieldPlates"
+    local zones = workspace:FindFirstChild("FlowerZones")
+    for _, zone in ipairs(zones and zones:GetChildren() or {}) do
+        if zone:IsA("BasePart") then
+            local best, most = PLATES.White, 0
+            for color, plate in pairs(PLATES) do
+                local share = zone:FindFirstChild(color)
+                local value = share and tonumber(share.Value) or 0
+                if value > most then
+                    best, most = plate, value
+                end
+            end
+            local part = Instance.new("Part")
+            part.Name = zone.Name
+            part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch, part.CastShadow = true, false, false, false, false
+            part.Material, part.Color = Enum.Material.SmoothPlastic, best
+            part.Size = Vector3.new(zone.Size.X, THICK, zone.Size.Z)
+            part.CFrame = zone.CFrame * CFrame.new(0, (THICK - zone.Size.Y) / 2, 0)
+            part.Parent = folder
+        end
+    end
+    folder.Parent = workspace.CurrentCamera
+    return function()
+        folder:Destroy()
+    end
+end
+
+-- Other players' hives; which one is yours may only be known a while after joining.
+local function hives()
+    local shown = {} -- hive -> the function that shows it again
+    TaskManager:Loop("scenery.hives", 5, function()
+        local mine = Hive.owned()
+        local combs = mine and workspace:FindFirstChild("Honeycombs")
+        for _, hive in ipairs(combs and combs:GetChildren() or {}) do
+            if hive == mine and shown[hive] then
+                shown[hive]()
+                shown[hive] = nil
+            elseif hive ~= mine and not shown[hive] then
+                shown[hive] = OffScreen.hide(hive, nil, true)
+            end
+        end
+    end)
+    return function()
+        TaskManager:Cancel("scenery.hives")
+        for _, show in pairs(shown) do
+            show()
+        end
+        table.clear(shown)
+    end
+end
+
+function Scenery.map()
+    local back = { Scenery.flowers(), goo.use(always), hives() }
+    for _, name in ipairs(LOOKS) do
+        table.insert(back, Scenery.hide(name))
+    end
+    local loose = {}
+    for _, object in ipairs(workspace:GetChildren()) do
+        if isLoose(object) then
+            table.insert(loose, object)
+        end
+    end
+    table.insert(back, OffScreen.hideAll(loose))
+    table.insert(back, plates())
+    return function()
+        for _, undo in ipairs(back) do
+            undo()
+        end
+        table.clear(back)
+    end
+end
+
+return Scenery
+end
 BUNDLED_MODULES["Game/Speed"] = function(...)
 --[[
     Game/Speed.lua
@@ -28571,6 +29683,7 @@ local Fields = require("Game/Fields")
 local Player = require("Game/Player")
 local PreciseTargets = require("Game/PreciseTargets")
 local PreciseBuff = require("Game/PreciseBuff")
+local Scenery = require("Game/Scenery")
 
 local Tokens = {}
 
@@ -28698,7 +29811,7 @@ function Tokens.watchLeaves()
     if #leafConnections > 0 then
         return
     end
-    local flowers = workspace:FindFirstChild("Flowers")
+    local flowers = Scenery.flowerFolder() -- they may be out of the world until now (Hide Flowers, Lite Mode)
     if not flowers then
         return
     end
@@ -31208,6 +32321,10 @@ return function(window)
     antiLag:AddSwitch({ Text = "Hide The Game UI", Flag = "antilag.hidebssui", Tooltip = "Hides the game's own interface; this window stays" })
     antiLag:AddSwitch({ Text = "Hide Precise", Flag = "antilag.hideprecise", Tooltip = "Precise marks and beams are not drawn" })
     antiLag:AddSwitch({ Text = "Anti Honeystorm", Flag = "antilag.honeystorm", Tooltip = "Takes the yellow fog away, and the honey tokens while a Honeystorm runs. Honey you walk over still counts, but Autofarm does not go for it" })
+    antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = "Other players and their bees. The one you follow (Follow Player) stays" })
+    antiLag:AddSwitch({ Text = "Hide Bees", Flag = "antilag.hidebees", Tooltip = "All bees, yours too: they still collect and fight, this device just does not draw them or work out where they fly" })
+    antiLag:AddSwitch({ Text = "Hide Flowers", Flag = "antilag.hideflowers", Tooltip = "Not done while Leaves (Farming) is on" })
+    antiLag:AddSwitch({ Text = "Hide Decorations", Flag = "antilag.hidedecorations", Tooltip = "Not drawn any more, but still something to stand on" })
     antiLag:AddSwitch({ Text = "Remove Honey Tokens", Flag = "antilag.removehoney", Tooltip = "Plain honey tokens are never drawn, storm or not. Honey you walk over still counts, but Autofarm does not go for it" })
     antiLag:AddHeading("Gone until you rejoin")
     antiLag:AddSwitch({ Text = "Hide Tokens", Flag = "antilag.hidetokens", Tooltip = HIDDEN .. "tokens are drawn invisible but stay collectable." })
@@ -31216,12 +32333,8 @@ return function(window)
     antiLag:AddSwitch({ Text = "Hide Duped Tokens", Flag = "antilag.hideduped", Tooltip = HIDDEN .. "duped tokens (Digital Bee) are drawn invisible; Duped Tokens (Farming) still collects them." })
     antiLag:AddSwitch({ Text = "Hide Marks", Flag = "antilag.hidemarks", Tooltip = FOREVER .. "Mark towers are never built. Precise-mark towers still appear while Precise Marks (Farming) is on." })
     antiLag:AddSwitch({ Text = "Hide Fuzz Bombs", Flag = "antilag.hidefuzz", Tooltip = HIDDEN .. "fuzz bombs, except while Fuzz Bombs (Farming) is on." })
-    antiLag:AddSwitch({ Text = "Hide Bees", Flag = "antilag.hidebees", Tooltip = HIDDEN .. "every bee model." })
-    antiLag:AddSwitch({ Text = "Hide Flowers", Flag = "antilag.hideflowers", Tooltip = FOREVER .. "Not done while Leaves (Farming) is on." })
     antiLag:AddSwitch({ Text = "Remove Balloons", Flag = "antilag.hideballoons", Tooltip = FOREVER .. "The hive balloon stays (conversion needs it); your field balloons stay while Balloons (Farming) is on." })
     antiLag:AddSwitch({ Text = "Remove Textures", Flag = "antilag.textures", Tooltip = FOREVER .. "Textures and decals on the map are deleted (effects and tokens keep theirs)." })
-    antiLag:AddSwitch({ Text = "Remove Decorations", Flag = "antilag.hidedecorations", Tooltip = FOREVER .. "Safe Triggers' parts stay." })
-    antiLag:AddSwitch({ Text = "Hide Other Players", Flag = "antilag.hideplayers", Tooltip = HIDDEN .. "other players' characters." })
 
     return tab
 end
@@ -33264,13 +34377,14 @@ end
 BUNDLED_MODULES["Tabs/Special"] = function(...)
 --[[
     Tabs/Special.lua
-    Features only ToT Hub has: Lite Mode, and how the window looks (theme, animated background,
-    scale, the toggle button's picture and the status beside it). Their settings are saved in Atlas
-    X's own part of a config file (the "atlasx" block).
+    Features only ToT Hub has: Lite Mode with the FPS limit, and how the window looks (theme,
+    animated background, scale, the toggle button's picture and the status beside it). Their settings
+    are saved in Atlas X's own part of a config file (the "atlasx" block).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local FpsLimit = require("Features/Misc/FpsLimit")
 local Theme = require("UI/Theme")
 local Logo = require("UI/Logo")
 
@@ -33281,12 +34395,21 @@ return function(window)
     lite:AddSwitch({
         Text = "Lite Mode",
         Flag = "special.lite",
-        Tooltip = "Makes the game and this window as light as possible; switch it off and everything comes back",
+        Tooltip = "For farming on slow devices. The map is not drawn but as solid as before; switch it off and everything comes back",
     })
-    lite:AddLabel({ Text = "Lowest graphics, no shadows, fog, post effects or grass", Sub = true })
-    lite:AddLabel({ Text = "Particles, the game's effects and pollen pop-ups off", Sub = true })
-    lite:AddLabel({ Text = "No animated background, moving logo or turning border here", Sub = true })
-    lite:AddLabel({ Text = "Fully reversible. Hide Flowers / Bees etc. (Tools > Less Lag) are not part of it: they cannot be undone", Sub = true })
+    lite:AddLabel({ Text = "Not drawn: the map, flowers, all bees (yours still work), other players, effects, pollen numbers and the buff bar", Sub = true })
+    lite:AddLabel({ Text = "Still there: bears, machines, shops, gates, tokens, planters, monsters and your hive. Fields are flat plates", Sub = true })
+    if FpsLimit.possible() then
+        lite:AddSlider({
+            Text = "FPS Limit",
+            Flag = "special.fpslimit",
+            Min = 0,
+            Max = 60,
+            Step = 5,
+            Zero = "Off",
+            Tooltip = "For several accounts on one device: 15 to 20 each leaves enough for all of them. Never lower than 10; under 15 the character gets slower too",
+        })
+    end
 
     local appearance = tab:AddSection("Appearance", true)
     appearance:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names(), Wide = true })
@@ -37525,7 +38648,7 @@ BUNDLED_MODULES["UI/Controls/Slider"] = function(...)
 
         section:AddSlider({
             Text = "Convert at", Flag = "convert.convertHoneyAt",
-            Min = 10, Max = 100, Step = 5, Suffix = "%",
+            Min = 10, Max = 100, Step = 5, Suffix = "%", -- Zero = "Off": shown for 0
         })
 
     The config is written when the drag ends (not on every pixel).
@@ -37593,7 +38716,7 @@ return function(section, options)
                 knob.Position = place
             end
         end
-        valueLabel.Text = format(value, step) .. suffix
+        valueLabel.Text = value == 0 and options.Zero or format(value, step) .. suffix
     end
 
     local function set(newValue)

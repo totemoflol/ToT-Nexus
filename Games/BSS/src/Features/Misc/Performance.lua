@@ -2,8 +2,9 @@
     Features/Misc/Performance.lua
     Anti-lag options (Atlas "anti-lag" handlers):
 
-      misc.disablepopups  PlayerSettingsEvent("PollenPopUps", false), the
-                          same call Atlas makes; restored when switched off.
+      misc.disablepopups  the game's own setting Pollen Text (Game/GameSettings). The server call
+                          alone, as Atlas makes it, changes nothing before a rejoin: the client goes
+                          by its own copy of the setting.
       misc.hideparticles  Atlas "particles" (handler 326): the game's
                           effects (fires, ripples, ability effects ...)
                           are not drawn, by filtering
@@ -20,37 +21,32 @@
                           Both are reversible (the hook is removed).
       antilag.disable3d   Atlas "Disable 3D Rendering":
                           RunService:Set3dRenderingEnabled(false).
-      antilag.hideplayers Atlas "Hide Other Players": other characters get
-                          LocalTransparencyModifier 1 (only for you).
+      antilag.hideplayers Atlas "Hide Other Players": their characters (Game/Characters) and
+                          their bees (Game/BeeModels).
       antilag.hidebssui   Atlas "Hide BSS UI": the game's own ScreenGuis are
                           disabled; ToT Hub's window stays.
-      antilag.hidetokens / hidebees / hideflowers / hideballoons /
-      hidedecorations     Atlas "Hide Tokens", "Hide Bees", "Hide Flowers",
-                          "Destroy Balloons", "Destroy Decorations": the
-                          parts and decals in workspace.Collectibles / Bees /
-                          Flowers / Balloons / Decorations are made
-                          invisible for you only (LocalTransparencyModifier).
-                          They are hidden rather than destroyed so switching
-                          off brings them back; features still see them.
+      antilag.hidebees    Atlas "Hide Bees": all of them, yours too (Game/BeeModels)
+      antilag.hideflowers Atlas "Hide Flowers" (Game/Scenery; not while Leaves are farmed)
+      antilag.hidedecorations  Atlas "Destroy Decorations" (Game/Scenery: invisible, still solid:
+                          the Stump Field had no floor any more when they were deleted)
+      antilag.hidetokens  Atlas "Hide Tokens": invisible, still collectable
+      antilag.hideballoons  Atlas "Destroy Balloons"
       antilag.textures    Atlas "Destroy Textures": every Texture and Decal
                           outside the token folder is made transparent.
       antilag.enabled     Atlas "Anti Lag" (readable handler 18): rendering
                           quality Level01, still water, no shadows, no fog,
                           brightness 0, kept that way while on.
-    What a removal option took away only comes back when you rejoin; a switch
-    turned off counts from then on. Two kinds, chosen by whether the game's own
-    scripts keep using the object (deleting those made the game throw
-    "X is not a valid member of Y" errors hundreds of times a second, which
-    froze it):
-      deleted (Instance:Destroy): Flowers, Balloons, Decorations nobody can
-        stand on (the others are made invisible), particle
-        emitters, textures and decals on the static map, mark towers (never
-        built: the StationsListener Spawn hook, as in Atlas)
+    What the options under "Gone until you rejoin" took away only comes back
+    when you rejoin; a switch turned off counts from then on. Two kinds, chosen
+    by whether the game's own scripts keep using the object (deleting those
+    made the game throw "X is not a valid member of Y" errors hundreds of times
+    a second, which froze it):
+      deleted (Instance:Destroy): Balloons, particle emitters, textures and
+        decals on the static map, mark towers (never built: the
+        StationsListener Spawn hook, as in Atlas)
       hidden for good (drawn invisible, emitters off, kept so the game's
-        scripts keep working): Tokens (they must stay collectable), Bees,
-        Other Players, Fuzz Bombs
-    Mode options (Anti Lag graphics, Disable 3D Rendering, Hide BSS UI,
-    Hide Precise, Pollen Pop-ups) are still undone when switched off.
+        scripts keep working): Tokens (they must stay collectable), Fuzz Bombs
+    All others are undone when switched off.
       antilag.hidemarks   Atlas "stations": mark towers are not built.
                           Precise-mark towers are built while Farm Precise
                           Mark is on.
@@ -64,13 +60,16 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Env = require("Core/Env")
 local TaskManager = require("Core/TaskManager")
 local Binder = require("Features/Binder")
-local Remotes = require("Game/Remotes")
 local Services = require("Core/Services")
 local Overrides = require("Core/Overrides")
 local Util = require("Core/Util")
 local Player = require("Game/Player")
 local Config = require("Configuration/ConfigManager")
+local BeeModels = require("Game/BeeModels")
+local Characters = require("Game/Characters")
 local Effects = require("Game/Effects")
+local GameSettings = require("Game/GameSettings")
+local Scenery = require("Game/Scenery")
 local Notify = require("UI/Notify")
 local GameModules = require("Game/GameModules")
 local Logger = require("Core/Logger")
@@ -166,6 +165,19 @@ local function permanent(flag, label, start)
     end)
 end
 
+-- Binds `flag` to something of the map that comes back: hide() returns the function that shows it again.
+local function away(flag, hide)
+    local back = nil
+    Binder.toggle(flag, function()
+        back = hide()
+    end, function()
+        if back then
+            back()
+            back = nil
+        end
+    end, { automation = false })
+end
+
 local function inFolder(name)
     return workspace:FindFirstChild(name)
 end
@@ -184,18 +196,6 @@ local function hideLooks(instance)
     end
 end
 
-local function solid(instance)
-    if instance:IsA("BasePart") and instance.CanCollide then
-        return true
-    end
-    for _, part in ipairs(instance:GetDescendants()) do
-        if part:IsA("BasePart") and part.CanCollide then
-            return true
-        end
-    end
-    return false
-end
-
 -- Folder wipes: { flag, label, folder, wanted(child) }
 local function ownsBalloon(balloon)
     local owner = balloon:FindFirstChild("PlayerName")
@@ -203,24 +203,6 @@ local function ownsBalloon(balloon)
 end
 
 local FOLDER_WIPES = {
-    { "antilag.hideflowers", "Hide Flowers", "Flowers", function()
-        -- Farm Leaves finds its flowers here
-        return not Config.get("autofarm.farmleaves")
-    end },
-    { "antilag.hidedecorations", "Remove Decorations", "Decorations", function(child)
-        if child.Name == "Diamond Mask Hall" or child.Name == "30BeeZone" then -- Safe Triggers' parts
-            return false
-        elseif solid(child) then
-            -- something to stand on or run into is only made invisible: the Stump Field had no floor
-            -- any more while its snail lifts it, and the farmer collected nothing under it
-            hideLooks(child)
-            for _, part in ipairs(child:GetDescendants()) do
-                hideLooks(part)
-            end
-            return false
-        end
-        return true
-    end },
     { "antilag.hideballoons", "Remove Balloons", "Balloons", function(child)
         return child.Name ~= "HiveBalloons" and child.Name ~= "FieldBalloons" -- hive balloon conversion / Farm Balloons
     end },
@@ -428,15 +410,6 @@ local function wipeTextures()
     end
 end
 
--- Other players: hidden for good (their characters' scripts keep running).
-local function hideCharacter(character)
-    if character then
-        for _, part in ipairs(character:GetDescendants()) do
-            hideLooks(part)
-        end
-    end
-end
-
 -- Effect filter (LocalFX.ClientRun hook) ---------------------------------------
 
 -- [Atlas handler 326] Precise effects: shown unless antilag.precise.
@@ -500,10 +473,30 @@ function Performance.init()
     updateEffectHook()
     TaskManager:Add("antilag.effects", Effects.shutdown) -- unload removes the hook
     Binder.toggle("misc.disablepopups", function()
-        Remotes.setPlayerSetting("PollenPopUps", false)
+        GameSettings.hold("popups", "PollenPopUps", false)
     end, function()
-        Remotes.setPlayerSetting("PollenPopUps", Config.get("special.lite") ~= true)
+        GameSettings.release("popups", "PollenPopUps")
     end, { automation = false })
+
+    -- the same parts Lite Mode uses, one by one
+    Binder.toggle("antilag.hideplayers", function()
+        Characters.hide("antilag")
+        BeeModels.hideOthers("antilag.players")
+    end, function()
+        Characters.show("antilag")
+        BeeModels.showOthers("antilag.players")
+    end, { automation = false })
+    Binder.toggle("antilag.hidebees", function()
+        BeeModels.hideOthers("antilag.bees")
+        BeeModels.hideMine("antilag.bees")
+    end, function()
+        BeeModels.showOthers("antilag.bees")
+        BeeModels.showMine("antilag.bees")
+    end, { automation = false })
+    away("antilag.hideflowers", Scenery.flowers)
+    away("antilag.hidedecorations", function()
+        return Scenery.hide("Decorations")
+    end)
 
     -- Hide Particles: the effects are filtered above; emitters are destroyed.
     permanent("misc.hideparticles", "Hide Particles", function()
@@ -523,26 +516,10 @@ function Performance.init()
         end)
     end
     permanent("antilag.textures", "Remove Textures", wipeTextures)
-    permanent("antilag.hidebees", "Hide Bees", function()
-        local bees = inFolder("Bees")
-        if bees then
-            hideDescendants("antilag.hidebees", bees)
-        end
-    end)
     permanent("antilag.hidemarks", "Hide Marks", hideMarks)
     permanent("antilag.hidefuzz", "Hide Fuzz Bombs", hideFuzzBombs)
     permanent("antilag.hideprecisetargets", "Hide Precise Targets", hidePreciseTargets)
     permanent("antilag.hideduped", "Hide Duped Tokens", hideDupedTokens)
-    permanent("antilag.hideplayers", "Hide Other Players", function()
-        local me = Player.get()
-        TaskManager:Loop("antilag.hideplayers", 2, function()
-            for _, other in ipairs(Services.Players:GetPlayers()) do
-                if other ~= me then
-                    hideCharacter(other.Character)
-                end
-            end
-        end)
-    end)
 
     Binder.toggle("antilag.enabled", function()
         for property, value in pairs(LIGHTING) do

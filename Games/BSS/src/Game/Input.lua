@@ -17,6 +17,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
 local Env = require("Core/Env")
+local Pace = require("Core/Pace")
 local Player = require("Game/Player")
 
 local Input = {}
@@ -81,8 +82,8 @@ local function waitForButton(timeout)
     if not button then
         return nil
     end
-    local deadline = os.clock() + (timeout or 2)
-    while button.Position.Y.Offset < 0 and os.clock() < deadline do
+    local deadline = Pace.clock() + (timeout or 2)
+    while button.Position.Y.Offset < 0 and Pace.clock() < deadline do
         Services.RunService.Heartbeat:Wait()
     end
     if button.Position.Y.Offset < 0 then

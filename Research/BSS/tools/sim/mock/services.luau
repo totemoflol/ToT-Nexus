@@ -99,7 +99,12 @@ do
         return o
     end)
     M("GetPlayerFromCharacter", function(_, m)
-        return m == lpRec.p.Character and lp or nil
+        for _, player in ipairs(service("Players"):GetPlayers()) do
+            if player.Character == m then
+                return player
+            end
+        end
+        return nil
     end)
     M("IsInGroup", function()
         return SIM.inGroup == true
@@ -411,6 +416,12 @@ do
             return UPVALUES[f] and UPVALUES[f][i]
         end,
     }, { __index = debug })
+    setfpscap = function(limit)
+        SIM.fpsCap = limit
+    end
+    getfpscap = function()
+        return SIM.fpsCap or 60
+    end
     firesignal = function(s, ...)
         if typeof(s) ~= "RBXScriptSignal" then
             error("firesignal: signal expected", 2)
@@ -850,7 +861,7 @@ do
         fireEvent(runRec, "PreSimulation", dt)
         local t2 = rawClock()
         for _, ch in ipairs(table.clone(CHARS)) do
-            stepCharacter(ch, dt)
+            stepCharacter(ch, math.min(dt, 1 / 15)) -- as Roblox does it: measured at 5 and 8 frames a second
         end
         if SIM.world then
             SIM.world(dt)

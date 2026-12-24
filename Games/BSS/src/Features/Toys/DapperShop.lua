@@ -16,6 +16,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Backoff = require("Core/Backoff")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local Trip = require("Features/Trip")
 local AutoProgression = require("Features/Progression/AutoProgression")
@@ -185,8 +186,8 @@ local function visit(job)
         local before = owned(item)
         tried[item.key] = true
         Remotes.purchase(item.type, item.category, 1)
-        local deadline = os.clock() + 4
-        while owned(item) <= before and os.clock() < deadline do
+        local deadline = Pace.clock() + 4
+        while owned(item) <= before and Pace.clock() < deadline do
             task.wait(0.25)
         end
         if owned(item) > before then

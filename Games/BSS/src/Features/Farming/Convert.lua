@@ -37,6 +37,7 @@ local FarmState = require("Features/Farming/FarmState")
 local Stats = require("Features/Home/Stats")
 local Binder = require("Features/Binder")
 local TaskManager = require("Core/TaskManager")
+local Pace = require("Core/Pace")
 local GameModules = require("Game/GameModules")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
@@ -93,8 +94,8 @@ end
 -- Instant Converter: an item (Micro-Converter, works anywhere) or one of the machines on the map
 -- (workspace.Toys: 1 ticket, 15 minutes each, used like any toy: stand there and press Activate).
 local function bagEmptied(before, job)
-    local deadline = os.clock() + 3
-    while os.clock() < deadline and Runner.shouldContinue(job) do
+    local deadline = Pace.clock() + 3
+    while Pace.clock() < deadline and Runner.shouldContinue(job) do
         if Player.pollen() < before * 0.5 then
             return true
         end
@@ -182,8 +183,8 @@ local function resetToHive(hivePosition)
     Runner.setStatus("Resetting to reach the hive")
     Logger.info("Reset: respawning at the hive to convert")
     humanoid.Health = 0
-    local deadline = os.clock() + RESPAWN_WAIT
-    while os.clock() < deadline do
+    local deadline = Pace.clock() + RESPAWN_WAIT
+    while Pace.clock() < deadline do
         local character = Player.character()
         if character and character ~= before and Player.alive() then
             task.wait(0.6) -- let the new character settle

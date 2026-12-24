@@ -23,6 +23,7 @@ local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Backoff = require("Core/Backoff")
 local Util = require("Core/Util")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local Trip = require("Features/Trip")
 local GameModules = require("Game/GameModules")
@@ -124,8 +125,8 @@ local function answerQuestion()
 end
 
 local function waitForPopup(seconds)
-    local deadline = os.clock() + seconds
-    while os.clock() < deadline do
+    local deadline = Pace.clock() + seconds
+    while Pace.clock() < deadline do
         local frame = popup()
         if frame then
             task.wait(0.6) -- its buttons work half a second after it opened
@@ -140,8 +141,8 @@ end
 local function turnDown(frame)
     for _ = 1, 5 do
         Input.clickGui(frame.NoButton)
-        local deadline = os.clock() + 1.5
-        while frame.Visible and os.clock() < deadline do
+        local deadline = Pace.clock() + 1.5
+        while frame.Visible and Pace.clock() < deadline do
             task.wait(0.1)
         end
         if not frame.Visible then

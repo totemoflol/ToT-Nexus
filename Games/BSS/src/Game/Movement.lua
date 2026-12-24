@@ -42,6 +42,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Services = require("Core/Services")
+local Pace = require("Core/Pace")
 local Config = require("Configuration/ConfigManager")
 local Player = require("Game/Player")
 local Hive = require("Game/Hive")
@@ -307,6 +308,21 @@ local function flightStop(token, options, align)
     return nil
 end
 
+-- A flight goes on for as long as it gets anywhere: a slow client needs longer for the same way. Returns
+-- a function that is asked every frame with the studs still to go; false: nothing happened for too long.
+local GIVE_UP, SETTLE = 5, 1 -- s (Core/Pace) without getting nearer: on the way, and beside the target
+
+local function patience()
+    local best, since = math.huge, Pace.clock()
+    return function(remaining)
+        local now = Pace.clock()
+        if remaining < best - (remaining > ARRIVE_DISTANCE and 1.5 or 0.2) then
+            best, since = remaining, now
+        end
+        return now - since <= (remaining > ARRIVE_DISTANCE and GIVE_UP or SETTLE)
+    end
+end
+
 local function landFlight(target, options)
     clearTween()
     local root = Player.root()
@@ -324,12 +340,13 @@ local function glide(token, target, options, speed)
         return false, "no character"
     end
     local root = Player.root()
-    local deadline = os.clock() + (root.Position - target).Magnitude / speed * 1.5 + 3
+    local goingOn = patience()
     local settled = false
     local lastPosition = root.Position
     local lastRemaining = (lastPosition - target).Magnitude
     local lastTime = os.clock()
-    while os.clock() < deadline do
+    while goingOn(lastRemaining) do
+        align.MaxVelocity = speed * Pace.slowness() -- so many studs in real seconds, also at 5 frames a second
         local why = flightStop(token, options, align)
         if why then
             clearTween()
@@ -367,6 +384,8 @@ end
 ]]
 local LEAD_MIN = 1.5 -- studs the target is always ahead of the character
 local LEAD_SECONDS = 0.05 -- ...and at most this much flying time ahead
+local LEAD_FRAMES = 1.6 -- on a slow client: as far as it flies in this many frames, else it would wait there for the next one
+local SLOW_FRAME = 1 / 25 -- s
 
 local function followPath(token, points, options, speed)
     local root = Player.root()
@@ -399,13 +418,13 @@ local function followPath(token, points, options, speed)
     if not align then
         return false, "no character"
     end
-    local leadMax = math.max(3, speed * LEAD_SECONDS)
     local segment, progress, carrot = 1, 0, 0
-    local deadline = os.clock() + total / speed * 1.5 + 3
+    local goingOn = patience()
     local settled = false
     local lastPosition = root.Position
     local lastTime = os.clock()
-    while os.clock() < deadline do
+    while goingOn(math.max(total - progress, (lastPosition - target).Magnitude)) do
+        align.MaxVelocity = speed * Pace.slowness()
         local why = flightStop(token, options, align)
         if why then
             clearTween()
@@ -433,7 +452,8 @@ local function followPath(token, points, options, speed)
         if bestAt > progress then
             progress, segment = bestAt, bestSegment
         end
-        carrot = math.min(total, math.max(carrot + speed * dt, progress + LEAD_MIN), progress + leadMax)
+        local slow = Pace.frame() > SLOW_FRAME and speed * Pace.frame() * LEAD_FRAMES or 0
+        carrot = math.min(total, math.max(carrot + speed * dt, progress + math.max(LEAD_MIN, slow)), progress + math.max(3, speed * LEAD_SECONDS, slow))
         align.Position = pointAt(carrot, segment)
         local remaining = (position - target).Magnitude
         if carrot >= total and remaining <= ARRIVE_DISTANCE then
@@ -583,13 +603,13 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
         return false, "no character"
     end
     local lastIssue = 0
-    local lastCheck = os.clock()
+    local lastCheck = Pace.clock()
     local lastDistance = distance(root.Position, target)
     local lastPosition = root.Position
     local startY = root.Position.Y
     local attempts = 0
 
-    while os.clock() < deadline do
+    while Pace.clock() < deadline do
         if not Movement.isCurrent(token) or not Player.alive() then
             return false, "cancelled"
         end
@@ -620,12 +640,12 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
         -- stopped short anyway, the order is sent again at once instead of
         -- waiting for the 2 s refresh (Roblox drops MoveTo after 8 s).
         local stopped = root.AssemblyLinearVelocity.Magnitude < STOPPED_SPEED
-        local refresh = os.clock() - lastIssue > 2 or (stopped and os.clock() - lastIssue > REISSUE_WHEN_STOPPED)
+        local refresh = Pace.clock() - lastIssue > 2 or (stopped and Pace.clock() - lastIssue > REISSUE_WHEN_STOPPED)
         if refresh then
             humanoid:MoveTo(Vector3.new(target.X, position.Y, target.Z))
-            lastIssue = os.clock()
+            lastIssue = Pace.clock()
         end
-        if os.clock() - lastCheck > STUCK_CHECK then
+        if Pace.clock() - lastCheck > STUCK_CHECK then
             local gained = lastDistance - remaining
             if gained < STUCK_PROGRESS then
                 attempts += 1
@@ -637,7 +657,7 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
                     if toward.Magnitude > 0.1 then
                         local side = Vector3.new(-toward.Unit.Z, 0, toward.Unit.X)
                         humanoid:MoveTo(position + side * 6 * (token % 2 == 0 and 1 or -1))
-                        lastIssue = os.clock()
+                        lastIssue = Pace.clock()
                     end
                 else
                     return false, "stuck", position
@@ -646,7 +666,7 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
                 attempts = 0
             end
             lastDistance = remaining
-            lastCheck = os.clock()
+            lastCheck = Pace.clock()
         end
         task.wait(0.05)
     end
@@ -657,8 +677,8 @@ end
 -- for in mid-air (just after the landing of the one before) is lost, which used
 -- to leave the character standing on a ledge for two seconds.
 local function waitGrounded(token, limit)
-    local until_ = os.clock() + limit
-    while os.clock() < until_ and Movement.isCurrent(token) do
+    local until_ = Pace.clock() + limit
+    while Pace.clock() < until_ and Movement.isCurrent(token) do
         local humanoid = Player.humanoid()
         if not humanoid or humanoid.FloorMaterial ~= Enum.Material.Air then
             return
@@ -677,16 +697,16 @@ local function jumpTo(token, landing, options)
         return
     end
     humanoid:MoveTo(Vector3.new(landing.X, landing.Y, landing.Z))
-    local started = os.clock()
+    local started = Pace.clock()
     local until_ = started + 1.6
     local left = false -- off the ground
-    while os.clock() < until_ and Movement.isCurrent(token) do
+    while Pace.clock() < until_ and Movement.isCurrent(token) do
         humanoid = Player.humanoid()
         if humanoid and not left then
             local state = humanoid:GetState()
             if state == Enum.HumanoidStateType.Jumping or state == Enum.HumanoidStateType.Freefall then
                 left = true
-            elseif os.clock() - started < JUMP_ASK then
+            elseif Pace.clock() - started < JUMP_ASK then
                 humanoid.Jump = true
             end
         end
@@ -766,15 +786,15 @@ local function useTransport(token, step)
     if not Input.pressActivateButton(2) then
         return false, "not ready"
     end
-    local started = os.clock()
+    local started = Pace.clock()
     -- a landing other than Mountain Top is a glide's (cannonLanding)
     local gliding = step.landing ~= RED_CANNON_LANDING and Glide.stats() ~= nil
     local launched, armed, pressed = false, false, false
-    while os.clock() - started < 9 and Movement.isCurrent(token) do
+    while Pace.clock() - started < 9 and Movement.isCurrent(token) do
         task.wait(0.05)
         local root, humanoid = Player.root(), Player.humanoid()
         if root and humanoid then
-            local elapsed = os.clock() - started
+            local elapsed = Pace.clock() - started
             local velocity = root.AssemblyLinearVelocity
             if gliding then
                 if not launched and velocity.Magnitude > LAUNCH_SPEED then
@@ -829,7 +849,7 @@ local function walkTo(token, target, options)
     local tolerance = options.tolerance or 4
     local walkSpeed = math.max(humanoid.WalkSpeed, 8)
     local startDistance = distance(root.Position, target)
-    local deadline = os.clock() + (options.timeout or (startDistance / walkSpeed * 2 + 4))
+    local deadline = Pace.clock() + (options.timeout or (startDistance / walkSpeed * 2 + 4))
 
     -- Planning: only for real trips whose straight line is not walkable.
     local steps = { { position = target } }
@@ -866,7 +886,7 @@ local function walkTo(token, target, options)
     if baked then
         steps = baked
         Logger.info(("Walk route: %s (baked), %d steps, %d studs"):format(bakedName, #baked, bakedLength))
-        deadline = math.max(deadline, os.clock() + bakedLength / walkSpeed * 2 + 6)
+        deadline = math.max(deadline, Pace.clock() + bakedLength / walkSpeed * 2 + 6)
     elseif planned then
         local okStraight, straight = pcall(WalkPath.straightOk, root.Position, target, planYield(token, options))
         if okStraight and not straight then
@@ -882,7 +902,7 @@ local function walkTo(token, target, options)
                 Logger.info(("Walk route: %d steps (%d jumps), %d studs (straight %d)"):format(
                     #result, jumps, info.length, info.direct))
                 -- the planned way is longer than the straight line: more time
-                deadline = math.max(deadline, os.clock() + info.length / walkSpeed * 2 + 6)
+                deadline = math.max(deadline, Pace.clock() + info.length / walkSpeed * 2 + 6)
             end
             if not Movement.isCurrent(token) or info == "cancelled" then
                 return false, "cancelled"
@@ -950,7 +970,7 @@ local function walkTo(token, target, options)
                         return false, info == "cancelled" and info or "stuck"
                     end
                     steps, index = result, 1
-                    deadline = math.max(deadline, os.clock() + 12)
+                    deadline = math.max(deadline, Pace.clock() + 12)
                     continue
                 end
             elseif step.jump and step.landing then
@@ -966,7 +986,7 @@ local function walkTo(token, target, options)
             end
             Logger.info(("Walk: the %s went wrong at step %d, starting it again (%d/2)"):format(step.route, step.routeIndex or 0, routeRetries[step.route]))
             index = restart
-            deadline = math.max(deadline, os.clock() + 20)
+            deadline = math.max(deadline, Pace.clock() + 20)
         elseif reason == "stuck" and planned and replans < MAX_REPLANS then
             replans += 1
             local current = Player.root()
@@ -982,7 +1002,7 @@ local function walkTo(token, target, options)
                 return false, info == "cancelled" and info or "stuck"
             end
             steps, index = result, 1
-            deadline = math.max(deadline, os.clock() + 12)
+            deadline = math.max(deadline, Pace.clock() + 12)
         else
             -- only a teleport back is a zone lock; "stuck" and "timed out" are not
             return false, reason, reason == "sent back by the game" and where or nil

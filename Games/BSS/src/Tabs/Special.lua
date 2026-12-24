@@ -1,12 +1,13 @@
 --[[
     Tabs/Special.lua
-    Features only ToT Hub has: Lite Mode, and how the window looks (theme, animated background,
-    scale, the toggle button's picture and the status beside it). Their settings are saved in Atlas
-    X's own part of a config file (the "atlasx" block).
+    Features only ToT Hub has: Lite Mode with the FPS limit, and how the window looks (theme,
+    animated background, scale, the toggle button's picture and the status beside it). Their settings
+    are saved in Atlas X's own part of a config file (the "atlasx" block).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local FpsLimit = require("Features/Misc/FpsLimit")
 local Theme = require("UI/Theme")
 local Logo = require("UI/Logo")
 
@@ -17,12 +18,21 @@ return function(window)
     lite:AddSwitch({
         Text = "Lite Mode",
         Flag = "special.lite",
-        Tooltip = "Makes the game and this window as light as possible; switch it off and everything comes back",
+        Tooltip = "For farming on slow devices. The map is not drawn but as solid as before; switch it off and everything comes back",
     })
-    lite:AddLabel({ Text = "Lowest graphics, no shadows, fog, post effects or grass", Sub = true })
-    lite:AddLabel({ Text = "Particles, the game's effects and pollen pop-ups off", Sub = true })
-    lite:AddLabel({ Text = "No animated background, moving logo or turning border here", Sub = true })
-    lite:AddLabel({ Text = "Fully reversible. Hide Flowers / Bees etc. (Tools > Less Lag) are not part of it: they cannot be undone", Sub = true })
+    lite:AddLabel({ Text = "Not drawn: the map, flowers, all bees (yours still work), other players, effects, pollen numbers and the buff bar", Sub = true })
+    lite:AddLabel({ Text = "Still there: bears, machines, shops, gates, tokens, planters, monsters and your hive. Fields are flat plates", Sub = true })
+    if FpsLimit.possible() then
+        lite:AddSlider({
+            Text = "FPS Limit",
+            Flag = "special.fpslimit",
+            Min = 0,
+            Max = 60,
+            Step = 5,
+            Zero = "Off",
+            Tooltip = "For several accounts on one device: 15 to 20 each leaves enough for all of them. Never lower than 10; under 15 the character gets slower too",
+        })
+    end
 
     local appearance = tab:AddSection("Appearance", true)
     appearance:AddDropdown({ Text = "Theme", Flag = "ui.theme", Options = Theme.names(), Wide = true })

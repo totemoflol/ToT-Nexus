@@ -12,6 +12,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Backoff = require("Core/Backoff")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local Trip = require("Features/Trip")
 local Boosts = require("Game/Boosts")
@@ -97,8 +98,8 @@ local function condense(job)
     end
     local before = vials(nectar)
     Remotes.event("NectarCondenser", nectar)
-    local deadline = os.clock() + 5
-    while vials(nectar) <= before and os.clock() < deadline do
+    local deadline = Pace.clock() + 5
+    while vials(nectar) <= before and Pace.clock() < deadline do
         task.wait(0.25)
     end
     if vials(nectar) > before then

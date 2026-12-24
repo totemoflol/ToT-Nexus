@@ -942,15 +942,430 @@ function SCENES.mondo()
     play(170)
     SIM.check("nothing counted: dropped, and not tried again and again", FarmState.override() == nil and SIM.logged("gives next to nothing towards its badge") ~= nil)
 
-    -- Remove Decorations
+    -- Hide Decorations
     local decorations = workspace.Decorations
     local stump = world.mk("Model", { Name = "Stump" }, decorations)
     local floor = world.mk("Part", { Name = "Top", Anchored = true, CanCollide = true }, stump)
     local fern = world.mk("Part", { Name = "Fern", Anchored = true, CanCollide = false }, decorations)
     SIM.settings("antilag.hidedecorations=true")
     play(5)
-    SIM.check("the fern is gone, the stump is only invisible", fern.Parent == nil and floor.Parent == stump and stump.Parent == decorations
-        and floor.LocalTransparencyModifier == 1)
+    SIM.check("invisible, not deleted: the stump is still something to stand on", fern.Parent == decorations and floor.Parent == stump and stump.Parent == decorations
+        and floor.CanCollide and floor.LocalTransparencyModifier == 1 and fern.LocalTransparencyModifier == 1)
+    SIM.settings("antilag.hidedecorations=false")
+    SIM.check("...and back", floor.LocalTransparencyModifier == 0 and fern.LocalTransparencyModifier == 0)
+end
+
+-- A slow client: Roblox simulates 1/15 s per frame at most, so at 5 frames a second everything takes three
+-- times as long. Trips arrive all the same, flights as fast as ever; one that gets nowhere still ends.
+function SCENES.slow()
+    local Movement, Player = SIM.require("Game/Movement"), SIM.require("Game/Player")
+    SIM.settings("autofarm.enabled=false;combat.avoidmobs=false")
+    world.noMonsters = true
+    SIM.run(2)
+    local field = world.fields["Pine Tree Forest"]
+    local there = Vector3.new(field[1], field[2] + 3, field[3])
+    local home = Vector3.new(world.hiveX, 5.9, 331)
+    local function trip(target, mode, fps)
+        local from = Player.position()
+        local result, startedAt = nil, NOW
+        task.spawn(function()
+            local ok, why = Movement.to(target, { mode = mode, label = "test" })
+            result = { ok, why }
+        end)
+        while not result and NOW - startedAt < 200 do
+            SIM.step(1 / fps)
+        end
+        return result ~= nil and result[1] == true, NOW - startedAt, (from - target).Magnitude, tostring(result and result[2])
+    end
+    local _, usual = trip(there, "Tween", 30)
+    trip(home, "Tween", 30)
+    for _, fps in ipairs({ 10, 5, 3 }) do
+        local ok, seconds, _, why = trip(there, "Tween", fps)
+        SIM.check(("flight at %d frames a second: %s, %.1f s (%.1f s at 30)"):format(fps, why, seconds, usual), ok and seconds < usual * 1.5 + 2)
+        ok, seconds, _, why = trip(home, "Tween", fps)
+        SIM.check(("and back: %s, %.1f s"):format(why, seconds), ok)
+    end
+    for _, fps in ipairs({ 30, 10, 5 }) do
+        local near = Vector3.new(world.hiveX - 40, 5.9, 200)
+        local ok, seconds, studs, why = trip(near, "Walk", fps)
+        SIM.check(("walk of %d studs at %d frames a second: %s, %.1f s"):format(studs, fps, why, seconds), ok)
+        ok, seconds, studs, why = trip(home, "Walk", fps)
+        SIM.check(("and back, %d studs: %s, %.1f s"):format(studs, why, seconds), ok)
+    end
+
+    -- a client that hangs for 12 s in the middle of a flight
+    local result, startedAt = nil, NOW
+    task.spawn(function()
+        local ok, why = Movement.to(there, { mode = "Tween", label = "test" })
+        result = { ok, why }
+    end)
+    for _ = 1, 40 do
+        SIM.step(1 / 10)
+    end
+    SIM.step(12)
+    while not result and NOW - startedAt < 100 do
+        SIM.step(1 / 10)
+    end
+    SIM.check("a client that hangs for 12 s arrives all the same: " .. tostring(result and result[2]), result ~= nil and result[1] == true)
+
+    -- held fast: over after a few seconds, not after minutes
+    local root = SIM.ch.root
+    local at = root.p.CFrame
+    result, startedAt = nil, NOW
+    task.spawn(function()
+        local ok, why = Movement.to(home, { mode = "Tween", label = "test" })
+        result = { ok, why }
+    end)
+    while not result and NOW - startedAt < 100 do
+        SIM.step(1 / 30)
+        root.p.CFrame = at
+    end
+    SIM.check(("held fast: given up after %.1f s (%s)"):format(NOW - startedAt, tostring(result and result[2])), result ~= nil and not result[1] and NOW - startedAt < 9)
+end
+
+-- Lite Mode with the game's own client code around it, as it was read from the game (2026-12-24): bees and
+-- their frames, mark towers, countdowns, planters, tokens; other players; the server behind Hide Other Bees.
+function SCENES.lite()
+    local RS, Players = SIM.service("ReplicatedStorage"), SIM.service("Players")
+    local RunService = SIM.service("RunService")
+    local mk, me = world.mk, Players.LocalPlayer
+    local config = SIM.settings("autofarm.enabled=false;combat.avoidmobs=false")
+    world.noMonsters, world.noTokens = true, true
+    world.stats.Settings = { PollenPopUps = true, HideOtherBees = false }
+    local work = {} -- how often the game's client did what
+
+    local function did(what)
+        work[what] = (work[what] or 0) + 1
+    end
+
+    -- the game's flying entities and bees
+    local events = RS.Events
+    for _, name in ipairs({ "FlyingEntityDestroy" }) do
+        mk("RemoteEvent", { Name = name }, events)
+    end
+    local entities, drawn, owners = {}, {}, {}
+    local Entity = {}
+    Entity.__index = Entity
+    function Entity.GetEntities()
+        return entities
+    end
+    function Entity:Destroy()
+        if self.Alive then
+            entities[self.ID] = nil
+            self.Alive = nil
+        end
+    end
+    world.module("LocalFlyingEntity", Entity)
+    local Bees = {
+        GetByFEID = function(id)
+            return drawn[id]
+        end,
+        GetOwnerBeeArrays = function()
+            return owners
+        end,
+    }
+    UPVALUES[Bees.GetByFEID] = setmetatable({}, { __index = function(_, index)
+        return index == 1 and drawn or nil
+    end })
+    world.module("LocalAnimation/LocalBees", Bees)
+    local nextBee = 0
+    local function bee(ownerId)
+        nextBee += 1
+        local entity = setmetatable({ ID = nextBee, Alive = true }, Entity)
+        entities[nextBee] = entity
+        local record = { FlyingEntity = entity, OwnerID = ownerId, Body = mk("Part", { Name = "Bee" .. nextBee, Anchored = true, CanCollide = false }, workspace.Bees) }
+        drawn[nextBee] = record
+        owners[ownerId] = owners[ownerId] or {}
+        table.insert(owners[ownerId], record)
+        return record
+    end
+    RunService.RenderStepped:Connect(function()
+        for _ in pairs(entities) do
+            did("flown")
+        end
+        local next_ = {}
+        for id, record in pairs(drawn) do
+            if record.FlyingEntity.Alive then
+                next_[id] = record
+                did("drawn")
+            else
+                record.Body:Destroy()
+                record.Body = nil
+                local list = owners[record.OwnerID]
+                table.remove(list, table.find(list, record))
+                if #list == 0 then
+                    owners[record.OwnerID] = nil
+                end
+            end
+        end
+        drawn = next_
+    end)
+
+    -- other players, and the server that sends their bees or not
+    local others = {}
+    local function character(player, record)
+        local model = mk("Model", { Name = player.Name }, workspace)
+        mk("Part", { Name = "HumanoidRootPart", Position = Vector3.new(30, 6, 200), Anchored = true, CanCollide = false }, model)
+        mk("Humanoid", {}, model)
+        record.p.Character = model
+        return model
+    end
+    local function join(name, id)
+        local player, record = SIM.newInst("Player")
+        record.p.Name, record.p.UserId = name, id
+        player.Parent = Players
+        others[name] = { player = player, record = record, id = id, model = character(player, record) }
+        if not world.stats.Settings.HideOtherBees then
+            for _ = 1, 4 do
+                bee(id)
+            end
+        end
+    end
+    local sent = {}
+    SIM.invoke.PlayerSettingsEvent = function(name, value)
+        sent[name] = value
+        if name == "HideOtherBees" and value == false then
+            for _, other in pairs(others) do
+                for _ = 1, 4 do
+                    bee(other.id)
+                end
+            end
+        end
+    end
+    join("Alt1", 501)
+    join("Alt2", 502)
+    for _ = 1, 3 do
+        bee(me.UserId)
+    end
+
+    -- the rest of what it moves
+    local actions = { Spawn = SIM.hookable(function() end), AnimDestroy = SIM.hookable(function() end), Destroy = SIM.hookable(function() end),
+        AnimCreate = function()
+            did("tower turns")
+        end }
+    world.module("ClientScripts/Listeners/StationsListener", { Actions = actions })
+    local Timer = {}
+    Timer.__index = Timer
+    function Timer:Update()
+        did("countdown")
+    end
+    world.module("Gui/RadialTimer", Timer)
+    local Planters = { CheckForNearbyHarvestablePlanters = RS.LocalPlanters and SIM.require("Game/GameModules").get("LocalPlanters").CheckForNearbyHarvestablePlanters }
+    function Planters.SetPlanterGrowthPercent(planter, percent)
+        planter.GrowthPercent = percent
+        did("planter")
+    end
+    world.module("LocalPlanters", Planters)
+    SIM.require("Game/GameModules").reset() -- they were looked for at the start
+    local tokens, turning = {}, 0
+    local Animator = {}
+    function Animator.Update() end
+    UPVALUES[Animator.Update] = { tokens }
+    function Animator.Spawn(data)
+        did(data.SilentSpawn and "silent token" or "token")
+        did(data.Sparkles and "sparkles" or "no sparkles")
+        turning += 1
+        tokens[data.ID] = { Tweens = { { Cancel = function()
+            turning -= 1
+        end } } }
+    end
+    world.module("CollectiblesAnimator", Animator)
+    local lampParts = {}
+    local Rainbow = {}
+    function Rainbow.Update() end
+    UPVALUES[Rainbow.Update] = { lampParts }
+    function Rainbow.AddPart(part, how)
+        lampParts[part] = how or {}
+    end
+    function Rainbow.RemovePart(part)
+        lampParts[part] = nil
+    end
+    world.module("RainbowPartAnimator", Rainbow)
+    local lamp = mk("Part", { Name = "LightBallOn", Anchored = true }, workspace.Gadgets)
+    Rainbow.AddPart(lamp)
+    local step = world.module("NumberTween", { new = function(how)
+        return how
+    end })
+    SIM.check("the game's modules are there", step ~= nil)
+
+    -- a bear that dances, a monster that walks, a lamp, footsteps, a loose piece of ground, a cactus, a score board
+    local function track(looped)
+        local self = { Looped = looped, playing = true }
+        function self:Stop()
+            self.playing = false
+        end
+        function self:Play()
+            self.playing = true
+        end
+        return self
+    end
+    local bear = workspace.NPCs["Black Bear"]
+    local bearHead = mk("Part", { Name = "Head", Anchored = true }, bear)
+    local dance, wave = track(true), track(false)
+    local _, animator = mk("Animator", {}, (mk("Humanoid", {}, bear)))
+    animator.tracks = { dance, wave }
+    local scripts = me:FindFirstChild("PlayerScripts") or mk("Folder", { Name = "PlayerScripts" }, me)
+    local sounds = mk("LocalScript", { Name = "RbxCharacterSounds", Disabled = false }, scripts)
+    local street = mk("Part", { Name = "Part", Position = Vector3.new(500, 1, 500), Size = Vector3.new(20, 1, 20), Anchored = true, CanCollide = true }, workspace)
+    local decos = mk("Folder", { Name = "FieldDecos" }, workspace)
+    local cactus = mk("Part", { Name = "Cactus", Position = Vector3.new(-600, 8, 0), Size = Vector3.new(4, 12, 4), Anchored = true, CanCollide = true }, decos)
+    local picture = mk("Decal", { Name = "Decal" }, cactus)
+    local light = mk("PointLight", { Enabled = true }, cactus)
+    local room = mk("Folder", { Name = "GummyBox" }, workspace)
+    local wall = mk("Part", { Name = "Wall", Anchored = true }, room)
+    local gummy = mk("Model", { Name = "Gummy Bear" }, room)
+    local gummyHead = mk("Part", { Name = "Head", Anchored = true }, gummy)
+    mk("Humanoid", {}, gummy)
+    local board = mk("SurfaceGui", { Name = "Gui", Enabled = true }, (mk("Part", { Name = "Board", Anchored = true, CanCollide = true }, workspace.Leaderboards)))
+    for index = 1, 40 do
+        mk("TextLabel", { Name = "Row" .. index }, board)
+    end
+    local ground = workspace.Map.Ground.Baseplate
+    local machine = workspace.Toys["Ant Challenge"].Platform
+    local flowers = workspace.Flowers
+    local grid = world.screenGui.TileGrid
+    local zone = workspace.FlowerZones["Pine Tree Forest"]
+    local otherHive, myHive = workspace.Honeycombs.Hive5, workspace.Honeycombs.Hive3
+    local otherLabel, myPlate = otherHive.Display.Gui, myHive.Cells["C1,1"].Backplate
+    SIM.run(2)
+
+    -- everything of the world as it is, to compare with later
+    local PROPERTIES = { "Parent", "LocalTransparencyModifier", "Transparency", "Enabled", "Visible", "Color", "Material", "Disabled", "CanCollide" }
+    local function picture_()
+        local list = {}
+        for _, object in ipairs({ workspace, world.screenGui, scripts }) do
+            for _, d in ipairs(object:GetDescendants()) do
+                if not d:IsDescendantOf(workspace.Bees) and not d:IsDescendantOf(me.Character) then
+                    local values = {}
+                    for _, property in ipairs(PROPERTIES) do
+                        local ok, value = pcall(function()
+                            return d[property]
+                        end)
+                        values[property] = ok and value or nil
+                    end
+                    list[d] = values
+                end
+            end
+        end
+        return list
+    end
+    local before = picture_()
+    local function perSecond(what, seconds)
+        table.clear(work)
+        SIM.run(seconds)
+        return (work[what] or 0) / seconds
+    end
+    SIM.check("before: the game works on 11 bees each frame", perSecond("drawn", 1) > 11 * 25)
+
+    SIM.settings("special.lite=true")
+    SIM.run(6)
+    SIM.check("bees: none is worked out or drawn", perSecond("drawn", 1) == 0 and work.flown == nil and #workspace.Bees:GetChildren() == 0)
+    SIM.check("others' bees: the game's own setting, here and on the server", sent.HideOtherBees == true and world.stats.Settings.HideOtherBees == true and owners[501] == nil)
+    SIM.check("mine still exist", #owners[me.UserId] == 3 and owners[me.UserId][1].FlyingEntity.Alive == true)
+    SIM.check("other players are out of the world", others.Alt1.model.Parent == nil and others.Alt2.model.Parent == nil and me.Character.Parent == workspace)
+    SIM.check("no pollen numbers, here and on the server", world.stats.Settings.PollenPopUps == false and sent.PollenPopUps == false)
+    SIM.check("the ground is not drawn, but solid and in its place", ground.LocalTransparencyModifier == 1 and ground.CanCollide and ground.Parent == workspace.Map.Ground
+        and street.LocalTransparencyModifier == 1 and street.CanCollide)
+    SIM.check("the cactus and its picture too", cactus.LocalTransparencyModifier == 1 and cactus.CanCollide and picture.LocalTransparencyModifier == 1 and light.Enabled == false)
+    SIM.check("flowers are out of the world", workspace:FindFirstChild("Flowers") == nil and flowers.Parent == nil)
+    SIM.check("bears and machines stay in sight", bearHead.LocalTransparencyModifier == 0 and machine.LocalTransparencyModifier == 0 and gummyHead.LocalTransparencyModifier == 0)
+    SIM.check("the room of the bear goes", wall.LocalTransparencyModifier == 1)
+    SIM.check("score boards are off", board.Enabled == false)
+    SIM.check("other hives are gone, mine stays", otherLabel.Enabled == false and myPlate.LocalTransparencyModifier == 0)
+    local plate = workspace.CurrentCamera.FieldPlates["Pine Tree Forest"]
+    SIM.check("a field is a flat plate on the ground, nothing to run into", zone.Transparency == 1 and plate.Size.X == zone.Size.X and not plate.CanCollide and not plate.CanQuery
+        and math.abs((plate.Position.Y - plate.Size.Y / 2) - (zone.Position.Y - zone.Size.Y / 2)) < 0.01)
+    SIM.check("the bear stands still, what it does once goes on", dance.playing == false and wave.playing)
+    SIM.check("no footsteps, no buff bar", sounds.Disabled == true and grid.Visible == false)
+    table.clear(work)
+    actions.AnimCreate({})
+    SIM.check("a new mark tower does not turn", work["tower turns"] == nil)
+    local timer = setmetatable({}, Timer)
+    local planter = { Active = true, GrowthPercent = 0.1 }
+    table.clear(work)
+    for index = 1, 90 do -- 3 s
+        timer:Update(0.5, 10)
+        Planters.SetPlanterGrowthPercent(planter, 0.1 + index / 1000)
+        SIM.step(1 / 30)
+    end
+    SIM.check(("countdowns once a second (%d in 3 s)"):format(work.countdown), work.countdown >= 3 and work.countdown <= 4)
+    SIM.check("planters are drawn now and then, their number is exact", work.planter == 1 and math.abs(planter.GrowthPercent - 0.19) < 1e-6)
+    Planters.SetPlanterGrowthPercent(planter, 1)
+    SIM.check("a ready one at once", work.planter == 2 and planter.GrowthPercent == 1)
+    table.clear(work)
+    Animator.Spawn({ ID = 7, Icon = "x", Sparkles = true, Rainbow = true })
+    SIM.check("tokens: silent, plain and still", work["silent token"] == 1 and work["no sparkles"] == 1 and turning == 0)
+    SIM.check("the lamp has one colour", next(lampParts) == nil)
+
+    -- while it is on
+    local fresh = bee(me.UserId)
+    join("Alt3", 503)
+    others.Alt1.model:Destroy()
+    others.Alt1.model = character(others.Alt1.player, others.Alt1.record) -- back to life
+    SIM.run(5)
+    SIM.check("a new bee, a new player and a new character go too", #workspace.Bees:GetChildren() == 0 and others.Alt3.model.Parent == nil and others.Alt1.model.Parent == nil)
+    local gone = owners[me.UserId][1]
+    fireEvent(recOf(events.FlyingEntityDestroy), "OnClientEvent", gone.FlyingEntity.ID)
+    SIM.run(1)
+    SIM.check("a bee the server takes away is gone for good", table.find(owners[me.UserId], gone) == nil and gone.FlyingEntity.Alive == nil)
+    SIM.settings("follow.player=Alt2;follow.enabled=true")
+    SIM.run(3)
+    SIM.check("the player followed is there", others.Alt2.model.Parent == workspace)
+    SIM.settings("follow.enabled=false")
+    SIM.run(3)
+    SIM.check("...and gone again", others.Alt2.model.Parent == nil)
+    SIM.settings("autofarm.farmleaves=true")
+    SIM.run(1)
+    SIM.check("Leaves need the flowers", flowers.Parent == workspace)
+    SIM.settings("autofarm.farmleaves=false")
+    SIM.run(1)
+    SIM.check("...and only them", flowers.Parent == nil)
+    SIM.settings("antilag.hideflowers=true;antilag.hideplayers=true;misc.disablepopups=true")
+    SIM.run(2)
+
+    config.set("special.lite", false)
+    SIM.run(3)
+    SIM.check("off, but Less Lag still hides flowers, players and numbers", flowers.Parent == nil and others.Alt2.model.Parent == nil and world.stats.Settings.HideOtherBees == true
+        and world.stats.Settings.PollenPopUps == false and #workspace.Bees:GetChildren() == 3 and ground.LocalTransparencyModifier == 0)
+    SIM.settings("antilag.hideflowers=false;antilag.hideplayers=false;misc.disablepopups=false")
+    SIM.run(3)
+    local wrong = {}
+    for object, values in pairs(before) do
+        for property, value in pairs(values) do
+            local ok, now = pcall(function()
+                return object[property]
+            end)
+            if ok and now ~= value and not (object.Name == "Alt1" or object.Parent and object.Parent.Name == "Alt1" or object.Parent == nil and property == "Parent" and tostring(value) == "Alt1") then
+                table.insert(wrong, ("%s.%s %s -> %s"):format(object:GetFullName(), property, tostring(value), tostring(now)))
+            end
+        end
+    end
+    SIM.check(#wrong == 0 and "off: everything is as it was" or "NOT as it was: " .. table.concat(wrong, "; "):sub(1, 900), #wrong == 0)
+    SIM.check("no plates left", workspace.CurrentCamera:FindFirstChild("FieldPlates") == nil)
+    SIM.check("the settings of the game too, and the server sends the bees again", sent.HideOtherBees == false and sent.PollenPopUps == true
+        and world.stats.Settings.HideOtherBees == false and #(owners[501] or {}) == 4 and #(owners[503] or {}) == 4)
+    SIM.check("mine fly again, the new one with them", #owners[me.UserId] == 3 and fresh.Body.Parent == workspace.Bees and perSecond("drawn", 1) > 15 * 25)
+    actions.AnimCreate({})
+    timer:Update(1, 1)
+    timer:Update(1, 1)
+    SIM.check("the game's own code is back", work["tower turns"] == 1 and work.countdown == 2 and next(lampParts) ~= nil and dance.playing)
+
+    -- a client that was closed with Lite Mode on: the player's own choice is still known next time
+    world.stats.Settings = { PollenPopUps = false, HideOtherBees = true }
+    config.set("misc.settingsbefore", { PollenPopUps = true, HideOtherBees = false })
+    SIM.settings("special.lite=true")
+    SIM.run(3)
+    SIM.settings("special.lite=false")
+    SIM.run(2)
+    SIM.check("what the player had before the last session comes back", world.stats.Settings.PollenPopUps == true and world.stats.Settings.HideOtherBees == false
+        and next(config.get("misc.settingsbefore")) == nil)
+
+    SIM.settings("special.fpslimit=20")
+    SIM.check("a limit of 20 frames", SIM.fpsCap == 20)
+    SIM.settings("special.fpslimit=5")
+    SIM.check("never under 10", SIM.fpsCap == 10)
+    SIM.settings("special.fpslimit=0")
+    SIM.check("none: what the executor had", SIM.fpsCap == 60)
 end
 
 -- Memory Match on a board built like the game's: slots in a second GuiGrid, an empty tile around each

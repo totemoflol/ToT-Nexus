@@ -46,8 +46,11 @@ local function readPattern()
                     pattern = {}
                     for _, name in ipairs(PARTS) do
                         local part = cell[name]:Clone()
+                        part.LocalTransparencyModifier = 0 -- the hive it is copied from may be hidden (Lite Mode)
                         for _, child in ipairs(part:GetChildren()) do
-                            if not (name == "Faceplate" and child:IsA("Decal")) then
+                            if name == "Faceplate" and child:IsA("Decal") then
+                                child.LocalTransparencyModifier = 0
+                            else
                                 child:Destroy()
                             end
                         end

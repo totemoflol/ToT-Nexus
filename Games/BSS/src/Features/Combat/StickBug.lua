@@ -22,6 +22,7 @@ local Config = require("Configuration/ConfigManager")
 local Backoff = require("Core/Backoff")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local Trip = require("Features/Trip")
 local FightItems = require("Features/Combat/FightItems")
@@ -99,8 +100,8 @@ local function start(job)
     end
     if arrived then
         Remotes.event("SelectNPCOption", "StartFreeStickBugEvent")
-        local deadline = os.clock() + 8
-        while not StickBug.running() and os.clock() < deadline do
+        local deadline = Pace.clock() + 8
+        while not StickBug.running() and Pace.clock() < deadline do
             task.wait(0.25)
         end
         if StickBug.running() then

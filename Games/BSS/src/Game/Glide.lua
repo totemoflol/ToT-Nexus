@@ -46,6 +46,7 @@ local Player = require("Game/Player")
 local Input = require("Game/Input")
 local GameModules = require("Game/GameModules")
 local Logger = require("Core/Logger")
+local Pace = require("Core/Pace")
 
 local Glide = {}
 
@@ -308,8 +309,8 @@ function Glide.open()
             return false
         end
         Input.pressKey(Enum.KeyCode.Space)
-        local until_ = os.clock() + OPEN_GAP
-        while os.clock() < until_ do
+        local until_ = Pace.clock() + OPEN_GAP
+        while Pace.clock() < until_ do
             task.wait(0.03)
             if steering() then
                 return true
@@ -621,8 +622,8 @@ function Glide.descend(goal, options)
     if humanoid.FloorMaterial ~= Enum.Material.Air then
         -- the first jump press (the game counts it) and a little time in the air
         Input.pressKey(Enum.KeyCode.Space)
-        local until_ = os.clock() + 1.2
-        while os.clock() < until_ do
+        local until_ = Pace.clock() + 1.2
+        while Pace.clock() < until_ do
             task.wait(0.03)
             humanoid = Player.humanoid()
             if not humanoid or humanoid:GetState() == Enum.HumanoidStateType.Freefall then

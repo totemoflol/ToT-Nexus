@@ -30,6 +30,7 @@ local Info = require("Configuration/Info")
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
 local FileSystem = require("Core/FileSystem")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local QuestFarming = require("Features/Quests/QuestFarming")
 local Data = require("Game/Data")
@@ -190,10 +191,10 @@ function MemoryMatch.solve(board, grid, continue)
 
     -- Flips a tile and waits until it shows its face. Returns the face or nil.
     local function flip(index)
-        local deadline, clickAt = os.clock() + REVEAL_TIMEOUT, 0
+        local deadline, clickAt = Pace.clock() + REVEAL_TIMEOUT, 0
         repeat
-            if os.clock() >= clickAt then
-                clickAt = os.clock() + CLICK_AGAIN
+            if Pace.clock() >= clickAt then
+                clickAt = Pace.clock() + CLICK_AGAIN
                 Input.activate(tiles[index].Button)
             end
             task.wait(0.05)
@@ -202,7 +203,7 @@ function MemoryMatch.solve(board, grid, continue)
                 seen[index] = face
                 return face
             end
-        until os.clock() > deadline or not open()
+        until Pace.clock() > deadline or not open()
         return nil
     end
 
@@ -238,8 +239,8 @@ function MemoryMatch.solve(board, grid, continue)
 
     -- The two are compared, and turned down again when they differ: over when an attempt is gone.
     local function compared(chances)
-        local deadline = os.clock() + COMPARE_TIMEOUT
-        while os.clock() < deadline and open() and MemoryMatch.chancesLeft(board) == chances do
+        local deadline = Pace.clock() + COMPARE_TIMEOUT
+        while Pace.clock() < deadline and open() and MemoryMatch.chancesLeft(board) == chances do
             task.wait(0.05)
         end
     end
@@ -280,8 +281,8 @@ end
 -- Job ----------------------------------------------------------------------------------
 
 local function waitForBoard(continue)
-    local deadline = os.clock() + OPEN_TIMEOUT
-    while os.clock() < deadline and continue() do
+    local deadline = Pace.clock() + OPEN_TIMEOUT
+    while Pace.clock() < deadline and continue() do
         local board, grid = MemoryMatch.findBoard()
         if board then
             return board, grid
@@ -342,8 +343,8 @@ function MemoryMatch.run(job)
     end)
     nextPlay[entry.name] = os.time() + entry.cooldown
     save()
-    local closed = os.clock() + CLOSE_TIMEOUT
-    while os.clock() < closed and board.Parent and Input.isShown(board) and board.Position.Y.Scale ~= 1 do
+    local closed = Pace.clock() + CLOSE_TIMEOUT
+    while Pace.clock() < closed and board.Parent and Input.isShown(board) and board.Position.Y.Scale ~= 1 do
         task.wait(0.2)
     end
     lastResult = ("%s: %d pairs (%s)"):format(entry.name, found, stopReason)

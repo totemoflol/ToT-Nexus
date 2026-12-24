@@ -39,6 +39,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
+local Pace = require("Core/Pace")
 local Runner = require("Features/Runner")
 local FarmState = require("Features/Farming/FarmState")
 local FightItems = require("Features/Combat/FightItems")
@@ -344,9 +345,9 @@ local function play(job)
         return
     end
     -- The game spends the pass and moves the character into the arena.
-    local deadline = os.clock() + ENTER_WAIT
+    local deadline = Pace.clock() + ENTER_WAIT
     local entered = false
-    while os.clock() < deadline and continue() do
+    while Pace.clock() < deadline and continue() do
         local position = Player.position()
         if position and Fields.contains(ANT_FIELD, position, 4) then
             entered = true

@@ -59,6 +59,10 @@ Env.listfiles = firstFunction(listfiles)
 Env.delfile = firstFunction(delfile)
 Env.customAsset = firstFunction(getcustomasset, getsynasset) -- a file as a picture address
 
+-- Frame rate limit of the client (optional).
+Env.setfpscap = firstFunction(setfpscap, set_fps_cap)
+Env.getfpscap = firstFunction(getfpscap, get_fps_cap)
+
 function Env.hasFileSystem()
     return Env.readfile ~= nil and Env.writefile ~= nil and Env.isfile ~= nil
 end

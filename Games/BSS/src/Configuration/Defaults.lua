@@ -360,6 +360,7 @@ return {
         safetriggers = false, -- disable dangerous touch triggers (Atlas native helper)
         autorejoin = false,
         codes = "",
+        settingsbefore = {}, -- the account's own: its game settings before Game/GameSettings changed them
     },
 
     vars = {
@@ -394,6 +395,7 @@ return {
 
     special = {
         lite = false, -- Lite Mode: reversible heavy optimisation (Special tab)
+        fpslimit = 0, -- frames a second at most; 0 = no limit
     },
     ui = {
         togglekey = "RightShift",

@@ -395,6 +395,10 @@ Env.listfiles = firstFunction(listfiles)
 Env.delfile = firstFunction(delfile)
 Env.customAsset = firstFunction(getcustomasset, getsynasset) -- a file as a picture address
 
+-- Frame rate limit of the client (optional).
+Env.setfpscap = firstFunction(setfpscap, set_fps_cap)
+Env.getfpscap = firstFunction(getfpscap, get_fps_cap)
+
 function Env.hasFileSystem()
     return Env.readfile ~= nil and Env.writefile ~= nil and Env.isfile ~= nil
 end
@@ -1156,9 +1160,11 @@ function Util.parseLevel(name)
 end
 
 -- Waits until `predicate()` is true or `timeout` seconds pass. Returns the result.
+Util.clock = os.clock -- what waits are measured with (Core/Pace puts its own here)
+
 function Util.waitFor(predicate, timeout, step)
-    local deadline = os.clock() + (timeout or 5)
-    while os.clock() < deadline do
+    local deadline = Util.clock() + (timeout or 5)
+    while Util.clock() < deadline do
         local ok, result = pcall(predicate)
         if ok and result then
             return result
@@ -6253,7 +6259,7 @@ MODULES["UI/Controls/Slider"] = function(...)
 
         section:AddSlider({
             Text = "Convert at", Flag = "convert.convertHoneyAt",
-            Min = 10, Max = 100, Step = 5, Suffix = "%",
+            Min = 10, Max = 100, Step = 5, Suffix = "%", -- Zero = "Off": shown for 0
         })
 
     The config is written when the drag ends (not on every pixel).
@@ -6321,7 +6327,7 @@ return function(section, options)
                 knob.Position = place
             end
         end
-        valueLabel.Text = format(value, step) .. suffix
+        valueLabel.Text = value == 0 and options.Zero or format(value, step) .. suffix
     end
 
     local function set(newValue)

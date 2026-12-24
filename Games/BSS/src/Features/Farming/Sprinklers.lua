@@ -27,6 +27,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
+local Pace = require("Core/Pace")
 local Fields = require("Game/Fields")
 local GameModules = require("Game/GameModules")
 local Movement = require("Game/Movement")
@@ -110,13 +111,13 @@ local function gadgetNear(sprinkler, point)
 end
 
 local function waitForGadget(sprinkler, point)
-    local deadline = os.clock() + CONFIRM_SECONDS
+    local deadline = Pace.clock() + CONFIRM_SECONDS
     repeat
         if gadgetNear(sprinkler, point) then
             return true
         end
         task.wait(0.2)
-    until os.clock() > deadline
+    until Pace.clock() > deadline
     return false
 end
 

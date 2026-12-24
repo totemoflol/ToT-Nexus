@@ -18,6 +18,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
+local Pace = require("Core/Pace")
 local Binder = require("Features/Binder")
 local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
@@ -110,8 +111,8 @@ local function step()
     Logger.info(("Applying %s to cell %d,%d (%d)"):format(item, x, y, uses))
 
     -- Wait for the cell to update (type change or gifted flag).
-    local deadline = os.clock() + 3
-    while os.clock() < deadline do
+    local deadline = Pace.clock() + 3
+    while Pace.clock() < deadline do
         local now = Hive.cellAt(x, y)
         if now and (now.type ~= beforeType or now.gifted ~= cell.gifted or BeeRoller.matches(now)) then
             unchanged = 0

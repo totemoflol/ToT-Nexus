@@ -5,8 +5,14 @@
 
         local show = OffScreen.hide(instance)           -- it, everything in it and whatever the game puts into it meanwhile
         local show = OffScreen.hide(instance, wanted)   -- of all that only the objects wanted(object) is true for
+        local show = OffScreen.hide(instance, wanted, true) -- a big one: spread over frames
+        local show = OffScreen.hideAll(list)            -- things that stay as they are: nothing is watched
         show()                                          -- as it was; what two have hidden is back when both have shown it
 ]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Slice = require("Core/Slice")
 
 local OffScreen = {}
 
@@ -22,7 +28,9 @@ local function take(object)
         return true
     end
     local property, value = nil, nil
-    if object:IsA("LayerCollector") then
+    if object:IsA("GuiObject") then
+        return false -- its screen is hidden as a whole
+    elseif object:IsA("LayerCollector") then
         property, value = "Enabled", false
     else
         for _, class in ipairs(FADING) do
@@ -49,10 +57,11 @@ local function give(object)
     end
 end
 
-function OffScreen.hide(instance, wanted)
+function OffScreen.hide(instance, wanted, gently)
     local mine = {} -- object -> true
+    local over = false
     local function add(object)
-        if not mine[object] and (not wanted or wanted(object)) then
+        if not over and not mine[object] and (not wanted or wanted(object)) then
             mine[object] = take(object) or nil
         end
     end
@@ -65,15 +74,51 @@ function OffScreen.hide(instance, wanted)
     local added = instance.DescendantAdded:Connect(add) -- a boosted bee gets new sparkles all the time
     local removing = instance.DescendantRemoving:Connect(remove) -- the game may want it somewhere else
     add(instance)
-    for _, object in ipairs(instance:GetDescendants()) do
-        add(object)
+    local function sweep(slice)
+        for _, object in ipairs(instance:GetDescendants()) do
+            if over then
+                return
+            end
+            if not slice or object:IsDescendantOf(instance) then -- it may be gone since the last frame
+                add(object)
+            end
+            if slice then
+                slice()
+            end
+        end
+    end
+    if gently then
+        task.spawn(sweep, Slice.new())
+    else
+        sweep()
     end
     return function()
+        if over then
+            return
+        end
+        over = true
         added:Disconnect()
         removing:Disconnect()
         for object in pairs(mine) do
             remove(object)
         end
+    end
+end
+
+function OffScreen.hideAll(list)
+    local mine = {}
+    for _, instance in ipairs(list) do
+        for _, object in ipairs({ instance, table.unpack(instance:GetDescendants()) }) do
+            if take(object) then
+                table.insert(mine, object)
+            end
+        end
+    end
+    return function()
+        for _, object in ipairs(mine) do
+            give(object)
+        end
+        table.clear(mine)
     end
 end
 

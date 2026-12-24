@@ -60,6 +60,7 @@ return {
     "Features/Misc/Performance",
     "Features/Misc/Honeystorm",
     "Features/Misc/Lite",
+    "Features/Misc/FpsLimit",
     "Features/Misc/Anonymous",
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",

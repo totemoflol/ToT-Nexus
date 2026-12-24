@@ -707,8 +707,8 @@ end)
 M("LoadAnimation", function()
     return newInst("Folder")
 end)
-M("GetPlayingAnimationTracks", function()
-    return {}
+M("GetPlayingAnimationTracks", function(self)
+    return R(self, "GetPlayingAnimationTracks").tracks or {}
 end)
 SETTERS.Health = function(rec, v)
     if rec.cls.name == "Humanoid" then

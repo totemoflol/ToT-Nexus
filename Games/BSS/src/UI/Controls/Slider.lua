@@ -8,7 +8,7 @@
 
         section:AddSlider({
             Text = "Convert at", Flag = "convert.convertHoneyAt",
-            Min = 10, Max = 100, Step = 5, Suffix = "%",
+            Min = 10, Max = 100, Step = 5, Suffix = "%", -- Zero = "Off": shown for 0
         })
 
     The config is written when the drag ends (not on every pixel).
@@ -76,7 +76,7 @@ return function(section, options)
                 knob.Position = place
             end
         end
-        valueLabel.Text = format(value, step) .. suffix
+        valueLabel.Text = value == 0 and options.Zero or format(value, step) .. suffix
     end
 
     local function set(newValue)

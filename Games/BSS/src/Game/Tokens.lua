@@ -47,6 +47,7 @@ local Fields = require("Game/Fields")
 local Player = require("Game/Player")
 local PreciseTargets = require("Game/PreciseTargets")
 local PreciseBuff = require("Game/PreciseBuff")
+local Scenery = require("Game/Scenery")
 
 local Tokens = {}
 
@@ -174,7 +175,7 @@ function Tokens.watchLeaves()
     if #leafConnections > 0 then
         return
     end
-    local flowers = workspace:FindFirstChild("Flowers")
+    local flowers = Scenery.flowerFolder() -- they may be out of the world until now (Hide Flowers, Lite Mode)
     if not flowers then
         return
     end
