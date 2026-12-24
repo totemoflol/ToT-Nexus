@@ -42,6 +42,7 @@ local BEAST_COST = 35 -- studs within which cells cost more
 local LINK_COST = { Window = 6, Vent = 14, Door = 4 }
 local MEMO_SECONDS = 15 -- doors open and close
 local SLICE = 0.004 -- s of work between yields
+local GOAL_REACH = 2.9 -- studs from the goal a cell may be
 
 local DIRECTIONS = {
     { 1, 0, 1 }, { -1, 0, 1 }, { 0, 1, 1 }, { 0, -1, 1 },
@@ -195,7 +196,9 @@ function NavGrid.plan(from, to, options)
         if not closed[id] then
             closed[id] = true
             local node = nodes[id]
-            if node.ix == gx and node.iz == gz and math.abs(node.floor + 3 - goalY) < 8 then
+            -- any free cell by the goal: the goal's own cell can be blocked (a computer's PCBarrier, seen on "School")
+            local gap = Vector3.new(node.ix * CELL - to.X, 0, node.iz * CELL - to.Z).Magnitude
+            if gap <= GOAL_REACH and math.abs(node.floor + 3 - goalY) < 8 then
                 found = node
                 break
             end
