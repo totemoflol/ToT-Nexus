@@ -1,0 +1,43 @@
+--[[
+    Tabs/Home.lua
+    The Ball Opener at a glance: gifts in range (openable now / waiting), boxes, what was opened, sends a second.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Opener = require("Features/Opener")
+local Widgets = require("UI/Widgets")
+
+return function(window)
+    local tab = window:AddTab({ Name = "Home", Split = true })
+
+    local status = tab:AddCard("Ball Opener")
+    local now = Widgets.headline(status)
+    local tiles = Widgets.tiles(status, { { "In Range", "Openable", "Boxes" }, { "Gifts Opened", "Boxes Opened", "Sends / s" } })
+
+    local quick = tab:AddCard("Quick", true)
+    quick:AddSwitch({ Text = "Ball Opener", Flag = "opener.enabled", Tooltip = "Opens your white gifts within the range, then the box each turns into. Settings in Gifts" })
+    quick:AddSwitch({ Text = "Show Range", Flag = "opener.showrange" })
+    quick:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
+
+    tab:Loop("ui.home", 0.5, function()
+        local stats = Opener.stats
+        local gifts = #Opener.inRange.gifts
+        if not Config.get("opener.enabled") then
+            now:Set("Ball Opener is off", "Disabled")
+        elseif stats.ready > 0 then
+            now:Set(("Opening %d gifts"):format(stats.ready), "Good")
+        elseif gifts > 0 then
+            now:Set(("%d gifts in range, waiting until they can be opened"):format(gifts), "Caution")
+        else
+            now:Set("No gifts of yours in range", "Caution")
+        end
+        tiles:Set("In Range", tostring(gifts))
+        tiles:Set("Openable", tostring(stats.ready))
+        tiles:Set("Boxes", tostring(stats.boxes))
+        tiles:Set("Gifts Opened", tostring(stats.giftsOpened))
+        tiles:Set("Boxes Opened", tostring(stats.boxesOpened))
+        tiles:Set("Sends / s", tostring(stats.perSecond))
+    end)
+end

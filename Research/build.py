@@ -3,6 +3,7 @@
 
     python3 Research/build.py ACO          Games/ACO/Main.lua and Games/ACO/Version.lua
     python3 Research/build.py FTF          Games/FTF/Main.lua and Games/FTF/Version.lua
+    python3 Research/build.py LT2          Games/LT2/Main.lua and Games/LT2/Version.lua
     python3 Research/build.py IPG          Games/IPG/MainScript.lua and Games/IPG/Version.lua
     python3 Research/build.py --check      writes nothing; says which are not made from the sources as they are
 
@@ -29,6 +30,7 @@ VERSION = 'Configuration/Version'
 GAMES = {
     'ACO': {'title': 'AFK Clone Obby', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Autopilot', 'Tabs/Settings']},
     'FTF': {'title': 'Flee the Facility', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Visuals', 'Tabs/Survivor', 'Tabs/Settings']},
+    'LT2': {'title': 'Lumber Tycoon 2', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Gifts', 'Tabs/Settings']},
     'IPG': {'title': 'Idle Potato Game', 'file': 'MainScript.lua', 'modules': [
         VERSION, 'Loading/VersionWatch', 'gamedata', 'lib', 'SellTab', 'AutoTab', 'RebirthTab', 'MiscTab', 'ShopTab', 'BoostsTab',
         'SmartMacro', 'MacroTab']},
