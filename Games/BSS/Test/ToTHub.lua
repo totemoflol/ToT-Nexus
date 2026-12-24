@@ -13586,8 +13586,9 @@ BUNDLED_MODULES["Features/Misc/Lite"] = function(...)
       numbers        no pollen and honey numbers over the field
       this window    no animated background, no turning logo rings, no turning border
 
-    Measured 2026-12-24 with five accounts (200 bees) in one field, before -> after: scripts 305 ->
-    100 ms a second, physics 3.5 -> 1.4 ms a frame, moving parts 1,390 -> 250.
+    Measured 2026-12-24 with five accounts (222 bees) on one server, before -> after: scripts 318 ->
+    121 ms a second, physics 5.0 -> 1.9 ms a frame, moving parts 1,880 -> 340, 38 -> 60 frames a second
+    (the most that screen shows). The Lite Mode before this one: 304 -> 289 ms.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -21494,7 +21495,7 @@ BUNDLED_MODULES["Game/BeeModels"] = function(...)
         BeeModels.hideOthers(owner) / showOthers(owner)
         BeeModels.hideMine(owner)   / showMine(owner)
 
-    Measured on five accounts with 200 bees together: the game's client works out every bee's way,
+    Measured with five accounts and 200 bees together: the game's client works out every bee's way,
     wings and place each frame, 305 ms of scripts a second with all of them, 169 with the own 28,
     130 with none.
 
@@ -21509,6 +21510,7 @@ BUNDLED_MODULES["Game/BeeModels"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Paused = require("Configuration/Paused")
 local Env = require("Core/Env")
 local TaskManager = require("Core/TaskManager")
 local GameModules = require("Game/GameModules")
@@ -21592,7 +21594,7 @@ end
 local function needed()
     return {
         Vector = Config.get("autofarm.farmtriangulate") == true,
-        Precise = Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true,
+        Precise = not Paused.Precise and (Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true),
     }
 end
 

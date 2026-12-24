@@ -6,7 +6,7 @@
         BeeModels.hideOthers(owner) / showOthers(owner)
         BeeModels.hideMine(owner)   / showMine(owner)
 
-    Measured on five accounts with 200 bees together: the game's client works out every bee's way,
+    Measured with five accounts and 200 bees together: the game's client works out every bee's way,
     wings and place each frame, 305 ms of scripts a second with all of them, 169 with the own 28,
     130 with none.
 
@@ -21,6 +21,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Paused = require("Configuration/Paused")
 local Env = require("Core/Env")
 local TaskManager = require("Core/TaskManager")
 local GameModules = require("Game/GameModules")
@@ -104,7 +105,7 @@ end
 local function needed()
     return {
         Vector = Config.get("autofarm.farmtriangulate") == true,
-        Precise = Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true,
+        Precise = not Paused.Precise and (Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true),
     }
 end
 
