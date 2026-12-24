@@ -2551,6 +2551,59 @@ function SCENES.mobtask()
     SIM.check("none is up: the next task", plan ~= nil and plan.field == "Sunflower Field")
 end
 
+-- the Gifted Basic roll: from 20B honey down to 10B (seen 2026-12-24: it spent all honey above 10M from 35 bees on)
+function SCENES.giftedroll()
+    local stats = world.stats
+    local uses = 0
+    local construct = SIM.invoke.ConstructHiveCellFromEgg
+    SIM.invoke.ConstructHiveCellFromEgg = function(x, y, egg)
+        uses += 1
+        if ((world.rolls or 0) + 1) % 8 == 0 then
+            world.rolls += 1 -- a Royal Jelly never gives a Basic Bee
+        end
+        return construct(x, y, egg)
+    end
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        local price = action == "Purchase" and world.prices[package.Category] and world.prices[package.Category][package.Type]
+        if type(price) == "number" and world.honey.p.Value >= price then
+            world.honey.p.Value -= price
+            if package.Category == "Eggs" then
+                stats.Eggs[package.Type] = (stats.Eggs[package.Type] or 0) + 1
+            else
+                table.insert(stats.Accessories, package.Type)
+            end
+        end
+        return true
+    end
+    world.noMonsters = true
+    world.prices.Eggs.Basic = 1e9 -- 10M in the game: ten tries instead of a thousand
+    world.prices.Accessory["Propeller Hat"] = 1e15
+    stats.Eggs.Basic, stats.Eggs.RoyalJelly = 0, 7
+    local honey = world.honey.p
+    local config = SIM.settings("autofarm.enabled=false;ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.buildhive=false;progression.nobasic=false;progression.keephoney=0;progression.giftedbasicbees=20")
+    config.set("progression.route", { { Type = "Purchase", Data = { "Propeller Hat" } } })
+    honey.Value = 19.9e9
+    config.set("progression.enabled", true)
+    play(60)
+    SIM.check("19.9B: nothing is rolled, nothing spent", uses == 0 and honey.Value == 19.9e9)
+    honey.Value = 21.1e9
+    play(90)
+    SIM.print("uses:", uses, "honey:", honey.Value, "Royal Jelly:", stats.Eggs.RoyalJelly)
+    SIM.check("21.1B: rolled down to 10B, not below", uses >= 15 and honey.Value >= 10e9 and honey.Value < 11.1e9)
+    SIM.check("the owned Royal Jelly is still there", stats.Eggs.RoyalJelly == 7)
+    uses = 0
+    honey.Value = 13e9
+    play(40)
+    SIM.check("13B again: it saves up first", uses == 0 and honey.Value == 13e9)
+    config.set("progression.keephoney", 30e9)
+    honey.Value = 39e9
+    play(40)
+    SIM.check("Keep Honey 30B: not at 39B", uses == 0)
+    honey.Value = 42e9
+    play(90)
+    SIM.check("...from 40B, down to 30B", uses >= 15 and honey.Value >= 30e9 and honey.Value < 31.1e9)
+end
+
 SCENES[SCENE]()
 SIM.printLogs(4, LOG_LINES or 40)
 SIM.report()

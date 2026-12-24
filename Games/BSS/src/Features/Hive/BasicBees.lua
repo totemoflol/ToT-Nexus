@@ -5,13 +5,15 @@
 
       progression.nobasic          a Royal Jelly on every plain Basic Bee
       progression.giftedbasic      roll one cell until it holds a Gifted Basic
-      progression.giftedbasicbees  ...starting at this many bees
+      progression.giftedbasicbees  ...with at least this many bees
 
     Royal Jelly and eggs already owned are used first. Royal Jelly for the
-    Basic Bees is bought when the honey is there (keeping Keep Honey). For the
-    Gifted Basic roll nothing is bought that would take the honey under
-    ROLL_RESERVE: it takes hundreds of tries on average, so it runs only on
-    spare honey (the recovered Atlas worker uses the same 10M line).
+    Basic Bees is bought when the honey is there (keeping Keep Honey).
+    The Gifted Basic roll takes hundreds of tries on average, at about 10M
+    honey each: it leaves ROLL_STOP honey (or Keep Honey, if that is more) and
+    begins, also after it had to stop, with ROLL_SPEND on top of that. With a
+    line of 10M an account of 35 bees spent everything it earned on it. The Royal Jelly
+    for it is bought: the owned ones are what crafting needs.
 
     It is a Runner job: it goes to the hive, does a batch and hands back.
     It does nothing while Auto Build Hive is on (the plan decides then).
@@ -35,7 +37,8 @@ local Remotes = require("Game/Remotes")
 local BasicBees = {}
 
 local ROYAL_JELLY, BASIC = "RoyalJelly", "Basic"
-local ROLL_RESERVE = 10000000 -- honey the Gifted Basic roll leaves alone
+local ROLL_STOP = 10e9 -- honey the Gifted Basic roll leaves alone
+local ROLL_SPEND = 10e9 -- ...and what must be there on top of that before it begins
 local STEP_WAIT = 0.7 -- seconds between two uses
 local MAX_PER_BATCH = 60
 local CHECK_EVERY = 10
@@ -49,8 +52,13 @@ local pending = nil
 local rollCell = nil
 local startedRolling = false
 
+local function keepHoney()
+    return math.max(tonumber(Config.get("progression.keephoney")) or 0, 0)
+end
+
 local function options()
     local rolling = Config.get("progression.giftedbasic") == true
+        and Player.honey() >= math.max(keepHoney(), ROLL_STOP) + (startedRolling and 0 or ROLL_SPEND)
         and Hive.beeCount() >= (tonumber(Config.get("progression.giftedbasicbees")) or 35)
     return {
         replace = Config.get("progression.nobasic") == true,
@@ -69,20 +77,21 @@ local function canGet(item, rolling)
     if not price or #price.materials > 0 then
         return false
     end
-    local keep = math.max(tonumber(Config.get("progression.keephoney")) or 0, 0)
-    if rolling then
-        keep = math.max(keep, ROLL_RESERVE)
-    end
+    local keep = rolling and math.max(keepHoney(), ROLL_STOP) or keepHoney()
     return Player.honey() - price.honey >= keep
 end
 
 local function possible()
-    local action = BasicPlan.next(Hive.cells(), options())
+    local choice = options()
+    startedRolling = startedRolling and choice.gifted
+    local action = BasicPlan.next(Hive.cells(), choice)
     if not action then
         return nil
     end
     local item = action.kind == "jelly" and ROYAL_JELLY or BASIC
     if not canGet(item, action.rolling) then
+        -- spent: no single tries at the line, it saves up again
+        startedRolling = false
         return nil
     end
     action.item = item
@@ -117,9 +126,10 @@ local function goToHive(job)
 end
 
 local function use(action)
-    if GameModules.itemCount(action.item) < 1 then
+    local owned = GameModules.itemCount(action.item)
+    if owned < 1 or (action.rolling and action.item == ROYAL_JELLY) then
         local bought, why = HiveBuilder.buy(action.item)
-        if not bought then
+        if not bought and owned < 1 then
             return false, why
         end
     end

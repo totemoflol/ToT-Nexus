@@ -203,8 +203,8 @@ return {
         route = {}, -- Atlas route format, stored as Atlas toys.route (empty = Data.DefaultRoute); import/export in the Quests tab
         equip = true, -- put on a bought collector or accessory when it is an upgrade for its slot
         nobasic = true, -- a Royal Jelly on every plain Basic Bee (bought when the honey is there)
-        giftedbasic = true, -- later, roll one cell until it holds a Gifted Basic Bee
-        giftedbasicbees = 35, -- ...starting at this many bees (and only on honey above 10M)
+        giftedbasic = true, -- from 20B honey, roll one cell until it holds a Gifted Basic Bee
+        giftedbasicbees = 35, -- ...with at least this many bees
         keephoney = 0, -- never spend below this much honey
         skipworse = true, -- do not buy gear that is no better than what is worn
         bestfield = false, -- unused: became autofarm.fieldchoice, a saved one is taken over

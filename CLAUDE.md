@@ -1893,6 +1893,11 @@ quests at Black, Brown Bear, Honey and Riley Bee. Fixed on the way:
 - `ClientStatCache:Get()` returns a NEW table after a conversion: fetch it for every reading. A kept one stands still and looks like a field that gives nothing.
 - Open: flights to the Coconut Dispenser from the east (308, 3, 136) are sent back to (-114, 5, 273), as from the hives.
 
+The Gifted Basic roll waits, 2026-12-24 (owner: "why is the basic bee gifted req so low its spending all my honey"; "it takes 10m a roll ... wait for
+10-20b"): from 35 bees on it spent everything above 10M. Now (`Features/Hive/BasicBees.lua`) it begins at 20B honey and stops at 10B, then saves up to 20B
+again; with Keep Honey above 10B: from Keep Honey + 10B down to Keep Honey. The Royal Jelly for it is bought (250k), the owned ones are left for crafting.
+Older notes naming the 10M line are out of date. Offline scene `giftedroll` (fails on the old code). NOT seen live.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
