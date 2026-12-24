@@ -35,12 +35,16 @@ Games/
     Main.lua              what the hub runs, one file (generated)
     Version.lua           its number (generated)
     src/                  its source; the window comes from BSS/src/UI
+  FTF/                  Flee the Facility
+    Main.lua              what the hub runs, one file (generated)
+    Version.lua           its number (generated)
+    src/                  its source; the window comes from BSS/src/UI
   RB/                   RAGDOLL BEASTS (Fly.lua, run on its own; not in the hub)
 Assets/               ToT.png, the badge on the toggle button
 Research/             nothing in here is loaded by a player
   BSS/atlas/            recovered script and notes
   BSS/tools/            build script, offline tests (sim/), route recorder
-  build.py              builds the scripts of ACO and IPG and raises their numbers
+  build.py              builds the scripts of ACO, FTF and IPG and raises their numbers
   Idle Dinosaur/        UI and design documents
   Old Loader/           the loader before version 2.0 and its script library
 Misc/                 one file that forwards the old Bee Swarm address to the new one

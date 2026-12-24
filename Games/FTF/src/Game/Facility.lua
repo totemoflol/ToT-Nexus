@@ -12,8 +12,9 @@
                           ExitDoorTrigger while closed), FreezePod (a model named after the frozen player inside,
                           PodTrigger while empty). Prefab* models are templates and are left out.
 
-    A computer's state is its screen colour: the prefab's blue = not hacked (measured), green = hacked (seen on the
-    computers that were done while ComputersLeft was 0; the change itself was not watched). Anything else is "other".
+    A computer's state is its screen colour: blue (13, 105, 172) = not hacked, green (40, 127, 71) = hacked: watched
+    live on "Arcade", the screen turned green the moment ComputersLeft went down. Anything else is "other".
+    ComputersLeft counts the computers still NEEDED (3 of 4 on Arcade), so one can stay blue in a won round.
     An exit's light is green (0, 1, 0) once it is open (seen with its trigger gone); other colours: closed.
 ]]
 

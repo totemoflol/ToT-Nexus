@@ -26,6 +26,7 @@ local Players = game:GetService("Players")
 local BEAST_NEAR_COMPUTER = 50 -- studs: such a computer is left for later (Avoid Beast)
 local BEAST_TOO_CLOSE = 25 -- studs: stop and go elsewhere (Avoid Beast)
 local SKIP_FOR = 20 -- s a computer left because of the beast is not chosen again
+local UNREACHABLE_FOR = 30 -- s a computer or exit that could not be reached or used is left alone
 local HACK_LIMIT = 120 -- s on one computer at most
 local OPEN_LIMIT = 30 -- s to open an exit
 local FREE_LIMIT = 20 -- s to free one teammate
@@ -187,6 +188,7 @@ local function hack(computer, stop)
                 return false
             elseif why ~= "stopped" then
                 Logger.info("Autofarm: " .. why)
+                skipped[computer.model] = os.clock() + UNREACHABLE_FOR -- behind a closed door, say
             end
             return false
         end
@@ -206,7 +208,12 @@ end
 
 local function escape(stop)
     local mine = myPosition()
-    local exits = Facility.exits(Facility.map())
+    local exits = {}
+    for _, exit in ipairs(Facility.exits(Facility.map())) do
+        if (skipped[exit.model] or 0) < os.clock() then
+            table.insert(exits, exit)
+        end
+    end
     if #exits == 0 or not mine then
         say("No exit found")
         return
@@ -230,6 +237,9 @@ local function escape(stop)
         end, stop, OPEN_LIMIT)
         if not ok then
             Logger.info("Autofarm: exit not opened, " .. why)
+            if why ~= "stopped" then
+                skipped[exit.model] = os.clock() + UNREACHABLE_FOR
+            end
             return
         end
     end
@@ -241,6 +251,9 @@ local function escape(stop)
         while Facility.stat(me(), "Escaped") ~= true and os.clock() - started < 4 and not stop() do
             Travel.hold(area.Position)
             task.wait(0.2)
+        end
+        if Facility.stat(me(), "Escaped") ~= true then
+            skipped[exit.model] = os.clock() + UNREACHABLE_FOR
         end
     end
 end

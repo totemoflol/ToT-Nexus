@@ -19,6 +19,7 @@ local PathfindingService = game:GetService("PathfindingService")
 local REACH = 3.5 -- studs
 local STEP_LIMIT = 3 -- s to reach one waypoint
 local REPATHS = 3
+local AROUND = { Vector3.zero, Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0), Vector3.new(0, 0, 3), Vector3.new(0, 0, -3) }
 
 local Travel = {}
 
@@ -41,15 +42,34 @@ function Travel.near(position, reach)
     return root ~= nil and flat(root.Position, position) <= (reach or REACH) and math.abs(root.Position.Y - position.Y) < 8
 end
 
--- Stands the character on the spot: the root 3 studs above it, facing the way it faced.
+-- The floor under a spot (solid parts only, no characters), or nil. Measured: a trigger's centre is 3.2 studs above
+-- the floor and a standing character's root 3.0, so standing on the floor under one puts the torso in it.
+function Travel.floor(position)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.RespectCanCollide = true
+    local characters = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Character then
+            table.insert(characters, player.Character)
+        end
+    end
+    params.FilterDescendantsInstances = characters
+    local hit = workspace:Raycast(position + Vector3.new(0, 1, 0), Vector3.new(0, -16, 0), params)
+    return hit and hit.Position or nil
+end
+
+-- Stands the character on the floor under the spot, facing the way it faced.
 function Travel.teleport(position)
     local root = body()
     if not root then
         return false
     end
+    local floor = Travel.floor(position)
+    local at = floor and floor + Vector3.new(0, 3, 0) or position
     local look = root.CFrame.LookVector
     root.AssemblyLinearVelocity = Vector3.zero
-    root.CFrame = CFrame.lookAt(position + Vector3.new(0, 3, 0), position + Vector3.new(look.X, 3, look.Z))
+    root.CFrame = CFrame.lookAt(at, at + Vector3.new(look.X, 0, look.Z))
     return true
 end
 
@@ -81,13 +101,22 @@ local function pathTo(position, stop)
         if not root then
             return false
         end
-        local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true, WaypointSpacing = 4 })
-        local ok = pcall(function()
-            path:ComputeAsync(root.Position, position)
-        end)
-        local points = ok and path.Status == Enum.PathStatus.Success and path:GetWaypoints() or nil
+        -- to the floor under the spot; with no path there, to a point 3 studs beside it (a trigger sits by a desk)
+        local floor = Travel.floor(position) or position
+        local points
+        for _, offset in ipairs(AROUND) do
+            local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true, WaypointSpacing = 4 })
+            local ok = pcall(function()
+                path:ComputeAsync(root.Position, floor + offset)
+            end)
+            if ok and path.Status == Enum.PathStatus.Success then
+                points = path:GetWaypoints()
+                table.insert(points, { Position = floor, Action = Enum.PathWaypointAction.Walk })
+                break
+            end
+        end
         if not points then
-            points = { { Position = position, Action = Enum.PathWaypointAction.Walk } } -- straight on
+            points = { { Position = floor, Action = Enum.PathWaypointAction.Walk } } -- straight on
         end
         local stuck = false
         for index, point in ipairs(points) do
