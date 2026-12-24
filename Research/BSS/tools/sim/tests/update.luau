@@ -265,8 +265,8 @@ end
 -- a number that was pushed without its build
 function CASES.nobuild()
     SIM.push({ [mine.version] = versionFile(GOOD) })
-    minutes(20)
-    SIM.print("bundles asked for", asked(mine.build, SIM.commit))
+    minutes(19) -- (between two downloads)
+    SIM.print("bundles asked for", asked(mine.build, SIM.commit), running(), status())
     SIM.check("it goes on, and does not download it all the time", running() == number and asked(mine.build, SIM.commit) <= 7
         and status():find("99.0.1 is out", 1, true) ~= nil)
     SIM.push({ [mine.build] = numbered(GOOD) })
