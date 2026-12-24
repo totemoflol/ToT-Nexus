@@ -149,7 +149,10 @@ Pathfinding: PathfindingService ignores links and modifiers a client makes (meas
 collision group PLAYERS_BODIES, windows = double jump, vents = crawl with LeftShift, doors = E; beast cost). Gravity 196.2, JumpPower 36 (3.3 studs),
 window sills 4 studs up.
 Tested live (BJDHC1, Delta): ESP on three maps; Autofarm Normal walked to a computer and hacked to 86%, one timing check pressed at 179 of 135-225.
-NOT tested live: NavGrid (written after), Blatant, escaping, Free Teammate / Free All, Walk Speed, Fullbright, Auto Update.
+NavGrid live (BJDHC1 as beast, "School", build 1.0.9): all 5 computers planned in 0.05-0.43 s; a real walk to one through 3 doors (one closed
+double door opened with E) arrived 1.6 studs from the trigger in 13.6 s. Two bugs found there and fixed: a double door's link ran along the wall
+(the axis is now the one with room to stand at both ends), and a computer's PCBarrier blocks the trigger's own cell (a free cell within 2.9 studs counts).
+NOT tested live: windows and vents (that map has none), Blatant, escaping, Free Teammate / Free All, Walk Speed, Fullbright, Auto Update.
 
 ## The badge (2026-12-23, owner)
 
