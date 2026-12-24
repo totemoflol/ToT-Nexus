@@ -1777,6 +1777,19 @@ Bugs found and fixed on the way (each with an offline scene or check: `machines`
   field while it is up (Leave Dangerous Fields on, not hunting it). Live: Cactus meanwhile, back on the Mountain Top when it had gone.
 - A badge whose field gives next to nothing in 40 s there (visits added up) is left for 30 minutes. Live: Stump dropped after 2 visits.
 
+Auto Quest talks like a player, 2026-12-24 (owner: "tween to bear platform, click the button then spam click to skip the text, dont use any
+remotes"): `Features/Quests/AutoQuest.lua` always flies (also with Walk chosen), clicks the game's Activate button ("Talk to <name>", E as the
+second try), then clicks `ScreenGui.NPC.ButtonOverlay` every 0.08 s. The game's own dialogue sends what is needed when its text ends. Do not
+bring quest remotes back. Read from the game: a "Dialogue" event (Brown Bear, Polar Bear: a chat before the first quest) counts as had once it was
+open; after it the phase says "Start" whatever the pool says, so `Quests:GetPoolState` must be "New". Dialogues with answers (Bucko and Riley
+Bee's translators, Beesmas presents) are left to the player. Mob tasks: the field only while one of the mobs is up, else the next task.
+"Use Items" tasks (treats, seeds) are not done: feeding needs a remote, the owner put it off (a version is in commit c625106).
+Offline scenes `chat`, `mobtask`, `quest`; the offline world has the chat box now. Full round 73 ok.
+Live (BJDHC1, test build b4bd958): Brown Bear and Polar Bear, both never met, had their first chat and gave a quest (4 chats of 5 to 14 lines, 0.4 to
+1.2 s each, 18 s after the start for both); White As Snow turned in at Black Bear and the next quest taken in the same visit; camera back to normal,
+the script's own remotes in that minute: only the sprinkler. That account has no stat named exploit or cheat. NOT seen live: Dapper Bear, Spirit
+Bear, Onett, the bees, a seasonal quest, a phone.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
