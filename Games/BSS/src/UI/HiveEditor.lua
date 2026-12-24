@@ -9,7 +9,8 @@
 
     The buttons lie on the screen, not in the world: the camera looks straight at the hive, so a flat
     frame of the right size covers it exactly. A see-through sheet behind them keeps every other tap
-    from the game (its own hive menu, walking).
+    from the game (its own hive menu, walking). The flying bees are off the screen meanwhile: they come
+    home and hover right before the cells.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -22,6 +23,7 @@ local HiveCells = require("Game/HiveCells")
 local HivePlan = require("Game/HivePlan")
 local HivePlans = require("Features/Hive/HivePlans")
 local HiveSpace = require("Game/HiveSpace")
+local OffScreen = require("Game/OffScreen")
 local Services = require("Core/Services")
 local Style = require("UI/Style")
 local TaskManager = require("Core/TaskManager")
@@ -265,6 +267,9 @@ function HiveEditor.close()
     if old.Cells then
         old.Cells:Destroy()
     end
+    if old.Bees then
+        OffScreen.show(old.Bees)
+    end
     workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
     old.Window:SetVisible(true)
 end
@@ -302,9 +307,13 @@ function HiveEditor.open(window)
         Gui = gui,
         Wall = wall,
         Cells = HiveCells.new(wall),
+        Bees = workspace:FindFirstChild("Bees"),
         Refresh = refresh,
         Connections = {},
     }
+    if session.Bees then
+        OffScreen.hide(session.Bees)
+    end
     window:SetVisible(false)
     window.Toggle.Button.Visible = false -- it would lie on the hive
     buildPanel(gui)
@@ -341,6 +350,9 @@ function HiveEditor.open(window)
         if window.Visible or not HiveSpace.read() then -- opened with its key, or the hive is gone
             HiveEditor.close()
             return false
+        end
+        if mine.Bees then
+            OffScreen.renew(mine.Bees)
         end
         refresh()
         return nil

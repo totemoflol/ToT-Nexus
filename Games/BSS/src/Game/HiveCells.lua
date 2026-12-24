@@ -15,6 +15,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local BeeLook = require("Game/BeeLook")
+local OffScreen = require("Game/OffScreen")
 
 local HiveCells = {}
 HiveCells.__index = HiveCells
@@ -26,7 +27,6 @@ local FAINT = 0.5 -- transparency in a slot that is not unlocked
 local PARTS = { "Cell", "Backplate", "Faceplate" }
 
 local pattern = nil -- { { part, offset to the bee's place }, ... }
-local covered = {} -- a hive's own cell -> { Count = planned cells before it, Before = { [object] = value } }
 
 -- Finds a cell to copy and learns how the bees on this server look.
 local function readPattern()
@@ -55,46 +55,6 @@ local function readPattern()
         end
     end
     return pattern
-end
-
--- Takes everything in the slot's own cell off this screen. Asked again and again: the game dresses a cell anew
--- when its bee changes.
-local function hide(cell)
-    local before = covered[cell].Before
-    for _, object in ipairs(cell:GetDescendants()) do
-        if before[object] == nil then
-            if object:IsA("BasePart") or object:IsA("Decal") then
-                before[object] = object.LocalTransparencyModifier
-                object.LocalTransparencyModifier = 1
-            elseif object:IsA("LayerCollector") then -- the level
-                before[object] = object.Enabled
-                object.Enabled = false
-            end
-        end
-    end
-end
-
-local function cover(cell)
-    local entry = covered[cell] or { Count = 0, Before = {} }
-    covered[cell] = entry
-    entry.Count += 1 -- the editor and the preview may both stand there for a moment
-    hide(cell)
-end
-
-local function uncover(cell)
-    local entry = covered[cell]
-    entry.Count -= 1
-    if entry.Count > 0 then
-        return
-    end
-    covered[cell] = nil
-    for object, value in pairs(entry.Before) do
-        if object:IsA("LayerCollector") then
-            object.Enabled = value
-        else
-            object.LocalTransparencyModifier = value
-        end
-    end
 end
 
 function HiveCells.new(wall)
@@ -133,14 +93,14 @@ function HiveCells:Show(key, beeType, cell, faint)
     local shown = self.Shown[key]
     if shown and (shown.Bee ~= beeType or shown.Real ~= cell) then
         shown.Model:Destroy()
-        uncover(shown.Real)
+        OffScreen.show(shown.Real)
         shown, self.Shown[key] = nil, nil
     end
     if not (beeType and cell) then
         return false
     end
     if shown then
-        hide(cell)
+        OffScreen.renew(cell) -- the game dresses a cell anew when its bee changes
     else
         local look = BeeLook.of(beeType)
         shown = look and build(self, key, cell, look)
@@ -149,7 +109,7 @@ function HiveCells:Show(key, beeType, cell, faint)
         end
         shown.Bee = beeType
         self.Shown[key] = shown
-        cover(cell)
+        OffScreen.hide(cell)
     end
     if shown.Faint ~= faint then
         shown.Faint = faint

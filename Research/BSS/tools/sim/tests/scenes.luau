@@ -1477,6 +1477,21 @@ function SCENES.hiveeditor()
         SIM.press(object, TOUCH)
         SIM.run(0.3)
     end
+    -- the flying bees come home and hover before the cells
+    local bees = workspace:FindFirstChild("Bees") or world.mk("Folder", { Name = "Bees" }, workspace)
+    local function flying(name)
+        local body = world.mk("Part", { Name = name, Anchored = true, CanCollide = false }, bees)
+        world.mk("Decal", { Name = "FaceTexture" }, body)
+        world.mk("Trail", { Name = "Trail" }, body)
+        return body
+    end
+    local function onScreen(body)
+        return body.LocalTransparencyModifier < 1 or body.FaceTexture.LocalTransparencyModifier < 1 or body.Trail.LocalTransparencyModifier < 1
+    end
+    local first = flying("Hasty")
+    first.Trail.LocalTransparencyModifier = 0.25
+    SIM.run(1.5)
+    SIM.check("a bee before the hive is off the screen", not onScreen(first))
     tap(SIM.named(gui, "Cell_3,4"))
     tap(bee("Hasty"))
     SIM.check("tap a cell, tap a bee", HivePlans.current()["3,4"] == "HastyBee" and config.get("hive.plancells")["3,4"] == "HastyBee")
@@ -1555,6 +1570,7 @@ function SCENES.hiveeditor()
     tap(SIM.named(panel, "Done"))
     SIM.run(3)
     SIM.check("no cell stays, every bee is back", camera:FindFirstChild("HivePlanCells") == nil and allDrawn())
+    SIM.check("the flying ones too, as they were", first.LocalTransparencyModifier == 0 and first.FaceTexture.LocalTransparencyModifier == 0 and first.Trail.LocalTransparencyModifier == 0.25)
     SIM.check("done: window, camera and farming are back", window.Visible and camera.CameraType == Enum.CameraType.Custom and not Editor.isOpen() and not World.held())
     SIM.run(6)
     SIM.check("not held any more", Runner.current() ~= nil and Runner.current().Name ~= "Hive Editor")
@@ -1609,11 +1625,11 @@ function SCENES.hiveeditor()
     SIM.run(3)
     Editor.open(window)
     SIM.run(0.5)
-    SIM.check("covered", layers() == 2 and drawn(ownCells["C1,1"]) == 0)
+    SIM.check("covered", layers() == 2 and drawn(ownCells["C1,1"]) == 0 and not onScreen(first))
     getgenv().AtlasX.Unload()
     SIM.run(1)
     SIM.check("unloading gives the camera back", camera.CameraType == Enum.CameraType.Custom and SIM.named(gethui(), "AtlasXHiveEditor") == nil)
-    SIM.check("and the hive", layers() == 0 and allDrawn())
+    SIM.check("and the hive with its bees", layers() == 0 and allDrawn() and onScreen(first))
 end
 
 -- the game's code takes rights from the calling thread: they are given back, so the tabs go on drawing

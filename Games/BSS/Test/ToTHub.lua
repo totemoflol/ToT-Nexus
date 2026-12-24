@@ -23568,6 +23568,7 @@ BUNDLED_MODULES["Game/HiveCells"] = function(...)
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local BeeLook = require("Game/BeeLook")
+local OffScreen = require("Game/OffScreen")
 
 local HiveCells = {}
 HiveCells.__index = HiveCells
@@ -23579,7 +23580,6 @@ local FAINT = 0.5 -- transparency in a slot that is not unlocked
 local PARTS = { "Cell", "Backplate", "Faceplate" }
 
 local pattern = nil -- { { part, offset to the bee's place }, ... }
-local covered = {} -- a hive's own cell -> { Count = planned cells before it, Before = { [object] = value } }
 
 -- Finds a cell to copy and learns how the bees on this server look.
 local function readPattern()
@@ -23608,46 +23608,6 @@ local function readPattern()
         end
     end
     return pattern
-end
-
--- Takes everything in the slot's own cell off this screen. Asked again and again: the game dresses a cell anew
--- when its bee changes.
-local function hide(cell)
-    local before = covered[cell].Before
-    for _, object in ipairs(cell:GetDescendants()) do
-        if before[object] == nil then
-            if object:IsA("BasePart") or object:IsA("Decal") then
-                before[object] = object.LocalTransparencyModifier
-                object.LocalTransparencyModifier = 1
-            elseif object:IsA("LayerCollector") then -- the level
-                before[object] = object.Enabled
-                object.Enabled = false
-            end
-        end
-    end
-end
-
-local function cover(cell)
-    local entry = covered[cell] or { Count = 0, Before = {} }
-    covered[cell] = entry
-    entry.Count += 1 -- the editor and the preview may both stand there for a moment
-    hide(cell)
-end
-
-local function uncover(cell)
-    local entry = covered[cell]
-    entry.Count -= 1
-    if entry.Count > 0 then
-        return
-    end
-    covered[cell] = nil
-    for object, value in pairs(entry.Before) do
-        if object:IsA("LayerCollector") then
-            object.Enabled = value
-        else
-            object.LocalTransparencyModifier = value
-        end
-    end
 end
 
 function HiveCells.new(wall)
@@ -23686,14 +23646,14 @@ function HiveCells:Show(key, beeType, cell, faint)
     local shown = self.Shown[key]
     if shown and (shown.Bee ~= beeType or shown.Real ~= cell) then
         shown.Model:Destroy()
-        uncover(shown.Real)
+        OffScreen.show(shown.Real)
         shown, self.Shown[key] = nil, nil
     end
     if not (beeType and cell) then
         return false
     end
     if shown then
-        hide(cell)
+        OffScreen.renew(cell) -- the game dresses a cell anew when its bee changes
     else
         local look = BeeLook.of(beeType)
         shown = look and build(self, key, cell, look)
@@ -23702,7 +23662,7 @@ function HiveCells:Show(key, beeType, cell, faint)
         end
         shown.Bee = beeType
         self.Shown[key] = shown
-        cover(cell)
+        OffScreen.hide(cell)
     end
     if shown.Faint ~= faint then
         shown.Faint = faint
@@ -26264,6 +26224,79 @@ function Movement.distanceTo(target)
 end
 
 return Movement
+end
+BUNDLED_MODULES["Game/OffScreen"] = function(...)
+--[[
+    Game/OffScreen.lua
+    Takes something of the game off this screen for a while and gives it back exactly as it was. Nothing is
+    deleted or moved, so the game's own scripts keep working with it.
+
+        OffScreen.hide(instance)     -- it and everything in it; counted: hidden twice, it has to be shown twice
+        OffScreen.renew(instance)    -- what the game has put into it since then as well
+        OffScreen.show(instance)
+]]
+
+local OffScreen = {}
+
+local FADING = { "BasePart", "Decal", "ParticleEmitter", "Trail", "Beam" } -- drawn things with a LocalTransparencyModifier
+
+local hidden = {} -- instance -> { Count = 1, Before = { [object] = what it was } }
+
+local function take(object, before)
+    if before[object] ~= nil then
+        return
+    end
+    if object:IsA("LayerCollector") then
+        before[object] = object.Enabled
+        object.Enabled = false
+        return
+    end
+    for _, class in ipairs(FADING) do
+        if object:IsA(class) then
+            before[object] = object.LocalTransparencyModifier
+            object.LocalTransparencyModifier = 1
+            return
+        end
+    end
+end
+
+function OffScreen.renew(instance)
+    local entry = hidden[instance]
+    if entry then
+        take(instance, entry.Before)
+        for _, object in ipairs(instance:GetDescendants()) do
+            take(object, entry.Before)
+        end
+    end
+end
+
+function OffScreen.hide(instance)
+    local entry = hidden[instance] or { Count = 0, Before = {} }
+    hidden[instance] = entry
+    entry.Count += 1
+    OffScreen.renew(instance)
+end
+
+function OffScreen.show(instance)
+    local entry = hidden[instance]
+    if not entry then
+        return
+    end
+    entry.Count -= 1
+    if entry.Count > 0 then
+        return
+    end
+    hidden[instance] = nil
+    for object, value in pairs(entry.Before) do
+        if object:IsA("LayerCollector") then
+            object.Enabled = value
+        else
+            object.LocalTransparencyModifier = value
+        end
+    end
+end
+
+return OffScreen
 end
 BUNDLED_MODULES["Game/Player"] = function(...)
 --[[
@@ -38366,7 +38399,8 @@ BUNDLED_MODULES["UI/HiveEditor"] = function(...)
 
     The buttons lie on the screen, not in the world: the camera looks straight at the hive, so a flat
     frame of the right size covers it exactly. A see-through sheet behind them keeps every other tap
-    from the game (its own hive menu, walking).
+    from the game (its own hive menu, walking). The flying bees are off the screen meanwhile: they come
+    home and hover right before the cells.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -38379,6 +38413,7 @@ local HiveCells = require("Game/HiveCells")
 local HivePlan = require("Game/HivePlan")
 local HivePlans = require("Features/Hive/HivePlans")
 local HiveSpace = require("Game/HiveSpace")
+local OffScreen = require("Game/OffScreen")
 local Services = require("Core/Services")
 local Style = require("UI/Style")
 local TaskManager = require("Core/TaskManager")
@@ -38622,6 +38657,9 @@ function HiveEditor.close()
     if old.Cells then
         old.Cells:Destroy()
     end
+    if old.Bees then
+        OffScreen.show(old.Bees)
+    end
     workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
     old.Window:SetVisible(true)
 end
@@ -38659,9 +38697,13 @@ function HiveEditor.open(window)
         Gui = gui,
         Wall = wall,
         Cells = HiveCells.new(wall),
+        Bees = workspace:FindFirstChild("Bees"),
         Refresh = refresh,
         Connections = {},
     }
+    if session.Bees then
+        OffScreen.hide(session.Bees)
+    end
     window:SetVisible(false)
     window.Toggle.Button.Visible = false -- it would lie on the hive
     buildPanel(gui)
@@ -38698,6 +38740,9 @@ function HiveEditor.open(window)
         if window.Visible or not HiveSpace.read() then -- opened with its key, or the hive is gone
             HiveEditor.close()
             return false
+        end
+        if mine.Bees then
+            OffScreen.renew(mine.Bees)
         end
         refresh()
         return nil

@@ -119,6 +119,7 @@ return {
     "Game/Input",
     "Game/Monsters",
     "Game/Movement",
+    "Game/OffScreen",
     "Game/Player",
     "Game/PreciseBuff",
     "Game/PreciseLog",
