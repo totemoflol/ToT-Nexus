@@ -99,9 +99,7 @@ function HiveCells:Show(key, beeType, cell, faint)
     if not (beeType and cell) then
         return false
     end
-    if shown then
-        OffScreen.renew(cell) -- the game dresses a cell anew when its bee changes
-    else
+    if not shown then
         local look = BeeLook.of(beeType)
         shown = look and build(self, key, cell, look)
         if not shown then

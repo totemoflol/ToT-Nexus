@@ -1491,9 +1491,15 @@ function SCENES.hiveeditor()
             or body.FireAttachment.Fire.LocalTransparencyModifier < 1
     end
     local first = flying("Hasty")
-    first.Trail.LocalTransparencyModifier = 0.25
-    SIM.run(1.5)
+    SIM.run(0.05)
     SIM.check("a bee before the hive is off the screen", not onScreen(first))
+    local spark = world.mk("ParticleEmitter", { Name = "BuffSparkles", LocalTransparencyModifier = 0.25 }, first)
+    SIM.run(0.05)
+    SIM.check("its new sparkles too", spark.LocalTransparencyModifier == 1)
+    spark.Parent = workspace
+    SIM.run(0.05)
+    SIM.check("used somewhere else they are as they were", spark.LocalTransparencyModifier == 0.25)
+    spark.Parent = first
     tap(SIM.named(gui, "Cell_3,4"))
     tap(bee("Hasty"))
     SIM.check("tap a cell, tap a bee", HivePlans.current()["3,4"] == "HastyBee" and config.get("hive.plancells")["3,4"] == "HastyBee")
@@ -1549,9 +1555,8 @@ function SCENES.hiveeditor()
     SIM.check("only there", drawn(ownCells["C2,1"]) == 6)
     ownCells["C1,1"].Faceplate.Decal:Destroy() -- its bee was rolled into another one: the game dresses the cell anew
     world.mk("Decal", { Name = "Decal", Texture = "rbxassetid://2" }, ownCells["C1,1"].Faceplate)
-    SIM.check("a new sign of it", drawn(ownCells["C1,1"]) == 1)
-    SIM.run(1.5)
-    SIM.check("goes as well", drawn(ownCells["C1,1"]) == 0)
+    SIM.run(0.05)
+    SIM.check("a new sign of it does not show up either", drawn(ownCells["C1,1"]) == 0)
     tap(SIM.named(panel, "Clear"))
     SIM.check("clear", next((HivePlans.current())) == nil)
     tap(SIM.named(panel, "Undo"))
@@ -1572,7 +1577,7 @@ function SCENES.hiveeditor()
     tap(SIM.named(panel, "Done"))
     SIM.run(3)
     SIM.check("no cell stays, every bee is back", camera:FindFirstChild("HivePlanCells") == nil and allDrawn())
-    SIM.check("the flying ones too, as they were", first.LocalTransparencyModifier == 0 and first.FaceTexture.LocalTransparencyModifier == 0 and first.Trail.LocalTransparencyModifier == 0.25
+    SIM.check("the flying ones too, as they were", first.LocalTransparencyModifier == 0 and first.FaceTexture.LocalTransparencyModifier == 0 and first.Trail.LocalTransparencyModifier == 0 and spark.LocalTransparencyModifier == 0.25
         and first.FireAttachment.Fire.LocalTransparencyModifier == 0)
     SIM.check("done: window, camera and farming are back", window.Visible and camera.CameraType == Enum.CameraType.Custom and not Editor.isOpen() and not World.held())
     SIM.run(6)

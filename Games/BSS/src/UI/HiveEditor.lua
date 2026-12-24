@@ -351,9 +351,6 @@ function HiveEditor.open(window)
             HiveEditor.close()
             return false
         end
-        if mine.Bees then
-            OffScreen.renew(mine.Bees)
-        end
         refresh()
         return nil
     end)
