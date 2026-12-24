@@ -13,8 +13,9 @@
     Others: the game's own setting "Hide Other Bees". The server then stops sending them (113
     messages a second before, none after) and sends them all again when it is off.
     Your own: taken out of the two lists the game goes through each frame (LocalFlyingEntity and
-    LocalAnimation/LocalBees) and put back later. Some effects start at a bee and are not drawn
-    without it: Farm Triangulate and Farm Precise keep yours.
+    LocalAnimation/LocalBees) and put back later. Two effects the hub farms start at a bee, so the
+    game has to know where that bee is: Triangulate (Vector bees) and Precise targets (Precise bees).
+    Those stay in the first list while they are farmed; they are not drawn either.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -99,8 +100,12 @@ local function lists()
     return nil
 end
 
-local function neededForEffects()
-    return Config.get("autofarm.farmtriangulate") == true or Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true
+-- Bees whose place is needed: bee type -> true
+local function needed()
+    return {
+        Vector = Config.get("autofarm.farmtriangulate") == true,
+        Precise = Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true,
+    }
 end
 
 local function place(bee, parent)
@@ -118,7 +123,7 @@ local function giveBack()
         return
     end
     for id, bee in pairs(away) do
-        if bee.FlyingEntity.Alive and flying[id] == nil then
+        if bee.FlyingEntity.Alive then
             flying[id], drawn[id] = bee.FlyingEntity, bee
             place(bee, workspace:FindFirstChild("Bees"))
         end
@@ -127,20 +132,20 @@ local function giveBack()
 end
 
 local function takeMine()
-    if neededForEffects() then
-        giveBack()
-        return
-    end
     local flying, drawn, owners = lists()
     if not flying then
         return
     end
+    local stays = needed()
     for _, bee in ipairs(owners[myId()] or {}) do
         local entity = bee.FlyingEntity
-        if entity and entity.Alive and flying[entity.ID] == entity then
-            flying[entity.ID], drawn[entity.ID] = nil, nil
-            away[entity.ID] = bee
-            place(bee, nil)
+        if entity and entity.Alive then
+            if not away[entity.ID] then
+                away[entity.ID] = bee
+                drawn[entity.ID] = nil
+                place(bee, nil)
+            end
+            flying[entity.ID] = bee.File and stays[bee.File.Type] and entity or nil
         end
     end
 end

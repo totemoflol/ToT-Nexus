@@ -203,6 +203,21 @@ local function footsteps()
     return sounds and Overrides.set("calm", sounds, "Disabled", true) and function() end or nil
 end
 
+-- The camera comes closer when something is in the way: looked for every frame, and with a map that is
+-- not drawn it would be pushed about by walls nobody sees.
+local function camera()
+    local scripts = Player.get():FindFirstChild("PlayerScripts")
+    local main = scripts and scripts:FindFirstChild("CameraScript")
+    local popper = main and main:FindFirstChild("PopperCam")
+    if not popper then
+        return nil
+    end
+    local ok, module = Env.gameCall(require, popper)
+    return ok and type(module) == "table" and replace(module, "Update", function()
+        return function() end
+    end) or nil
+end
+
 -- The buff bar: its tiles run down all the time, and with each step Roblox draws the game's whole
 -- screen anew. The hub reads the tiles all the same.
 local function buffBar()
@@ -229,6 +244,7 @@ local PARTS = {
     { "rainbow parts", rainbow },
     { "figures", figures },
     { "footsteps", footsteps },
+    { "the camera", camera },
     { "the buff bar", buffBar },
 }
 

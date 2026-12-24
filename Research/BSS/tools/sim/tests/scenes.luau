@@ -1029,7 +1029,7 @@ function SCENES.lite()
     local RS, Players = SIM.service("ReplicatedStorage"), SIM.service("Players")
     local RunService = SIM.service("RunService")
     local mk, me = world.mk, Players.LocalPlayer
-    local config = SIM.settings("autofarm.enabled=false;combat.avoidmobs=false")
+    local config = SIM.settings("autofarm.enabled=false;combat.avoidmobs=false;autofarm.farmtriangulate=false")
     world.noMonsters, world.noTokens = true, true
     world.stats.Settings = { PollenPopUps = true, HideOtherBees = false }
     local work = {} -- how often the game's client did what
@@ -1073,7 +1073,7 @@ function SCENES.lite()
         nextBee += 1
         local entity = setmetatable({ ID = nextBee, Alive = true }, Entity)
         entities[nextBee] = entity
-        local record = { FlyingEntity = entity, OwnerID = ownerId, Body = mk("Part", { Name = "Bee" .. nextBee, Anchored = true, CanCollide = false }, workspace.Bees) }
+        local record = { FlyingEntity = entity, OwnerID = ownerId, File = { Type = nextBee % 2 == 0 and "Vector" or "Spicy" }, Body = mk("Part", { Name = "Bee" .. nextBee, Anchored = true, CanCollide = false }, workspace.Bees) }
         drawn[nextBee] = record
         owners[ownerId] = owners[ownerId] or {}
         table.insert(owners[ownerId], record)
@@ -1206,6 +1206,10 @@ function SCENES.lite()
     animator.tracks = { dance, wave }
     local scripts = me:FindFirstChild("PlayerScripts") or mk("Folder", { Name = "PlayerScripts" }, me)
     local sounds = mk("LocalScript", { Name = "RbxCharacterSounds", Disabled = false }, scripts)
+    local popper = { Update = function()
+        did("camera")
+    end }
+    SIM.module(mk("LocalScript", { Name = "CameraScript" }, scripts), "PopperCam", popper)
     local street = mk("Part", { Name = "Part", Position = Vector3.new(500, 1, 500), Size = Vector3.new(20, 1, 20), Anchored = true, CanCollide = true }, workspace)
     local decos = mk("Folder", { Name = "FieldDecos" }, workspace)
     local cactus = mk("Part", { Name = "Cactus", Position = Vector3.new(-600, 8, 0), Size = Vector3.new(4, 12, 4), Anchored = true, CanCollide = true }, decos)
@@ -1278,6 +1282,8 @@ function SCENES.lite()
     SIM.check("the bear stands still, what it does once goes on", dance.playing == false and wave.playing)
     SIM.check("no footsteps, no buff bar", sounds.Disabled == true and grid.Visible == false)
     table.clear(work)
+    popper:Update()
+    SIM.check("the camera is not pushed about by walls nobody sees", work.camera == nil)
     actions.AnimCreate({})
     SIM.check("a new mark tower does not turn", work["tower turns"] == nil)
     local timer = setmetatable({}, Timer)
@@ -1298,6 +1304,16 @@ function SCENES.lite()
     SIM.check("the lamp has one colour", next(lampParts) == nil)
 
     -- while it is on
+    SIM.settings("autofarm.farmtriangulate=true")
+    SIM.run(4)
+    local vectors = 0
+    for _, record in ipairs(owners[me.UserId]) do
+        vectors += record.File.Type == "Vector" and 1 or 0
+    end
+    local flown = perSecond("flown", 1)
+    SIM.check(("Triangulate: only the %d Vector bees are worked out (%d a second), none is drawn"):format(vectors, flown), vectors > 0 and vectors < 3 and flown > 0
+        and flown <= vectors * 61 and work.drawn == nil)
+    SIM.settings("autofarm.farmtriangulate=false")
     local fresh = bee(me.UserId)
     join("Alt3", 503)
     others.Alt1.model:Destroy()
@@ -1348,7 +1364,8 @@ function SCENES.lite()
     actions.AnimCreate({})
     timer:Update(1, 1)
     timer:Update(1, 1)
-    SIM.check("the game's own code is back", work["tower turns"] == 1 and work.countdown == 2 and next(lampParts) ~= nil and dance.playing)
+    popper:Update()
+    SIM.check("the game's own code is back", work.camera == 1 and work["tower turns"] == 1 and work.countdown == 2 and next(lampParts) ~= nil and dance.playing)
 
     -- a client that was closed with Lite Mode on: the player's own choice is still known next time
     world.stats.Settings = { PollenPopUps = false, HideOtherBees = true }
