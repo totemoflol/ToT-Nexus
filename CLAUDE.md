@@ -1881,6 +1881,18 @@ Offline: scenes `slow` (with the old code every flight at 10, 5 and 3 FPS times 
 lite off 38 FPS, 318 ms of scripts a second, physics 5.0 ms; on 60 FPS (the screen's limit), 121 ms, 1.9 ms; switched off again 0 of 14,569 objects different. Capped at 5 and 8 FPS:
 474 studs in 6.2 s, 320 in 4.1 s. NOT seen live: the slow accounts themselves, a phone, how the empty map looks on the screen.
 
+The main account (totemoflol) and config "Red Main", 2026-12-24 (owner: "make a new config for my main for efficient farming and progression, im a red hive"): 50 bees at
+level 15 (13 Precise, 11 Spicy, 9 Vector), Dark Scythe, Demon Mask, 5.1T honey. Its old config "Atlas X" is untouched. What is left for it: Gummy Boots (100B, better than the
+Coconut Clogs in everything), Heat-Treated Planter, Coconut Belt (7.5T); the route is those, no hive steps, nothing that rolls or uses up Royal Jelly on bees.
+Honey a second there, 50 to 70 s each, buffs warm: Rose 15.6 and 11.6M, Strawberry 5.2M, Pepper 3.8 to 7.6M (it had farmed Pepper until then), so it farms Rose. The flames convert
+in the field: the bag hardly fills in Rose. Mountain Top and Coconut were not measured (Mondo Chick, crab).
+Seen live there for the first time, all working: Auto Planters (planted, a planter of last week adopted and harvested), Memory Match (4 pairs), Blender order, Instant Converter,
+quests at Black, Brown Bear, Honey and Riley Bee. Fixed on the way:
+- Auto Planters goes by the game's list (`GameModules.myPlacedPlanters`): what stands is adopted, a refused planting is known, harvest as soon as one is grown. Scene `standing`.
+- Memory Match: a finished board stays below the screen and its inner grid counted as an open board, so every game after the first one was never played. Scene `memory`.
+- `ClientStatCache:Get()` returns a NEW table after a conversion: fetch it for every reading. A kept one stands still and looks like a field that gives nothing.
+- Open: flights to the Coconut Dispenser from the east (308, 3, 136) are sent back to (-114, 5, 273), as from the hives.
+
 Details of the f9b166d features:
 - Sprinklers (`Features/Farming/Sprinklers.lua`): the sprinkler comes from
   ClientStatCache `EquippedSprinkler` (the owner's was "None"); Atlas
