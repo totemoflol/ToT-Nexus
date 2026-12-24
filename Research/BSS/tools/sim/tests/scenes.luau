@@ -2516,6 +2516,50 @@ function SCENES.fieldtrial()
         world.onStep(dt)
     end)
     FieldTrial.LEAST, FieldTrial.MOST, FieldTrial.MEMORY = 40, 80, 200
+    -- the owner's red hive, as read in the game: the Rose Field is among the three that are tried, whatever the colour asked for
+    do
+        local FieldScore = SIM.require("Game/FieldScore")
+        local bees = { -- kind = { how many, amount, seconds, colour }
+            Precise = { 13, 20, 4, "Red" }, Spicy = { 11, 14, 4, "Red" }, Vector = { 9, 18, 4 }, Festive = { 1, 40, 4, "Red" }, Crimson = { 1, 10, 4, "Red" }, Riley = { 1, 10, 2, "Red" },
+            Cobalt = { 1, 10, 4, "Blue" }, Vicious = { 1, 10, 4, "Blue" }, Carpenter = { 2, 10, 3 }, Fuzzy = { 1, 100, 6 }, Photon = { 1, 20, 2 }, Music = { 1, 16, 4 }, Commander = { 1, 15, 4 },
+            Bear = { 1, 15, 2 }, Hasty = { 1, 10, 3 }, Tabby = { 1, 10, 4 }, Gummy = { 1, 10, 4 }, Basic = { 1, 10, 4 }, Baby = { 1, 10, 5 },
+        }
+        local kinds, comb, index = {}, {}, 0
+        for name, data in pairs(bees) do
+            kinds[name] = { GatherAmount = data[2], GatherTime = data[3], ColorType = data[4] or "Colorless", [(data[4] or "White") .. "GatherBonus"] = data[4] and 2 or 1 }
+            for _ = 1, data[1] do
+                local x, y = "x" .. index % 5 + 1, "y" .. index // 5 + 1
+                comb[x] = comb[x] or {}
+                comb[x][y] = { Type = name, Lvl = 15, Traits = {} }
+                index += 1
+            end
+        end
+        local function add(...)
+            local mods = {}
+            for _, value in ipairs({ ... }) do
+                table.insert(mods, { Op = "Add", Value = value })
+            end
+            return { Mods = mods }
+        end
+        local power = FieldScore.hive({ Honeycomb = comb, Modifiers = { PollenBonus = {
+            ["Color:Red,"] = add(0.25, 0.5, 0.24, 0.15, 0.59), ["Color:White,"] = add(0.3, 1, 0.23, 0.42, 0.61, 0.05), ["Color:Blue,"] = add(0.25, 0.5, 0.53), _ = add(0.1, 0.25, 0.15, 0.12, 0.01),
+        } } }, kinds, { Powers = { Red = 0, White = 0, Blue = 0 }, Cooldown = 0.47 })
+        local list = {}
+        for _, zone in ipairs(workspace.FlowerZones:GetChildren()) do
+            if zone.Name ~= "Stump Field" and zone.Name ~= "Ant Field" then
+                table.insert(list, { zone.Name, FieldScore.of(zone, power) or 0 })
+            end
+        end
+        table.sort(list, function(a, b)
+            return a[2] > b[2]
+        end)
+        local first = {}
+        for place = 1, 5 do
+            table.insert(first, ("%s %d%%"):format(list[place][1], list[place][2] / list[1][2] * 100))
+        end
+        SIM.print("a red hive of 50:", table.concat(first, ", "))
+        SIM.check("a red hive of 50 tries the Rose Field too", list[1][1] == "Rose Field" or list[2][1] == "Rose Field" or list[3][1] == "Rose Field")
+    end
     local config = SIM.settings("autofarm.field1=Dandelion Field;autofarm.fieldchoice=Best Red Field;autofarm.enabled=true")
     play(5)
     SIM.check("the best by its score first", Autofarm.currentField() == "Pepper Patch" and FieldChoice.status() == "Trying the best fields, 1 of 9: Pepper Patch")
