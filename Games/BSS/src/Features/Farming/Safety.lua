@@ -2,7 +2,8 @@
     Features/Farming/Safety.lua
     Fields Autofarm keeps out of (Safety.avoided):
       * the Mountain Top Field while the Mondo Chick is up, unless the player hunts it;
-      * a field with a Vicious Bee that has hurt the character, until it is gone, unless the player hunts it;
+      * a field with a Vicious Bee that has hurt the character, until it is gone; one that is hunted only until the
+        character has healed (HEALED), or while the hunter leaves it alone (Safety.leaveBee);
       * a field whose mob is winning a fight, for FLEE_SECONDS: long enough to heal, then it is farmed
         again (`autofarm.leavedanger`, Safety.flee).
     Dying in a field does NOT close it, however often (owner, 2026-12-24).
@@ -68,13 +69,20 @@ end
 -- it cannot hurt farms on beside it.
 local VICIOUS = { Data.Monsters.Vicious, Data.Monsters.GiftedVicious }
 local HURT = 0.7 -- of full health
+local HEALED = 0.9
 local LOOK_SECONDS = 0.5
 local MARGIN = 10 -- studs round the field that still count as in it
 local lookedAt, vicious = -math.huge, {}
 local stung = Util.instanceMap() -- the ones that have hurt the character
+local leftUntil = Util.instanceMap() -- the ones the hunter leaves alone -> os.clock()
+
+-- The hunter gives up on this one for `seconds`: until then it counts like one nobody hunts.
+function Safety.leaveBee(monster, seconds)
+    stung[monster], leftUntil[monster] = true, os.clock() + seconds
+end
 
 local function hunted(monster)
-    if Config.get("combat.killvicious") ~= true then
+    if Config.get("combat.killvicious") ~= true or (leftUntil[monster] or 0) > os.clock() then
         return false
     end
     local level = Monsters.level(monster) or 0
@@ -94,13 +102,13 @@ local function viciousBee(field)
     end
     for _, monster in ipairs(vicious) do
         local at = monster.Parent and Monsters.position(monster)
-        if at and Fields.contains(field, at, MARGIN) and not hunted(monster) then
+        if at and Fields.contains(field, at, MARGIN) then
             local humanoid = Player.humanoid()
             if not stung[monster] and humanoid and humanoid.Health < humanoid.MaxHealth * HURT and Fields.contains(field, Player.position(), MARGIN) then
                 stung[monster] = true
-                Logger.info(("%s hurts you: staying off the %s until it is gone"):format(monster.Name, field))
+                Logger.info(("%s hurts you: staying off the %s until %s"):format(monster.Name, field, hunted(monster) and "you have healed" or "it is gone"))
             end
-            if stung[monster] then
+            if stung[monster] and (not hunted(monster) or Player.healthShare() < HEALED) then
                 return true
             end
         end

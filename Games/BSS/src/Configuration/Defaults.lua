@@ -224,9 +224,6 @@ return {
         buyjelly = false, -- buy the Royal Jelly the goal's crafting lacks (Features/Progression/JellyShop.lua)
         jellylimit = 1e9, -- ...for this much honey at most, on each account
         jellyspent = 0, -- what this account has spent of it
-        buytickets = false, -- buy what an item still lacks for tickets: Stingers, Magic Beans (Features/Progression/TicketShop.lua)
-        ticketlimit = 50, -- ...for so many tickets at most, on each account
-        ticketspent = 0, -- what this account has spent of them
     },
 
     puffshrooms = {

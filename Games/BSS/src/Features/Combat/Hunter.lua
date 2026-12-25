@@ -5,9 +5,16 @@
     viciousmin/max, windymin/max).
 
     The player's bees attack monsters near the player, so "fighting" means
-    staying close to the monster while dodging: the character circles the
-    monster at a short distance and jumps. Optional Stingers / Star Saw
-    (Features/Combat/FightItems) and Demon Mask while the fight lasts.
+    staying close to the monster while dodging. Windy Bee and Mondo Chick: the
+    character circles the monster at a short distance and jumps. Optional
+    Stingers / Star Saw (Features/Combat/FightItems) and Demon Mask while the
+    fight lasts.
+
+    Vicious Bee (huntBee; the fight itself: Features/Combat/ThornFight): dying
+    empties the bag, so a bag of BAG % or more is converted first. A fight
+    begins with HEALTH_START of the health; when the thorns are winning the
+    character flies to another field and comes back once it has healed. A bee
+    it cannot get anywhere with is left for a while, longer each time.
 
     Gifted Vicious Only: Atlas goes through the types "vicious" and
     "giftedvicious" and skips the plain one when the option is on (handler 33).
@@ -35,6 +42,12 @@ local Remotes = require("Game/Remotes")
 local Input = require("Game/Input")
 local Hive = require("Game/Hive")
 local FightItems = require("Features/Combat/FightItems")
+local BugRun = require("Features/Combat/BugRun")
+local ThornFight = require("Features/Combat/ThornFight")
+local Convert = require("Features/Farming/Convert")
+local FarmState = require("Features/Farming/FarmState")
+local Safety = require("Features/Farming/Safety")
+local Fields = require("Game/Fields")
 
 local Hunter = {}
 
@@ -44,6 +57,10 @@ local MONDO_TIMEOUT = 900 -- Atlas default "mondochicktime" is 15 (minutes)
 local MONDO_RADIUS = 14 -- the chick is big; stay a little further out than for bees
 local MONDO_MIN_BEES = 25
 local MAX_DEATHS = 3
+local BAG = 20
+local BAG_AGAIN = 300 -- s: asked for once; when it could not be emptied the fight goes on with it
+local HEALTH_START = 0.9
+local GAIN = 0.05 -- a visit that costs the bee less of its health than this was for nothing
 local FIGHT_NAMES = { Vicious = "Vicious Bee", Windy = "Windy Bee", Mondo = "Mondo Chick" }
 
 -- Bees in the hive, read at most every 30 s (it walks every hive cell).
@@ -58,6 +75,8 @@ end
 
 local left = Backoff.new(60, 900) -- monster -> left alone for a while
 local deaths = Util.instanceMap() -- monster -> deaths while fighting it
+local emptied = Util.instanceMap() -- Vicious Bee -> os.clock() the bag was sent home before it
+local busy = false -- a Vicious Bee is being fought: neither its health nor ours may call the job off
 
 -- The first monster called `name` that is worth going for.
 local function firstOf(name, minLevel, maxLevel)
@@ -77,7 +96,7 @@ local function findTarget()
         if not found and not Config.get("combat.giftedvicious") then
             found = firstOf(Data.Monsters.Vicious, lowest, highest)
         end
-        if found then
+        if found and (busy or Player.healthShare() >= HEALTH_START) then
             return found, "Vicious"
         end
     end
@@ -100,9 +119,87 @@ local function leave(monster, why)
     Logger.warn(("%s: %s; leaving it for %d s"):format(monster.Name, why, left:Fail(monster)))
 end
 
+local function healthOf(monster)
+    local humanoid = monster:FindFirstChildOfClass("Humanoid")
+    return humanoid and humanoid.Health or 0, humanoid and humanoid.MaxHealth or 1
+end
+
+local function leaveBee(monster, why)
+    local seconds = left:Fail(monster)
+    Safety.leaveBee(monster, seconds)
+    Logger.warn(("%s: %s; leaving it for %d s"):format(monster.Name, why, seconds))
+end
+
+local function huntBee(job, monster)
+    local continue = function()
+        return Runner.shouldContinue(job) and Config.get("combat.killvicious") == true
+    end
+    if Player.pollenPercent() >= BAG and Config.get("convert.convertHoney") ~= false
+        and os.clock() - (emptied[monster] or -math.huge) > BAG_AGAIN and Convert.convertNow() then
+        emptied[monster] = os.clock()
+        Logger.info(("%s: converting the bag first, dying would empty it"):format(monster.Name))
+        return
+    end
+    Logger.info("Fighting " .. monster.Name)
+    Runner.setStatus("Fighting " .. monster.Name)
+    FarmState.setNoConvert("vicious", true)
+    local before, full = healthOf(monster)
+    local at = Monsters.position(monster)
+    local field = ThornFight.field(monster)
+    local result, why = ThornFight.run(monster, continue, function()
+        FightItems.begin(FIGHT_NAMES.Vicious, MONDO_TIMEOUT) -- a Stinger lasts 30 s
+    end)
+    local dealt = (before - healthOf(monster)) / full
+    if result == "down" then
+        Logger.success("Defeated " .. monster.Name)
+        if Config.get("combat.bugloot") == true and at then
+            Runner.setStatus("Picking up what the Vicious Bee dropped")
+            BugRun.collectDrops(job, at)
+        end
+    elseif result == "hurt" then
+        if field then
+            Safety.flee(field)
+        end
+        if dealt < GAIN then
+            leaveBee(monster, "its thorns are winning")
+        else
+            Logger.info(("%s: healing, then on with it (%d%% of its health left)"):format(monster.Name, math.ceil(healthOf(monster) / full * 100)))
+        end
+        local away = field and Safety.substitute(field)
+        local goal = away and away ~= field and Fields.center(away) or Player.hivePosition()
+        if goal then
+            Movement.to(goal + Vector3.new(0, 3, 0), { mode = "Tween", tolerance = 8, label = "safety", shouldContinue = continue })
+        end
+    elseif result == "died" then
+        leaveBee(monster, "died fighting it")
+    elseif result == "no progress" then
+        leaveBee(monster, "your bees do it no harm")
+    elseif result == "trip" then
+        leaveBee(monster, "could not get there (" .. tostring(why) .. ")")
+    end
+end
+
 function Hunter.run(job)
     local monster, kind = findTarget()
     if not monster then
+        return
+    end
+    if kind == "Vicious" then
+        if Config.get("combat.demonmask") then
+            Remotes.equip("Demon Mask", "Accessory")
+        end
+        busy = true
+        local ok, err = pcall(huntBee, job, monster)
+        busy = false
+        FarmState.setNoConvert("vicious", false)
+        FightItems.finish()
+        local mask = Config.get("combat.demonmask") and Config.get("convert.defaultMask")
+        if mask and mask ~= "None" then
+            Remotes.equip(mask, "Accessory")
+        end
+        if not ok then
+            error(err, 0)
+        end
         return
     end
     Logger.info("Fighting " .. monster.Name)
@@ -169,7 +266,7 @@ function Hunter.init()
         Priority = 70,
         TripPauseMax = 0, -- each monster waits by itself (left)
         Ready = function()
-            return findTarget() ~= nil
+            return busy or findTarget() ~= nil
         end,
         Run = Hunter.run,
     })
