@@ -7,7 +7,7 @@
 
     Every targeted gift and box (inside the domain, of the kind chosen in Gifts) gets an outline and a marker above it: green = can
     be opened now, white = waiting for the game to make it openable, yellow = a box to open; a marker grows for a moment when it
-    is pressed. Everything is made on this client only and reused; at most MAX_MARKS gifts are marked.
+    is pressed, and is faint while the item is outside the game's own reach (9 studs from the head; those go last). Everything is made on this client only and reused; at most MAX_MARKS gifts are marked.
 
         RangeView.setEnabled(on)
 ]]
@@ -198,6 +198,10 @@ local function refresh()
             entry.gui.StudsOffsetWorldSpace = Vector3.new(0, item.part.Size.Y / 2 + 1.4, 0)
         end
         entry.diamond.BackgroundColor3 = color
+        local faint = item.reach == false and 0.55 or 0
+        if entry.diamond.BackgroundTransparency ~= faint then
+            entry.diamond.BackgroundTransparency = faint
+        end
         local hot = now - (Opener.pressedAt[item.model] or -1) < HOT
         if hot ~= entry.hot then
             entry.hot = hot

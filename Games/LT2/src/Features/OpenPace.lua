@@ -7,7 +7,7 @@
     gone) is noted with how many others of the kind were pressed and still waiting at that moment:
     - two accepted within PARALLEL_GAP of each other while others waited: the server takes several at once, burst stays (and
       no learning for PARALLEL_HOLD seconds);
-    - LEARN accepts in a row one at a time while others waited: the server takes them one by one. The interval is then the
+    - LEARN + 1 accepts in a row one at a time while others waited: the server takes them one by one. The interval is then the
       median gap x 0.9, and the opener sends ONE press of the kind per interval, to the item pressed longest ago. Repeating every
       item while the server is busy only queues up behind it, or restarts its wait.
     In paced mode the interval follows the answers like a dimmer: a paced press taken within CONFIRM seconds makes it 5%
@@ -25,7 +25,7 @@ OpenPace.__index = OpenPace
 OpenPace.CONFIRM = 1.0 -- s a paced press may take to be answered
 local PARALLEL_GAP = 0.06 -- s: two accepts closer than this were taken together
 local PARALLEL_HOLD = 60 -- s without learning after several were taken together
-local LEARN = 5 -- gaps needed to call it one at a time
+local LEARN = 3 -- gaps needed to call it one at a time
 local FORGET_GAP = 5 -- s: an accept this long after the last starts the learning again
 local MIN_INTERVAL, MAX_INTERVAL = 0.05, 3
 local RATE_WINDOW = 5 -- s

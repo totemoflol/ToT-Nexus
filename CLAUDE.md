@@ -177,7 +177,9 @@ Owner 2026-12-25 on 1.0.3: "it only opens one at a time". The client already sen
 visible; how it limits is not known). Smart Pacing (1.0.5, `opener.smart`, default on, `Features/OpenPace.lua`): accepts (gift or box gone) are noted with how many others
 waited; 5 gaps one at a time = the server's pace (median x 0.9), then ONE press of that kind per interval to the item pressed longest ago (5% shorter per taken press, 25%
 longer after two not taken within 1 s, an untaken item waits 3 s); two taken within 0.06 s = parallel, back to all at once. Repeating every gift every 0.15 s against a
-one-at-a-time server only queues behind it or restarts its wait. Home's tile "Gifts / s" and the status line show what the game really took; every 10 s a log line
+one-at-a-time server only queues behind it or restarts its wait. 1.0.6 (owner: "make it faster", no data yet: Superbia was not connected): the game's own reach
+(`Gifts.inReach`: 9 studs or the item's Range value, head to the nearest point of the part, as ObjectInteractionClient measures) goes first in every list and in paced
+picks, the rest of the circle only after (faint markers); pacing learns after 3 gaps (was 5); Home says "walk closer" when nothing openable is within reach. Home's tile "Gifts / s" and the status line show what the game really took; every 10 s a log line
 ("Ball Opener: N presses in 10 s, the game took G gifts and B boxes ...") tells the pace. Each item also has Owner.LastInteraction (IntValue, 0 on a new gift, 357 on
 the box after the hand opening): maybe the server's per-item time; not read further.
 Measured live 2026-12-25 (BJDHC1, by hand through Superbia, no script): the server gives the client the physics of ONE item at a time (a second ClientIsDragging takes the
@@ -185,7 +187,7 @@ first back) and only within about 38 studs of the character (lost at 38.5). An i
 the distance is not known. Never touch the save slot: `LoadSaveClient` kicks and logs "Exploit" when its value is changed. No game script kicks for idling, so the
 long-session disconnect is Roblox's 20 minutes (Anti AFK: Idled + a click every 4 min).
 Seen live 2026-12-25: 1.0.3 loads from main, the circle's six parts lie on the floor at the feet (y 0.18 on a floor at 0.1). The owner ran the opener himself on teal
-gifts (one at a time, his report). NOT run in the game: Smart Pacing (1.0.5), the markers, the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
+gifts (one at a time, his report). NOT run in the game: Smart Pacing (1.0.5), reach first (1.0.6), the markers, the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
 loaded once in the game (2026-12-25, BJDHC1) with the opener off; three teal gifts were dragged by hand to a spot 12.8 studs from the rest for the owner's test.
 
 ## The badge (2026-12-23, owner)

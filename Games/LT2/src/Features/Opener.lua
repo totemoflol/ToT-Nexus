@@ -12,6 +12,9 @@
     - The box a gift turns into is opened in the moment it arrives (PlayerModels.ChildAdded), not at the next look.
     - First presses go before repeats: a gift or box that was never pressed is sent first, then the ones still there after
       REPEAT_AFTER seconds are sent again.
+    - The game's own reach goes first (Gifts.inReach: 9 studs from the head, as its interaction script allows): the gifts and boxes
+      within it are pressed before the rest of the circle, nearest first, and paced presses only go farther when none within it
+      waits. A press the server turns down for distance may still use up its turn.
     - Smart Pacing (`opener.smart`, Features/OpenPace.lua): when the server takes gifts (or boxes) one at a time although many were
       pressed, the opener learns its pace and sends one press of that kind per interval, to the one pressed longest ago,
       instead of pressing every one again: repeats only queue up behind the server or restart its wait.
@@ -48,6 +51,7 @@ local Opener = {
     stats = {
         sent = 0, giftsOpened = 0, boxesOpened = 0, ready = 0, waiting = 0, boxes = 0, perSecond = 0,
         giftRate = 0, boxRate = 0, giftPace = nil, boxPace = nil, -- what the server takes (a second), its learned pace (s)
+        reachable = 0, -- openable gifts within the game's own reach
     },
     inRange = { gifts = {}, boxes = {} },
     pressedAt = setmetatable({}, { __mode = "k" }),
@@ -84,6 +88,19 @@ end
 local function root()
     local character = Players.LocalPlayer.Character
     return character and character:FindFirstChild("HumanoidRootPart")
+end
+
+local function head()
+    local character = Players.LocalPlayer.Character
+    return character and character:FindFirstChild("Head")
+end
+
+-- Within the game's reach first, then nearest first.
+local function byReach(a, b)
+    if a.reach ~= b.reach then
+        return a.reach
+    end
+    return a.distance < b.distance
 end
 
 local function send(remote, model, ...)
@@ -339,6 +356,8 @@ local function scan()
         return
     end
     local position, range, wanted = here.Position, Config.get("opener.range"), wantedNames()
+    local headPart = head()
+    local headAt = headPart and headPart.Position or position + Vector3.new(0, 1.5, 0)
     local now = os.clock()
     for at = #openedSpots, 1, -1 do
         if now - openedSpots[at].at > REMEMBER then
@@ -359,14 +378,17 @@ local function scan()
                         if running then
                             watch(model, part)
                         end
-                        local entry = { model = model, part = part, distance = distance, ready = buttonOf(model, now) ~= nil }
+                        local entry = {
+                            model = model, part = part, distance = distance, ready = buttonOf(model, now) ~= nil,
+                            reach = Gifts.inReach(headAt, model, part),
+                        }
                         table.insert(gifts, entry)
                         if entry.ready then
                             ready += 1
                         end
                     end
                 elseif Gifts.isLooseBox(model) and fromOpenedGift(model, part) then
-                    table.insert(boxes, { model = model, part = part, distance = distance })
+                    table.insert(boxes, { model = model, part = part, distance = distance, reach = Gifts.inReach(headAt, model, part) })
                 end
             end
         end
@@ -376,15 +398,17 @@ local function scan()
             forget(gift) -- out of the domain
         end
     end
-    table.sort(gifts, function(a, b)
-        return a.distance < b.distance
-    end)
-    table.sort(boxes, function(a, b)
-        return a.distance < b.distance
-    end)
+    table.sort(gifts, byReach)
+    table.sort(boxes, byReach)
     Opener.inRange = { gifts = gifts, boxes = boxes }
     local stats = Opener.stats
     stats.ready, stats.waiting, stats.boxes = ready, #gifts - ready, #boxes
+    stats.reachable = 0
+    for _, item in ipairs(gifts) do
+        if item.reach and item.ready then
+            stats.reachable += 1
+        end
+    end
     stats.giftRate, stats.boxRate = paces.gift:rate(now), paces.box:rate(now)
     stats.giftPace, stats.boxPace = paces.gift:interval(), paces.box:interval()
     if running and now - report.at >= REPORT_EVERY then
@@ -416,11 +440,15 @@ local function checkPending(now)
     end
 end
 
--- The item of the kind pressed longest ago (never pressed first, nearest first among equals) that is not waiting for an answer.
+-- The item of the kind pressed longest ago (never pressed first, nearest first among equals) that is not waiting for an answer;
+-- one within the game's reach whenever there is one (the list has those first).
 local function pick(list, kind, now)
     local best, bestTry = nil, math.huge
     for _, item in ipairs(list) do
         local model = item.model
+        if best and best.reach and not item.reach then
+            break
+        end
         if model.Parent and not pending[model] and (setAside[model] or 0) <= now then
             local try = nil
             if kind == "gift" then

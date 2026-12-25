@@ -26,6 +26,8 @@ return function(window)
         local gifts = #Opener.inRange.gifts
         if not Config.get("opener.enabled") then
             now:Set("Ball Opener is off", "Disabled")
+        elseif stats.ready > 0 and stats.reachable == 0 then
+            now:Set(("%d gifts can be opened, none within the game's reach (%d studs): walk closer"):format(stats.ready, 9), "Caution")
         elseif stats.ready > 0 then
             local pace = stats.giftPace and Config.get("opener.smart") and (", the game takes one every %.2f s"):format(stats.giftPace) or ""
             now:Set(("Opening %d gifts%s"):format(stats.ready, pace), "Good")

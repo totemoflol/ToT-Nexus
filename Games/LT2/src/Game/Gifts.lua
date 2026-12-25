@@ -17,6 +17,8 @@
         Gifts.mine(model)          the model is the local player's
         Gifts.button(gift)         its ButtonRemote_* or nil
         Gifts.near(position, range, wanted) -> gifts, boxes (each list of { model, part, distance }), distance across the ground
+        Gifts.inReach(head, model, part)   within the game's own reach: REACH studs (or the item's Range value) from the head to the
+                                           nearest point of the part, as the game's interaction script measures it (to the mouse hit)
 ]]
 
 local Players = game:GetService("Players")
@@ -76,6 +78,21 @@ end
 Gifts.partOf = partOf
 
 Gifts.HEIGHT = 12 -- studs above or below the character that still count (the domain is a circle on the ground)
+Gifts.REACH = 9 -- studs: the game's own reach for interactions (ObjectInteractionClient), unless the item has a Range value
+
+-- The game's own reach (its client script lets you interact within it; whether its server checks it too is not known).
+function Gifts.inReach(head, model, part)
+    local range = model:FindFirstChild("Range")
+    local reach = range and tonumber(range.Value) or Gifts.REACH
+    local half = part.Size / 2
+    local inside = part.CFrame:PointToObjectSpace(head)
+    local nearest = Vector3.new(
+        math.clamp(inside.X, -half.X, half.X),
+        math.clamp(inside.Y, -half.Y, half.Y),
+        math.clamp(inside.Z, -half.Z, half.Z)
+    )
+    return (inside - nearest).Magnitude < reach
+end
 
 -- Distance across the ground, or nil when the spot is more than HEIGHT above or below.
 function Gifts.flatDistance(from, to)
