@@ -44,6 +44,7 @@ local DEFAULTS = {
     ["opener.smart"] = true, -- Features/OpenPace.lua
     ["opener.shared"] = false, -- also gifts of players who gave this one the Interact permission
     ["opener.gifts"] = "All Gifts",
+    ["dice.deleteplain"] = false, -- Features/DiceCleaner.lua; off at every start
 
     ["misc.antiafk"] = true,
 

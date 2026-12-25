@@ -14,7 +14,7 @@
     is not known.
 
         Gifts.mine(model)          the model is the local player's
-        Gifts.allowed(model)       it is, or (opener.shared) its owner is here and lets this player interact with their things: the game's
+        Gifts.allowed(model, kind) it is, or (opener.shared) its owner is here and permits it (kind: "Interact", "Grab", "Destroy"): the game's
                                    own answer (Interaction.InteractionPermission:UserCanInteract), asked again every ASK_EVERY seconds.
                                    Never waits: false until the first answer is there
         Gifts.button(gift)         its ButtonRemote_* or nil
@@ -57,21 +57,22 @@ function Gifts.mine(model)
 end
 
 local ASK_EVERY = 3
-local answers = setmetatable({}, { __mode = "k" }) -- player -> { yes, at }
+local answers = setmetatable({}, { __mode = "k" }) -- player -> { [kind] = { yes, at } }
 
-local function ask(owner, model, answer)
+local function ask(model, kind, answer)
     answer.at = os.clock()
     task.spawn(function()
         local module = ReplicatedStorage:FindFirstChild("Interaction")
         module = module and module:FindFirstChild("InteractionPermission")
         local ok, yes = Env.gameCall(function()
-            return require(module):UserCanInteract(Players.LocalPlayer, model, "Interact")
+            return require(module):UserCanInteract(Players.LocalPlayer, model, kind)
         end)
         answer.yes = ok and yes == true
     end)
 end
 
-function Gifts.allowed(model)
+function Gifts.allowed(model, kind)
+    kind = kind or "Interact"
     if Gifts.mine(model) then
         return true
     elseif not Config.get("opener.shared") then
@@ -82,13 +83,15 @@ function Gifts.allowed(model)
     if not owner or not owner:IsA("Player") or owner.Parent ~= Players then
         return false
     end
-    local answer = answers[owner]
+    local own = answers[owner] or {}
+    answers[owner] = own
+    local answer = own[kind]
     if not answer then
         answer = { yes = false, at = -math.huge }
-        answers[owner] = answer
+        own[kind] = answer
     end
     if os.clock() - answer.at > ASK_EVERY then
-        ask(owner, model, answer)
+        ask(model, kind, answer)
     end
     return answer.yes
 end

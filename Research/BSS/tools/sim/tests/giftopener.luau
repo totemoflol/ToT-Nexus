@@ -364,7 +364,7 @@ if BUILD == "main" then
     local reply = false
     SIM.module(interaction, "InteractionPermission", { UserCanInteract = function(_, player, model, kind)
         task.wait(0.05)
-        return player == SIM.player and model.Owner.Value == friend and kind == "Interact" and reply
+        return player == SIM.player and model.Owner.Value == friend and (kind == "Interact" or kind == "Grab" or kind == "Destroy") and reply
     end })
     local oldInvoke = SIM.invoke.RemoteProxy
     local pressed = 0
@@ -392,6 +392,63 @@ if BUILD == "main" then
     SIM.check(("a friend's gift: %d presses without the switch, %d without the permission, then opened"):format(switchedOff, refused), switchedOff == 0 and refused == 0 and another.Parent == nil)
     SIM.check("Dice Gifts leaves an own teal gift alone", teal.Parent == models)
     hub.Config.set("opener.enabled", false)
+
+    -- Delete Plain Dice
+    models:ClearAllChildren()
+    workspace.FallenPartsDestroyHeight = -400
+    local function die(owner, position, state, kind)
+        local model = item(kind or "D12", position, { ItemName = kind or "D12", Type = "Loose Item" })
+        local settings = mk("Configuration", { Name = "Settings" }, model)
+        if state then
+            mk("StringValue", { Name = "State", Value = state }, settings)
+        end
+        model.Main.Anchored = false
+        model.Owner.Value = owner
+        model.Parent = models
+        return model
+    end
+    local PLAIN, GOLD = '{"hue":"Teal","gold":false}', '{"hue":"Gold","gold":true}'
+    local stranger = SIM.newInst("Player")
+    stranger.Parent = game:GetService("Players")
+    local here = SIM.player.Character.HumanoidRootPart.Position
+    local function at(x, z)
+        return Vector3.new(here.X + x, 0.75, here.Z + z)
+    end
+    local plain, theirs = die(SIM.player, at(4, 0), PLAIN), die(friend, at(-4, 0), PLAIN)
+    local keep = {
+        golden = die(SIM.player, at(0, 4), GOLD), ["a friend's golden"] = die(friend, at(0, -4), GOLD), silent = die(SIM.player, at(4, 4), nil),
+        broken = die(SIM.player, at(-4, 4), "{gold"), ["a stranger's"] = die(stranger, at(4, -4), PLAIN), ["far away"] = die(SIM.player, at(60, 0), PLAIN),
+        ["another item"] = die(SIM.player, at(-4, -4), PLAIN, "TealBall"),
+    }
+    local late = die(SIM.player, at(6, 0), PLAIN) -- says golden a moment later
+    local granted = {}
+    SIM.invoke.ClientIsDragging = function(model)
+        granted[model] = true
+    end
+    isnetworkowner = function(part)
+        return granted[part.Parent] == true
+    end
+    getgenv().isnetworkowner = isnetworkowner
+    SIM.run(2)
+    SIM.check("dice stay while it is off", plain.Parent == models and next(granted) == nil)
+    hub.Config.set("dice.deleteplain", true)
+    task.delay(1, function()
+        late.Settings.State.Value = GOLD
+    end)
+    SIM.run(9)
+    local function thrown(model)
+        return model.Parent == nil or model.Main.Position.Y < -100
+    end
+    SIM.check("plain dice go, a friend's too", thrown(plain) and thrown(theirs))
+    for what, model in pairs(keep) do
+        SIM.check("stays: " .. what, not thrown(model) and not granted[model])
+    end
+    SIM.check("stays: golden a moment after it came", not thrown(late) and not granted[late])
+    SIM.check("golden ones counted: " .. hub.DiceCleaner.stats.golden, hub.DiceCleaner.stats.golden == 3)
+    hub.Config.set("dice.deleteplain", false)
+    local after = die(SIM.player, at(5, 1), PLAIN)
+    SIM.run(4)
+    SIM.check("off again: dice stay", not thrown(after))
     hub.Stop()
     SIM.run(1)
     SIM.check("closing leaves no window and no circle", not SIM.guis():find("ToTLumber") and select(1, rings()) == 0)

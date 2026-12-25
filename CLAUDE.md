@@ -200,6 +200,8 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
   update. Own gifts; with Friends' Gifts (`opener.shared`, off by default) also those of players who gave the Interact permission: the owner has such a permission and wants it. Only the game's own answer counts:
   `require(ReplicatedStorage.Interaction.InteractionPermission):UserCanInteract(player, model, "Interact")` (its first answer comes a moment later). Test `giftopener`.
   Read live 2026-12-25 (BJDHC1): the white, green and dice gifts of 2026 have their ButtonRemote_Main now. One 2026CGift_Dice of a player who gave permission, opened from 7 studs: box after 0.15 s, "D12" after 0.36 s, both that player's.
+  Delete Plain Dice (`Features/DiceCleaner.lua`, owner: "auto delete ones that arent golden"): a die says what it is in `Settings.State` = {"hue":"Black","gold":false}. The game has no delete button for loose items (DestroyStructure is
+  for structures); a die dragged under the map falls out of the world and the server deletes it (live: two plain dice; the second was back with the server when it went). Off at every start, golden and silent dice are never touched.
 - `Tabs/Settings.lua`: window, Anti AFK, updates.
 Offline: test `lumber` (also BLIND = true: no isnetworkowner): the numbers, 12 of 12 items stay on a stand-in server that does what is measured below. NOT run live: 2.0.x, this version of the item teleport.
 Not wanted from Claude here: dupes, save slots, other players' items or plots.

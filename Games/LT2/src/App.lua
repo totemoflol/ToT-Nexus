@@ -13,6 +13,7 @@ local BTools = require("Features/BTools")
 local Body = require("Features/Body")
 local Config = require("Configuration/ConfigManager")
 local Device = require("Core/Device")
+local DiceCleaner = require("Features/DiceCleaner")
 local Env = require("Core/Env")
 local Fly = require("Features/Fly")
 local FlyPanel = require("UI/FlyPanel")
@@ -71,6 +72,7 @@ return function(launcher)
     Config.load()
     Config.set("fly.enabled", false)
     if not update.From then
+        Config.set("dice.deleteplain", false)
         Config.set("opener.enabled", false) -- opened gifts do not come back: only when the player asks for it
     end
     Theme.apply(Config.get("ui.theme"))
@@ -123,6 +125,7 @@ return function(launcher)
         Fly.setEnabled(false)
         RangeView.setEnabled(false)
         Opener.unload()
+        DiceCleaner.setEnabled(false)
         Body.stop()
         Movement.setNoclip(false)
         Movement.setInfiniteJump(false)
@@ -148,6 +151,10 @@ return function(launcher)
 
     Config.watch("misc.antiafk", AntiAfk.setEnabled)
     Config.watch("opener.enabled", Opener.setEnabled)
+    Config.watch("dice.deleteplain", DiceCleaner.setEnabled)
+    DiceCleaner.OnGolden = function(name)
+        window:Notify("Golden " .. name, "It stays. " .. DiceCleaner.stats.golden .. " so far", 8)
+    end
     Config.watch("opener.showrange", RangeView.setEnabled)
     Body.start()
     Config.watch("player.noclip", Movement.setNoclip)
@@ -204,6 +211,7 @@ return function(launcher)
         Logger = Logger,
         Window = window,
         BTools = BTools,
+        DiceCleaner = DiceCleaner,
         Fly = Fly,
         Items = Items,
         Opener = Opener,

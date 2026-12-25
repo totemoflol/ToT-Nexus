@@ -6,6 +6,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local DiceCleaner = require("Features/DiceCleaner")
 local Gifts = require("Game/Gifts")
 local Opener = require("Features/Opener")
 
@@ -31,4 +32,12 @@ return function(window)
             page:AddDropdown({ Text = "Gifts", Options = Gifts.CHOICE_ORDER, Flag = "opener.gifts", Wide = true, Tooltip = "All Gifts = every gift of yours in the circle" })
         end,
     })
+
+    local dice = tab:AddCard("Dice", true)
+    dice:AddSwitch({ Text = "Delete Plain Dice", Flag = "dice.deleteplain", Tooltip = "Deletes dice that are not golden, inside the opener's circle and up to 17 studs from you. This cannot be undone. Golden dice stay. With Friends' Gifts on, also the dice of players who allow you to grab and delete their things" })
+    local line = dice:AddLabel({ Text = "", Sub = true })
+    tab:Loop("dice.count", 0.5, function()
+        local stats = DiceCleaner.stats
+        line:Set(("Deleted %d, golden found %d"):format(stats.deleted, stats.golden))
+    end)
 end
