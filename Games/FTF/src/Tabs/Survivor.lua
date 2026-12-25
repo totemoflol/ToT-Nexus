@@ -26,7 +26,7 @@ return function(window)
             page:AddChoice({ Text = "Mode", Options = { "Normal", "Blatant" }, Flag = "farm.mode", Tooltip = "Normal walks (pathfinding through windows, vents and doors). Blatant tweens in a straight line through walls. Also used by the Free buttons" })
             page:AddSlider({ Text = "Tween Speed", Flag = "farm.tweenspeed", Min = 16, Max = 100, Step = 2, Suffix = " studs/s", Tooltip = "Blatant only. Your walk is 16. Faster is more likely to be noticed by the game; where that starts is not known" })
             page:AddSwitch({ Text = "Escape When Done", Flag = "farm.escape", Tooltip = "Once every computer is hacked: open the nearest exit and go through" })
-            page:AddSwitch({ Text = "Avoid Beast", Flag = "farm.avoid", Tooltip = "Leaves computers within 50 studs of the beast for later. Stops hacking when it comes within 25 studs (Blatant 40) and goes to another computer, or as far from it as it can" })
+            page:AddSwitch({ Text = "Avoid Beast", Flag = "farm.avoid", Tooltip = "Leaves computers within 50 studs of the beast for later. Blatant: when it comes within 40 studs, goes straight up onto the roof (or into the air) and back to the same computer once it is 55 studs away. Normal: stops at 25 studs and walks to another computer, or as far from it as it can" })
             page:AddSwitch({ Text = "Anti Slow", Flag = "farm.antislow", Tooltip = "Never slower than your normal walk while the Autofarm runs, for example after a jump through a window. Crawling stays slow" })
         end,
     })

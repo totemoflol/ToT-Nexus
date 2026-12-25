@@ -7,8 +7,10 @@
     ExitDoorTrigger, PodTrigger) sets the stat OnTrigger; E then starts its action and the game goes on by itself
     while the character stays. Hacking shows the timing check now and then: Auto Skill Check answers it (it runs
     while the autofarm does, also with its own switch off).
-    Travel (Features/Travel.lua): Blatant = tween through walls, Normal = pathfinding. With Avoid Beast, Blatant
-    leaves a computer when the beast comes within 40 studs (Normal 25) and tweens to the computer farthest from it.
+    Travel (Features/Travel.lua): Blatant = flight through walls, Normal = pathfinding. With Avoid Beast, Blatant
+    goes straight up onto the roof (or into the air) when the beast comes within 40 studs, waits there until it is
+    55 studs away and comes back to the same computer (owner, 2026-12-25: a long flight to another computer gets him
+    kicked); Normal leaves at 25 studs for another computer or as far from the beast as it can walk.
 
         Autofarm.setEnabled(on)  Autofarm.freeNearest()  Autofarm.freeAll()  Autofarm.status
 ]]
@@ -52,18 +54,23 @@ end
 -- runs without you (you wait in the lobby, Health 0), and the autofarm used to tween from the lobby to the computers.
 local SETTLE = 2 -- s in the map before the first move: the round's teleport has to be done
 local arrived = nil -- os.clock() when the character was first seen in the round's map
+local arrivedMap = nil -- ...that map
 local function canPlay()
     local player = me()
     local round = Facility.round()
     local root = Facility.root(player)
     -- Measured live: Health turns 100 and the character is put into the map at "GAME STARTING", about 18 s before
     -- IsGameActive turns true (the 15 s head start runs with it false), so the settle time is usually over by then.
-    local inside = Facility.inRound(player) and root ~= nil and Facility.inMap(Facility.map(), root.Position)
-    if not inside then
-        arrived = nil
-    elseif not arrived then
+    -- Once seen in the map this round it counts as there: on a roof or in the air above it (hiding from the beast)
+    -- it may be outside the box round the map's parts.
+    local map = Facility.map()
+    if not Facility.inRound(player) or arrivedMap ~= map then
+        arrived, arrivedMap = nil, map
+    end
+    if not arrived and root and Facility.inMap(map, root.Position) then
         arrived = os.clock()
     end
+    local inside = arrived ~= nil
     if not round.active then
         return false, "Waiting for a round"
     elseif Facility.isBeast(player) then
@@ -218,21 +225,76 @@ local function flee(stop)
     end
 end
 
+--[[
+    Blatant with Avoid Beast: when the beast comes, straight up onto the roof over the character (or into the air
+    where there is none, Travel.hideSpot) instead of a long flight across the map to another computer. It stays up
+    there until the beast is HIDE_SAFE studs away from `spot` (across the ground) for HIDE_CALM s, then the caller
+    flies back down to the same spot. False when it could not hide, the beast stayed HIDE_LIMIT s, or stop().
+]]
+local HIDE_SAFE = 55 -- studs across the ground between the beast and the spot to come back to
+local HIDE_CALM = 2 -- s the beast has to stay that far
+local HIDE_LIMIT = 45 -- s up there at most, then the computer is left for later
+
+local function hidingWorks()
+    return Config.get("farm.mode") == "Blatant" and Config.get("farm.avoid")
+end
+
+local function hide(spot, stop)
+    local up, kind = Travel.hideSpot()
+    if not up then
+        return false
+    end
+    say(kind == "roof" and "Beast close: on the roof" or "Beast close: up in the air")
+    Logger.info(("Autofarm: beast close, hiding %d studs up (%s)"):format(math.floor(up.Y - (myPosition() or up).Y), kind))
+    if not Travel.hide(up, stop) then
+        return false
+    end
+    local started, calm = os.clock(), nil
+    while not stop() do
+        local beast = beastAt()
+        local away = not beast or Vector3.new(beast.X - spot.X, 0, beast.Z - spot.Z).Magnitude >= HIDE_SAFE
+        if away then
+            calm = calm or os.clock()
+            if os.clock() - calm >= HIDE_CALM then
+                return true
+            end
+        else
+            calm = nil
+        end
+        if os.clock() - started > HIDE_LIMIT then
+            Logger.info("Autofarm: the beast stayed below, trying another computer")
+            return false -- the movers stay on: the next flight starts from up here
+        end
+        task.wait(0.2)
+    end
+    Travel.land() -- stopped (round over, switched off, frozen ...): no hovering left behind
+    return false
+end
+
 local function hack(computer, stop)
     local triggers = byDistance(Facility.triggers(computer.model, "ComputerTrigger"), myPosition(), function(part)
         return part.Position
     end)
     for _, trigger in ipairs(triggers) do
         if not taken(trigger) then
-            say("Hacking a computer")
-            local ok, why = useTrigger(trigger, function()
-                return hackedState(computer.model) or beastTooClose()
-            end, stop, HACK_LIMIT)
+            local ok, why
+            local hides = 0
+            repeat
+                say("Hacking a computer")
+                ok, why = useTrigger(trigger, function()
+                    return hackedState(computer.model) or beastTooClose()
+                end, stop, HACK_LIMIT)
+                local hidden = false
+                if ok and not hackedState(computer.model) and hidingWorks() and hides < 3 and not stop() then
+                    hides += 1
+                    hidden = hide(trigger.Position, stop) -- true: the beast went away, back down to this computer
+                end
+            until not hidden
             if ok and hackedState(computer.model) then
                 Autofarm.hacked += 1
                 Logger.info("Autofarm: computer hacked")
                 return true
-            elseif ok then -- the beast came
+            elseif ok then -- the beast came (and stayed, or hiding did not work)
                 skipped[computer.model] = os.clock() + SKIP_FOR
                 say("Beast close, going to another computer")
                 return false
@@ -351,6 +413,7 @@ local function farmLoop()
         if rescuing then
             task.wait(0.5)
         elseif not ok then
+            Travel.land() -- a hover from hiding is not left on while the round is over, you are frozen ...
             say(why)
             task.wait(0.5)
         else
@@ -360,7 +423,11 @@ local function farmLoop()
                 if computer then
                     hack(computer, stop)
                 elseif beastTooClose() then
-                    flee(stop)
+                    if hidingWorks() then
+                        hide(myPosition(), stop)
+                    else
+                        flee(stop)
+                    end
                 else
                     say(beastAt() and Config.get("farm.avoid") and "Waiting: the beast is by every computer left" or "No free computer")
                     task.wait(0.5)
@@ -379,6 +446,7 @@ end
 function Autofarm.setEnabled(on)
     running = on
     TaskManager:Cancel("autofarm")
+    Travel.land() -- the cancelled thread may have been in the middle of a flight
     if on then
         if not Input.available() then
             Logger.warn("Autofarm: VirtualInputManager is not there on this executor, E cannot be pressed")
