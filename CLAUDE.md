@@ -191,6 +191,10 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
 - `Tabs/Player.lua` (owner: "Player tab ... speed, walkspeed and add a fly thing, detect whether user is on mobile or pc"): Walk Speed and Jump Power (`Features/Body.lua`), Fly and Fly Speed (`Features/Fly.lua`: BodyVelocity + BodyGyro,
   steered by Humanoid.MoveDirection and the camera). `Core/Device.lua`: mobile = touch and no keyboard. Mobile gets Fly GUI (`UI/FlyPanel.lua`: -, speed, +, Fly button, draggable), PC gets Fly Keybind ("?" = none, "..." = waiting;
   own copy of `UI/Controls/Keybind.lua`). Fly is off at every start; an update waits while flying. Whether the game kicks for speed or flying is NOT known: its scripts were not read for it.
+- `Tabs/Game.lua`: Always Day, Always Night, No Fog (`Features/World.lua`: Lighting.ClockTime, FogStart / FogEnd, Atmosphere, written every frame, the game's values come back), Teleport To Player / To Base (`Features/Teleport.lua`:
+  workspace.Properties.<plot>.Owner; the folder's name and OriginSquare are from memory, NOT checked live).
+  ON HOLD (owner, 2026-12-25: "features u cant make rn cus of sb being down just put them on hold ... maybe push a empty button"): Walk On Water and Remove Water are placeholders (`AddMissing`, " !"). To do as soon as Superbia is in
+  Lumber Tycoon 2: look what the water is (parts, their names, sizes and CanCollide, or Terrain water; what hurts or slows in it), then build both and check the items marked "NOT checked live" in this section.
 - `Tabs/Settings.lua`: window, Anti AFK, updates.
 Offline: test `lumber` (also BLIND = true: no isnetworkowner): the numbers, 12 of 12 items stay on a stand-in server that does what is measured below. NOT run live: 2.0.x, this version of the item teleport.
 Not wanted from Claude here: dupes, save slots, other players' items or plots.

@@ -27,6 +27,11 @@ local DEFAULTS = {
     ["fly.gui"] = false, -- the small panel for phones
     ["fly.guiplace"] = {},
 
+    -- Game tab (Features/World.lua)
+    ["game.day"] = false,
+    ["game.night"] = false,
+    ["game.nofog"] = false,
+
     ["misc.antiafk"] = true,
 
     ["ui.autoupdate"] = true, -- start a new version from GitHub by itself (Loading/VersionWatch)

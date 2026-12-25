@@ -26,9 +26,10 @@ local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local Util = require("Core/Util")
 local VersionWatch = require("Loading/VersionWatch")
+local World = require("Features/World")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Player", "Settings" }
+local TABS = { "Home", "Player", "Game", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local State = {}
@@ -114,6 +115,7 @@ return function(launcher)
         AntiAfk.setEnabled(false)
         Fly.setEnabled(false)
         Body.stop()
+        World.stop()
         TaskManager:CancelAll()
         Config.shutdown()
         window:Destroy()
@@ -134,6 +136,7 @@ return function(launcher)
 
     Config.watch("misc.antiafk", AntiAfk.setEnabled)
     Body.start()
+    World.start()
     Config.watch("fly.enabled", Fly.setEnabled)
     window.Maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input, taken)
         local key = Config.get("fly.key")
