@@ -2104,6 +2104,22 @@ Rejoin, sprinkler, names, 2026-12-25 (owner: "run tothub and continue farming"; 
   exported config (`follow.player`).
 Offline: scenes `rejoin`, `sprinkler` (both fail on 1.1.8), test `roster` (all tabs and mini windows searched for names).
 
+Progression tried on the weak alt, 2026-12-25 (owner: "run on this acc and test progression, keep combat stuff off since its still too weak"; "default config should not use instant converter"), 1.1.11:
+BJDHC1, 28 bees, config "Blue Alt", 16.7M honey; everything in Combat was off already except Fight Field Mobs (standing still when a mob comes), which stays on.
+- It sat on the Brave Guard for good: that takes 3 Stingers, and `Materials` counted "Vicious Bee, mobs" as within reach although every hunt was off. What only a fight drops (`FIGHTS`: Stinger, Coconut) can be got to only while that
+  fight is on, or a dispenser gives it. With it the goal became the Elite Blue Guard at once (tried live in the running copy). That mobs drop Stingers was a guess. The game SELLS them: 10 tickets each (`workspace.Shops.StingerShop`), a
+  Magic Bean 20, a Gumdrop 1; nothing of ours spends tickets on that (they are what the Tabby Bee is saved for, 500), the owner has not been asked for it.
+- A hive nobody owns shows 50 cells, open and "Empty" (read live), and so does the own one until its bees arrive after the claim. In that moment an egg "for an empty cell" would go onto a bee. `Hive.ready()` (claimed, and as many bees as
+  the stats know) is asked before anything goes into a cell: Auto Progression, Hive builder, Basic bees, egg hatcher, bee roller. Use it for new ones. It has not been seen to happen in the game.
+- Buy Royal Jelly (`progression.buyjelly`) is off by default, so the goal waited for 3 Royal Jelly (0.9M honey); the owner asked why it cannot buy it: on in "Blue Alt" since then.
+- Solid things in the fields (owner: "cactus field has the portal thing which blocks the way, u can off its collision or go around"): the farmer walks straight at tokens. The arch of the 15 Bee Gate (`Gates["15 Bee Gate"].Frame`) has
+  CollisionFidelity Box, so it is a solid box of 55 x 18 studs, 13 of them in the Cactus Field. `Game/Clearings.lua` makes such things passable (CanCollide false on this client, through `Overrides`, given back on unload) when a field is
+  first farmed: `FieldDecos`, `Decorations.Misc`, the arches of gates, the portals. NOT the doors of gates, `Decorations.Stump` (floor of the Stump Field, reaches into Pineapple Patch), `Decorations.30BeeZone` (a hill), walls, fences: all
+  read live, field by field. Offline scene `archway` (1.1.9 fetches 1 of 8 tokens under the arch, now 8).
+- Instant Converter is off in the shipped defaults, as it was; "Blue Alt" had it on (set by Claude on 2026-12-23) and is off now.
+Offline: scenes `nofights`, `arriving` (all fail on 1.1.9: 40 eggs used on a hive still arriving, 11 of them on bees).
+Seen live for the first time: `Games/BSS/Loader.lua` picks the beta for that account and starts it in 3.2 s; a whole Memory Match by itself (3 pairs); the sprinkler of 1.1.9 stands at the first try, in two fields; the field trial there.
+
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".
 

@@ -12,6 +12,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local GameModules = require("Game/GameModules")
 local Player = require("Game/Player")
 
 local Hive = {}
@@ -176,6 +177,34 @@ function Hive.beeCount()
         end
     end
     return count
+end
+
+-- Bees by the player's stats, which are there before the hive is claimed; nil when they cannot be read.
+function Hive.knownBees()
+    local stats = GameModules.stats()
+    if not stats then
+        return nil
+    end
+    local count = 0
+    for _, column in pairs(type(stats.Honeycomb) == "table" and stats.Honeycomb or {}) do
+        for _, bee in pairs(type(column) == "table" and column or {}) do
+            count += type(bee) == "table" and bee.Type ~= nil and 1 or 0
+        end
+    end
+    return count
+end
+
+--[[
+    True once the own hive shows all bees it holds. To be asked before anything is put into a cell: a hive
+    nobody owns has 50 cells that are open and "Empty" (seen in the game), and the own one is such a hive until
+    its bees arrive after it was claimed. An egg for an empty cell would go onto a bee.
+]]
+function Hive.ready()
+    if not Hive.owned() then
+        return false
+    end
+    local known = Hive.knownBees()
+    return known ~= nil and Hive.beeCount() >= known
 end
 
 -- Pollen stored in the player's hive balloon (0 when there is none).

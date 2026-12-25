@@ -18,6 +18,9 @@ local Remotes = require("Game/Remotes")
 local EggHatcher = {}
 
 local function step()
+    if not Hive.ready() then
+        return
+    end
     local empty = Hive.emptyCells()
     if #empty == 0 then
         Logger.info("Egg hatcher: no empty cells left")

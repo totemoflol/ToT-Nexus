@@ -1289,6 +1289,9 @@ function AutoProgression.cycle()
     if not Remotes.connected() then
         setStatus("Disconnected from the server")
         return nil
+    elseif not Hive.ready() then
+        setStatus("Waiting for your hive")
+        return nil
     end
     eventBees()
     local stats = GameModules.stats()
@@ -1356,8 +1359,10 @@ function AutoProgression.cycle()
         buyJelly(view, beesPrice)
         local crafting, material = craft(view)
         if entry == view.goal and entry.missing then
+            local order = Blender.order()
+            local now = order and (order.Recipe == material and "crafting %s" or "%s is next at the Blender") or "crafting %s"
             setStatus(("Auto Progression (%s): Missing %s%s"):format(entry.item, missingText(entry),
-                crafting == entry.item and (" (crafting %s)"):format(material) or ""))
+                crafting == entry.item and (" (" .. now .. ")"):format(material) or ""))
             logOnce(statusText)
         else
             setStatus(("Saving for %s (%s / %s honey)"):format(entry.item, Util.formatNumber(Player.honey()), Util.formatNumber(entry.price.honey)))

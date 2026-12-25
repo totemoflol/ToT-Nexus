@@ -114,6 +114,7 @@ return {
     "Game/Bugs",
     "Game/Calm",
     "Game/Characters",
+    "Game/Clearings",
     "Game/Data",
     "Game/Dodge",
     "Game/Effects",

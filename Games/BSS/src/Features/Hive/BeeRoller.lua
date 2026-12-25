@@ -70,6 +70,9 @@ local function finish(message, success)
 end
 
 local function step()
+    if Hive.owned() and not Hive.ready() then
+        return true -- its bees are still arriving
+    end
     local x, y = Config.get("hive.cellx"), Config.get("hive.celly")
     local cell = Hive.cellAt(x, y)
     if not cell then

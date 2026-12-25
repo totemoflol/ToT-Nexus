@@ -13,6 +13,9 @@
     the first one that can be got to without planters or quests. An item short of Honeysuckle used to
     send the farmer to its other ingredients for days without coming any closer.
 
+    What only a fight drops can be got to while that fight is switched on: with everything in Combat off the
+    Brave Guard and its three Stingers were the goal for good, and all behind it waited.
+
     Seen in the game: Blueberries in Pine Tree Forest, Pineapples in Pineapple Patch, Strawberries in
     Strawberry Field. The other fields here are the ones the game names after them or of that colour.
 ]]
@@ -26,6 +29,7 @@ local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
 local Hive = require("Game/Hive")
+local Toys = require("Game/Toys")
 
 local Materials = {}
 
@@ -37,10 +41,12 @@ local FIELDS = {
     Pineapple = { "Pineapple Patch" },
 }
 local ELSEWHERE = { -- comes in along the way
-    Stinger = "Vicious Bee, mobs",
-    Coconut = "coconuts, crab",
     RoyalJelly = "dispenser, tokens",
     MagicBean = "tickets, quests",
+}
+local FIGHTS = { -- dropped by one that has to be switched on
+    Stinger = { "Vicious Bee", "combat.killvicious" },
+    Coconut = { "Coconut Crab", "combat.killcrab" },
 }
 -- material -> its token's name (Game/TokenKinds)
 Materials.TOKENS = {
@@ -79,16 +85,29 @@ function Materials.fieldOfToken(name)
     return nil
 end
 
+-- Where a material that no field gives comes from, as text, and whether that brings any now. nil: not known.
+local function elsewhere(material)
+    local fight, dispenser = FIGHTS[material], Materials.DISPENSERS[material]
+    if material == "RoyalJelly" and JellyShop.on() then
+        return "shop, dispenser", true
+    elseif not fight then
+        return ELSEWHERE[material], ELSEWHERE[material] ~= nil
+    elseif Config.get(fight[2]) == true then
+        return fight[1], true
+    elseif dispenser and Toys.exists(dispenser) and not Toys.blockedReason(dispenser) then
+        return "dispenser", true
+    end
+    return fight[1] .. " (off)", false
+end
+
 -- Reads game modules: only from loops, never while the tabs are built. What a field gives comes
 -- first, then what is missing most.
 function Materials.rows(materials, stats)
     local rows = {}
     for material, missing in pairs(Blender.shortages(materials, stats)) do
         if not Blender.craftable(material) then
-            local field, elsewhere = fieldFor(material), ELSEWHERE[material]
-            if material == "RoyalJelly" and JellyShop.on() then
-                elsewhere = "shop, dispenser"
-            end
+            local field = fieldFor(material)
+            local source, brings = elsewhere(material)
             local vial = string.find(material, "Vial$") ~= nil
             local have = GameModules.itemCount(material)
             table.insert(rows, {
@@ -97,9 +116,9 @@ function Materials.rows(materials, stats)
                 need = have + missing,
                 missing = missing,
                 field = field,
-                where = field or elsewhere or vial and "Nectar Condenser" or "planters, quests",
-                reach = field ~= nil or elsewhere ~= nil
-                    or Config.get(vial and "toys.nectarcondenser" or "planters.enabled") == true,
+                where = field or source or vial and "Nectar Condenser" or "planters, quests",
+                reach = field ~= nil or brings
+                    or source == nil and Config.get(vial and "toys.nectarcondenser" or "planters.enabled") == true,
             })
         end
     end
