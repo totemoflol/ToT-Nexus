@@ -182,7 +182,10 @@ do
     set("game.waterwalk", true)
     SIM.run(3)
     SIM.check(("walk on water: stands on it (y %.1f)"):format(body.Position.Y), body.Position.Y > -12 and body.Position.Y < -5 and sea.CanCollide == false)
-    local floor = workspace.ToTWaterFloor:FindFirstChild("Floor")
+    local floor = workspace.ToTWaterFloor
+    body.CFrame = CFrame.new(2120, -8.8, 60)
+    SIM.run(1)
+    SIM.check("the floor goes along", body.Position.Y > -10 and (floor.Position - body.Position).Magnitude < 25)
     body.CFrame = CFrame.new(2000, -20, 0)
     SIM.run(0.05)
     SIM.check("well below it lets the character through", floor.CanCollide == false)
