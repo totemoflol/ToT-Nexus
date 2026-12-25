@@ -29,7 +29,7 @@ return function(window)
         elseif stats.ready > 0 and stats.reachable == 0 then
             now:Set(("%d gifts can be opened, none within the game's reach (%d studs): walk closer"):format(stats.ready, 9), "Caution")
         elseif stats.ready > 0 then
-            local pace = stats.giftPace and Config.get("opener.smart") and (", the game takes one every %.2f s"):format(stats.giftPace) or ""
+            local pace = stats.giftRate > 0 and (", the game takes %.1f a second"):format(stats.giftRate) or ""
             now:Set(("Opening %d gifts%s"):format(stats.ready, pace), "Good")
         elseif gifts > 0 then
             now:Set(("%d gifts targeted, waiting until they can be opened"):format(gifts), "Caution")

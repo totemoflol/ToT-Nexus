@@ -12,13 +12,13 @@
     - The box a gift turns into is opened in the moment it arrives (PlayerModels.ChildAdded), not at the next look.
     - First presses go before repeats: a gift or box that was never pressed is sent first, then the ones still there after
       REPEAT_AFTER seconds are sent again.
-    - The game's own reach goes first (Gifts.inReach: 9 studs from the head, as its interaction script allows): the gifts and boxes
-      within it are pressed before the rest of the circle, nearest first, and paced presses only go farther when none within it
-      waits. A press the server turns down for distance may still use up its turn.
-    - Smart Pacing (`opener.smart`, Features/OpenPace.lua): when the server takes gifts (or boxes) one at a time although many were
-      pressed, the opener learns its pace and sends one press of that kind per interval, to the one pressed longest ago,
-      instead of pressing every one again: repeats only queue up behind the server or restart its wait.
-    What the server takes is measured either way (stats giftRate, boxRate, giftPace, boxPace) and written to the log every
+    - The game's own reach goes first (Gifts.inReach: 9 studs from the head, as its interaction script allows): only the gifts and
+      boxes within it are pressed while any of them is left, nearest first; the rest of the circle after. A press the server
+      turns down for distance may still use up its turn.
+    - Smart Pacing (`opener.smart`, Features/OpenPace.lua) finds out how the server takes the presses (all at once, a queue, one at
+      a time dropping the rest, or a wait that every press restarts) and presses the way that server is fastest with; off =
+      everything again every REPEAT_AFTER seconds. Checked offline against all four (Research/BSS/tools/sim, test `lumber`).
+    What the server takes is measured either way (stats giftRate, boxRate, giftMode, boxMode) and written to the log every
     REPORT_EVERY seconds while it runs.
     All sends share one budget of `opener.persecond` a second, spent frame by frame, so a pile of hundreds never floods the
     connection.
@@ -60,6 +60,7 @@ local Opener = {
 local running = false
 local sender = nil
 local index = {} -- model -> part: every gift and loose box in PlayerModels (any owner)
+local arrived = setmetatable({}, { __mode = "k" }) -- model -> os.clock() it came into PlayerModels (0: it was there before)
 local indexConnections = nil
 local watched = {} -- gift -> { connection, gone, lastTry, pressed }
 local boxTries = {} -- box -> last open time
@@ -72,9 +73,9 @@ local pending = {} -- model -> { kind, at }: paced presses not answered yet
 local setAside = setmetatable({}, { __mode = "k" }) -- model -> until
 local report = { at = 0, sent = 0, gifts = 0, boxes = 0 }
 
--- The kind is sent one at a time at the server's pace.
-local function paced(kind)
-    return Config.get("opener.smart") and paces[kind]:interval() ~= nil
+-- A new item may be pressed the moment it is there (not while the presses are spaced out).
+local function instant(kind)
+    return not Config.get("opener.smart") or paces[kind]:mode() ~= "spaced"
 end
 
 local function wantedNames()
@@ -147,7 +148,11 @@ local function taken(kind, model)
     local now = os.clock()
     local press = pending[model]
     pending[model] = nil
-    local line = paces[kind]:accepted(now, waitingCount(kind, model), press ~= nil and now - press.at <= OpenPace.CONFIRM)
+    local at = kind == "gift" and Opener.pressedAt[model] or boxTries[model]
+    if at and now - at < OpenPace.CONFIRM * 2 then
+        paces[kind]:answered(now - at) -- from the last press to gone
+    end
+    local line = paces[kind]:accepted(now, waitingCount(kind, model), press ~= nil and now - press.at <= paces[kind]:confirm())
     if line then
         Logger.info("Ball Opener: " .. line .. (Config.get("opener.smart") and "" or " (Smart Pacing is off, so everything is still sent at once)"))
     end
@@ -155,22 +160,25 @@ end
 
 -- Boxes ------------------------------------------------------------------------------------------------------------------
 
-local function nearOpened(part)
+-- A box that came after a gift right beside it was pressed: what that gift turned into. A box that lay there before (bought in a
+-- shop, say) never counts, however near.
+local function nearOpened(box, part)
+    local came = arrived[box] or 0
     for _, spot in ipairs(openedSpots) do
-        if (spot.position - part.Position).Magnitude <= BOX_NEAR then
+        if came >= spot.pressed - 0.05 and (spot.position - part.Position).Magnitude <= BOX_NEAR then
             return true
         end
     end
     return false
 end
 
--- Only boxes from gifts are opened, never a box bought in a shop: its contents are a ball, or it lies where a gift was opened.
+-- Only boxes from gifts are opened, never a box bought in a shop: its contents are a ball, or it came where a gift was opened.
 local function fromOpenedGift(box, part)
     local name = box:FindFirstChild("PurchasedBoxItemName")
     if name and tostring(name.Value):find("Ball$") then
         return true
     end
-    return nearOpened(part)
+    return nearOpened(box, part)
 end
 
 local function openBox(interacted, box, now)
@@ -206,12 +214,13 @@ local function boxArrived(box, part)
         if not running or not box.Parent or boxTries[box] or not Gifts.mine(box) then
             return
         end
-        if not fromOpenedGift(box, part) or not (inDomain(part) or nearOpened(part)) then
+        if not fromOpenedGift(box, part) or not (inDomain(part) or nearOpened(box, part)) then
             return
         end
         local interacted = Gifts.remote("ClientInteracted")
-        if interacted and tokens >= 1 and not paced("box") then
+        if interacted and tokens >= 1 and instant("box") then
             openBox(interacted, box, os.clock())
+            paces.box:sent(os.clock())
         end
     end)
 end
@@ -238,6 +247,7 @@ local function classify(model)
 end
 
 local function added(model)
+    arrived[model] = os.clock()
     if classify(model) then
         return
     end
@@ -309,18 +319,20 @@ local function watch(gift, part)
         entry.button = child
         entry.lastTry = 0
         entry.pressed = false
-        local proxy = running and tokens >= 1 and not paced("gift") and Gifts.remote("RemoteProxy")
+        local proxy = running and tokens >= 1 and instant("gift") and Gifts.remote("RemoteProxy")
         if proxy then
             entry.lastTry = os.clock()
+            entry.firstPress = entry.firstPress or entry.lastTry
             entry.pressed = true
             send(proxy, gift, child)
+            paces.gift:sent(entry.lastTry)
         end
     end)
     entry.gone = gift.AncestryChanged:Connect(function(_, parent)
         if parent == nil then
             if entry.pressed then
                 Opener.stats.giftsOpened += 1
-                table.insert(openedSpots, { position = part.Position, at = os.clock() })
+                table.insert(openedSpots, { position = part.Position, at = os.clock(), pressed = entry.firstPress or os.clock() })
                 taken("gift", gift)
             end
             forget(gift)
@@ -411,12 +423,21 @@ local function scan()
     end
     stats.giftRate, stats.boxRate = paces.gift:rate(now), paces.box:rate(now)
     stats.giftPace, stats.boxPace = paces.gift:interval(), paces.box:interval()
+    stats.giftMode, stats.boxMode = paces.gift:mode(), paces.box:mode()
+    if running then
+        for kind, pace in pairs(paces) do
+            local line = pace:update(now, waitingCount(kind))
+            if line then
+                Logger.info("Ball Opener: " .. line .. (Config.get("opener.smart") and "" or " (Smart Pacing is off: all are still pressed together)"))
+            end
+        end
+    end
     if running and now - report.at >= REPORT_EVERY then
         local sent = stats.sent - report.sent
         if sent > 0 then
             local function pace(kind)
-                local every = paces[kind]:interval()
-                return every and ("one every %.2f s%s"):format(every, paced(kind) and "" or ", not used") or "all at once"
+                local mode, every = paces[kind]:mode(), paces[kind]:interval()
+                return mode .. (every and (" every %.2f s"):format(every) or "") .. (Config.get("opener.smart") and "" or ", not used")
             end
             Logger.info(("Ball Opener: %d presses in %d s, the game took %d gifts and %d boxes (gifts %s, boxes %s)"):format(
                 sent, math.floor(now - report.at + 0.5), stats.giftsOpened - report.gifts, stats.boxesOpened - report.boxes, pace("gift"), pace("box")))
@@ -425,12 +446,12 @@ local function scan()
     end
 end
 
--- The sender: first presses, then repeats, as long as the budget lasts -------------------------------------------------
+-- The sender ---------------------------------------------------------------------------------------------------------
 
--- Paced presses not answered within OpenPace.CONFIRM: the item waits a moment, the pace may slow down.
+-- A spaced press not answered in time: the item waits a moment, the presses are spaced out more.
 local function checkPending(now)
     for model, press in pairs(pending) do
-        if now - press.at > OpenPace.CONFIRM then
+        if now - press.at > paces[press.kind]:confirm() then
             pending[model] = nil
             if model.Parent then
                 paces[press.kind]:missed(now)
@@ -440,55 +461,85 @@ local function checkPending(now)
     end
 end
 
--- The item of the kind pressed longest ago (never pressed first, nearest first among equals) that is not waiting for an answer;
--- one within the game's reach whenever there is one (the list has those first).
-local function pick(list, kind, now)
-    local best, bestTry = nil, math.huge
-    for _, item in ipairs(list) do
-        local model = item.model
-        if best and best.reach and not item.reach then
-            break
+-- When the item was pressed last (0: never), or nil when it cannot be pressed (a gift without its button).
+local function lastTryOf(kind, model)
+    if kind == "gift" then
+        local entry = watched[model]
+        local button = entry and entry.button
+        if button and button.Parent == model then
+            return entry.lastTry, not entry.pressed
         end
-        if model.Parent and not pending[model] and (setAside[model] or 0) <= now then
-            local try = nil
-            if kind == "gift" then
-                local entry = watched[model]
-                if entry and entry.button and entry.button.Parent == model then
-                    try = entry.lastTry
-                end
-            else
-                try = boxTries[model] or 0
-            end
-            if try and try < bestTry then
-                best, bestTry = item, try
-            end
-        end
+        return nil
     end
-    return best
+    local last = boxTries[model]
+    return last or 0, last == nil
 end
 
--- One press of the kind when its interval has passed.
-local function pacedStep(kind, now, proxy, interacted)
-    local pace = paces[kind]
-    if tokens < 1 or not pace:due(now) then
+local function press(kind, model, now, remote, spaced)
+    if kind == "gift" then
+        local entry = watched[model]
+        entry.lastTry = now
+        entry.firstPress = entry.firstPress or now
+        entry.pressed = true
+        send(remote, model, entry.button)
+    else
+        openBox(remote, model, now)
+    end
+    if spaced then
+        pending[model] = { kind = kind, at = now }
+    end
+    paces[kind]:sent(now)
+end
+
+-- The presses of one kind this frame, the way the server wants them (Features/OpenPace.lua). The list has the items within the
+-- game's reach first; the rest of the circle is only pressed when none within it is left.
+local function sendKind(kind, list, now, remote)
+    if not remote or not list[1] then
         return
     end
-    if kind == "gift" and proxy then
-        local item = pick(Opener.inRange.gifts, "gift", now)
-        if item then
-            local entry = watched[item.model]
-            entry.lastTry = now
-            entry.pressed = true
-            pending[item.model] = { kind = "gift", at = now }
-            send(proxy, item.model, entry.button)
-            pace:sent(now)
+    local pace = paces[kind]
+    local mode = Config.get("opener.smart") and pace:mode() or "parallel"
+    local near = list[1].reach
+    if mode == "stream" or mode == "spaced" then
+        if tokens < 1 or not pace:due(now) then
+            return
         end
-    elseif kind == "box" and interacted then
-        local item = pick(Opener.inRange.boxes, "box", now)
-        if item then
-            pending[item.model] = { kind = "box", at = now }
-            openBox(interacted, item.model, now)
-            pace:sent(now)
+        local best, bestTry = nil, math.huge
+        for _, item in ipairs(list) do
+            if near and not item.reach then
+                break
+            end
+            local model = item.model
+            if model.Parent and not pending[model] and (setAside[model] or 0) <= now then
+                local try = lastTryOf(kind, model)
+                if try and try < bestTry then
+                    best, bestTry = item, try
+                end
+            end
+        end
+        if best then
+            press(kind, best.model, now, remote, mode == "spaced")
+        end
+        return
+    end
+    -- probe, all at once, queue: every item not pressed yet now; repeats as the mode allows
+    local again = mode == "parallel" and REPEAT_AFTER or (mode == "queue" and pace:repeatAfter(now)) or nil
+    for pass = 1, again and 2 or 1 do
+        for _, item in ipairs(list) do
+            if tokens < 1 then
+                return
+            end
+            if near and not item.reach then
+                break
+            end
+            local model = item.model
+            local try, fresh = nil, false
+            if model.Parent then
+                try, fresh = lastTryOf(kind, model)
+            end
+            if try and ((pass == 1 and fresh) or (pass == 2 and not fresh and now - try >= again)) then
+                press(kind, model, now, remote, false)
+            end
         end
     end
 end
@@ -505,46 +556,8 @@ local function step(dt)
     if tokens < 1 then
         return
     end
-    local proxy = Gifts.remote("RemoteProxy")
-    local interacted = Config.get("opener.boxes") and Gifts.remote("ClientInteracted")
-    local giftPaced, boxPaced = paced("gift"), paced("box")
-    if boxPaced then
-        pacedStep("box", now, proxy, interacted)
-    end
-    if giftPaced then
-        pacedStep("gift", now, proxy, interacted)
-    end
-    local gifts, boxes = Opener.inRange.gifts, Opener.inRange.boxes
-    for _, repeats in ipairs({ false, true }) do
-        if proxy and not giftPaced then
-            for _, item in ipairs(gifts) do
-                if tokens < 1 then
-                    return
-                end
-                local entry = watched[item.model]
-                local button = entry and entry.button
-                if button and entry.pressed == repeats and now - entry.lastTry >= REPEAT_AFTER then
-                    if button.Parent == item.model then
-                        entry.lastTry = now
-                        entry.pressed = true
-                        send(proxy, item.model, button)
-                    end
-                end
-            end
-        end
-        if interacted and not boxPaced then
-            for _, item in ipairs(boxes) do
-                if tokens < 1 then
-                    return
-                end
-                local box = item.model
-                local last = boxTries[box]
-                if box.Parent and (last ~= nil) == repeats and now - (last or 0) >= REPEAT_AFTER then
-                    openBox(interacted, box, now)
-                end
-            end
-        end
-    end
+    sendKind("box", Opener.inRange.boxes, now, Config.get("opener.boxes") and Gifts.remote("ClientInteracted"))
+    sendKind("gift", Opener.inRange.gifts, now, Gifts.remote("RemoteProxy"))
 end
 
 function Opener.setEnabled(on)

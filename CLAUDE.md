@@ -173,6 +173,19 @@ arrives (PlayerModels.ChildAdded); never-pressed gifts and boxes go before repea
 second of it at once; `opener.rate` before 1.0.3). Gifts and boxes are kept in an index (ChildAdded / ChildRemoved), looked over every 0.1 s. The domain (1.0.3, owner)
 is a flat circle round the character on what it stands on (distance across the ground, at most 12 studs above or below): fill, edge, turning arcs, a pulse
 (CylinderHandleAdornments on the terrain); every targeted gift has an outline and a diamond marker (green ready, white waiting, yellow box, bigger for 0.35 s after a press).
+OFFLINE TEST 2026-12-25 (owner: "I cant keep opening gifts, can u simulate it offline"): `Research/BSS/tools/sim/tests/lumber.luau` runs the script on a plot with
+24 teal gifts against a stand-in server: MODEL parallel / cooldown (one per GAP, presses meanwhile dropped) / reset (dropped presses restart the wait) / queue (every
+press waits in a line), SHARED (gifts and boxes one limit), REACH (+ CONSUME: a far press uses the turn), WHITE (button later), SMART = false, BUILD = an older commit
+(run.py adds 2193f7d = 1.0.3). 8 cases are in the round. The mock got CylinderHandleAdornment and SelectionBox (they were missing). Times for 24 gifts, GAP 0.4:
+1.0.3 / 1.0.7: parallel 0.3 / 0.3 s, cooldown 11.8 / 11.6, queue 9.5 / 9.5 (764 / 48 presses), shared queue 62 / 19.0, reset STUCK / 21.2, shared reset STUCK / 40.6,
+reach that counts STUCK / 11.6, shared cooldown 23.6 / 21.5. Found offline: 1.0.3-1.0.6 opened a box bought in a shop lying among the gifts (a box near an opened
+gift counted); now only a box that came after the gift beside it was pressed. The owner saw 1.0.3 open gifts one by one, so the real server is not "reset" (1.0.3 would
+have opened one): most likely cooldown or queue. NOT known which; 1.0.7 NOT run in the game.
+Smart Pacing since 1.0.7 (`Features/OpenPace.lua`, per kind, learned for the session): probe (each new item pressed once, no repeats) -> two taken within 0.06 s =
+parallel (all again every 0.15 s); three taken one by one = queue (no repeats while anything of any kind is taken; then after max(2 s, 4 x gap)); no second one within
+1.2 s while nothing of any kind is taken = stream (one press every 0.04 s to the item pressed longest ago); a stream with nothing taken for 2.5 s = spaced (one press per
+interval, 0.5 s at first, x0.92 per taken press, x1.5 per press not answered in 2.5 x the usual answer time; one interval and one clock for gifts and boxes together;
+the other kind follows into spaced). Only items within the game's reach are pressed while any is left. The 1.0.5 notes below describe the first version.
 Owner 2026-12-25 on 1.0.3: "it only opens one at a time". The client already sent every ready gift in one frame, so the server takes them one by one (its code is not
 visible; how it limits is not known). Smart Pacing (1.0.5, `opener.smart`, default on, `Features/OpenPace.lua`): accepts (gift or box gone) are noted with how many others
 waited; 5 gaps one at a time = the server's pace (median x 0.9), then ONE press of that kind per interval to the item pressed longest ago (5% shorter per taken press, 25%
@@ -187,7 +200,7 @@ first back) and only within about 38 studs of the character (lost at 38.5). An i
 the distance is not known. Never touch the save slot: `LoadSaveClient` kicks and logs "Exploit" when its value is changed. No game script kicks for idling, so the
 long-session disconnect is Roblox's 20 minutes (Anti AFK: Idled + a click every 4 min).
 Seen live 2026-12-25: 1.0.3 loads from main, the circle's six parts lie on the floor at the feet (y 0.18 on a floor at 0.1). The owner ran the opener himself on teal
-gifts (one at a time, his report). NOT run in the game: Smart Pacing (1.0.5), reach first (1.0.6), the markers, the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
+gifts (one at a time, his report). NOT run in the game: Smart Pacing (1.0.5, rebuilt in 1.0.7), reach first (1.0.6), the markers, the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
 loaded once in the game (2026-12-25, BJDHC1) with the opener off; three teal gifts were dragged by hand to a spot 12.8 studs from the rest for the owner's test.
 
 ## The badge (2026-12-23, owner)
