@@ -209,7 +209,8 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
     Read and tried live (BJDHC1, one hatchet for $12): the heads of `Game/Shop.lua` and `Game/Cashier.lua` say how shelves, counters and cashiers work. A shelf box is handed over like any item (Owner = the player for some 4 s), put on the counter it is
     sold with "Initiate", 0.35 s, "ConfirmPurchase", the player standing anywhere; it stays in this client's hands and goes to the player with one PivotTo. Open box works for tools.
     NEVER call `NPCDialog.PlayerChatted` without the cashier's ID: Claude did once, the server script failed on it ("attempt to index nil with 'ChattedFuntion'") and no shop answered that player any more until a rejoin.
-    Offline (test `shopping`): 0.7 s a box with full shelves. NOT tried live: the whole Auto Buy, the phantom, which gap the cashier really wants, how fast shelves refill, whether shops sell outside their hours, whether two cashiers can be paid at once
+    Offline (test `shopping`): 0.7 s a box with full shelves. Live (BJDHC1, the modules by commit 9cbee18): 120 items listed in 4 ms; the phantom (camera, walking, jumping, the real character held at the shop, back to the phantom's place); cashier known after 0.6 s, a hatchet fetched and on
+    the counter 0.2 s later, then no answer (that account's shops were still locked by the mistake above), given up after 10 s, no money gone. NOT tried live: a purchase by the feature itself, bringing it, Open Boxes in it, whether a rejoin unlocks the shops, which gap the cashier really wants, how fast shelves refill, whether shops sell outside their hours, whether two cashiers can be paid at once
     (that would be the way to a faster Truck Buy, which is a placeholder now: carrying in bulk wins nothing, the cashier takes one box at a time).
   Bans: the client only calls `Interaction.Ban` for unlocking `Region_MazeCave` parts; it kicks for a changed save slot value and when `Interaction.Ban` is removed. Also confirmed there: `workspace.Properties.*.Owner / OriginSquare`, `Player.CurrentSaveSlot`.
 - `Tabs/Gifts.lua` (owner, 2026-12-25: a temporary tab, "auto gift opener, like the previous one"): Gift Opener, the old Ball Opener (`Features/Opener.lua`, `OpenPace.lua`, `RangeView.lua`, `Game/Gifts.lua`). Off at every start except after an
@@ -222,7 +223,7 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
   The cleaner presses the game's delete button first (`DestroyStructure:FireServer(item)`, as ItemInfoClient does) and drops a die out of the map when that does nothing; whole circle, with Ignore Range also what came out of opened gifts, never
   dice lying elsewhere. Since 2.0.12 (owner: "if it gets out of range for deletions make it teleport") the character is put beside dice it cannot delete from afar, clears that spot and is put back; dice out of opened gifts are
   fetched wherever they rolled, also without Ignore Range. Offline only (the owner had left): whether the button takes dice, from how far, and how far the server takes gift presses is NOT known. Asked for again in one go: at most 150 gifts are looked at together (7,219 there).
-- `Tabs/Settings.lua`: window, Anti AFK, updates.
+- `Tabs/Settings.lua`: window, Anti AFK, updates. Auto update is always on, no switch (owner, 2026-12-25).
 Offline: test `lumber` (also BLIND = true: no isnetworkowner): the numbers, 12 of 12 items stay on a stand-in server that does what is measured below. NOT run live: 2.0.x, this version of the item teleport.
 Not wanted from Claude here: dupes, save slots, other players' items or plots.
 

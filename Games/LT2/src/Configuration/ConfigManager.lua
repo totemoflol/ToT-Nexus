@@ -58,7 +58,7 @@ local DEFAULTS = {
 
     ["misc.antiafk"] = true,
 
-    ["ui.autoupdate"] = true, -- start a new version from GitHub by itself (Loading/VersionWatch)
+    ["ui.autoupdate"] = true, -- no longer read: auto update is always on; kept so old files stay valid
     ["ui.theme"] = "ToT",
     ["ui.animatedbg"] = true,
     ["ui.toggleicon"] = "ToT Hub",

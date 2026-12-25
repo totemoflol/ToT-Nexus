@@ -113,7 +113,7 @@ return function(launcher)
             if app.updateNow then
                 return true
             end
-            return Config.get("ui.autoupdate") and not Config.get("fly.enabled") and not ExpandView.isOpen() and not AutoBuy.running() -- off: Settings > Update Now starts it
+            return not Config.get("fly.enabled") and not ExpandView.isOpen() and not AutoBuy.running() -- always on otherwise (owner: no switch for it)
         end,
         Handover = function()
             return { Hidden = not window.Visible, Minimized = window.Minimized }

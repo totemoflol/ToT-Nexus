@@ -247,7 +247,8 @@ local function payer(mine)
             end
             mine.talking = false
             if mine.going and os.clock() - mine.last > SILENT then
-                finish(mine, "The cashier does not sell it." .. closedHint(store))
+                local hint = closedHint(store)
+                finish(mine, "The cashier does not answer." .. (hint ~= "" and hint or " If no shop does, rejoin the game"))
             end
         end
         task.wait(0.03)
