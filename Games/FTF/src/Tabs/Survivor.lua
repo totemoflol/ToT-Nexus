@@ -18,15 +18,15 @@ return function(window)
     farm:AddFeature({
         Text = "Autofarm",
         Flag = "farm.enabled",
-        Tooltip = "Hacks the computers one after another, answers the timing checks, then opens an exit and escapes. Normal walks there by pathfinding, Blatant tweens through walls",
+        Tooltip = "Hacks the computers one after another, answers the timing checks, then opens an exit and escapes. Normal walks there by pathfinding, Blatant flies the same way along the corridors",
         Detail = function()
             return ("%s, %s"):format(Config.get("farm.mode"), Autofarm.status)
         end,
         Settings = function(page)
-            page:AddChoice({ Text = "Mode", Options = { "Normal", "Blatant" }, Flag = "farm.mode", Tooltip = "Normal walks (pathfinding through windows, vents and doors). Blatant tweens in a straight line through walls. Also used by the Free buttons" })
-            page:AddSlider({ Text = "Tween Speed", Flag = "farm.tweenspeed", Min = 16, Max = 100, Step = 2, Suffix = " studs/s", Tooltip = "Blatant only. Your walk is 16. Faster is more likely to be noticed by the game; where that starts is not known" })
+            page:AddChoice({ Text = "Mode", Options = { "Normal", "Blatant" }, Flag = "farm.mode", Tooltip = "Normal walks (pathfinding through windows, vents and doors). Blatant flies along the same corridors (through doors, windows and vents without stopping). Also used by the Free buttons" })
+            page:AddSlider({ Text = "Tween Speed", Flag = "farm.tweenspeed", Min = 16, Max = 100, Step = 2, Suffix = " studs/s", Tooltip = "Blatant only. Your walk is 16, the default 24. Faster is more likely to be noticed by the game; where that starts is not known" })
             page:AddSwitch({ Text = "Escape When Done", Flag = "farm.escape", Tooltip = "Once every computer is hacked: open the nearest exit and go through" })
-            page:AddSwitch({ Text = "Avoid Beast", Flag = "farm.avoid", Tooltip = "Leaves computers within 50 studs of the beast for later. Blatant: when it comes within 40 studs, goes straight up onto the roof (or into the air) and back to the same computer once it is 55 studs away. Normal: stops at 25 studs and walks to another computer, or as far from it as it can" })
+            page:AddSwitch({ Text = "Avoid Beast", Flag = "farm.avoid", Tooltip = "Leaves computers within 50 studs of the beast for later. Blatant: when it comes within 40 studs (on the way or at a computer), goes straight up into the ceiling (or into the air) and on to the same computer once it is 50 studs away. Normal: stops at 25 studs and walks to another computer, or as far from it as it can" })
             page:AddSwitch({ Text = "Anti Slow", Flag = "farm.antislow", Tooltip = "Never slower than your normal walk while the Autofarm runs, for example after a jump through a window. Crawling stays slow" })
         end,
     })

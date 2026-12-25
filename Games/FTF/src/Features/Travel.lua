@@ -75,19 +75,42 @@ local function standPoint(position)
     return floor and floor + Vector3.new(0, 3, 0) or position
 end
 
+local function beastPosition()
+    local beast = Facility.beast()
+    local theirs = beast and beast ~= Players.LocalPlayer and Facility.root(beast)
+    return theirs and theirs.Position or nil
+end
+
+local function describe(steps)
+    local counts = {}
+    for _, step in ipairs(steps) do
+        if step.kind then
+            counts[step.kind] = (counts[step.kind] or 0) + 1
+        end
+    end
+    local text = #steps .. " steps"
+    for kind, count in pairs(counts) do
+        text ..= (", %d %s"):format(count, kind:lower())
+    end
+    return text
+end
+
 --[[
-    Flights (Blatant), forced: nothing stops them, ceilings and floors included. Before every physics step (Stepped)
-    the root is put on the next point of the straight line (`farm.tweenspeed` studs a second, at most 0.1 s of it per
-    frame, so a freeze is no jump) and its velocity is set to the flight's own: the physics step then carries it on
-    to about where the next frame puts it, so nothing is pulled back and forth. The old tween set the CFrame after
-    the physics step with the velocity at zero, and the Humanoid (Running / Freefall, standing up) fought it every
-    frame: the stutter. Now the Humanoid is in the Physics state (it does nothing by itself) and every part of the
-    character is non-colliding while flying. A physics-driven version (AlignPosition, 2026-12-25) was smooth but got
-    held back by ceilings in the game, so it is not used. Consecutive flights (a hover, then down to a computer)
-    keep the same flight, no drop in between; a hover holds the spot every frame until the next flight or land().
+    Flights (Blatant), forced: nothing stops them, ceilings and floors included. The flight follows a line of points
+    (a route along the corridors from Game/NavGrid, or one straight leg) with its corners rounded. Before the frame is
+    drawn and before every physics step the root is put on the spot of that moment (`farm.tweenspeed` studs a second,
+    at most 0.1 s of it per frame, so a freeze is no jump) and its velocity is set to the flight's own, so the physics
+    step carries it on to about where the next frame puts it. The facing turns towards the way it flies, smoothly.
+    The Humanoid is in the Physics state (it does nothing by itself) and no part of the character collides meanwhile.
+    Measured live 2026-12-25 (lobby, 30 studs/s, 18 studs up through the ceiling and back): 29.7-30.1 studs/s per
+    frame after physics, 27.4-32.4 on screen. The old tween (CFrame after physics, velocity zero, the Humanoid
+    fighting it) stuttered; a physics-driven one (AlignPosition) got held back by ceilings. Consecutive flights (a
+    hover, then on) keep the same flight, no drop in between; a hover holds its spot until the next flight or land().
 ]]
 local SENT_BACK = 30 -- studs off the flight's own spot after a physics step = the game put the character elsewhere
 local MAX_FRAME = 0.1 -- s of flight per frame at most
+local ROUND = 3 -- studs: corners of a route are rounded off over this much on each side
+local TURN = 10 -- how fast the facing follows the way it flies (per second, exponential)
 
 local flight = nil -- the flight while one runs or holds: see startFlight
 
@@ -115,13 +138,38 @@ function Travel.land()
     end
 end
 
--- Facing on the ground plane only (no tilt).
+-- Facing on the ground plane only (no tilt), or nil for a (nearly) vertical direction.
 local function yaw(look)
     local flat = Vector3.new(look.X, 0, look.Z)
-    return flat.Magnitude > 0.01 and CFrame.lookAt(Vector3.zero, flat) or CFrame.identity
+    return flat.Magnitude > 0.05 and CFrame.lookAt(Vector3.zero, flat) or nil
 end
 
--- One frame of the flight, before physics.
+-- The points with their corners rounded: each inner corner becomes a short curve (quadratic, 4 pieces) that starts
+-- and ends up to ROUND studs before and after it. Pure: points in, points out.
+local function rounded(points)
+    if #points < 3 then
+        return points
+    end
+    local out = { points[1] }
+    for i = 2, #points - 1 do
+        local a, corner, b = points[i - 1], points[i], points[i + 1]
+        local into, outOf = corner - a, b - corner
+        local r = math.min(ROUND, into.Magnitude / 2, outOf.Magnitude / 2)
+        if r < 0.3 then
+            table.insert(out, corner)
+        else
+            local p0, p2 = corner - into.Unit * r, corner + outOf.Unit * r
+            for k = 0, 4 do
+                local t = k / 4
+                table.insert(out, p0 * (1 - t) ^ 2 + corner * (2 * (1 - t) * t) + p2 * t ^ 2)
+            end
+        end
+    end
+    table.insert(out, points[#points])
+    return out
+end
+
+-- One frame of the flight (before drawing and before physics).
 local function drive(current)
     local now = os.clock()
     local dt = math.min(now - current.last, MAX_FRAME)
@@ -136,13 +184,42 @@ local function drive(current)
         return
     end
     local speed = math.max(Config.get("farm.tweenspeed"), 1)
-    current.along = math.min(current.length, current.along + speed * dt)
-    local at = current.from + current.direction * current.along
-    local moving = current.length - current.along > 0.05
-    current.spot = at
-    root.CFrame = CFrame.new(at) * current.facing
-    root.AssemblyLinearVelocity = moving and current.direction * speed or Vector3.zero
+    local path, at = current.path, current.at
+    current.along = math.min(current.total, current.along + speed * dt)
+    local i = current.segment
+    while i < #path - 1 and at[i + 1] <= current.along do
+        i += 1
+    end
+    current.segment = i
+    local span = at[i + 1] - at[i]
+    local spot = span > 0 and path[i]:Lerp(path[i + 1], math.clamp((current.along - at[i]) / span, 0, 1)) or path[i + 1]
+    local direction = span > 0 and (path[i + 1] - path[i]) / span or Vector3.zero
+    local moving = current.total - current.along > 0.05
+    local wanted = moving and yaw(direction)
+    if wanted then
+        current.facing = current.facing:Lerp(wanted, math.min(1, dt * TURN))
+    end
+    current.spot = spot
+    root.CFrame = CFrame.new(spot) * current.facing
+    root.AssemblyLinearVelocity = moving and direction * speed or Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
+end
+
+local function setPath(current, points)
+    local path, at = { current.root.Position }, { 0 }
+    for _, point in ipairs(points) do
+        local length = (point - path[#path]).Magnitude
+        if length > 0.05 then
+            table.insert(path, point)
+            table.insert(at, at[#at] + length)
+        end
+    end
+    if #path == 1 then -- already there: hold the spot
+        table.insert(path, path[1])
+        table.insert(at, 0)
+    end
+    current.path, current.at, current.total = path, at, at[#at]
+    current.along, current.segment, current.last = 0, 1, os.clock()
 end
 
 local function startFlight(root, human)
@@ -156,10 +233,9 @@ local function startFlight(root, human)
             collide[part] = part.CanCollide
         end
     end
-    local current = {
-        root = root, human = human, collide = collide, facing = yaw(root.CFrame.LookVector),
-        from = root.Position, direction = Vector3.zero, length = 0, along = 0, last = os.clock(), spot = root.Position,
-    }
+    local current = { root = root, human = human, collide = collide, spot = root.Position,
+        facing = yaw(root.CFrame.LookVector) or CFrame.identity }
+    setPath(current, {})
     -- Before the frame is drawn and before physics. Measured live: with Stepped alone the drawn speed jumped between
     -- 12 and 46 studs/s at a setting of 30 (0, 1 or 2 physics steps a frame carry it on by the velocity); placed again
     -- before drawing, the screen shows the spot of that moment.
@@ -180,24 +256,24 @@ local function startFlight(root, human)
     return current
 end
 
--- Flies the root to `goal` (a root position). keep: it holds the spot after arriving (a hover). True when there.
-local function fly(goal, stop, keep)
+-- Flies the root along the points (root positions) to the last one. keep: it holds the last spot after arriving
+-- (a hover). True when there.
+local function fly(points, stop, keep)
     local root, human = body()
-    if not root then
+    if not root or #points == 0 then
         return false
     end
+    local goal = points[#points]
     local current = startFlight(root, human)
-    local offset = goal - root.Position
-    current.from, current.length, current.along, current.last = root.Position, offset.Magnitude, 0, os.clock()
-    current.direction = offset.Magnitude > 0.01 and offset.Unit or Vector3.zero
-    if Vector3.new(offset.X, 0, offset.Z).Magnitude > 1 then -- face the way it flies; straight up or down keeps it
-        current.facing = yaw(offset)
-    end
+    setPath(current, rounded({ root.Position, table.unpack(points) }))
     current.spot = root.Position
     local arrived = false
     while true do
+        if stop and stop() then -- asked every frame, before the first one too
+            break
+        end
         RunService.Heartbeat:Wait()
-        if flight ~= current or not root.Parent or human.Health <= 0 or (stop and stop()) then
+        if flight ~= current or not root.Parent or human.Health <= 0 then
             break
         end
         local off = (root.Position - current.spot).Magnitude
@@ -205,7 +281,7 @@ local function fly(goal, stop, keep)
             Logger.info(("Travel: the game moved the character %d studs, flight stopped"):format(math.floor(off)))
             break
         end
-        if current.along >= current.length and (root.Position - goal).Magnitude <= 1 then
+        if current.along >= current.total and (root.Position - goal).Magnitude <= 1 then
             arrived = true
             break
         end
@@ -216,9 +292,44 @@ local function fly(goal, stop, keep)
     return arrived
 end
 
--- Flies to stand on the floor under the spot, through walls, and lands. stop(): give up. True when it got there.
+-- Flies straight to stand on the floor under the spot, through walls, and lands. True when it got there.
 function Travel.tween(position, stop)
-    return fly(standPoint(position), stop, false)
+    return fly({ standPoint(position) }, stop, false)
+end
+
+-- The route of a Blatant flight: along the corridors (Game/NavGrid, the walk's planner: doors, windows and vents
+-- are flown through) at root height, or straight when it is short or no route is found.
+local ROUTE_FROM = 12 -- studs: shorter trips go straight
+local function route(goal)
+    local root = body()
+    if not root or (goal - root.Position).Magnitude < ROUTE_FROM then
+        return { goal }
+    end
+    NavLinks.ensure(Facility.map())
+    local ok, steps, why = pcall(NavGrid.plan, root.Position, goal, { beast = beastPosition(), yield = function()
+        task.wait()
+    end })
+    if not ok or not steps then
+        Travel.lastRoute = "flying straight: " .. tostring(ok and why or steps)
+        return { goal }
+    end
+    Travel.lastRoute = "flying " .. describe(steps)
+    local points = {}
+    for _, step in ipairs(steps) do
+        table.insert(points, step.position + Vector3.new(0, 3, 0))
+    end
+    points[#points] = goal
+    return points
+end
+
+-- Flies along the corridors to stand at the spot, and lands. stop() is asked every frame. True when it got there.
+function Travel.fly(position, stop)
+    local goal = standPoint(position)
+    local points = route(goal)
+    if stop and stop() then
+        return false
+    end
+    return fly(points, stop, false)
 end
 
 --[[
@@ -263,15 +374,14 @@ end
 
 -- Flies to the spot and holds it there until the next flight or Travel.land().
 function Travel.hide(position, stop)
-    return fly(position, stop, true)
+    return fly({ position }, stop, true)
 end
 
 -- Is a hover holding the character at that spot (within 2 studs)?
 function Travel.holding(position)
     local current = flight
-    return current ~= nil and current.root.Parent ~= nil and current.along >= current.length
-        and (current.from + current.direction * current.length - position).Magnitude < 2
-        and (current.root.Position - position).Magnitude < 4
+    return current ~= nil and current.root.Parent ~= nil and current.along >= current.total
+        and (current.path[#current.path] - position).Magnitude < 2 and (current.root.Position - position).Magnitude < 4
 end
 
 local function beastDistance(root)
@@ -347,26 +457,6 @@ local function cross(kind, human, root, target, stop, from)
     return walkTo(human, root, target, stop)
 end
 
-local function beastPosition()
-    local beast = Facility.beast()
-    local theirs = beast and beast ~= Players.LocalPlayer and Facility.root(beast)
-    return theirs and theirs.Position or nil
-end
-
-local function describe(steps)
-    local counts = {}
-    for _, step in ipairs(steps) do
-        if step.kind then
-            counts[step.kind] = (counts[step.kind] or 0) + 1
-        end
-    end
-    local text = #steps .. " steps"
-    for kind, count in pairs(counts) do
-        text ..= (", %d %s"):format(count, kind:lower())
-    end
-    return text
-end
-
 local function pathTo(position, stop)
     local goal = Travel.floor(position) or position
     for _ = 1, REPATHS do
@@ -413,7 +503,7 @@ function Travel.to(position, stop)
         return true
     end
     if Config.get("farm.mode") == "Blatant" then
-        Travel.tween(position, stop)
+        Travel.fly(position, stop)
         return Travel.near(position, REACH + 1)
     end
     Travel.land() -- a hover left from Blatant: the Humanoid cannot walk in the Physics state

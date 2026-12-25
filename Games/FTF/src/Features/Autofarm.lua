@@ -7,10 +7,11 @@
     ExitDoorTrigger, PodTrigger) sets the stat OnTrigger; E then starts its action and the game goes on by itself
     while the character stays. Hacking shows the timing check now and then: Auto Skill Check answers it (it runs
     while the autofarm does, also with its own switch off).
-    Travel (Features/Travel.lua): Blatant = flight through walls, Normal = pathfinding. With Avoid Beast, Blatant
-    goes straight up onto the roof (or into the air) when the beast comes within 40 studs, waits there until it is
-    55 studs away and comes back to the same computer (owner, 2026-12-25: a long flight to another computer gets him
-    kicked); Normal leaves at 25 studs for another computer or as far from the beast as it can walk.
+    Travel (Features/Travel.lua): Blatant = flight along the corridors (the walk's route, flown), Normal = walking it.
+    With Avoid Beast, Blatant breaks off a trip, a hack or an exit the moment the beast is within 40 studs (asked every
+    frame), goes straight up into the ceiling / onto the roof (or into the air), waits until the beast is 50 studs away
+    and comes back to the same computer (owner, 2026-12-25: a long flight to another computer gets him kicked);
+    Normal leaves at 25 studs for another computer or as far from the beast as it can walk.
 
         Autofarm.setEnabled(on)  Autofarm.freeNearest()  Autofarm.freeAll()  Autofarm.status
 ]]
@@ -25,6 +26,7 @@ local TaskManager = require("Core/TaskManager")
 local Travel = require("Features/Travel")
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 
 local BEAST_NEAR_COMPUTER = 50 -- studs: such a computer is left for later (Avoid Beast)
 local BEAST_TOO_CLOSE = 25 -- studs: stop and go elsewhere (Avoid Beast)
@@ -131,16 +133,27 @@ local function byDistance(list, position, at)
     return list
 end
 
--- Stands in the trigger, presses E and waits for done(). Returns true, or false and why.
-local function useTrigger(trigger, done, stop, limit)
-    if not Travel.to(trigger.Position, stop) then
-        return false, "could not get there"
+-- Stands in the trigger, presses E and waits for done(). Returns true, or false and why. interrupt (optional) is
+-- asked every frame on the way and while it works: true = break off now, why "beast".
+local function useTrigger(trigger, done, stop, limit, interrupt)
+    local function beast()
+        return interrupt ~= nil and interrupt()
+    end
+    if not Travel.to(trigger.Position, function()
+        return stop() or beast()
+    end) then
+        if beast() then
+            return false, "beast"
+        end
+        return false, stop() and "stopped" or "could not get there"
     end
     local player = me()
     local started = os.clock()
     while Facility.stat(player, "OnTrigger") ~= true do
         if stop() then
             return false, "stopped"
+        elseif beast() then
+            return false, "beast"
         end
         if os.clock() - started > 1.5 then
             -- standing in it already gives no new touch: out and in again
@@ -153,13 +166,15 @@ local function useTrigger(trigger, done, stop, limit)
             break
         end
         Travel.hold(trigger.Position)
-        task.wait(0.1)
+        RunService.Heartbeat:Wait()
     end
     Input.pressE()
     local lastPress, began = os.clock(), os.clock()
     while not done() do
         if stop() then
             return false, "stopped"
+        elseif beast() then
+            return false, "beast"
         elseif os.clock() - began > limit then
             return false, "took too long"
         end
@@ -172,7 +187,7 @@ local function useTrigger(trigger, done, stop, limit)
             Input.pressE()
             lastPress = os.clock()
         end
-        task.wait(0.1)
+        RunService.Heartbeat:Wait() -- every frame: the beast is noticed at once
     end
     return true
 end
@@ -226,46 +241,59 @@ local function flee(stop)
 end
 
 --[[
-    Blatant with Avoid Beast: when the beast comes, straight up onto the roof over the character (or into the air
-    where there is none, Travel.hideSpot) instead of a long flight across the map to another computer. It stays up
-    there, however long, until the beast is HIDE_SAFE studs away from `spot` (across the ground) for HIDE_CALM s,
-    then the caller flies back down to the same computer: never to another one because of the beast (owner,
-    2026-12-25). True then; false only when stop() (round over, switched off, frozen ...) or there is no character.
+    Blatant with Avoid Beast: when the beast comes within range (on the way along the corridors or at a computer, asked
+    every frame), straight up into the ceiling, onto the roof over the character (or into the air where there is
+    none, Travel.hideSpot), instead of a long flight across the map to another computer. It stays up there, however
+    long, until the beast is HIDE_SAFE studs (across the ground) from where it hid and from where it is going, for
+    HIDE_CALM s; then straight back down to where it hid from, and the caller goes on to the same computer: never to
+    another one because of the beast (owner, 2026-12-25). True then; false only when stop() (round over, switched
+    off, frozen ...) or there is no character.
 ]]
-local HIDE_SAFE = 55 -- studs across the ground between the beast and the spot to come back to
-local HIDE_CALM = 2 -- s the beast has to stay that far
+local HIDE_SAFE = 50 -- studs across the ground: out of range (40) with a margin, so it does not hide again at once
+local HIDE_CALM = 1 -- s the beast has to stay that far
 
 local function hidingWorks()
     return Config.get("farm.mode") == "Blatant" and Config.get("farm.avoid")
 end
 
-local function hide(spot, stop)
+local function across(a, b)
+    return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude
+end
+
+local function hide(target, stop)
+    local down = myPosition()
     local up, kind = Travel.hideSpot()
-    if not up then
+    if not up or not down then
         return false
     end
-    say(kind == "roof" and "Beast close: on the roof" or "Beast close: up in the air")
-    Logger.info(("Autofarm: beast close, hiding %d studs up (%s)"):format(math.floor(up.Y - (myPosition() or up).Y), kind))
+    say(kind == "roof" and "Beast close: in the ceiling" or "Beast close: up in the air")
+    Logger.info(("Autofarm: beast close, hiding %d studs up (%s)"):format(math.floor(up.Y - down.Y), kind))
     local calm = nil
     while not stop() do
         if not Travel.holding(up) and not Travel.hide(up, stop) then
-            task.wait(0.2) -- the flight up broke off (the game moved the character): again from where it is
+            task.wait(0.1) -- the flight up broke off (the game moved the character): again from where it is
         else
             local beast = beastAt()
-            local away = not beast or Vector3.new(beast.X - spot.X, 0, beast.Z - spot.Z).Magnitude >= HIDE_SAFE
-            if away then
+            if not beast or (across(beast, down) >= HIDE_SAFE and across(beast, target) >= HIDE_SAFE) then
                 calm = calm or os.clock()
                 if os.clock() - calm >= HIDE_CALM then
-                    return true
+                    say("Beast gone, going on")
+                    Travel.tween(down, stop) -- straight back down, then on along the corridors
+                    return not stop()
                 end
             else
                 calm = nil
             end
-            task.wait(0.2)
+            RunService.Heartbeat:Wait() -- every frame
         end
     end
     Travel.land() -- no hovering left behind
     return false
+end
+
+-- Blatant with Avoid Beast: break off a trip or a hack the moment the beast is within range.
+local function beastInterrupt()
+    return hidingWorks() and beastTooClose()
 end
 
 local function hack(computer, stop)
@@ -279,11 +307,11 @@ local function hack(computer, stop)
             repeat
                 say("Hacking a computer")
                 ok, why = useTrigger(trigger, function()
-                    return hackedState(computer.model) or beastTooClose()
-                end, stop, HACK_LIMIT)
+                    return hackedState(computer.model) or (not hidingWorks() and beastTooClose())
+                end, stop, HACK_LIMIT, beastInterrupt)
                 hidden = false
-                if ok and not hackedState(computer.model) and hidingWorks() and not stop() then
-                    hidden = hide(trigger.Position, stop) -- true: the beast went away, back down to this computer
+                if why == "beast" then
+                    hidden = hide(trigger.Position, stop) -- true: the beast went away, on to this computer
                     if not hidden then
                         return false -- stopped: not this computer's fault, it is not skipped
                     end
@@ -345,8 +373,11 @@ local function escape(stop)
         say("Opening the exit")
         local ok, why = useTrigger(trigger, function()
             return exitOpen(exit.model)
-        end, stop, OPEN_LIMIT)
-        if not ok then
+        end, stop, OPEN_LIMIT, beastInterrupt)
+        if why == "beast" then
+            hide(trigger.Position, stop) -- then the next pass tries this exit again
+            return
+        elseif not ok then
             Logger.info("Autofarm: exit not opened, " .. why)
             if why ~= "stopped" then
                 skipped[exit.model] = os.clock() + UNREACHABLE_FOR
