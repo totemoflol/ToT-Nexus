@@ -455,7 +455,7 @@ MODULES["Configuration/Version"] = function(...)
     Games/FTF/Version.lua (written by Research/build.py)
     The number of Games/FTF/Main.lua. Copies that are running read this file on GitHub and restart into a new
     version (Games/BSS/src/Loading/VersionWatch.lua), so both go to the main branch together.
-    Build: d03ca8770c5bb165
+    Build: 6da203ef1aaebfcb
 ]]
 
 return "1.0.13"
@@ -1754,6 +1754,13 @@ local function beastInterrupt()
     return hidingWorks() and beastTooClose()
 end
 
+-- No computer is needed any more (ComputersLeft 0): seen live 2026-12-25, the farmer went on typing at a computer that
+-- no longer counted after another survivor had finished the last one ("FIND AN EXIT").
+local function allDone()
+    local left = Facility.round().computersLeft
+    return left ~= nil and left <= 0
+end
+
 local function hack(computer, stop)
     local triggers = byDistance(Facility.triggers(computer.model, "ComputerTrigger"), myPosition(), function(part)
         return part.Position
@@ -1765,7 +1772,7 @@ local function hack(computer, stop)
             repeat
                 say("Hacking a computer")
                 ok, why = useTrigger(trigger, function()
-                    return hackedState(computer.model) or (not hidingWorks() and beastTooClose())
+                    return hackedState(computer.model) or allDone() or (not hidingWorks() and beastTooClose())
                 end, stop, HACK_LIMIT, beastInterrupt)
                 hidden = false
                 if why == "beast" then
@@ -1779,6 +1786,8 @@ local function hack(computer, stop)
                 Autofarm.hacked += 1
                 Logger.info("Autofarm: computer hacked")
                 return true
+            elseif ok and allDone() then -- the others finished the last one needed: on to the exit
+                return false
             elseif ok then -- the beast came (Normal mode)
                 skipped[computer.model] = os.clock() + SKIP_FOR
                 say("Beast close, going to another computer")
