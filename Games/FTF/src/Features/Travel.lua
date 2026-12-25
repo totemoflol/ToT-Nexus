@@ -113,6 +113,7 @@ local ROUND = 3 -- studs: corners of a route are rounded off over this much on e
 local TURN = 10 -- how fast the facing follows the way it flies (per second, exponential)
 
 local flight = nil -- the flight while one runs or holds: see startFlight
+local flightCount = 0 -- names the render step of each flight
 
 -- Ends the flight (or hover): collisions back, no velocity, the Humanoid falls and stands up by itself.
 -- Safe to call at any time.
@@ -169,8 +170,13 @@ local function rounded(points)
     return out
 end
 
--- One frame of the flight (before drawing and before physics).
+-- One placement of the flight: before the camera, before physics and after physics, every frame. A root found far
+-- from where the last placement and the flight's own speed can have taken it was moved by the game: the flight
+-- stops there (`current.moved`) instead of pulling it back.
 local function drive(current)
+    if current.moved then
+        return
+    end
     local now = os.clock()
     local dt = math.min(now - current.last, MAX_FRAME)
     current.last = now
@@ -184,6 +190,11 @@ local function drive(current)
         return
     end
     local speed = math.max(Config.get("farm.tweenspeed"), 1)
+    local off = (root.Position - current.spot).Magnitude
+    if off > SENT_BACK + speed * MAX_FRAME then
+        current.moved = off
+        return
+    end
     local path, at = current.path, current.at
     current.along = math.min(current.total, current.along + speed * dt)
     local i = current.segment
@@ -236,19 +247,27 @@ local function startFlight(root, human)
     local current = { root = root, human = human, collide = collide, spot = root.Position,
         facing = yaw(root.CFrame.LookVector) or CFrame.identity }
     setPath(current, {})
-    -- Before the frame is drawn and before physics. Measured live: with Stepped alone the drawn speed jumped between
-    -- 12 and 46 studs/s at a setting of 30 (0, 1 or 2 physics steps a frame carry it on by the velocity); placed again
-    -- before drawing, the screen shows the spot of that moment.
-    local before = RunService.RenderStepped:Connect(function()
+    -- Placed on the line of the moment three times a frame. Measured live: with Stepped alone the drawn speed jumped
+    -- between 12 and 46 studs/s at a setting of 30 (0, 1 or 2 physics steps a frame carry it on by the velocity); with
+    -- a RenderStepped connection too, at 17 FPS (BJDHC2) the state after physics still jumped between 11 and 60 at 24.
+    -- So: right before the camera (BindToRenderStep, so the camera follows the spot that is drawn), before physics,
+    -- and after physics (what the server gets and the next frame starts from).
+    flightCount += 1
+    local bind = "ToTFlight" .. flightCount
+    RunService:BindToRenderStep(bind, Enum.RenderPriority.Camera.Value - 1, function()
         drive(current)
     end)
     local stepped = RunService.Stepped:Connect(function()
         drive(current)
     end)
+    local after = RunService.Heartbeat:Connect(function()
+        drive(current)
+    end)
     current.drive = {
         Disconnect = function()
-            before:Disconnect()
+            pcall(RunService.UnbindFromRenderStep, RunService, bind)
             stepped:Disconnect()
+            after:Disconnect()
         end,
     }
     pcall(human.ChangeState, human, Enum.HumanoidStateType.Physics)
@@ -276,9 +295,8 @@ local function fly(points, stop, keep)
         if flight ~= current or not root.Parent or human.Health <= 0 then
             break
         end
-        local off = (root.Position - current.spot).Magnitude
-        if off > SENT_BACK then
-            Logger.info(("Travel: the game moved the character %d studs, flight stopped"):format(math.floor(off)))
+        if current.moved then
+            Logger.info(("Travel: the game moved the character %d studs, flight stopped"):format(math.floor(current.moved)))
             break
         end
         if current.along >= current.total and (root.Position - goal).Magnitude <= 1 then
