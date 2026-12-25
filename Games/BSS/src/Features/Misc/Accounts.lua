@@ -85,7 +85,7 @@ local function report(closed)
         at = os.time(),
         started = startedAt,
         state = closed and "closed" or lost and "lost" or Runner.isPaused() and "stopped" or Runner.current() and "busy" or "idle",
-        status = lost or Runner.status(),
+        status = lost or Autofarm.statusText(),
         field = FarmState.farming() and Autofarm.currentField() or nil,
         chosen = chosenField,
         honey = Player.honey(),

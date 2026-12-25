@@ -19,6 +19,7 @@ local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Logger = require("Core/Logger")
 local Util = require("Core/Util")
+local FarmState = require("Features/Farming/FarmState")
 local FieldTrial = require("Features/Farming/FieldTrial")
 local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
@@ -38,6 +39,7 @@ FieldChoice.Options = { FieldChoice.OWN, FieldChoice.BEST, "Best Blue Field", "B
 local LOOK_SECONDS = 5
 
 local lookAt, chosen, chosenMode, said = 0, nil, nil, nil
+local trying = false -- the field is one of a trial
 local text = "" -- for the tab; game modules may not be asked while it is drawn
 
 local function open(field, bees)
@@ -81,6 +83,7 @@ end
 -- The field, the line for the tab and the one for the log.
 local function pick(mode)
     local color = mode:match("^Best (%a+) Field$")
+    trying = false
     local power, colors, hive = readHive()
     local bees = math.max(Hive.beeCount(), hive and hive.bees or 0) -- the stats know them before the hive is claimed
     local ranked = {}
@@ -102,6 +105,7 @@ local function pick(mode)
         return field, field and ("Now: %s (%s)"):format(field, why) or "No field is open to your hive", ("%s is open to your hive"):format(tostring(field))
     end
     local field, try, tries = FieldTrial.choose(ranked, hive)
+    trying = try ~= nil
     if try then
         return field, ("Trying the best fields, %d of %d: %s"):format(try, tries, field), ("trying %s, %d of %d (%s)"):format(field, try, tries, why)
     end
@@ -129,6 +133,17 @@ function FieldChoice.field()
         end
     end
     return chosen or own
+end
+
+-- Why this field, in a word or two (Autofarm.reason).
+function FieldChoice.reason()
+    local mode = Config.get(FieldChoice.Flag)
+    if mode == FieldChoice.OWN or chosen == nil then
+        local route = FarmState.routeField ~= nil and Config.get("progression.enabled") == true
+            and FarmState.routeField == Config.get("autofarm.field1")
+        return route and "Route" or "Your Pick"
+    end
+    return trying and "Testing" or mode == FieldChoice.BEST and "Best Field" or (mode:gsub(" Field$", ""))
 end
 
 -- What it chose, for the tab; "" while the player chooses.

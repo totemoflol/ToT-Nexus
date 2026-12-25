@@ -63,6 +63,7 @@ local Toys = require("Game/Toys")
 local Blender = require("Features/Progression/Blender")
 local JellyShop = require("Features/Progression/JellyShop")
 local Materials = require("Features/Progression/Materials")
+local FarmState = require("Features/Farming/FarmState")
 
 local AutoProgression = {}
 
@@ -1355,6 +1356,7 @@ function AutoProgression.cycle()
     local beesIndex, beesStatus, beesPrice = nil, nil, nil -- the bee goal still being worked on
     local function done(index, item)
         currentIndex, workingOn = index, index and { step = index, item = item } or nil
+        FarmState.routeField = field
         if field and Config.get("autofarm.field1") ~= field then
             Logger.info("Auto Progression: farming " .. field)
             Config.setLocal("autofarm.field1", field) -- this account's own

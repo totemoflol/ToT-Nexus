@@ -101,7 +101,7 @@ return function(window)
     local converting = Widgets.meter(balance, "Converting")
 
     refresh = function()
-        local text = Runner.status()
+        local text = Autofarm.statusText()
         local field = tostring(Autofarm.currentField() or "")
         local known = field ~= "" and string.find(text, field, 1, true) ~= nil
         now:Set(text, Runner.isPaused() and "Caution" or Runner.current() and "Good" or "Disabled", not known and field or "")

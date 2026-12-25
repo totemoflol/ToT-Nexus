@@ -2189,6 +2189,9 @@ owner's word). View Progress says why a cheaper item is passed over ("can't get 
 - Seen live with the switches on (BJDHC1): a Mantis down in 16 s without a scratch; 7 Stingers in about 15 minutes (from which of them was not seen), so the goal became the Mondo Belt Bag by itself. NOT seen live: the new
   fight (1.1.18 runs there, but no Vicious Bee was hunted since). Offline scene `thorns` (the same pattern of circles) at 5, 14 and 30 FPS: 0 or 1 hits, no death.
 
+Why this field, 2026-12-25 (owner: "i want it to show a reason like Farming Cactus Field (Quest) or (Materials)"): title bar, Mini Status, Home and Accounts show `Autofarm.statusText()`: Quest, Materials, Badge, Sprout, Boosted, Guiding Star,
+Crab Is Up, Accounts Tab, Route, Best Field / Best Blue ..., Testing (field trial), Safer Field, Other Is Locked, Your Pick. `Runner.status()` stays plain: features compare it. A new `FarmState.setOverride` source needs a word in `REASONS` (Autofarm.lua). Offline scene `reason`.
+
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".
 

@@ -2872,6 +2872,32 @@ function SCENES.badgeorder()
 end
 
 -- Field Choice with the hive, collector and speeds of a real account (28 bees, 2026-12-23/24)
+function SCENES.reason()
+    local Autofarm, FarmState = SIM.require("Features/Farming/Autofarm"), SIM.require("Features/Farming/FarmState")
+    local Safety = SIM.require("Features/Farming/Safety")
+    world.noMonsters = true
+    table.clear(world.badges)
+    SIM.settings("autofarm.field1=Clover Field;autofarm.fieldchoice=The Field Above;autofarm.leavedanger=true")
+    local function shown(text)
+        return SIM.runUntil(function()
+            return SIM.window().TitleBar.Text == text
+        end, 40)
+    end
+    SIM.check("the player's own field", shown("Farming Clover Field (Your Pick)"))
+    for source, word in pairs({ quest = "Quest", grind = "Materials", badges = "Badge" }) do
+        FarmState.setOverride(source, "Clover Field", 90)
+        SIM.check(word .. ": the same field, another reason", shown(("Farming Clover Field (%s)"):format(word)))
+        FarmState.clearOverride(source)
+    end
+    SIM.settings("autofarm.fieldchoice=Best For My Bees")
+    SIM.run(8)
+    local reason = Autofarm.reason(Autofarm.currentField())
+    SIM.check("chosen for the bees: " .. reason, reason == "Best Field" or reason == "Testing")
+    SIM.settings("autofarm.fieldchoice=The Field Above")
+    Safety.flee("Clover Field")
+    SIM.check("a lost fight", Autofarm.reason(Autofarm.currentField()) == "Safer Field")
+end
+
 function SCENES.fieldchoice()
     local Autofarm = SIM.require("Features/Farming/Autofarm")
     local FieldScore = SIM.require("Game/FieldScore")
