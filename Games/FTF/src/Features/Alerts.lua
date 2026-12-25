@@ -43,7 +43,8 @@ local KEEP_WHILE_PLANNING = 8 -- s it still counts while the next one is being s
 local REACH_UP = 13 -- studs from a floor to your feet it can still hit: its double jump (about 6.6) + body + hammer; a guess
 local DANGER_ETA, CLOSE_ETA = 3, 8 -- s by its route
 local TOUCHING = 8 -- studs: this close on the same level is danger, whatever the route says
-local CLOSE_ACROSS, CLOSE_LEVEL = 20, 8 -- studs across / up or down: for the lift that is close, whatever its route says
+local CLOSE_ACROSS, CLOSE_LEVEL = 30, 8 -- studs across / up or down: for the lift that is close, whatever its route says (20 until
+-- 2026-12-25: the beast came round a corner and was 20 studs away, 1 s, when the lift began)
 
 local Alerts = { beastDistance = nil, beastName = nil, reading = nil }
 local warned = false

@@ -115,7 +115,9 @@ local EASE_IN = 0.3 -- s from the slowest to full speed when a flight starts
 local EASE_OUT = 4 -- studs before the end where it slows down
 local SLOWEST = 0.3 -- of the speed, at the start and the very end
 local TURN = 10 -- how fast the facing follows the way it flies (per second, exponential)
-local LIFT_UP, LIFT_DOWN = 40, 20 -- studs a second the beast lift rises and comes down
+-- studs a second the beast lift rises and comes down. Up was 40: seen live 2026-12-25, the beast was 20 studs away when the
+-- lift began and hit the character 0.5 s later, 16 studs up of the 20 it needed.
+local LIFT_UP, LIFT_DOWN = 90, 20
 
 --[[
     Beast lift: `Travel.liftFor(spot)` (set by the Autofarm, nil = none) says how many studs above the route the root

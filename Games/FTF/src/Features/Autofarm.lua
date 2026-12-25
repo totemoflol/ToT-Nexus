@@ -313,6 +313,26 @@ end
 ]]
 local HIDE_MARGIN = 10 -- studs past Hide Range (`farm.hiderange`, 40) before coming down, so it does not go up again at once
 local HIDE_CALM = 1 -- s the beast has to stay that far
+--[[
+    A beast that camps (seen live 2026-12-25, Homestead: lifted over the same computer four times in 90 s; each time the
+    beast walked 50 studs off, waited for the character to come down and came back within 3 to 5 s; the fourth time it hit).
+    Each lift at the same place within CAMP_WINDOW s makes the next coming down harder: the beast must be CAMP_STEP studs
+    farther and stay away n^2 s (1, 4, 9 ... at most CAMP_CALM_MAX).
+]]
+local CAMP_WINDOW, CAMP_STEP, CAMP_CALM_MAX, CAMP_PLACE = 90, 20, 15, 12
+local liftsHere = {} -- { at = os.clock(), position = Vector3 } of recent lifts
+local function campCount(mine)
+    local count = 0
+    for i = #liftsHere, 1, -1 do
+        local entry = liftsHere[i]
+        if os.clock() - entry.at > CAMP_WINDOW then
+            table.remove(liftsHere, i)
+        elseif Vector3.new(entry.position.X - mine.X, 0, entry.position.Z - mine.Z).Magnitude < CAMP_PLACE then
+            count += 1
+        end
+    end
+    return count
+end
 local REACH_MARGIN = 8 -- studs over the beast's jumps that its hammer is assumed to reach: NOT measured, a guess
 -- The beast has the double jump too (the game's LocalPlayerScript gives it to every character; nothing there is for
 -- survivors only). Seen live 2026-12-25: knocked down while lifted about 19 studs over the beast's feet with one jump
@@ -343,11 +363,17 @@ local function watchBeast()
         -- by the beast's own way to the floor under you (Features/Alerts): a beast that is near in a straight line but
         -- has no way up to you, or a long way round, is no reason to go up (owner, 2026-12-25)
         local range, away = Config.get("farm.hiderange"), Alerts.threat()
+        local camped = math.max(campCount(Travel.ground or mine), 1) -- lifts here lately, this one counted
+        local downAt = range + HIDE_MARGIN + CAMP_STEP * (camped - 1)
+        local calm = math.min(HIDE_CALM * camped * camped, CAMP_CALM_MAX)
         if away < range then
+            if not lifting then
+                table.insert(liftsHere, { at = os.clock(), position = Travel.ground or mine })
+            end
             lifting, calmSince = true, nil
-        elseif lifting and away >= range + HIDE_MARGIN then
+        elseif lifting and away >= downAt then
             calmSince = calmSince or os.clock()
-            if os.clock() - calmSince >= HIDE_CALM then
+            if os.clock() - calmSince >= calm then
                 lifting, calmSince = false, nil
             end
         else
@@ -366,8 +392,9 @@ local function watchBeast()
             if os.clock() - liftShown > 0.25 then
                 liftShown = os.clock()
                 local reading = Alerts.reading
-                say(("Above the beast: %s (down at %d)"):format(reading and reading.short or
-                    ("%d studs"):format(math.floor(across(root.Position, mine))), range + HIDE_MARGIN))
+                say(("Above the beast: %s (down at %d%s)"):format(reading and reading.short or
+                    ("%d studs"):format(math.floor(across(root.Position, mine))), downAt,
+                    calm > HIDE_CALM and (", away %d s"):format(calm) or ""))
             end
         end
     end
