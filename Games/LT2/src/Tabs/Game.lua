@@ -29,7 +29,7 @@ return function(window)
     end)
 
     local water = tab:AddCard("Water")
-    water:AddSwitch({ Text = "Walk On Water", Flag = "game.waterwalk", Tooltip = "The water carries you and what you drive. Get above it first: from below you still come up through it" })
+    water:AddSwitch({ Text = "Walk On Water", Flag = "game.waterwalk", Tooltip = "You walk and drive on the water. If you are swimming you are lifted onto it" })
     water:AddSwitch({ Text = "Remove Water", Flag = "game.nowater", Tooltip = "Takes the water away for you: no floating and no drowning, you walk on the sea bed. Others still see it" })
 
     local travel = tab:AddCard("Teleport", true)

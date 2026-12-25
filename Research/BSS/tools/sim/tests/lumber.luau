@@ -185,7 +185,13 @@ do
     local floor = workspace.ToTWaterFloor:FindFirstChild("Floor")
     body.CFrame = CFrame.new(2000, -20, 0)
     SIM.run(0.05)
-    SIM.check("from below one comes up through it", floor.CanCollide == false)
+    SIM.check("well below it lets the character through", floor.CanCollide == false)
+    body.CFrame = CFrame.new(2000, -13, 0)
+    SIM.run(1)
+    SIM.check(("a swimmer is lifted onto it (y %.1f)"):format(body.Position.Y), body.Position.Y > -11 and floor.CanCollide)
+    body.CFrame = CFrame.new(2000, -13.5, 0) -- a hard landing goes in a little
+    SIM.run(0.05)
+    SIM.check("it stays solid when the character sinks in a little", floor.CanCollide)
     body.CFrame = home
     set("game.waterwalk", false)
     SIM.check("off: the floor is gone", workspace:FindFirstChild("ToTWaterFloor") == nil)
