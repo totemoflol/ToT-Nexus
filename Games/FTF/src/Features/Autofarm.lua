@@ -495,20 +495,30 @@ local function frozenTeammates()
     return list
 end
 
+-- Can the character be moved at all right now? Also during the settle after arriving, when no task starts yet: the
+-- beast lift must not wait for that (seen live 2026-12-25: the beast hit a freshly started copy in those 2 s).
+local function canMove()
+    local ok, why = canPlay()
+    return ok or why == "Round starting"
+end
+
 local function farmLoop()
     local function stop()
         return not running or rescuing or not canPlay()
+    end
+    local function moveStop()
+        return not running or rescuing or not canMove()
     end
     while running do
         local ok, why = canPlay()
         if rescuing then
             task.wait(0.5)
+        elseif lifting and canMove() then -- whatever it is doing between tasks: up out of reach until the beast is gone
+            Travel.tween(myPosition(), moveStop)
         elseif not ok then
             Travel.land() -- a hover from hiding is not left on while the round is over, you are frozen ...
             say(why)
             task.wait(0.5)
-        elseif lifting then -- whatever it is doing between tasks: up out of reach until the beast is gone
-            Travel.tween(myPosition(), stop)
         else
             local left = Facility.round().computersLeft
             if left and left > 0 then
