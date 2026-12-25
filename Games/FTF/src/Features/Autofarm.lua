@@ -89,10 +89,12 @@ local function canPlay()
         return false, "No character"
     elseif not inside then
         return false, "Waiting to be in the map"
+    elseif Facility.stat(player, "Ragdoll") == true then
+        -- before the settle: a downed body is never flown, also not by a copy that has just started (seen live
+        -- 2026-12-25: an update right after a hit flew the downed character around while the beast tied it up)
+        return false, "Down"
     elseif os.clock() - arrived < SETTLE then
         return false, "Round starting"
-    elseif Facility.stat(player, "Ragdoll") == true then
-        return false, "Down"
     end
     return true
 end
@@ -316,6 +318,10 @@ local function watchBeast()
     elseif was and not lifting then
         say(liftStatus or "Going on")
     end
+end
+
+Alerts.landing = function()
+    return Travel.ground -- the beast's way is asked to where the flight comes down, not to the roof it is over
 end
 
 Travel.liftFor = function(spot)
@@ -775,6 +781,27 @@ end
     lets the lift deal with it. 0 = no wait. The wait is a few short loop steps, so the lift is never held up.
 ]]
 local waitUntil = nil -- os.clock() when the next computer trip may start, nil = no wait running
+--[[
+    Down (owner, 2026-12-25: "when its down make it give up on tweening since its useless, wait until it gets up then
+    tween it to safe spot if close to beast"): while knocked down nothing moves (canPlay says "Down": no flight, no
+    lift, any flight is ended). When it is up again and the beast is Close or Danger by its way to you, it first goes
+    to the computer or exit farthest from the beast (Blatant flies, lifted where it has to), then waits there as
+    before the next computer.
+]]
+local wasDown = false
+
+local function dangerNow()
+    local reading = Alerts.reading
+    return reading ~= nil and (reading.danger == "Danger" or reading.danger == "Close")
+end
+
+-- Not a moment for a restart (Settings' updates wait for it): down, lifted, or the beast close by its way.
+function Autofarm.unsafe()
+    if not running then
+        return false
+    end
+    return lifting or Facility.stat(me(), "Ragdoll") == true or dangerNow()
+end
 local function delayDone(stop)
     local seconds = Config.get("farm.delay") or 0
     if seconds <= 0 then
@@ -813,7 +840,16 @@ local function farmLoop()
             task.wait(0.5)
         elseif lifting and canMove() then -- whatever it is doing between tasks: up out of reach until the beast is gone
             Travel.tween(myPosition(), moveStop)
+        elseif ok and wasDown then
+            wasDown = false
+            waitUntil = nil -- the safe spot first, then the usual wait
+            if dangerNow() then
+                say("Up again: away from the beast")
+                Logger.info("Autofarm: up again with the beast close, to a safe spot")
+                flee(stop)
+            end
         elseif not ok then
+            wasDown = why == "Down" or (wasDown and why == "Round starting")
             waitUntil = nil -- a new round, frozen, down: the wait starts over
             Travel.land() -- a hover from hiding is not left on while the round is over, you are frozen ...
             say(why)

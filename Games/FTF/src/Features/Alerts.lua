@@ -78,9 +78,15 @@ local function feetOf(character, root)
     return root.Position.Y - (human and human.HipHeight > 0 and human.HipHeight + root.Size.Y / 2 or 3)
 end
 
+-- Where you would stand: set by the Autofarm to the flight's spot on its route without the lift. Lifted over a ceiling,
+-- the floor under the character is the roof, which the beast never gets onto: asking its way to the roof made the lift
+-- end with the beast right below (seen live 2026-12-25, caught at the next computer).
+Alerts.landing = nil
+
 local function planRoute(beastRoot, mine, beast)
     planning = true
-    local from, at = beastRoot.Position, mine.Position
+    local ground = Alerts.landing and Alerts.landing()
+    local from, at = beastRoot.Position, ground or mine.Position
     task.spawn(function()
         local floorY = floorUnder(at)
         local walk, canReach = nil, nil

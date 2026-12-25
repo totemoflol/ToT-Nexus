@@ -123,6 +123,7 @@ local LIFT_UP, LIFT_DOWN = 40, 20 -- studs a second the beast lift rises and com
     and comes down again when it is 0. A flight that has reached its end waits above it until the lift is 0, then lands.
 ]]
 Travel.liftFor = nil
+Travel.ground = nil -- while a flight runs: its spot on the route this frame, without the lift (where it comes down)
 
 local flight = nil -- the flight while one runs or holds: see startFlight
 local flightCount = 0 -- names the render step of each flight
@@ -135,6 +136,7 @@ function Travel.land()
         return
     end
     flight = nil
+    Travel.ground = nil
     current.drive:Disconnect()
     for part, collide in pairs(current.collide) do
         if part.Parent then
@@ -222,6 +224,7 @@ local function drive(current)
     local span = at[i + 1] - at[i]
     local spot = span > 0 and path[i]:Lerp(path[i + 1], math.clamp((current.along - at[i]) / span, 0, 1)) or path[i + 1]
     local direction = span > 0 and (path[i + 1] - path[i]) / span or Vector3.zero
+    Travel.ground = spot
     local wantLift = Travel.liftFor and Travel.liftFor(spot) or 0
     current.liftTarget = wantLift
     local before = current.lift
