@@ -754,11 +754,14 @@ local function askBlender(view)
     end
     local function order(entry)
         for _, material in ipairs(entry.craft and entry.missing or {}) do
-            local ok, reason = Blender.want(material.Type, material.Amount, keep)
-            if ok then
-                return entry.item, material.Type
+            local lacking = material.Amount - Blender.making(material.Type)
+            if lacking > 0 then
+                local ok, reason = Blender.want(material.Type, lacking, keep)
+                if ok then
+                    return entry.item, material.Type
+                end
+                logOnce(("Auto Progression: cannot craft %s: %s"):format(material.Type, tostring(reason)))
             end
-            logOnce(("Auto Progression: cannot craft %s: %s"):format(material.Type, tostring(reason)))
         end
         return nil
     end
@@ -809,7 +812,10 @@ local function buyJelly(view, waiting)
         for _, row in ipairs(Materials.rows(goal.materials, GameModules.stats())) do
             all = row.material == "RoyalJelly" and row.missing or all
         end
-        if waiting < (JellyShop.cost(math.max(all, 1)) or 0) then
+        local cost = JellyShop.cost(math.max(all, 1)) or 0
+        if waiting < cost then
+            JellyShop.say(("the next hive slot or egg comes first: %s honey, the jelly for the %s takes %s"):format(
+                Util.formatNumber(waiting), Data.itemLabel(goal.item), Util.formatNumber(cost)))
             return
         end
     end
@@ -1371,10 +1377,17 @@ function AutoProgression.cycle()
         buyJelly(view, beesPrice)
         local crafting, material = craft(view)
         if entry == view.goal and entry.missing then
-            local order = Blender.order()
-            local now = order and (order.Recipe == material and "crafting %s" or "%s is next at the Blender") or "crafting %s"
+            local notes = {}
+            for _, lack in ipairs(entry.missing) do
+                if Blender.making(lack.Type) > 0 then
+                    table.insert(notes, "crafting " .. lack.Type)
+                end
+            end
+            if crafting == entry.item then
+                table.insert(notes, material .. " is next at the Blender")
+            end
             setStatus(("Auto Progression (%s): Missing %s%s"):format(entry.item, missingText(entry),
-                crafting == entry.item and (" (" .. now .. ")"):format(material) or ""))
+                #notes > 0 and (" (%s)"):format(table.concat(notes, ", ")) or ""))
             logOnce(statusText)
         else
             setStatus(("Saving for %s (%s / %s honey)"):format(entry.item, Util.formatNumber(Player.honey()), Util.formatNumber(entry.price.honey)))

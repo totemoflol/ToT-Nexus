@@ -183,7 +183,7 @@ function Materials.toFetch(needs, stats, craft)
     end
     -- Takes `amount` of `material` out of what is there, what fields give and what can be crafted of it.
     local function get(material, amount, depth)
-        local here = left[material] or tonumber(eggs[material]) or 0
+        local here = left[material] or (tonumber(eggs[material]) or 0) + Blender.making(material)
         left[material] = math.max(here - amount, 0)
         amount -= here
         if amount <= 0 then
@@ -206,7 +206,7 @@ function Materials.toFetch(needs, stats, craft)
         if fieldFor(need.Type) then
             get(need.Type, need.Amount, 0)
         else
-            local here = left[need.Type] or tonumber(eggs[need.Type]) or 0
+            local here = left[need.Type] or (tonumber(eggs[need.Type]) or 0) + Blender.making(need.Type)
             left[need.Type] = math.max(here - need.Amount, 0)
             for _ = 1, need.Amount - here do
                 if ahead <= 0 then

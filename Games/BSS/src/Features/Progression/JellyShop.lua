@@ -70,12 +70,17 @@ function JellyShop.canPay(most)
     return 0
 end
 
-local function say(text)
-    if text ~= statusText then
-        statusText = text
+local logged = nil -- the last text without its numbers
+
+local function say(text, always)
+    statusText = text
+    local plain = text:gsub("%d[%d%.,]*%a?", "#")
+    if always or plain ~= logged then
+        logged = plain
         Logger.info("Royal Jelly for crafting: " .. text)
     end
 end
+JellyShop.say = say
 
 function JellyShop.supply(short, per)
     if not JellyShop.on() or tries:Waiting(JELLY) then
@@ -111,7 +116,7 @@ function JellyShop.supply(short, per)
     careful = false
     tries:Clear(JELLY)
     Config.set(SPENT, spent() + paid)
-    say(("bought %d for %s honey (%s of %s)"):format(came, Util.formatNumber(paid), Util.formatNumber(spent()), Util.formatNumber(limit())))
+    say(("bought %d for %s honey (%s of %s)"):format(came, Util.formatNumber(paid), Util.formatNumber(spent()), Util.formatNumber(limit())), true)
     return true
 end
 

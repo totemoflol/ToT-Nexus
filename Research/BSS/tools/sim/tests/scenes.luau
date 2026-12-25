@@ -1906,6 +1906,72 @@ function SCENES.oneorder()
     SIM.check("only jelly missing: bought while the Blender works", bought == 3 and table.find(world.stats.Accessories, "Elite Blue Guard") ~= nil)
 end
 
+-- What is in the Blender counts for what is still to be got (seen in the game: the last Soft Wax was being made, no
+-- Honeysuckle was left for another one, and the goal was a pair of boots that takes 70 Royal Jelly for five minutes)
+function SCENES.making()
+    local AP, JellyShop = SIM.require("Features/Progression/AutoProgression"), SIM.require("Features/Progression/JellyShop")
+    local config = SIM.settings("ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.skipworse=false;progression.buyjelly=true;progression.jellylimit=1000000000;autofarm.enabled=false;planters.enabled=false")
+    openShop()
+    table.clear(world.badges)
+    world.noMonsters = true
+    world.stats.Badges = { Old = 20 }
+    local eggs, honey = world.stats.Eggs, world.honey.p
+    for name in pairs(eggs) do
+        eggs[name] = 0
+    end
+    for name, amount in pairs({ BlueExtract = 2, RedExtract = 2, SoftWax = 1, Honeysuckle = 2, Blueberry = 1000, Strawberry = 700, Pineapple = 600, SunflowerSeed = 550 }) do
+        eggs[name] = amount
+    end
+    world.stats.Accessories = { "Pouch" }
+    honey.Value = 7.4e6
+    world.prices.HiveSlot["Hive Slot"] = 24.05e6
+    world.prices.Accessory["Blue Port-O-Hive"] = { { Category = "Honey", Amount = 12.5e6 }, { Type = "BlueExtract", Category = "Eggs", Amount = 2 }, { Type = "SoftWax", Category = "Eggs", Amount = 2 } }
+    local bought = 0
+    world.prices.Eggs.RoyalJelly = function(package)
+        return { Category = "Honey", Amount = 700000 * (package.Amount or 1) }
+    end
+    local shop = SIM.invoke.ItemPackageEvent
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        if action == "Purchase" and package.Type == "RoyalJelly" then
+            honey.Value -= 700000 * package.Amount
+            eggs.RoyalJelly += package.Amount
+            bought += package.Amount
+            return true
+        elseif action == "Purchase" and package.Type == "Blue Port-O-Hive" then
+            honey.Value -= 12.5e6
+            eggs.BlueExtract -= 2
+            eggs.SoftWax -= 2
+            table.insert(world.stats.Accessories, package.Type)
+            return true
+        end
+        return shop(action, package)
+    end
+    world.recipes.SoftWax.Time = 40
+    world.stats.BlenderState = { Recipe = "SoftWax", Count = 1, StartTime = world.stats.PlaytimeAtLoad + NOW - 90 }
+    config.set("progression.route", { { Type = "Bees", Data = 50 }, { Type = "Purchase", Data = { "Blue Port-O-Hive", "Beekeeper's Boots" }, Craft = true, Continue = true } })
+    SIM.settings("progression.enabled=true;progression.grind=true")
+    SIM.run(15)
+    SIM.print((AP.doing()))
+    SIM.check("the item whose last ingredient is being made stays the goal", AP.task().item == "Blue Port-O-Hive" and AP.doing():find("Missing x1 SoftWax (crafting SoftWax)", 1, true) ~= nil)
+    SIM.runUntil(function()
+        return world.stats.BlenderState == nil
+    end, 60)
+    SIM.run(12)
+    SIM.print((AP.doing()))
+    SIM.check("claimed: it saves for it, no other wax and no jelly", eggs.SoftWax == 2 and AP.doing():find("Saving for Blue Port-O-Hive", 1, true) ~= nil and bought == 0)
+    honey.Value = 13e6
+    SIM.run(12)
+    SIM.check("and buys it", SIM.logged("Auto Progression: bought Blue Port-O-Hive") ~= nil)
+    honey.Value = 10e6
+    SIM.run(12)
+    SIM.print((AP.doing()), JellyShop.status())
+    SIM.check("a hive slot is cheaper than all the jelly for the boots: none bought, and it says why",
+        AP.task().item == "Beekeeper's Boots" and bought == 0 and JellyShop.status():find("the next hive slot or egg comes first: 24.05M honey", 1, true) ~= nil)
+    world.prices.HiveSlot["Hive Slot"] = 500e6
+    SIM.run(12)
+    SIM.check("a dear one is not: jelly for the next order", bought > 0)
+end
+
 -- Solid things in a field, with the places and sizes of the Cactus Field: the arch of the 15 Bee Gate is one box
 -- for the physics and takes a strip of 13 studs off it. What somebody stands on or is held by stays solid.
 function SCENES.archway()

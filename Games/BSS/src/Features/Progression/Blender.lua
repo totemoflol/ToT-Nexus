@@ -85,6 +85,14 @@ function Blender.order()
     return state, (tonumber(state.Count) or 1) * (tonumber(info.Time) or 300) - elapsed
 end
 
+-- How many of `material` the order in the Blender gives (ready or not): they count as there for what is still to
+-- be got. Without that the item they are for looked out of reach while its last ingredient was being made.
+function Blender.making(material)
+    local stats = GameModules.stats()
+    local state = stats and stats.BlenderState
+    return type(state) == "table" and state.Recipe == material and (tonumber(state.Count) or 1) or 0
+end
+
 --[[
     What to craft so that `amount` of `material` exists: returns
     recipeName, count, or nil, reason. A short ingredient is crafted first.
@@ -156,7 +164,7 @@ end
 function Blender.shortages(required, stats)
     local left, short = {}, {}
     local function take(material: string, amount: number, depth: number)
-        local onHand: number = left[material] or have(stats, material)
+        local onHand: number = left[material] or have(stats, material) + Blender.making(material)
         local used = math.min(onHand, amount)
         left[material] = onHand - used
         if amount <= used then
@@ -182,7 +190,7 @@ end
 function Blender.reserve(keep, required)
     local stats = GameModules.stats()
     local function take(material: string, amount: number, depth: number)
-        local free = math.max(have(stats, material) - (keep[material] or 0), 0)
+        local free = math.max(have(stats, material) + Blender.making(material) - (keep[material] or 0), 0)
         keep[material] = (keep[material] or 0) + amount
         local info = amount > free and depth < DEPTH and recipe(material)
         for _, ingredient in ipairs(info and info.Ingredients or {}) do
