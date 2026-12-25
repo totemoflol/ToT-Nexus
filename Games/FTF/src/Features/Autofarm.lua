@@ -664,13 +664,21 @@ local function beastStep()
             task.wait(0.5)
             return
         end
-        say("Beast: to a freeze pod")
-        local ok = useTrigger(pod.trigger, function()
-            return not carrying()
-        end, stop, 10)
-        if ok then
+        local torso = me().Character.CarriedTorso.Value
+        local victim = torso and Players:GetPlayerFromCharacter(torso.Parent)
+        say("Beast: to a freeze pod" .. (victim and (" with " .. victim.DisplayName) or ""))
+        local ok, why = useTrigger(pod.trigger, function()
+            return not carrying() or (victim ~= nil and beastStat(victim, "Captured") == true)
+        end, function()
+            return stop() or not carrying() -- dropped on the way: no trip to the pod for nobody
+        end, 10)
+        task.wait(0.3)
+        if victim and beastStat(victim, "Captured") == true then
             Autofarm.caught += 1
-            Logger.info("Autofarm: a survivor frozen")
+            Logger.info("Autofarm: froze " .. victim.DisplayName)
+        else
+            Logger.info(("Autofarm: freezing did not work (%s, still carrying: %s)"):format(
+                ok and "the carry ended" or tostring(why), tostring(carrying())))
         end
         return
     end
