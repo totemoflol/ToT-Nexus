@@ -430,7 +430,7 @@ return function(window, app)
     local tools = tab:AddCard("Tools", true)
     tools:AddSwitch({ Text = "Auto Rejoin", Flag = "misc.autorejoin", Tooltip = "Rejoins the server when you are disconnected" })
     tools:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk", Tooltip = "Keeps Roblox from removing you for doing nothing" })
-    tools:AddSwitch({ Text = "Anonymous Mode", Flag = "misc.anonymous", Tooltip = "Show your username as X on your hive slot, the hive pad and the leaderboards, and hide the player list" })
+    tools:AddSwitch({ Text = "Anonymous Mode", Flag = "misc.anonymous", Tooltip = "For screenshots and streams. Your accounts are X on hive slots, hive pads and leaderboards, and Account 1, 2, 3 in this window; the player list is hidden" })
     tools:AddFeature({
         Text = "Codes",
         Tooltip = "Redeems codes on this account, separated by commas",
