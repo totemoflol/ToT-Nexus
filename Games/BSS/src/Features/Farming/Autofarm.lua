@@ -294,6 +294,9 @@ local function collectTargets(job, field, radiusOverride, origin, stopAt)
         if stopAt and os.clock() >= stopAt then
             return leave(true)
         end
+        if own and Autofarm.currentField() ~= field then
+            return leave(false) -- something there wins, or another field is wanted
+        end
         -- a bug in the field comes first (Avoid Mobs)
         if own and MobAvoidance.threat(field) then
             Movement.rest()

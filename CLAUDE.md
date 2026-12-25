@@ -1924,7 +1924,7 @@ the farming is very slow"; "dont make it avoid random fields just becus it dies 
 Offline scenes `badges`, `badgeorder`, `mondo`. Full round 74 ok.
 Live (BJDHC1, test build dd636bd, 3 min): the Mondo Chick was up: Cactus Field at once (1821 pollen a second, no hit) instead of the Mountain Top;
 Stump left out for its snail; order shown and fitting: Mushroom 40 min, Dandelion 52, Cactus 70, so no trip. NOT seen live: a trip to a badge by the
-new order, deaths not closing a field, a lost fight. Open: what killed it on the Mountain Top twice at 11:47, with no Mondo Chick logged.
+new order, deaths not closing a field, a lost fight. Open: what killed it on the Mountain Top twice at 11:47, with no Mondo Chick logged (a Vicious Bee, most likely: 1.1.14).
 
 Field Choice, 2026-12-24 (owner: a dropdown at the field chooser with best blue / red / white, "maybe a versatile option that can check what bees u
 have then choose a field"; "im too early to farm full blue"): Farming > Field Choice (`autofarm.fieldchoice`, `Features/Farming/FieldChoice.lua`): The Field
@@ -2168,6 +2168,11 @@ Offline: scenes `nofights`, `arriving` (all fail on 1.1.9: 40 eggs used on a hiv
 - First update seen live: pushed at 13:42:33, noticed within 4 s, the trip to the Blender finished first, 1.1.11 started at 13:42:43 in 1.5 s and farmed on. After an update the old copy's modules still hang on the new handle
   (`update.Previous`): whoever walks through `getgenv().AtlasX.Reload` finds those first; start from `AtlasX.Window` instead.
 Seen live for the first time: `Games/BSS/Loader.lua` picks the beta for that account and starts it in 3.2 s; a whole Memory Match by itself (3 pairs); the sprinkler of 1.1.9 stands at the first try, in two fields; the field trial there.
+
+Vicious Bee in the field, 2026-12-25, 1.1.14: seen live on BJDHC1 (28 bees, hunts off, 1.1.13): a Vicious Bee (Lvl 8) on the Mountain Top killed the character twice within a minute, a bag of 640k with it (Target nil, so it is no field bug and
+Fight Field Mobs does not see it; a thorn takes 33 health every few seconds). Probably what killed it there on 2026-12-24 at 11:47 too. `Safety.avoided`: a field with a Vicious Bee that has HURT the character (under 70% health beside it) is left
+until that bee is gone, unless the player hunts it (level range, gifted only). It is about the bee that is there, not about dying: the owner's rule that deaths close no field stands. `Autofarm.collectTargets` asks for the field before every
+target now (it went on for up to 40 of them). Offline scene `vicious` (1.1.13 stays there). Live: the same idea patched into the running copy sent it to the Pumpkin Patch and back when the bee had gone; 1.1.14 itself NOT seen with one.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".

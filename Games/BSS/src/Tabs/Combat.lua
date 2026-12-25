@@ -99,7 +99,7 @@ return function(window)
             page:AddSwitch({
                 Text = "Run From Lost Fights",
                 Flag = "autofarm.leavedanger",
-                Tooltip = "When a mob is winning, fly to a safer field, heal for a minute and come back. Dying never closes a field. The Mountain Top Field is always left while the Mondo Chick is up, unless you hunt it",
+                Tooltip = "When a mob is winning, fly to a safer field, heal for a minute and come back. Dying never closes a field. The Mountain Top Field is always left while the Mondo Chick is up, and any field with a Vicious Bee that hurts you, unless you hunt them",
             })
         end,
     })

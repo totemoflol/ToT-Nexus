@@ -987,6 +987,54 @@ function SCENES.events()
 end
 
 -- the Mondo Chick on the Mountain Top Field, a badge that does not count, and the stump nobody may delete
+-- A Vicious Bee in the field of a weak hive that hunts nothing (seen in the game: dead twice within a minute)
+function SCENES.vicious()
+    local Autofarm = SIM.require("Features/Farming/Autofarm")
+    local Runner = SIM.require("Features/Runner")
+    local TOP = "Mountain Top Field"
+    local config = SIM.settings("autofarm.field1=Mountain Top Field;autofarm.leavedanger=true;combat.avoidmobs=true;combat.killvicious=false;autofarm.farmtokens=true;vars.walkspeedenabled=true;vars.walkspeed=70")
+    table.clear(world.badges)
+    world.noMonsters = true
+    SIM.runUntil(function()
+        return Runner.status() == "Farming " .. TOP
+    end, 60)
+    local field = world.fields[TOP]
+    local function bee()
+        return world.monster("Vicious Bee (Lvl 8)", Vector3.new(field[1] + 20, field[2] + 3, field[3] + 10), { hp = 33527, speed = 0, hit = 0, still = true })
+    end
+    local function gone()
+        for _, model in ipairs(workspace.Monsters:GetChildren()) do
+            model:Destroy()
+        end
+        table.clear(world.monsters)
+    end
+    local first = bee()
+    SIM.run(6)
+    SIM.check("one that does no harm: it farms on", Autofarm.currentField() == TOP and Runner.status() == "Farming " .. TOP)
+    SIM.ch.hum.i.Health = 67 -- a thorn
+    local at = NOW
+    local left = SIM.runUntil(function()
+        return Runner.status():find("^Travelling to") ~= nil
+    end, 10)
+    SIM.check(("hurt: away after %.1f s, before the next thorn"):format(NOW - at), left and NOW - at < 2.5 and Autofarm.currentField() ~= TOP)
+    SIM.ch.hum.i.Health = 100
+    SIM.run(100)
+    SIM.check("not back while it is there, also with full health", Autofarm.currentField() ~= TOP)
+    config.set("combat.killvicious", true)
+    SIM.check("unless it is hunted", Autofarm.currentField() == TOP)
+    config.set("combat.viciousmax", 7)
+    SIM.check("a level that is left out is not hunted", Autofarm.currentField() ~= TOP)
+    config.set("combat.killvicious", false)
+    config.set("combat.viciousmax", 12)
+    gone()
+    SIM.run(3)
+    SIM.check("gone: back again", Autofarm.currentField() == TOP)
+    bee()
+    SIM.run(20)
+    SIM.check("the next one has to hurt first", Autofarm.currentField() == TOP and first ~= nil)
+    gone()
+end
+
 function SCENES.mondo()
     local Autofarm = SIM.require("Features/Farming/Autofarm")
     local Badges = SIM.require("Features/Farming/Badges")

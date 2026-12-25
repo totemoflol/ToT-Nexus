@@ -2,6 +2,7 @@
     Features/Farming/Safety.lua
     Fields Autofarm keeps out of (Safety.avoided):
       * the Mountain Top Field while the Mondo Chick is up, unless the player hunts it;
+      * a field with a Vicious Bee that has hurt the character, until it is gone, unless the player hunts it;
       * a field whose mob is winning a fight, for FLEE_SECONDS: long enough to heal, then it is farmed
         again (`autofarm.leavedanger`, Safety.flee).
     Dying in a field does NOT close it, however often (owner, 2026-12-24).
@@ -11,9 +12,12 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
+local Util = require("Core/Util")
 local Data = require("Game/Data")
+local Fields = require("Game/Fields")
 local Hive = require("Game/Hive")
 local Monsters = require("Game/Monsters")
+local Player = require("Game/Player")
 
 local Safety = {}
 
@@ -59,8 +63,53 @@ local function occupied(field)
     return field == MONDO_FIELD and mondoChick()
 end
 
+-- A Vicious Bee stays in the field it came to, and each of its thorns takes a third of the health (level 8, seen on
+-- the Mountain Top: dead twice within a minute, a bag of 640k with it). It chases nobody, so it is no field bug. A hive
+-- it cannot hurt farms on beside it.
+local VICIOUS = { Data.Monsters.Vicious, Data.Monsters.GiftedVicious }
+local HURT = 0.7 -- of full health
+local LOOK_SECONDS = 0.5
+local MARGIN = 10 -- studs round the field that still count as in it
+local lookedAt, vicious = -math.huge, {}
+local stung = Util.instanceMap() -- the ones that have hurt the character
+
+local function hunted(monster)
+    if Config.get("combat.killvicious") ~= true then
+        return false
+    end
+    local level = Monsters.level(monster) or 0
+    local plain = string.sub(monster.Name, 1, #Data.Monsters.Vicious) == Data.Monsters.Vicious
+    return level >= Config.get("combat.viciousmin") and level <= Config.get("combat.viciousmax")
+        and not (plain and Config.get("combat.giftedvicious") == true)
+end
+
+local function viciousBee(field)
+    if os.clock() - lookedAt >= LOOK_SECONDS then
+        lookedAt, vicious = os.clock(), {}
+        for _, name in ipairs(VICIOUS) do
+            for _, monster in ipairs(Monsters.find(name)) do
+                table.insert(vicious, monster)
+            end
+        end
+    end
+    for _, monster in ipairs(vicious) do
+        local at = monster.Parent and Monsters.position(monster)
+        if at and Fields.contains(field, at, MARGIN) and not hunted(monster) then
+            local humanoid = Player.humanoid()
+            if not stung[monster] and humanoid and humanoid.Health < humanoid.MaxHealth * HURT and Fields.contains(field, Player.position(), MARGIN) then
+                stung[monster] = true
+                Logger.info(("%s hurts you: staying off the %s until it is gone"):format(monster.Name, field))
+            end
+            if stung[monster] then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 function Safety.avoided(field)
-    return fledFrom(field) or occupied(field)
+    return fledFrom(field) or occupied(field) or viciousBee(field)
 end
 
 -- Not worth fleeing into: fields whose monsters kill a small hive just as fast.
