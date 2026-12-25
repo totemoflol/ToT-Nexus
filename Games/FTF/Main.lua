@@ -455,7 +455,7 @@ MODULES["Configuration/Version"] = function(...)
     Games/FTF/Version.lua (written by Research/build.py)
     The number of Games/FTF/Main.lua. Copies that are running read this file on GitHub and restart into a new
     version (Games/BSS/src/Loading/VersionWatch.lua), so both go to the main branch together.
-    Build: 4bca61e546ce576e
+    Build: b639a1130a8fac30
 ]]
 
 return "1.0.13"
@@ -1737,8 +1737,8 @@ local function watchBeast()
             calmSince = nil
         end
         if lifting then
-            local ok, box, size = pcall(character.GetBoundingBox, character)
-            local top = ok and box.Position.Y + size.Y / 2 or root.Position.Y + 3
+            local measured, box, size = pcall(character.GetBoundingBox, character)
+            local top = measured and box.Position.Y + size.Y / 2 or root.Position.Y + 3
             local human = character:FindFirstChildOfClass("Humanoid")
             local jump = 7.2
             if human then

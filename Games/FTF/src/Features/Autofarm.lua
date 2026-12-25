@@ -290,8 +290,8 @@ local function watchBeast()
             calmSince = nil
         end
         if lifting then
-            local ok, box, size = pcall(character.GetBoundingBox, character)
-            local top = ok and box.Position.Y + size.Y / 2 or root.Position.Y + 3
+            local measured, box, size = pcall(character.GetBoundingBox, character)
+            local top = measured and box.Position.Y + size.Y / 2 or root.Position.Y + 3
             local human = character:FindFirstChildOfClass("Humanoid")
             local jump = 7.2
             if human then
