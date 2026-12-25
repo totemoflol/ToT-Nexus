@@ -375,7 +375,7 @@ MODULES["Configuration/Version"] = function(...)
     Games/LT2/Version.lua (written by Research/build.py)
     The number of Games/LT2/Main.lua. Copies that are running read this file on GitHub and restart into a new
     version (Games/BSS/src/Loading/VersionWatch.lua), so both go to the main branch together.
-    Build: 340f96422606131f
+    Build: c229d23da1530984
 ]]
 
 return "1.0.8"
@@ -1673,8 +1673,8 @@ OpenPace.CONFIRM = 1.0 -- s a spaced press may take to be answered at most (less
 local REPEAT = 0.15 -- s between two presses of one item when the server takes all at once
 local STREAM = 0.04 -- s between two single presses in the stream
 local PARALLEL_GAP = 0.06 -- s: two taken closer than this were taken together
-local PROBE_WAIT = 1.2 -- s without a second item taken before the probe calls it "drops presses"
-local STALL = 2.5 -- s of streaming with nothing taken before it calls it "the wait restarts"
+local PROBE_WAIT = 0.8 -- s without a second item taken before the probe calls it "drops presses"
+local STALL = 1.6 -- s of streaming with nothing taken before it calls it "the wait restarts"
 local QUEUE_STALL = 2 -- s at least with nothing taken before a queue's items are pressed again (more for a slow queue)
 local SPACED_START, SPACED_MAX = 0.5, 4
 local RATE_WINDOW = 5 -- s
