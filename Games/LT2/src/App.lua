@@ -56,7 +56,7 @@ local function status()
         return "Ball Opener is off", "idle"
     end
     local stats = Opener.stats
-    return ("Opening: %d ready, %d waiting, %d / s"):format(stats.ready, stats.waiting, stats.perSecond), "run"
+    return ("Opening: %d ready, %d waiting, %.1f gifts / s"):format(stats.ready, stats.waiting, stats.giftRate), "run"
 end
 
 return function(launcher)

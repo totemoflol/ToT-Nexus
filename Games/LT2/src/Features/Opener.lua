@@ -12,6 +12,11 @@
     - The box a gift turns into is opened in the moment it arrives (PlayerModels.ChildAdded), not at the next look.
     - First presses go before repeats: a gift or box that was never pressed is sent first, then the ones still there after
       REPEAT_AFTER seconds are sent again.
+    - Smart Pacing (`opener.smart`, Features/OpenPace.lua): when the server takes gifts (or boxes) one at a time although many were
+      pressed, the opener learns its pace and sends one press of that kind per interval, to the one pressed longest ago,
+      instead of pressing every one again: repeats only queue up behind the server or restart its wait.
+    What the server takes is measured either way (stats giftRate, boxRate, giftPace, boxPace) and written to the log every
+    REPORT_EVERY seconds while it runs.
     All sends share one budget of `opener.persecond` a second, spent frame by frame, so a pile of hundreds never floods the
     connection.
 
@@ -24,6 +29,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Gifts = require("Game/Gifts")
 local Logger = require("Core/Logger")
+local OpenPace = require("Features/OpenPace")
 local TaskManager = require("Core/TaskManager")
 
 local Players = game:GetService("Players")
@@ -35,9 +41,14 @@ local BOX_NEAR = 3 -- studs: a box this near a gift that was opened came out of 
 local REMEMBER = 60 -- s an opened gift's spot is kept for its box
 local BURST = 0.5 -- s of the budget that may go out at once (when many gifts open together)
 local LATE = { 0.03, 0.1, 0.3, 1 } -- s: looks again at a new model whose values or parts had not arrived yet
+local SET_ASIDE = 3 -- s a gift or box whose paced press was not taken waits while the others go first
+local REPORT_EVERY = 10 -- s between log lines while it runs
 
 local Opener = {
-    stats = { sent = 0, giftsOpened = 0, boxesOpened = 0, ready = 0, waiting = 0, boxes = 0, perSecond = 0 },
+    stats = {
+        sent = 0, giftsOpened = 0, boxesOpened = 0, ready = 0, waiting = 0, boxes = 0, perSecond = 0,
+        giftRate = 0, boxRate = 0, giftPace = nil, boxPace = nil, -- what the server takes (a second), its learned pace (s)
+    },
     inRange = { gifts = {}, boxes = {} },
     pressedAt = setmetatable({}, { __mode = "k" }),
 }
@@ -52,6 +63,15 @@ local openedSpots = {} -- { position, at }
 local tokens = 0
 local sentWindow = {} -- send times of the last second
 local lookedAt = setmetatable({}, { __mode = "k" }) -- gift -> { button, at } for gifts not watched (opener off)
+local paces = { gift = OpenPace.new("gifts"), box = OpenPace.new("boxes") }
+local pending = {} -- model -> { kind, at }: paced presses not answered yet
+local setAside = setmetatable({}, { __mode = "k" }) -- model -> until
+local report = { at = 0, sent = 0, gifts = 0, boxes = 0 }
+
+-- The kind is sent one at a time at the server's pace.
+local function paced(kind)
+    return Config.get("opener.smart") and paces[kind]:interval() ~= nil
+end
 
 local function wantedNames()
     local names = Gifts.CHOICES[Config.get("opener.gifts")]
@@ -86,6 +106,36 @@ local function inDomain(part)
     return distance ~= nil and distance <= Config.get("opener.range")
 end
 
+-- What the server took --------------------------------------------------------------------------------------------------
+
+local function waitingCount(kind, except)
+    local count = 0
+    if kind == "gift" then
+        for gift, entry in pairs(watched) do
+            if gift ~= except and entry.pressed and gift.Parent then
+                count += 1
+            end
+        end
+    else
+        for box in pairs(boxTries) do
+            if box ~= except and box.Parent then
+                count += 1
+            end
+        end
+    end
+    return count
+end
+
+local function taken(kind, model)
+    local now = os.clock()
+    local press = pending[model]
+    pending[model] = nil
+    local line = paces[kind]:accepted(now, waitingCount(kind, model), press ~= nil and now - press.at <= OpenPace.CONFIRM)
+    if line then
+        Logger.info("Ball Opener: " .. line .. (Config.get("opener.smart") and "" or " (Smart Pacing is off, so everything is still sent at once)"))
+    end
+end
+
 -- Boxes ------------------------------------------------------------------------------------------------------------------
 
 local function nearOpened(part)
@@ -111,6 +161,7 @@ local function openBox(interacted, box, now)
         box.AncestryChanged:Connect(function(_, parent)
             if parent == nil and boxTries[box] then
                 Opener.stats.boxesOpened += 1
+                taken("box", box)
                 boxTries[box] = nil
             end
         end)
@@ -142,7 +193,7 @@ local function boxArrived(box, part)
             return
         end
         local interacted = Gifts.remote("ClientInteracted")
-        if interacted and tokens >= 1 then
+        if interacted and tokens >= 1 and not paced("box") then
             openBox(interacted, box, os.clock())
         end
     end)
@@ -241,7 +292,7 @@ local function watch(gift, part)
         entry.button = child
         entry.lastTry = 0
         entry.pressed = false
-        local proxy = running and tokens >= 1 and Gifts.remote("RemoteProxy")
+        local proxy = running and tokens >= 1 and not paced("gift") and Gifts.remote("RemoteProxy")
         if proxy then
             entry.lastTry = os.clock()
             entry.pressed = true
@@ -253,6 +304,7 @@ local function watch(gift, part)
             if entry.pressed then
                 Opener.stats.giftsOpened += 1
                 table.insert(openedSpots, { position = part.Position, at = os.clock() })
+                taken("gift", gift)
             end
             forget(gift)
         end
@@ -331,10 +383,87 @@ local function scan()
         return a.distance < b.distance
     end)
     Opener.inRange = { gifts = gifts, boxes = boxes }
-    Opener.stats.ready, Opener.stats.waiting, Opener.stats.boxes = ready, #gifts - ready, #boxes
+    local stats = Opener.stats
+    stats.ready, stats.waiting, stats.boxes = ready, #gifts - ready, #boxes
+    stats.giftRate, stats.boxRate = paces.gift:rate(now), paces.box:rate(now)
+    stats.giftPace, stats.boxPace = paces.gift:interval(), paces.box:interval()
+    if running and now - report.at >= REPORT_EVERY then
+        local sent = stats.sent - report.sent
+        if sent > 0 then
+            local function pace(kind)
+                local every = paces[kind]:interval()
+                return every and ("one every %.2f s%s"):format(every, paced(kind) and "" or ", not used") or "all at once"
+            end
+            Logger.info(("Ball Opener: %d presses in %d s, the game took %d gifts and %d boxes (gifts %s, boxes %s)"):format(
+                sent, math.floor(now - report.at + 0.5), stats.giftsOpened - report.gifts, stats.boxesOpened - report.boxes, pace("gift"), pace("box")))
+        end
+        report.at, report.sent, report.gifts, report.boxes = now, stats.sent, stats.giftsOpened, stats.boxesOpened
+    end
 end
 
 -- The sender: first presses, then repeats, as long as the budget lasts -------------------------------------------------
+
+-- Paced presses not answered within OpenPace.CONFIRM: the item waits a moment, the pace may slow down.
+local function checkPending(now)
+    for model, press in pairs(pending) do
+        if now - press.at > OpenPace.CONFIRM then
+            pending[model] = nil
+            if model.Parent then
+                paces[press.kind]:missed(now)
+                setAside[model] = now + SET_ASIDE -- maybe out of the server's reach: the others go first
+            end
+        end
+    end
+end
+
+-- The item of the kind pressed longest ago (never pressed first, nearest first among equals) that is not waiting for an answer.
+local function pick(list, kind, now)
+    local best, bestTry = nil, math.huge
+    for _, item in ipairs(list) do
+        local model = item.model
+        if model.Parent and not pending[model] and (setAside[model] or 0) <= now then
+            local try = nil
+            if kind == "gift" then
+                local entry = watched[model]
+                if entry and entry.button and entry.button.Parent == model then
+                    try = entry.lastTry
+                end
+            else
+                try = boxTries[model] or 0
+            end
+            if try and try < bestTry then
+                best, bestTry = item, try
+            end
+        end
+    end
+    return best
+end
+
+-- One press of the kind when its interval has passed.
+local function pacedStep(kind, now, proxy, interacted)
+    local pace = paces[kind]
+    if tokens < 1 or not pace:due(now) then
+        return
+    end
+    if kind == "gift" and proxy then
+        local item = pick(Opener.inRange.gifts, "gift", now)
+        if item then
+            local entry = watched[item.model]
+            entry.lastTry = now
+            entry.pressed = true
+            pending[item.model] = { kind = "gift", at = now }
+            send(proxy, item.model, entry.button)
+            pace:sent(now)
+        end
+    elseif kind == "box" and interacted then
+        local item = pick(Opener.inRange.boxes, "box", now)
+        if item then
+            pending[item.model] = { kind = "box", at = now }
+            openBox(interacted, item.model, now)
+            pace:sent(now)
+        end
+    end
+end
 
 local function step(dt)
     local rate = math.max(Config.get("opener.persecond"), 1)
@@ -344,14 +473,22 @@ local function step(dt)
         table.remove(sentWindow, 1)
     end
     Opener.stats.perSecond = #sentWindow
+    checkPending(now)
     if tokens < 1 then
         return
     end
     local proxy = Gifts.remote("RemoteProxy")
     local interacted = Config.get("opener.boxes") and Gifts.remote("ClientInteracted")
+    local giftPaced, boxPaced = paced("gift"), paced("box")
+    if boxPaced then
+        pacedStep("box", now, proxy, interacted)
+    end
+    if giftPaced then
+        pacedStep("gift", now, proxy, interacted)
+    end
     local gifts, boxes = Opener.inRange.gifts, Opener.inRange.boxes
     for _, repeats in ipairs({ false, true }) do
-        if proxy then
+        if proxy and not giftPaced then
             for _, item in ipairs(gifts) do
                 if tokens < 1 then
                     return
@@ -367,7 +504,7 @@ local function step(dt)
                 end
             end
         end
-        if interacted then
+        if interacted and not boxPaced then
             for _, item in ipairs(boxes) do
                 if tokens < 1 then
                     return
@@ -393,6 +530,7 @@ function Opener.setEnabled(on)
         for gift in pairs(watched) do
             forget(gift)
         end
+        table.clear(pending)
         Opener.stats.perSecond = 0
         return
     end
@@ -400,6 +538,7 @@ function Opener.setEnabled(on)
         Logger.warn("Ball Opener: ReplicatedStorage.Interaction.RemoteProxy is not there")
     end
     tokens = math.max(Config.get("opener.persecond") * BURST, 1) -- ready for a burst at once
+    report.at, report.sent, report.gifts, report.boxes = os.clock(), Opener.stats.sent, Opener.stats.giftsOpened, Opener.stats.boxesOpened
     scan()
     TaskManager:Loop("opener.scan", SCAN_EVERY, scan)
     sender = RunService.Heartbeat:Connect(function(dt)
