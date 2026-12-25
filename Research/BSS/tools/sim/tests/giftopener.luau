@@ -376,7 +376,11 @@ if BUILD == "main" then
             oldInvoke(button)
         end
     end
-    hub.Config.set("opener.gifts", "All Gifts")
+    hub.Config.set("opener.gifts", "Dice Gifts")
+    another.ItemName.Value = "2026CGift_Dice"
+    local teal = item("2020CGift_Teal", Vector3.new(4, 0.75, 4), { ItemName = "2020CGift_Teal", Type = "Gift" }) -- not chosen: stays
+    giveButton(teal)
+    teal.Parent = models
     hub.Config.set("opener.enabled", true)
     SIM.run(4)
     local switchedOff = pressed
@@ -386,6 +390,7 @@ if BUILD == "main" then
     reply = true
     SIM.run(5)
     SIM.check(("a friend's gift: %d presses without the switch, %d without the permission, then opened"):format(switchedOff, refused), switchedOff == 0 and refused == 0 and another.Parent == nil)
+    SIM.check("Dice Gifts leaves an own teal gift alone", teal.Parent == models)
     hub.Config.set("opener.enabled", false)
     hub.Stop()
     SIM.run(1)

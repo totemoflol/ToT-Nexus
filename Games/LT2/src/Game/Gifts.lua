@@ -41,10 +41,11 @@ Gifts.CHOICES = {
     ["White Gifts"] = { [Gifts.WHITE] = true },
     ["Teal Gifts"] = { [Gifts.TEAL] = true },
     ["White And Teal"] = { [Gifts.WHITE] = true, [Gifts.TEAL] = true },
+    ["Dice Gifts"] = { ["2026CGift_Dice"] = true },
     ["Green Gifts"] = { ["2026CGift_Green"] = true },
     ["All Gifts"] = false,
 }
-Gifts.CHOICE_ORDER = { "All Gifts", "White Gifts", "Green Gifts", "Teal Gifts", "White And Teal" }
+Gifts.CHOICE_ORDER = { "All Gifts", "Dice Gifts", "White Gifts", "Green Gifts", "Teal Gifts", "White And Teal" }
 
 function Gifts.models()
     return workspace:FindFirstChild("PlayerModels")
