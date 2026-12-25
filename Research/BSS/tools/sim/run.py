@@ -171,7 +171,8 @@ def whole_round():
         'broken" BREAKS = "compile', 'older', 'off', 'shared', 'gone', 'offline', 'refused', 'nobuild',
         'other', 'other" BETA = "yes')]
     jobs += [('cloneobby', 'UPDATE = true', False), ('idlepotato', '', False)]
-    jobs += [('lumber', '', False), ('lumber', 'BLIND = true', False)]
+    jobs += [('lumber', '', False), ('lumber', 'BLIND = true', False),
+             ('lumber', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False)]
     jobs += [('upgrade', '', True), ('upgrade', 'BETA = true', True)]
     old = atlasx_build.stale(SOURCE, ('src/Manifest.lua',) + atlasx_build.TEST_FILES)
     good = not old
