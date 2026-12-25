@@ -107,9 +107,7 @@ return function(launcher)
         Ready = function()
             if app.updateNow then
                 return true
-            elseif not Config.get("ui.autoupdate") then
-                return false -- Settings > Update Now starts it
-            end
+            end -- always on (owner, 2026-12-25: no way to turn it off; a saved "ui.autoupdate" = false is ignored)
             local timing = Facility.timing(game:GetService("Players").LocalPlayer)
             return not (timing and timing.circle.Visible)
         end,

@@ -5,7 +5,6 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Config = require("Configuration/ConfigManager")
 local Info = require("Configuration/Info")
 local Logo = require("UI/Logo")
 local Theme = require("UI/Theme")
@@ -25,18 +24,14 @@ return function(window, app)
     use:AddSwitch({ Text = "Mini Status", Flag = "ui.ministatus", Tooltip = "While the window is hidden, the round button shows the round and how far the beast is" })
     use:AddSwitch({ Text = "Messages", Flag = "ui.notifications" })
     local updates = tab:AddCard("Updates", true)
-    updates:AddSwitch({ Text = "Auto Update", Flag = "ui.autoupdate", Tooltip = "Looks on GitHub every 20 seconds and starts a new version by itself, at a moment it spoils nothing. Off: it still looks, and Update Now starts it" })
+    updates:AddLabel({ Text = "Updates itself: looks on GitHub every 20 seconds and starts a new version at a moment it spoils nothing", Sub = true })
     updates:AddButton({ Text = "Update Now", Tooltip = "Starts the new version at once, when there is one", Callback = function()
         app.updateNow = true
     end })
     updates:AddLabel({ Text = "Version " .. Info.Version, Sub = true })
     local line = updates:AddLabel({ Text = app.watch:Status(), Sub = true })
     tab:Loop("ui.version", 2, function()
-        local text = app.watch:Status()
-        if not Config.get("ui.autoupdate") and not app.updateNow then
-            text = text:gsub("starts as soon as the character is done", "waits for Update Now")
-        end
-        line:Set(text)
+        line:Set(app.watch:Status())
     end)
     use:AddButton({ Text = "Close ToT Hub", Kind = "danger", Confirm = "Press again to close", Callback = app.unload })
 end
