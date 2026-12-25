@@ -261,7 +261,11 @@ end
 ]]
 local HIDE_MARGIN = 10 -- studs past Hide Range (`farm.hiderange`, 40) before coming down, so it does not go up again at once
 local HIDE_CALM = 1 -- s the beast has to stay that far
-local REACH_MARGIN = 7 -- studs over the beast's jump that its hammer is assumed to reach: NOT measured, a guess
+local REACH_MARGIN = 8 -- studs over the beast's jumps that its hammer is assumed to reach: NOT measured, a guess
+-- The beast has the double jump too (the game's LocalPlayerScript gives it to every character; nothing there is for
+-- survivors only). Seen live 2026-12-25: knocked down while lifted about 19 studs over the beast's feet with one jump
+-- counted. Both jumps count now.
+local JUMPS = 2
 local FEET = 3 -- studs from the root down to the feet (R6)
 local lifting, calmSince, liftRootY, liftStatus, liftShown = false, nil, nil, nil, 0
 
@@ -305,7 +309,7 @@ local function watchBeast()
             if human then
                 jump = human.UseJumpPower and human.JumpPower ^ 2 / (2 * workspace.Gravity) or human.JumpHeight
             end
-            liftRootY = top + jump + REACH_MARGIN + FEET
+            liftRootY = top + jump * JUMPS + REACH_MARGIN + FEET
             if os.clock() - liftShown > 0.25 then
                 liftShown = os.clock()
                 local reading = Alerts.reading
@@ -816,6 +820,7 @@ end
 local SEEN = 70 -- studs: seen from closer than this, the hiding place does not hide
 local AVOID_FOR = 25 -- s a place found unsafe is not taken again
 local TRIES = 4 -- places checked for a way there
+local HIDE_SEARCH = 8000 -- cells searched for the way to one (about a 180-stud radius): a place nobody can walk to ends early
 local hide = { spot = nil, since = 0, avoid = {} }
 
 local function beastRoot()
@@ -845,11 +850,14 @@ local function findHideSpot(near)
             return spot -- flown into; the beast cannot get in
         end
         tried += 1
-        local ok, steps = pcall(NavGrid.plan, root.Position, spot.position + Vector3.new(0, 3, 0), { beast = beastRoot() })
+        -- can a survivor walk there at all? Without the beast: the planner closes the cells round it, so from beside
+        -- the beast every search fails (seen live). The steps are the trip there (no second search).
+        local ok, steps = pcall(NavGrid.plan, root.Position, spot.position + Vector3.new(0, 3, 0), { maxNodes = HIDE_SEARCH })
         if ok and steps then
+            spot.steps = steps
             return spot
         end
-        hide.avoid[spot.key] = os.clock() + 120 -- no way there
+        hide.avoid[spot.key] = os.clock() + 30 -- no way there from here
         if tried >= TRIES then
             break
         end
@@ -898,7 +906,12 @@ local function delayDone(stop, computer)
             end
         elseif not Travel.near(spot.position + Vector3.new(0, 3, 0), 3) then
             say("Hiding: to a place " .. spot.why)
-            Travel.to(spot.position + Vector3.new(0, 3, 0), leave)
+            if spot.steps and not spot.used then
+                spot.used = true -- the planned steps once; after that (pushed off, a stop) the usual way
+                Travel.along(spot.steps, leave)
+            else
+                Travel.to(spot.position + Vector3.new(0, 3, 0), leave)
+            end
         end
         say(("Hiding%s, %d s before the next computer%s"):format(spot.vent and " in a vent" or "",
             math.ceil(math.max(left, 0)), beastText))

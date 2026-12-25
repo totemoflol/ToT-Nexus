@@ -20,6 +20,7 @@
             options.group   collision group of the body ("PLAYERS_BODIES", or "BEAST_BODY": the beast's, which the
                             VENT blocks stop too; read live 2026-12-25)
             options.yield   function, called now and then (the work is spread over frames)
+            options.maxNodes cells searched before "too far to plan" (default MAX_NODES)
 
     Measured 2026-12-24 ("Abandoned Facility Optimus", R6): gravity 196.2, JumpPower 36 -> 3.3 studs a jump;
     window sills 4 studs above the floor (the double jump is needed); vent openings about 3 studs high.
@@ -220,7 +221,7 @@ function NavGrid.plan(from, to, options)
                 break
             end
             count += 1
-            if count > MAX_NODES then
+            if count > (options.maxNodes or MAX_NODES) then
                 return nil, "too far to plan"
             end
             if os.clock() - sliceAt > SLICE then

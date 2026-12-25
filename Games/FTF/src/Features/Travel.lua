@@ -599,6 +599,37 @@ function Travel.chase(target, stop, reach)
     return at ~= nil and within(at, reach)
 end
 
+-- Goes along steps planned already (NavGrid.plan's steps: floor points, kind = how to cross): Blatant flies them,
+-- Normal walks them (doors, windows and vents as on a planned walk). No new search. True when at the last one.
+function Travel.along(steps, stop)
+    local root, human = body()
+    if not root or #steps == 0 then
+        return false
+    end
+    local goal = steps[#steps].position
+    if Config.get("farm.mode") == "Blatant" then
+        local points = {}
+        for _, step in ipairs(steps) do
+            table.insert(points, step.position + Vector3.new(0, 3, 0))
+        end
+        fly(points, stop, false)
+    else
+        Travel.land()
+        for _, step in ipairs(steps) do
+            local ok
+            if step.kind then
+                ok = cross(step.kind, human, root, step.position, stop, root.Position)
+            else
+                ok = walkTo(human, root, step.position, stop)
+            end
+            if not ok or (stop and stop()) or human.Health <= 0 then
+                break
+            end
+        end
+    end
+    return Travel.near(goal + Vector3.new(0, 3, 0), REACH + 1)
+end
+
 function Travel.to(position, stop)
     if Travel.near(position) then
         return true
