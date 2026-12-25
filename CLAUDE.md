@@ -160,6 +160,22 @@ studs, straight legs checked with a body Blockcast and floor samples, closed doo
 NOT tested live: windows, vents, climbs, the straight legs, the Blatant tween, Anti Slow, escaping, Free Teammate / Free All, Walk Speed, Fullbright,
 Auto Update.
 
+FTF 1.0.11, 2026-12-25 (owner: wait for the round; hide in the ceiling instead of flying to another computer, he gets kicked for that; no
+stutter; along the corridors; slightly slower; faster beast checks):
+- Read live: `IsGameActive` is also true while a round runs WITHOUT you (lobby, stat `Health` 0; survivors in the map 100; the game's
+  LocalGuiScript uses the same rule). Health turns 100 and you are put in the map at "GAME STARTING"; "15 SEC HEAD START" runs with
+  IsGameActive false. The map (`CurrentMap`) is a Folder (no GetBoundingBox; a box over its 13,114 parts takes 8.5 ms). Autofarm needs
+  Health > 0, the character seen in the map once this round (`Facility.inMap`), and 2 s after that.
+- Blatant flights (`Features/Travel.lua`) are forced: the root is put on the spot of the moment before drawing AND before physics, with
+  the flight's velocity, Humanoid in Physics, no collisions; they follow the NavGrid route (doors / windows / vents flown through),
+  corners rounded 3 studs. Measured (lobby, 30 studs/s): 29.7-30.1 per frame after physics, 27.4-32.4 on screen; the old tween
+  (CFrame after physics, velocity 0) stuttered, an AlignPosition flight got held back by ceilings. Default speed 24 (was 30).
+- Avoid Beast in Blatant: beast within 40 studs (every frame, on the way / hacking / opening an exit) -> straight up onto the roof over the
+  character (`Travel.hideSpot`, 22 studs up in open air), out when it is 50 studs from the hiding place and from the target for 1 s,
+  down, the SAME computer. Never another computer because of the beast, no time limit (owner).
+Live (BJDHC1, Delta): 18 studs up through the lobby ceiling and back; the farm waited through a head start and began when the round went live.
+NOT seen live: the corridor route flown, a real beast hide and coming out.
+
 ## Lumber Tycoon 2 (`Games/LT2/`, place 13822889), 2026-12-24
 
 Built like the obby: `Games/LT2/src` + the Bee Swarm window, `python3 Research/build.py LT2`; in the hub's catalog. Tabs Home, Gifts (Ball Opener, Anti AFK), Settings.
