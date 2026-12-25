@@ -83,7 +83,7 @@ return function(window)
     options:AddSwitch({
         Text = "Open Boxes",
         Flag = "buy.open",
-        Tooltip = "Opens the boxes of axes and loose items once they are here. Machines, furniture, vehicles and wires stay in their box: opening those means placing them",
+        Tooltip = "Opens the boxes of axes and loose items once they are here, about 2 seconds each. Machines, furniture, vehicles and wires stay in their box: opening those means placing them",
     })
     options:AddMissing("Switch", "Truck Buy") -- on hold: Features/AutoBuy.lua, `fast`
 

@@ -3,6 +3,7 @@
 --   the cashier sells one thing at a time, only what the player put on the counter within the last 4 s, and only when not spoken to faster than PACE
 --   a call without the cashier's ID breaks the shops for that player for good
 --   FAST = true      Fast Buy        OPEN = true     Open Boxes       TOUCH, VIEWX, VIEWY   a phone
+--   Seen since: a box takes 2 s to open and no other is taken meanwhile; now and then a paid box jumps back to the shop when the next one is asked for
 --   MANY = true     full shelves
 --   Says nothing about the real server beyond that.
 local mk = SIM.w.mk
@@ -23,9 +24,11 @@ workspace.FallenPartsDestroyHeight = -400
 mk("Part", { Name = "Ground", Position = Vector3.new(0, -1, 0), Size = Vector3.new(2000, 2, 2000), Anchored = true }, workspace)
 local storage = game:GetService("ReplicatedStorage")
 local models = mk("Folder", { Name = "PlayerModels" }, workspace)
-local interaction = mk("Folder", { Name = "Interaction" }, storage)
-for _, name in ipairs({ "RemoteProxy", "ClientInteracted", "ClientIsDragging" }) do
-    mk("RemoteEvent", { Name = name }, interaction)
+do
+    local interaction = mk("Folder", { Name = "Interaction" }, storage)
+    for _, name in ipairs({ "RemoteProxy", "ClientInteracted", "ClientIsDragging" }) do
+        mk("RemoteEvent", { Name = name }, interaction)
+    end
 end
 local talk = mk("Folder", { Name = "NPCDialog" }, storage)
 mk("RemoteFunction", { Name = "PlayerChatted" }, talk)
@@ -81,7 +84,7 @@ for _, good in ipairs(GOODS) do
 end
 
 -- the stand-in server
-local count = { sold = 0, tooFast = 0, refused = 0, opened = 0, foreign = 0 }
+local count = { sold = 0, tooFast = 0, refused = 0, opened = 0, foreign = 0, jumped = 0, jumps = 0, opening = false }
 local known = nil -- where the server thinks the character is
 local holder, heldTill = nil, 0
 local touched, broken, lastWord, asked = {}, false, -1e9, nil
@@ -115,6 +118,16 @@ SIM.invoke.ClientIsDragging = function(model)
     task.delay(0.04, function()
         local part = model.Parent and model:FindFirstChild("Main")
         if part and known and (known - part.Position).Magnitude < 20 then
+            if holder and holder ~= model and holder.Parent == models then
+                count.jumps += 1
+                if count.jumps % 3 == 2 then
+                    holder.Main.CFrame = count.heldFrom
+                    count.jumped += 1
+                end
+            end
+            if holder ~= model then
+                count.heldFrom = part.CFrame
+            end
             holder, heldTill = model, os.clock() + 1.75
             model.Owner.Value = SIM.player
             touched[model] = os.clock()
@@ -188,9 +201,16 @@ SIM.invoke.PlayerChatted = function(who, word)
 end
 SIM.invoke.ClientInteracted = function(box, action)
     if action == "Open box" and box.Parent == models and (known - box.Main.Position).Magnitude < 30 then
-        count.opened += 1
-        count.foreign += goodOf[box][4] ~= "Tool" and 1 or 0
-        box:Destroy()
+        if count.opening then
+            return
+        end
+        count.opening = true
+        task.delay(2, function()
+            count.opening = false
+            count.opened += 1
+            count.foreign += goodOf[box][4] ~= "Tool" and 1 or 0
+            box:Destroy()
+        end)
     end
 end
 
@@ -302,6 +322,7 @@ if OPEN then
 else
     SIM.check(("all of it lies before the player (%d of %d)"):format(close, mine), mine == 11 and close == 11 and apart and count.opened == 0)
 end
+SIM.check(("boxes that jumped back were fetched again (%d)"):format(count.jumped), count.jumped > 0)
 SIM.check("the shop was never called without its number", not broken)
 SIM.run(0.5)
 SIM.check("the player is where the phantom went, the camera is back, the body solid", (root.Position - Vector3.new(20, 3, 20)).Magnitude < 5 and camera.CameraSubject == human and workspace:FindFirstChild("ToTPhantom") == nil
