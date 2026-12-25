@@ -24,6 +24,9 @@ local DEFAULTS = {
     ["opener.boxes"] = true, -- also open the box a gift turns into (the ball comes out)
     ["opener.smart"] = true, -- Smart Pacing: one press at a time at the server's pace once it takes them one by one (Features/OpenPace.lua)
     ["opener.gifts"] = "White Gifts", -- or "All Gifts"
+    ["bring.enabled"] = false, -- Bring Gifts: keep openable gifts within the game's reach (Features/Bring.lua)
+    ["bring.keep"] = 8, -- openable gifts kept within reach
+    ["bring.far"] = false, -- also fetch gifts beyond the hand-over range: the character is set beside the gift and back
 
     ["misc.antiafk"] = true,
 

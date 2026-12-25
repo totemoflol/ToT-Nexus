@@ -9,6 +9,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local AntiAfk = require("Features/AntiAfk")
+local Bring = require("Features/Bring")
 local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Info = require("Configuration/Info")
@@ -109,6 +110,7 @@ return function(launcher)
         end
         closed = true
         RangeView.setEnabled(false)
+        Bring.setEnabled(false)
         Opener.unload()
         AntiAfk.setEnabled(false)
         TaskManager:CancelAll()
@@ -130,6 +132,7 @@ return function(launcher)
 
     Config.watch("opener.enabled", Opener.setEnabled)
     Config.watch("opener.showrange", RangeView.setEnabled)
+    Config.watch("bring.enabled", Bring.setEnabled)
     Config.watch("misc.antiafk", AntiAfk.setEnabled)
 
     Config.watch("ui.theme", Theme.apply)
