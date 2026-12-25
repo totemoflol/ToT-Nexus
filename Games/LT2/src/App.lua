@@ -31,7 +31,7 @@ local VersionWatch = require("Loading/VersionWatch")
 local World = require("Features/World")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Player", "Game", "Settings" }
+local TABS = { "Home", "Player", "Game", "Property", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local State = {}

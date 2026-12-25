@@ -39,7 +39,7 @@ Games/
     Main.lua              what the hub runs, one file (generated)
     Version.lua           its number (generated)
     src/                  its source; the window comes from BSS/src/UI
-  LT2/                  Lumber Tycoon 2 (started again: Home, Player, Game, item teleport)
+  LT2/                  Lumber Tycoon 2 (started again: Home, Player, Game, Property, item teleport)
     Main.lua, Version.lua, src/   as above
   RB/                   RAGDOLL BEASTS (Fly.lua, run on its own; not in the hub)
 Assets/               ToT.png, the badge on the toggle button

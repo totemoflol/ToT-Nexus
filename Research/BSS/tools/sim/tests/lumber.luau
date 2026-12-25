@@ -161,6 +161,26 @@ do
     tree:Destroy()
 end
 
+-- the Property tab: both on hold
+do
+    local tab = hub.Window.TabsByName.Property
+    tab:Select()
+    SIM.run(0.5)
+    if PICTURE then
+        SIM.snap("property")
+    end
+    local found = {}
+    for _, object in ipairs(tab.Frame:GetDescendants()) do
+        if object:GetAttribute("Missing") then
+            found[object:GetAttribute("Missing")] = object
+        end
+    end
+    SIM.check("Get Land and Max Land are marked as not there yet", found["Get Land"] ~= nil and found["Max Land"] ~= nil)
+    SIM.press(found["Get Land"], TOUCH)
+    SIM.run(0.5)
+    hub.Window.TabsByName.Home:Select() -- its numbers stand still while another tab is open
+end
+
 -- the Game tab
 do
     local set, Lighting = hub.Config.set, game:GetService("Lighting")
