@@ -15,6 +15,7 @@ local Config = require("Configuration/ConfigManager")
 local Device = require("Core/Device")
 local DiceCleaner = require("Features/DiceCleaner")
 local Env = require("Core/Env")
+local ExpandView = require("UI/ExpandView")
 local Fly = require("Features/Fly")
 local FlyPanel = require("UI/FlyPanel")
 local HardDragger = require("Features/HardDragger")
@@ -73,6 +74,7 @@ return function(launcher)
     local update = launcher.update or {}
     Config.load()
     Config.set("fly.enabled", false)
+    Config.set("land.expand", false)
     if not update.From then
         Config.set("dice.deleteplain", false)
         Config.set("opener.everywhere", false)
@@ -109,7 +111,7 @@ return function(launcher)
             if app.updateNow then
                 return true
             end
-            return Config.get("ui.autoupdate") and not Config.get("fly.enabled") -- off: Settings > Update Now starts it
+            return Config.get("ui.autoupdate") and not Config.get("fly.enabled") and not ExpandView.isOpen() -- off: Settings > Update Now starts it
         end,
         Handover = function()
             return { Hidden = not window.Visible, Minimized = window.Minimized }
@@ -124,6 +126,7 @@ return function(launcher)
             return
         end
         closed = true
+        ExpandView.close()
         AntiAfk.setEnabled(false)
         Fly.setEnabled(false)
         RangeView.setEnabled(false)
@@ -222,6 +225,7 @@ return function(launcher)
         Window = window,
         BTools = BTools,
         DiceCleaner = DiceCleaner,
+        ExpandView = ExpandView,
         Fly = Fly,
         Items = Items,
         Opener = Opener,

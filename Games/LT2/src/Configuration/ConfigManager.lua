@@ -37,6 +37,7 @@ local DEFAULTS = {
     ["game.nofog"] = false,
     ["game.waterwalk"] = false,
     ["game.nowater"] = false,
+    ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)
     ["opener.enabled"] = false, -- off at every start

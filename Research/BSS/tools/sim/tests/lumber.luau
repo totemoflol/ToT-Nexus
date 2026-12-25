@@ -216,7 +216,7 @@ do
     log:Destroy()
 end
 
--- the Property tab: a stand-in for the land shop, 1000 for a plot, 500 for each extension
+-- the Property tab: a stand-in for the land shop, 100 for a plot, 3000 for each square owned for another
 do
     local tab = hub.Window.TabsByName.Property
     local lots = mk("Folder", { Name = "Properties" }, workspace)
@@ -232,14 +232,15 @@ do
     mk("RemoteFunction", { Name = "SetPropertyPurchasingValue" }, shop)
     mk("RemoteEvent", { Name = "ClientPurchasedProperty" }, shop)
     mk("RemoteEvent", { Name = "ClientExpandedProperty" }, shop)
-    local purse, open, wrong = 1000 + 5 * 500, false, 0
+    local before, open, wrong, free = money.Value, false, 0, false
+    money.Value = 100 + 3000 + 6000
     SIM.invoke.SetPropertyPurchasingValue = function(on)
         open = on
     end
     SIM.invoke.ClientPurchasedProperty = function(plot, from)
         task.delay(0.2, function()
-            if open and typeof(from) == "Vector3" and plot.Owner.Value == nil and purse >= 1000 then
-                purse -= 1000
+            if open and typeof(from) == "Vector3" and plot.Owner.Value == nil and money.Value >= 100 then
+                money.Value -= 100
                 plot.Owner.Value = SIM.player
             else
                 wrong += 1
@@ -258,8 +259,8 @@ do
             end
             if not open or not beside or math.abs(offset.X) > 81 or math.abs(offset.Z) > 81 then
                 wrong += 1
-            elseif purse >= 500 then
-                purse -= 500
+            elseif money.Value >= 3000 * (#plot:GetChildren() - 1) then
+                money.Value -= free and 0 or 3000 * (#plot:GetChildren() - 1)
                 mk("Part", { Name = "Square", Position = frame.Position, Size = Vector3.new(40, 0.2, 40), Anchored = true }, plot)
             end
         end)
@@ -279,22 +280,79 @@ do
     local get, max = find("Get Land"), find("Max Land")
     SIM.press(get, TOUCH)
     SIM.run(1)
-    SIM.check("one press buys nothing", near.Owner.Value == nil and purse == 3500)
+    SIM.check("one press buys nothing", near.Owner.Value == nil and money.Value == 9100)
     SIM.press(get, TOUCH)
     SIM.run(2)
     SIM.check("get land: the nearest free plot", near.Owner.Value == SIM.player and away.Owner.Value == nil and not open)
-    SIM.press(max, TOUCH)
-    SIM.run(0.5)
-    SIM.press(max, TOUCH)
-    SIM.run(14)
-    SIM.check(("max land stops when the money is gone (%d left, %d squares)"):format(purse, #near:GetChildren() - 1), purse == 0 and #near:GetChildren() - 1 == 6 and not open)
-    purse = 1e6
+    local expand = hub.Config
     SIM.run(1)
-    SIM.press(max, TOUCH)
+    SIM.check("with land the button gives way to the switch", not get.Parent.Visible or not get.Visible)
+    local camera = workspace.CurrentCamera
+    local was = camera.CameraType
+    expand.set("land.expand", true)
+    SIM.run(0.6)
+    local gui = gethui():FindFirstChild("ToTLandView")
+    local function square(key)
+        return gui:FindFirstChild("Square_" .. key)
+    end
+    local function tags()
+        local count, text = 0, nil
+        for _, object in ipairs(gui:GetChildren()) do
+            if object.Name:sub(1, 7) == "Square_" and object.Tag.Visible then
+                count += 1
+                text = object.Tag.Text
+            end
+        end
+        return count, text
+    end
+    local count, text = tags()
+    SIM.check(("from above: %d ghosts, %d with a price (%s)"):format(#workspace.ToTLandGhosts:GetChildren(), count, text), #workspace.ToTLandGhosts:GetChildren() == 24 and count == 4 and text == "~$3,000")
+    SIM.check("camera above, looking down, window out of the way", camera.CameraType == Enum.CameraType.Scriptable and camera.CFrame.LookVector.Y < -0.99 and not hub.Window.Visible)
+    local left, right = square("-2,0"), square("2,0")
+    local screen = camera.ViewportSize
+    local size = left.AbsoluteSize
+    SIM.check(("the plot fills the screen below the bar (squares of %d px)"):format(size.X), size.X > 40 and left.AbsolutePosition.X > 0 and right.AbsolutePosition.X + size.X < screen.X
+        and square("0,-2").AbsolutePosition.Y >= gui.Bar.AbsolutePosition.Y + 44 and square("0,2").AbsolutePosition.Y + size.Y <= gui.Bar.AbsolutePosition.Y + screen.Y and right.AbsolutePosition.X - left.AbsolutePosition.X >= size.X * 4)
+    if PICTURE then
+        SIM.snap("expand")
+    end
+    SIM.press(square("2,0"), TOUCH)
+    SIM.run(1)
+    SIM.check("a square that does not touch the land is not sold", #near:GetChildren() - 1 == 1)
+    SIM.press(square("1,0"), TOUCH)
+    SIM.run(2)
+    count, text = tags()
+    SIM.check(("a press buys it, the next costs %s"):format(text), #near:GetChildren() - 1 == 2 and money.Value == 6000 and text == "~$6,000" and count == 6 and square("1,0") == nil)
+    SIM.press(square("2,0"), TOUCH)
+    SIM.run(2)
+    SIM.press(square("-1,0"), TOUCH)
+    SIM.run(2)
+    SIM.check(("no money, no square; the bar says so: %s"):format(gui.Bar.Line.Text), #near:GetChildren() - 1 == 3 and money.Value == 0 and gui.Bar.Line.Text:find("Not enough money") ~= nil)
+    SIM.press(gui.Bar.Done, TOUCH)
     SIM.run(0.5)
-    SIM.press(max, TOUCH)
+    SIM.check("Done: all as before", gethui():FindFirstChild("ToTLandView") == nil and workspace:FindFirstChild("ToTLandGhosts") == nil and camera.CameraType == was and hub.Window.Visible and not expand.get("land.expand") and not open)
+    money.Value = 9000 + 12000
+    local function buyAll()
+        SIM.run(1)
+        SIM.press(max, TOUCH)
+        SIM.run(0.5)
+        SIM.press(max, TOUCH)
+    end
+    buyAll()
+    SIM.run(6)
+    SIM.check(("max land stops when the money is gone (%d squares)"):format(#near:GetChildren() - 1), money.Value == 0 and #near:GetChildren() - 1 == 5 and not open)
+    money.Value, free = 1e7, true
+    buyAll()
+    SIM.run(9)
+    SIM.check("land that costs nothing: it stops after one", #near:GetChildren() - 1 == 6 and money.Value == 1e7)
+    free = false
+    buyAll()
     SIM.run(25)
-    SIM.check("and buys the rest: 25 squares, no wrong order", #near:GetChildren() - 1 == 25 and wrong == 0 and not open)
+    SIM.check("and buys the rest: 25 squares, no wrong order", #near:GetChildren() - 1 == 25 and wrong == 0 and not open and money.Value == 1e7 - 3000 * (24 * 25 / 2 - 15))
+    expand.set("land.expand", true)
+    SIM.run(0.5)
+    SIM.check("nothing left: the view does not open", gethui():FindFirstChild("ToTLandView") == nil and not expand.get("land.expand"))
+    money.Value = before
     lots:Destroy()
     shop:Destroy()
     hub.Window.TabsByName.Home:Select() -- its numbers stand still while another tab is open

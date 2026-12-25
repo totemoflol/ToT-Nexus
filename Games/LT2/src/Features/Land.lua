@@ -10,8 +10,18 @@
 
         Land.plot() -> the player's plot or nil    Land.count() -> squares owned, of how many
         Land.get() -> true, or false and why       Land.max(report) -> bought, why it ended (nil: all there)
+        Land.open() -> the squares not owned yet: { key, frame (its CFrame), beside (next to an owned one: can be bought now) }
+        Land.expand(key) -> true, or false and why
+        Land.price(count) -> what the next square costs with `count` owned, and whether that was seen     Land.money()
+
+    Price: asked of the shop live on 2026-12-25 with 25 squares owned: 75,000, so 3,000 for each square owned (that it is so with fewer is
+    worked out, not seen). What a purchase really took is remembered (SEEN_FILE) and shown from then on. The game once had a "free land exploit": when a square
+    comes and no money goes, buying stops at once.
 ]]
 
+local _require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -19,6 +29,9 @@ local Workspace = game:GetService("Workspace")
 local EACH_WAY = 2 -- squares from the middle
 local ANSWER = 5 -- s for the game to hand it over
 local PAUSE = 0.3 -- s between two squares
+
+local EACH = 3000 -- for every square owned
+local SEEN_FILE = "ToTHub/lumber-land-prices.json"
 
 local Land = { MAX = (2 * EACH_WAY + 1) ^ 2 }
 local busy = false
@@ -69,20 +82,61 @@ function Land.count()
     return count, Land.MAX
 end
 
--- The next one: beside a square that is there, nearest to the middle.
-local function nextSquare(plot)
-    local there = squares(plot)
-    local best, distance = nil, math.huge
+-- Money and prices -----------------------------------------------------------------------------------------------------
+
+function Land.money()
+    local stats = Players.LocalPlayer:FindFirstChild("leaderstats")
+    local money = stats and stats:FindFirstChild("Money")
+    return money and tonumber(money.Value) or 0
+end
+
+local seen = nil -- ["squares owned"] = what the next one took
+local function prices()
+    if not seen then
+        local ok, data = pcall(function()
+            return HttpService:JSONDecode(readfile(SEEN_FILE))
+        end)
+        seen = ok and type(data) == "table" and data or {}
+    end
+    return seen
+end
+
+function Land.price(count)
+    local known = tonumber(prices()[tostring(count)])
+    return known or count * EACH, known ~= nil
+end
+
+function Land.priceOfAll()
+    local count, total = Land.count(), 0
+    for number = count, Land.MAX - 1 do
+        total += Land.price(number)
+    end
+    return total
+end
+
+function Land.open(plot)
+    plot = plot or Land.plot()
+    if not plot then
+        return {}
+    end
+    local there, list, size = squares(plot), {}, plot.origin.Size
     for x = -EACH_WAY, EACH_WAY do
         for z = -EACH_WAY, EACH_WAY do
-            local beside = there[("%d,%d"):format(x - 1, z)] or there[("%d,%d"):format(x + 1, z)] or there[("%d,%d"):format(x, z - 1)]
-                or there[("%d,%d"):format(x, z + 1)]
-            if beside and not there[("%d,%d"):format(x, z)] and x * x + z * z < distance then
-                best, distance = { x = x, z = z, key = ("%d,%d"):format(x, z) }, x * x + z * z
+            local key = ("%d,%d"):format(x, z)
+            if not there[key] then
+                local beside = there[("%d,%d"):format(x - 1, z)] or there[("%d,%d"):format(x + 1, z)] or there[("%d,%d"):format(x, z - 1)]
+                    or there[("%d,%d"):format(x, z + 1)]
+                table.insert(list, {
+                    key = key, beside = beside == true, away = x * x + z * z,
+                    frame = plot.origin.CFrame * CFrame.new(x * size.X, 0, z * size.Z),
+                })
             end
         end
     end
-    return best
+    table.sort(list, function(a, b)
+        return a.away < b.away
+    end)
+    return list
 end
 
 local function value(name)
@@ -159,32 +213,74 @@ function Land.get()
     end)
 end
 
+local function buy(remotes, plot, square)
+    local why = notNow()
+    if why then
+        return false, why
+    elseif plot.owner.Value ~= Players.LocalPlayer then
+        return false, "The land is not yours any more"
+    end
+    local _, count = squares(plot)
+    local before = Land.money()
+    if before < Land.price(count) then
+        return false, "Not enough money"
+    end
+    remotes.ClientExpandedProperty:FireServer(plot.model, square.frame)
+    if not waitFor(function()
+        return squares(plot)[square.key] == true
+    end) then
+        return false, "The game did not sell it. Try it at the land shop once"
+    end
+    if not waitFor(function()
+        return Land.money() < before
+    end) then
+        return false, "The land came but no money was taken. Stopped, that is not how it should be"
+    end
+    prices()[tostring(count)] = before - Land.money()
+    pcall(writefile, SEEN_FILE, HttpService:JSONEncode(prices()))
+    return true
+end
+
+function Land.expand(key)
+    local plot = Land.plot()
+    if not plot then
+        return false, "Get land first"
+    end
+    for _, square in ipairs(Land.open(plot)) do
+        if square.key == key then
+            if not square.beside then
+                return false, "Buy one next to your land first"
+            end
+            return shopping(function(remotes)
+                return buy(remotes, plot, square)
+            end)
+        end
+    end
+    return false, "You have that one"
+end
+
 function Land.max(report)
     local plot, bought = Land.plot(), 0
     if not plot then
         return 0, "Get land first"
-    elseif not nextSquare(plot) then
+    elseif #Land.open(plot) == 0 then
         return 0, "You have all of it already"
-    end
-    local why = notNow()
-    if why then
-        return 0, why
     end
     local ok, problem = shopping(function(remotes)
         while true do
-            local square = nextSquare(plot)
+            local square = nil
+            for _, each in ipairs(Land.open(plot)) do
+                if each.beside then
+                    square = each
+                    break
+                end
+            end
             if not square then
                 return true
-            elseif plot.owner.Value ~= Players.LocalPlayer or notNow() then
-                return false, notNow() or "The land is not yours any more"
             end
-            local size = plot.origin.Size
-            remotes.ClientExpandedProperty:FireServer(plot.model, plot.origin.CFrame * CFrame.new(square.x * size.X, 0, square.z * size.Z))
-            local came = waitFor(function()
-                return squares(plot)[square.key] == true
-            end)
-            if not came then
-                return false, "The game did not sell the next one. Not enough money?"
+            local done, why = buy(remotes, plot, square)
+            if not done then
+                return false, why
             end
             bought += 1
             if report then
