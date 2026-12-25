@@ -439,7 +439,7 @@ MODULES["Configuration/Version"] = function(...)
     Games/FTF/Version.lua (written by Research/build.py)
     The number of Games/FTF/Main.lua. Copies that are running read this file on GitHub and restart into a new
     version (Games/BSS/src/Loading/VersionWatch.lua), so both go to the main branch together.
-    Build: 70585095980dba09
+    Build: e09ab1e18057b10b
 ]]
 
 return "1.0.11"
@@ -2712,9 +2712,21 @@ local function startFlight(root, human)
         root = root, human = human, collide = collide, facing = yaw(root.CFrame.LookVector),
         from = root.Position, direction = Vector3.zero, length = 0, along = 0, last = os.clock(), spot = root.Position,
     }
-    current.drive = RunService.Stepped:Connect(function()
+    -- Before the frame is drawn and before physics. Measured live: with Stepped alone the drawn speed jumped between
+    -- 12 and 46 studs/s at a setting of 30 (0, 1 or 2 physics steps a frame carry it on by the velocity); placed again
+    -- before drawing, the screen shows the spot of that moment.
+    local before = RunService.RenderStepped:Connect(function()
         drive(current)
     end)
+    local stepped = RunService.Stepped:Connect(function()
+        drive(current)
+    end)
+    current.drive = {
+        Disconnect = function()
+            before:Disconnect()
+            stepped:Disconnect()
+        end,
+    }
     pcall(human.ChangeState, human, Enum.HumanoidStateType.Physics)
     flight = current
     return current
