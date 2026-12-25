@@ -6,9 +6,11 @@
                                                                                "Buy this Basic Hatchet for $12?"; else nil
       ... "ConfirmPurchase"     "Thanks": paid, the box is the player's (it moves to PlayerModels); "NoThanks": not enough money
       ... "EndChat"
-    - ONE item each time, whichever the cashier sees first. The player may stand anywhere.
+    - EVERYTHING of the player's that lies on the counter is sold at once, also when it is stacked: "Buy these 5 items for $60?". The player may stand anywhere.
+      A box counts while the game remembers that the player put it there (Owner, some 4 s).
     - The confirmation: too early gets nil (0.10 s after the question did, 0.18 worked, live). The line is found out here: a little faster after each sale,
-      and from the first unanswered one on just above that. A box is noticed about 0.3 s after it was put down; asking earlier gets nil and costs nothing.
+      and from the first unanswered one on just above that. A box is noticed about 0.3 s after it was put down; asking earlier gets nil, or a
+      question about fewer of them, and after an EndChat the next answer takes some 0.7 s.
     - NEVER without the ID: the server's script fails on it and the shops do not answer that player any more until they rejoin (it happened).
       The game tells the IDs itself (PromptChat) when the character comes near a cashier.
 
@@ -91,7 +93,7 @@ function Cashier.turn(store, wanted)
     ask = ASK
     local text = answer:IsA("DialogChoice") and answer.ResponseDialog or ""
     if not wanted(text) then
-        say(info, "EndChat", 0)
+        task.spawn(say, info, "EndChat", 0)
         return "other", text
     end
     ok, answer = say(info, "ConfirmPurchase", gap)

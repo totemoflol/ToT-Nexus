@@ -1,7 +1,7 @@
 -- Lumber Tycoon 2's Auto Buy (Games/LT2/src/Features/AutoBuy.lua) against a stand-in shop that does what was seen live on 2026-12-25:
 --   a box is handed to a client whose character is near it (as the server knows it, HOP_LAG late), one at a time, for 1.75 s
---   the cashier sells one thing at a time, only what the player put on the counter within the last 4 s, notices it NOTICE s after that, and takes
---   the confirmation only PACE s after the question
+--   the cashier sells everything at once that the player put on the counter within the last 4 s (stacked too), notices it NOTICE s after that, takes
+--   the confirmation only PACE s after the question, and answers nothing for AGAIN s after an EndChat
 --   a call without the cashier's ID breaks the shops for that player for good
 --   OPEN = true     Open Boxes       TOUCH, VIEWX, VIEWY   a phone
 --   Seen since: a box takes 2 s to open and no other is taken meanwhile; now and then a paid box jumps back to the shop when the next one is asked for
@@ -10,7 +10,7 @@
 local mk = SIM.w.mk
 OPEN = OPEN == true
 local MANY = MANY == true
-PACE, NOTICE = PACE or 0.15, NOTICE or 0.28
+PACE, NOTICE, AGAIN = PACE or 0.15, NOTICE or 0.28, AGAIN or 0.6
 LAG = LAG or 0.05
 recOf(game).p.PlaceId = 13822889
 recOf(game:GetService("Players")).p.MaxPlayers = 6
@@ -85,7 +85,7 @@ for _, good in ipairs(GOODS) do
 end
 
 -- the stand-in server
-local count = { sold = 0, tooFast = 0, refused = 0, opened = 0, foreign = 0, jumped = 0, jumps = 0, opening = false }
+local count = { sold = 0, tooFast = 0, refused = 0, opened = 0, foreign = 0, rounds = 0, ended = -9, jumped = 0, jumps = 0, opening = false }
 local known = nil -- where the server thinks the character is
 local holder, heldTill = nil, 0
 local touched, broken, lastWord, asked = {}, false, -1e9, nil
@@ -121,7 +121,7 @@ SIM.invoke.ClientIsDragging = function(model)
         if part and known and (known - part.Position).Magnitude < 20 then
             if holder and holder ~= model and holder.Parent == models then
                 count.jumps += 1
-                if count.jumps % 3 == 2 then
+                if count.jumps % 6 == 2 then
                     holder.Main.CFrame = count.heldFrom
                     count.jumped += 1
                 end
@@ -138,17 +138,18 @@ SIM.invoke.ClientIsDragging = function(model)
     end)
 end
 local function on(each)
-    local best, distance = nil, 6
+    local list, cost = {}, 0
     for _, shelf in ipairs(shelves) do
         for _, box in ipairs(shelf:GetChildren()) do
             local away = (box.Main.Position - each.counter.Position)
-            if math.abs(away.X) < 4.5 and math.abs(away.Z) < 2.5 and math.abs(away.Y) < 4 and touched[box] and os.clock() - touched[box] < 4 and os.clock() - touched[box] > NOTICE and away.Magnitude < distance
+            if math.abs(away.X) < 4.5 and math.abs(away.Z) < 2.5 and math.abs(away.Y) < 7 and touched[box] and os.clock() - touched[box] < 4 and os.clock() - touched[box] > NOTICE
                 and not (goodOf[box][4] == "Blueprint" and blueprints:FindFirstChild(goodOf[box][1])) then
-                best, distance = box, away.Magnitude
+                table.insert(list, box)
+                cost += goodOf[box][3]
             end
         end
     end
-    return best
+    return #list > 0 and list or nil, cost
 end
 SIM.invoke.PlayerChatted = function(who, word)
     if type(who) ~= "table" or who.ID == nil then
@@ -160,43 +161,53 @@ SIM.invoke.PlayerChatted = function(who, word)
     local each = who.ID == wood.id and wood or cars
     if word == "EndChat" then
         asked = nil
+        count.ended = os.clock()
         return nil
     end
     if word == "Initiate" then
-        asked = on(each)
+        if os.clock() - count.ended < AGAIN then
+            return nil
+        end
+        local cost
+        asked, cost = on(each)
         if asked then
             lastWord = os.clock()
-            each.choice.ResponseDialog = ("Buy this %s for $%d?"):format(goodOf[asked][2], goodOf[asked][3])
+            each.choice.ResponseDialog = #asked == 1 and ("Buy this %s for $%d?"):format(goodOf[asked[1]][2], cost) or ("Buy these %d items for $%d?"):format(#asked, cost)
             return each.choice
         end
         return nil
     end
-    local box = asked
+    local boxes, cost = asked, 0
     asked = nil
     if os.clock() - lastWord < PACE then
         count.tooFast += 1
         return nil
     end
-    if not box or on(each) == nil then
+    if not boxes or on(each) == nil then
         return nil
     end
-    local good = goodOf[box]
-    if money.Value < good[3] then
+    for _, box in ipairs(boxes) do
+        cost += goodOf[box][3]
+    end
+    if money.Value < cost then
         return each.poor
     end
-    money.Value -= good[3]
-    count.sold += 1
-    box.BoxItemName.Name = "PurchasedBoxItemName"
-    box.Name = "Box Purchased by TestPlayer"
-    box.Parent = models
-    if good[4] == "Blueprint" then
-        mk("Folder", { Name = good[1] }, blueprints)
+    money.Value -= cost
+    count.rounds += 1
+    for _, box in ipairs(boxes) do
+        local good, spot = goodOf[box], spotOf[box]
+        count.sold += 1
+        box.BoxItemName.Name = "PurchasedBoxItemName"
+        box.Name = "Box Purchased by TestPlayer"
+        box.Parent = models
+        if good[4] == "Blueprint" then
+            mk("Folder", { Name = good[1] }, blueprints)
+        end
+        task.delay(good[7], function()
+            local new = stock(good, spot)
+            goodOf[new], spotOf[new] = good, spot
+        end)
     end
-    local spot = spotOf[box]
-    task.delay(good[7], function()
-        local new = stock(good, spot)
-        goodOf[new], spotOf[new] = good, spot
-    end)
     return each.thanks
 end
 SIM.invoke.ClientInteracted = function(box, action)
@@ -345,7 +356,7 @@ local home = 0
 for _, box in ipairs(models:GetChildren()) do
     home += (box.Main.Position - Vector3.new(20, 0, 20)).Magnitude < 30 and 1 or 0
 end
-SIM.check(("stopped: %d paid, %d here"):format(count.sold, home + (OPEN and count.opened - 5 or 0)), not hub.AutoBuy.running() and count.sold < 8 and home + (OPEN and count.opened - 5 or 0) == count.sold)
+SIM.check(("stopped: %d paid, %d here"):format(count.sold, home + (OPEN and count.opened - 5 or 0)), not hub.AutoBuy.running() and count.sold < 14 and home + (OPEN and count.opened - 5 or 0) == count.sold)
 
 -- the money runs out
 money.Value = 30
