@@ -513,6 +513,10 @@ local TIE_REACH = 4.5 -- studs: the game's tie-up ray is 6 long from the head
 local KEEP_TARGET = 0.7 -- another survivor has to score this much better to take over
 local GIVE_UP_CHASE = 45 -- s on one survivor before trying another for a while
 local beastTarget, beastTargetSince, beastSkip = nil, 0, {}
+-- The carry only lasts a while; when it breaks the survivor is still right there (owner, 2026-12-25): that survivor is
+-- the target again at once, before anybody else, for DROPPED_FOR s.
+local DROPPED_FOR = 12
+local dropped, droppedAt = nil, 0
 Autofarm.caught = 0
 
 local function beastStat(player, name)
@@ -571,6 +575,16 @@ end
 
 local function pickPrey(list)
     local mine, map = myPosition(), Facility.map()
+    if dropped and os.clock() - droppedAt < DROPPED_FOR then
+        for _, entry in ipairs(list) do
+            if entry.player == dropped then
+                if beastTarget ~= dropped then
+                    beastTarget, beastTargetSince = dropped, os.clock()
+                end
+                return entry
+            end
+        end
+    end
     local best, bestScore = nil, math.huge
     for _, entry in ipairs(list) do
         if (beastSkip[entry.player] or 0) < os.clock() then
@@ -664,13 +678,26 @@ local function beastStep()
             task.wait(0.5)
             return
         end
-        say("Beast: to a freeze pod")
-        local ok = useTrigger(pod.trigger, function()
-            return not carrying()
-        end, stop, 10)
-        if ok then
+        local torso = me().Character.CarriedTorso.Value
+        local victim = torso and Players:GetPlayerFromCharacter(torso.Parent)
+        say("Beast: to a freeze pod" .. (victim and (" with " .. victim.DisplayName) or ""))
+        local ok, why = useTrigger(pod.trigger, function()
+            return not carrying() or (victim ~= nil and beastStat(victim, "Captured") == true)
+        end, function()
+            return stop() or not carrying() -- dropped on the way: no trip to the pod for nobody
+        end, 10)
+        task.wait(0.3)
+        if victim and beastStat(victim, "Captured") == true then
             Autofarm.caught += 1
-            Logger.info("Autofarm: a survivor frozen")
+            Logger.info("Autofarm: froze " .. victim.DisplayName)
+        else
+            Logger.info(("Autofarm: freezing did not work (%s, still carrying: %s)"):format(
+                ok and "the carry ended" or tostring(why), tostring(carrying())))
+            if victim and not carrying() then
+                dropped, droppedAt = victim, os.clock() -- after them again, they are still close
+                beastTarget, beastTargetSince = victim, os.clock()
+                beastSkip[victim] = nil
+            end
         end
         return
     end
