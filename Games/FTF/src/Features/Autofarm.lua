@@ -48,10 +48,22 @@ local function say(text)
     end
 end
 
--- A survivor in a running round who can move.
+-- A survivor in a running round who can move. IsGameActive alone is not enough: it is also true while a round
+-- runs without you (you wait in the lobby, Health 0), and the autofarm used to tween from the lobby to the computers.
+local SETTLE = 2 -- s in the map before the first move: the round's teleport has to be done
+local arrived = nil -- os.clock() when the character was first seen in the round's map
 local function canPlay()
     local player = me()
     local round = Facility.round()
+    local root = Facility.root(player)
+    -- Measured live: Health turns 100 and the character is put into the map at "GAME STARTING", about 18 s before
+    -- IsGameActive turns true (the 15 s head start runs with it false), so the settle time is usually over by then.
+    local inside = Facility.inRound(player) and root ~= nil and Facility.inMap(Facility.map(), root.Position)
+    if not inside then
+        arrived = nil
+    elseif not arrived then
+        arrived = os.clock()
+    end
     if not round.active then
         return false, "Waiting for a round"
     elseif Facility.isBeast(player) then
@@ -60,10 +72,16 @@ local function canPlay()
         return false, "Escaped"
     elseif Facility.stat(player, "Captured") == true then
         return false, "Frozen"
+    elseif not Facility.inRound(player) then
+        return false, "Waiting for the next round (not in this one)"
+    elseif not root then
+        return false, "No character"
+    elseif not inside then
+        return false, "Waiting to be in the map"
+    elseif os.clock() - arrived < SETTLE then
+        return false, "Round starting"
     elseif Facility.stat(player, "Ragdoll") == true then
         return false, "Down"
-    elseif not Facility.root(player) then
-        return false, "No character"
     end
     return true
 end

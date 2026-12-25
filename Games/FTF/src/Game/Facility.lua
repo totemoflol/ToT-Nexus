@@ -91,6 +91,50 @@ function Facility.beast()
     return nil
 end
 
+-- Is the player taking part in the running round? The game's own LocalGuiScript treats a survivor whose stat
+-- Health is 0 while IsGameActive as not playing (it spectates); seen live 2026-12-25: players in the lobby during a
+-- round have Health 0, survivors in the map 100. The beast's Health is 0 too, so this is for survivors.
+function Facility.inRound(player)
+    local health = Facility.stat(player, "Health")
+    return type(health) == "number" and health > 0
+end
+
+-- Is the position inside the round's map (the box round its parts, 20 studs of margin)? The lobby is far from it.
+-- The map is a Folder (no GetBoundingBox): measured live, 13,114 parts take about 8.5 ms, so the box is kept and
+-- measured again only while the answer is "outside" (the map may have been loading), at most every 5 s.
+local MARGIN = 20
+local boxCache = setmetatable({}, { __mode = "k" })
+local function measure(map)
+    local low = Vector3.new(math.huge, math.huge, math.huge)
+    local high = -low
+    for _, child in ipairs(map:GetDescendants()) do
+        if child:IsA("BasePart") then
+            low, high = low:Min(child.Position), high:Max(child.Position)
+        end
+    end
+    local margin = Vector3.new(MARGIN, MARGIN, MARGIN)
+    return { low = low - margin, high = high + margin, at = os.clock() }
+end
+function Facility.inMap(map, position)
+    if not map or not position then
+        return false
+    end
+    local function inside(box)
+        local low, high = box.low, box.high
+        return position.X >= low.X and position.X <= high.X and position.Y >= low.Y and position.Y <= high.Y
+            and position.Z >= low.Z and position.Z <= high.Z
+    end
+    local box = boxCache[map]
+    if box and inside(box) then
+        return true
+    end
+    if not box or os.clock() - box.at > 5 then
+        box = measure(map)
+        boxCache[map] = box
+    end
+    return inside(box)
+end
+
 -- The character's root part while it is alive in the world, or nil.
 function Facility.root(player)
     local character = player.Character
