@@ -56,8 +56,12 @@ local function step()
     watch(human)
     local me = Players.LocalPlayer
     local normal = gameSpeed[human] or human.WalkSpeed
-    local busy = Facility.stat(me, "IsCrawling") == true or Facility.stat(me, "Ragdoll") == true
-        or Facility.stat(me, "Captured") == true or normal <= 0
+    -- The beast hunting with Anti Slow: the game sets its speed to 0 for the wipe after every hit (Hammer.LocalClubScript);
+    -- it keeps at least its normal walk speed instead.
+    local beastNoSlow = Facility.isBeast(me) and Config.get("farm.enabled") and Config.get("farm.beast")
+        and Config.get("farm.antislow")
+    local busy = not beastNoSlow and (Facility.stat(me, "IsCrawling") == true or Facility.stat(me, "Ragdoll") == true
+        or Facility.stat(me, "Captured") == true or normal <= 0)
     local target = normal
     if not busy then
         if Config.get("move.walkspeed") then

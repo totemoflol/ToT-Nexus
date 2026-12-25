@@ -305,7 +305,7 @@ local function watchBeast()
         end
     end
     if lifting and not was then
-        liftStatus = Autofarm.status
+        liftStatus = Autofarm.status:sub(1, 16) ~= "Above the beast:" and Autofarm.status or nil -- never an old lift line
         Autofarm.hidden += 1
         Logger.info(("Autofarm: beast close, up out of its reach (root at y %d)"):format(math.floor(liftRootY or 0)))
     elseif was and not lifting then
@@ -497,6 +497,237 @@ local function frozenTeammates()
     return list
 end
 
+--[[
+    The beast (owner, 2026-12-25: "make it work as a beast, blatant and normal ... super smart pathfinding to make sure all
+    players are caught"). The game's own beast code (Character.Hammer.LocalClubScript, read live): a click fires
+    HammerEvent("HammerClick", true) and runs OnClick, which swings the hammer; its Handle touching another player sends
+    HammerEvent("HammerHit", part). A survivor knocked down (stat Ragdoll, Health > 0) is tied up with
+    HammerEvent("HammerTieUp", part, position) when the beast's head is within 6 studs of the part; the beast then carries
+    them (its CarriedTorso value is set) and puts them in an empty freeze pod with the pod's trigger + E ("Trap",
+    PodTrigger ActionSign 30). Each loop: carrying -> nearest empty pod; somebody down -> tie up; else the best survivor:
+    the nearest, with those freeing a teammate, hacking (they stand still) or near an exit first, and the same target
+    kept unless another is clearly better. With nobody to catch it waits by a pod with somebody in it (rescuers come).
+]]
+local HIT_REACH = 3.5 -- studs across the ground at which the swing starts (the hammer is a short reach)
+local TIE_REACH = 4.5 -- studs: the game's tie-up ray is 6 long from the head
+local KEEP_TARGET = 0.7 -- another survivor has to score this much better to take over
+local GIVE_UP_CHASE = 45 -- s on one survivor before trying another for a while
+local beastTarget, beastTargetSince, beastSkip = nil, 0, {}
+Autofarm.caught = 0
+
+local function beastStat(player, name)
+    return Facility.stat(player, name)
+end
+
+local function hammerParts()
+    local character = me().Character
+    local hammer = character and character:FindFirstChild("Hammer")
+    return hammer, hammer and hammer:FindFirstChild("HammerEvent"), hammer and hammer:FindFirstChild("LocalClubScript")
+end
+
+local function carrying()
+    local character = me().Character
+    local value = character and character:FindFirstChild("CarriedTorso")
+    return value ~= nil and value.Value ~= nil
+end
+
+-- Survivors still to catch: in the round, not frozen, not out.
+local function prey()
+    local list = {}
+    local map = Facility.map()
+    for _, player in ipairs(Players:GetPlayers()) do
+        local root = player ~= me() and Facility.root(player)
+        if root and not Facility.isBeast(player) and Facility.inRound(player) and beastStat(player, "Captured") ~= true
+            and beastStat(player, "Escaped") ~= true and Facility.inMap(map, root.Position) then
+            table.insert(list, { player = player, root = root, down = beastStat(player, "Ragdoll") == true })
+        end
+    end
+    return list
+end
+
+local function score(entry, mine, map)
+    local distance = (entry.root.Position - mine).Magnitude
+    local factor = 1
+    if beastStat(entry.player, "CurrentAnimation") == "Typing" then
+        factor *= 0.6 -- standing still at a computer
+    end
+    for _, pod in ipairs(Facility.pods(map)) do
+        if pod.occupied and (pod.part.Position - entry.root.Position).Magnitude < 15 then
+            factor *= 0.4 -- about to free somebody
+            break
+        end
+    end
+    for _, exit in ipairs(Facility.exits(map)) do
+        if (exit.part.Position - entry.root.Position).Magnitude < 30 then
+            factor *= 0.6 -- about to get out
+            break
+        end
+    end
+    if entry.player == beastTarget then
+        factor *= KEEP_TARGET
+    end
+    return distance * factor
+end
+
+local function pickPrey(list)
+    local mine, map = myPosition(), Facility.map()
+    local best, bestScore = nil, math.huge
+    for _, entry in ipairs(list) do
+        if (beastSkip[entry.player] or 0) < os.clock() then
+            local value = score(entry, mine, map)
+            if value < bestScore then
+                best, bestScore = entry, value
+            end
+        end
+    end
+    if best and best.player ~= beastTarget then
+        beastTarget, beastTargetSince = best.player, os.clock()
+    end
+    return best
+end
+
+-- Faces the survivor and swings the way a click does (the game's own OnClick through getsenv).
+local function swing(target)
+    local hammer, event, club = hammerParts()
+    local root = Facility.root(me())
+    local human = me().Character and me().Character:FindFirstChildOfClass("Humanoid")
+    if not (hammer and event and club and root and human) then
+        return false
+    end
+    local look = Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
+    if look.Magnitude > 0.1 then
+        human.AutoRotate = false
+        root.CFrame = CFrame.lookAt(root.Position, root.Position + look)
+    end
+    local env = getsenv and select(2, pcall(getsenv, club))
+    event:FireServer("HammerClick", true)
+    if type(env) == "table" and type(env.OnClick) == "function" then
+        pcall(env.OnClick)
+    else
+        Input.click() -- no getsenv: a real click in the middle of the screen
+    end
+    task.delay(0.6, function()
+        if human.Parent then
+            human.AutoRotate = true
+        end
+    end)
+    return true
+end
+
+local function tieUp(entry)
+    local _, event = hammerParts()
+    local part = entry.player.Character and (entry.player.Character:FindFirstChild("Torso")
+        or entry.player.Character:FindFirstChild("UpperTorso")) or entry.root
+    if not event or not part then
+        return false
+    end
+    event:FireServer("HammerTieUp", part, part.Position)
+    local started = os.clock()
+    while os.clock() - started < 1.5 and not carrying() do
+        task.wait(0.1)
+    end
+    return carrying()
+end
+
+local function emptyPod(mine)
+    local best, bestDistance = nil, math.huge
+    for _, pod in ipairs(Facility.pods(Facility.map())) do
+        if pod.trigger and not pod.occupied then
+            local distance = (pod.trigger.Position - mine).Magnitude
+            if distance < bestDistance then
+                best, bestDistance = pod, distance
+            end
+        end
+    end
+    return best
+end
+
+local function beastCanPlay()
+    local player = me()
+    local root = Facility.root(player)
+    return running and Config.get("farm.beast") and Facility.round().active and Facility.isBeast(player)
+        and root ~= nil and Facility.inMap(Facility.map(), root.Position)
+end
+
+local function beastStep()
+    local stop = function()
+        return not beastCanPlay()
+    end
+    local mine = myPosition()
+    if not mine then
+        return
+    end
+    if carrying() then
+        local pod = emptyPod(mine)
+        if not pod then
+            say("Beast: no empty freeze pod")
+            task.wait(0.5)
+            return
+        end
+        say("Beast: to a freeze pod")
+        local ok = useTrigger(pod.trigger, function()
+            return not carrying()
+        end, stop, 10)
+        if ok then
+            Autofarm.caught += 1
+            Logger.info("Autofarm: a survivor frozen")
+        end
+        return
+    end
+    local list = prey()
+    local downed = {}
+    for _, entry in ipairs(list) do
+        if entry.down then
+            table.insert(downed, entry)
+        end
+    end
+    local entry = pickPrey(#downed > 0 and downed or list)
+    if not entry then
+        -- nobody left to catch: wait by a pod with somebody in it, rescuers come there
+        for _, pod in ipairs(Facility.pods(Facility.map())) do
+            if pod.occupied then
+                say("Beast: guarding a freeze pod")
+                Travel.to(pod.part.Position + Vector3.new(0, 0, 6), stop)
+                task.wait(0.5)
+                return
+            end
+        end
+        say("Beast: nobody to catch")
+        task.wait(0.5)
+        return
+    end
+    local name = entry.player.DisplayName
+    if os.clock() - beastTargetSince > GIVE_UP_CHASE and not entry.down then
+        beastSkip[entry.player] = os.clock() + 20 -- cannot get at them: another one for a while
+        beastTarget = nil
+        return
+    end
+    local reach = entry.down and TIE_REACH or HIT_REACH
+    say((entry.down and "Beast: tying up " or "Beast: chasing ") .. name)
+    local function where()
+        local root = Facility.root(entry.player)
+        local valid = root and beastStat(entry.player, "Captured") ~= true and beastStat(entry.player, "Escaped") ~= true
+            and Facility.inRound(entry.player)
+        return valid and root.Position or nil
+    end
+    if not Travel.chase(where, function()
+        return stop() or carrying() or (not entry.down and beastStat(entry.player, "Ragdoll") == true)
+    end, reach) then
+        return
+    end
+    if entry.down or beastStat(entry.player, "Ragdoll") == true then
+        if tieUp(entry) then
+            Logger.info("Autofarm: tied up " .. name)
+        end
+    else
+        local at = where()
+        if at then
+            swing(at)
+            task.wait(0.5)
+        end
+    end
+end
+
 -- Can the character be moved at all right now? Also during the settle after arriving, when no task starts yet: the
 -- beast lift must not wait for that (seen live 2026-12-25: the beast hit a freshly started copy in those 2 s).
 local function canMove()
@@ -513,7 +744,9 @@ local function farmLoop()
     end
     while running do
         local ok, why = canPlay()
-        if rescuing then
+        if beastCanPlay() then
+            beastStep()
+        elseif rescuing then
             task.wait(0.5)
         elseif lifting and canMove() then -- whatever it is doing between tasks: up out of reach until the beast is gone
             Travel.tween(myPosition(), moveStop)

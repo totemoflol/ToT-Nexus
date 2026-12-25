@@ -32,7 +32,7 @@ local VersionWatch = require("Loading/VersionWatch")
 local UserInputService = game:GetService("UserInputService")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Visuals", "Survivor", "Settings" }
+local TABS = { "Home", "Autofarm", "Survivor", "Visuals", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local State = {}

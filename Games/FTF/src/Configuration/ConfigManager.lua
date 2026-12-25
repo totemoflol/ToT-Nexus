@@ -41,6 +41,7 @@ local DEFAULTS = {
     ["farm.antislow"] = true,
     ["farm.hiderange"] = 40, -- studs: Blatant hides when the beast is this close, comes out at 10 more
     ["farm.key"] = "None", -- a key that switches the Autofarm on and off
+    ["farm.beast"] = true, -- the Autofarm also plays the beast (chase, tie up, freeze)
     ["move.walkspeed"] = false,
     ["move.speed"] = 20,
 

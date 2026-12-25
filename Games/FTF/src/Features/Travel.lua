@@ -303,7 +303,7 @@ local function startFlight(root, human)
 end
 
 -- Flies the root along the points (root positions) to the last one. keep: it holds the last spot after arriving
--- (a hover). True when there.
+-- (a hover); "go on": it never lands, also when stopped (the caller flies on or lands). True when there.
 local function fly(points, stop, keep)
     local root, human = body()
     if not root or #points == 0 then
@@ -335,7 +335,7 @@ local function fly(points, stop, keep)
             break
         end
     end
-    if flight == current and not (keep and arrived) then
+    if flight == current and keep ~= "go on" and not (keep and arrived) then
         Travel.land()
     end
     return arrived
@@ -503,6 +503,87 @@ local function pathTo(position, stop)
         end
     end
     return Travel.near(position)
+end
+
+--[[
+    Chasing a moving target (the beast's Autofarm). target() gives where it is now, or nil when it is gone; reach is
+    how near counts (across the ground, and less than 5 studs up or down). Blatant flies at it without landing in
+    between: along the corridors while it is far, straight once it is within CHASE_STRAIGHT, aimed anew every
+    CHASE_AIM s or when it has moved CHASE_MOVED studs. Normal walks the NavGrid route (no vents: the beast cannot
+    crawl), planned anew the same way, and straight at it when it is close and nothing is between. True when it got
+    within reach; it is then standing (Blatant lands there).
+]]
+local CHASE_AIM, CHASE_MOVED, CHASE_STRAIGHT = 0.8, 6, 20
+
+local function within(target, reach)
+    local root = body()
+    return root ~= nil and flat(root.Position, target) <= reach and math.abs(root.Position.Y - target.Y) < 5
+end
+
+local function clearBetween(a, b)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.RespectCanCollide = true
+    local characters = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Character then
+            table.insert(characters, player.Character)
+        end
+    end
+    params.FilterDescendantsInstances = characters
+    return workspace:Raycast(a, b - a, params) == nil
+end
+
+function Travel.chase(target, stop, reach)
+    local blatant = Config.get("farm.mode") == "Blatant"
+    while true do
+        local at = target()
+        if not at or (stop and stop()) then
+            break
+        end
+        if within(at, reach) then
+            Travel.land()
+            return true
+        end
+        local root, human = body()
+        if not root then
+            break
+        end
+        local started = os.clock()
+        local function retarget()
+            local now = target()
+            return not now or (stop and stop()) or within(now, reach) or (now - at).Magnitude > CHASE_MOVED
+                or os.clock() - started > CHASE_AIM
+        end
+        if blatant then
+            local goal = standPoint(at)
+            fly(flat(root.Position, at) < CHASE_STRAIGHT and { goal } or route(goal), retarget, "go on")
+        else
+            Travel.land()
+            if flat(root.Position, at) < CHASE_STRAIGHT and clearBetween(root.Position, at) then
+                walkTo(human, root, at, retarget, false, CHASE_AIM)
+            else
+                NavLinks.ensure(Facility.map())
+                local ok, steps = pcall(NavGrid.plan, root.Position, (Travel.floor(at) or at) + Vector3.new(0, 3, 0),
+                    { noVents = true })
+                steps = ok and steps or { { position = at } }
+                for _, step in ipairs(steps) do
+                    local done
+                    if step.kind then
+                        done = cross(step.kind, human, root, step.position, retarget, root.Position)
+                    else
+                        done = walkTo(human, root, step.position, retarget)
+                    end
+                    if not done or retarget() then
+                        break
+                    end
+                end
+            end
+        end
+    end
+    Travel.land()
+    local at = target()
+    return at ~= nil and within(at, reach)
 end
 
 function Travel.to(position, stop)

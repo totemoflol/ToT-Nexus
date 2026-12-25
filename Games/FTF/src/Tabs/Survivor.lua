@@ -1,6 +1,6 @@
 --[[
     Tabs/Survivor.lua
-    left   Autofarm, Hacking (Auto Skill Check) and Movement (Walk Speed)
+    left   Hacking (Auto Skill Check) and Movement (Walk Speed); the Autofarm has its own tab (Tabs/Autofarm.lua)
     right  Teammates (free from the pods), Alerts (Beast Alert) and Other (Anti AFK)
 ]]
 
@@ -13,24 +13,6 @@ local SkillCheck = require("Features/SkillCheck")
 
 return function(window)
     local tab = window:AddTab({ Name = "Survivor", Split = true })
-
-    local farm = tab:AddCard("Autofarm")
-    farm:AddFeature({
-        Text = "Autofarm",
-        Flag = "farm.enabled",
-        Tooltip = "Hacks the computers one after another, answers the timing checks, then opens an exit and escapes. Normal walks there by pathfinding, Blatant flies the same way along the corridors",
-        Detail = function()
-            return ("%s, %s"):format(Config.get("farm.mode"), Autofarm.status)
-        end,
-        Settings = function(page)
-            page:AddChoice({ Text = "Mode", Options = { "Normal", "Blatant" }, Flag = "farm.mode", Tooltip = "Normal walks (pathfinding through windows, vents and doors). Blatant flies along the same corridors (through doors, windows and vents without stopping). Also used by the Free buttons" })
-            page:AddSlider({ Text = "Tween Speed", Flag = "farm.tweenspeed", Min = 16, Max = 100, Step = 2, Suffix = " studs/s", Tooltip = "Blatant only. Your walk is 16, the default 24. Faster is more likely to be noticed by the game; where that starts is not known" })
-            page:AddSwitch({ Text = "Escape When Done", Flag = "farm.escape", Tooltip = "Once every computer is hacked the Autofarm always opens an exit itself (it waits for nobody). With this on it also goes through" })
-            page:AddSwitch({ Text = "Avoid Beast", Flag = "farm.avoid", Tooltip = "Leaves computers near the beast for later. Blatant: when it comes within Hide Range it rises just out of the beast's reach (its height, its jump and a margin) and flies on along its way up there; at a computer it waits above it. It comes down 10 studs past the range. Normal: stops at 25 studs and walks to another computer, or as far from it as it can" })
-            page:AddSlider({ Text = "Hide Range", Flag = "farm.hiderange", Min = 20, Max = 80, Step = 5, Suffix = " studs", Tooltip = "Blatant with Avoid Beast: rises out of the beast's reach when it comes this close, and comes down when it is 10 studs further away. Default 40" })
-            page:AddSwitch({ Text = "Anti Slow", Flag = "farm.antislow", Tooltip = "Never slower than your normal walk while the Autofarm runs, for example after a jump through a window. Crawling stays slow" })
-        end,
-    })
 
     local hacking = tab:AddCard("Hacking")
     hacking:AddFeature({
