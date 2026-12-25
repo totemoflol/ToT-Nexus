@@ -18,10 +18,11 @@ local SAVE_AFTER = 1 -- s
 local DEFAULTS = {
     -- Ball Opener (Features/Opener.lua, Features/RangeView.lua)
     ["opener.enabled"] = false,
-    ["opener.range"] = 9, -- studs around the character
+    ["opener.range"] = 9, -- studs round the character, across the ground (the domain is a circle)
     ["opener.showrange"] = true,
-    ["opener.rate"] = 150, -- sends a second at most, all gifts and boxes together
+    ["opener.persecond"] = 250, -- sends a second at most, all gifts and boxes together (was opener.rate, 150, before 1.0.3)
     ["opener.boxes"] = true, -- also open the box a gift turns into (the ball comes out)
+    ["opener.smart"] = true, -- Smart Pacing: one press at a time at the server's pace once it takes them one by one (Features/OpenPace.lua)
     ["opener.gifts"] = "White Gifts", -- or "All Gifts"
 
     ["misc.antiafk"] = true,

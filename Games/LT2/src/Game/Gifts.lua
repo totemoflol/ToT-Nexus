@@ -16,7 +16,9 @@
 
         Gifts.mine(model)          the model is the local player's
         Gifts.button(gift)         its ButtonRemote_* or nil
-        Gifts.near(position, range, wanted) -> gifts, boxes (each list of { model, part, distance })
+        Gifts.near(position, range, wanted) -> gifts, boxes (each list of { model, part, distance }), distance across the ground
+        Gifts.inReach(head, model, part)   within the game's own reach: REACH studs (or the item's Range value) from the head to the
+                                           nearest point of the part, as the game's interaction script measures it (to the mouse hit)
 ]]
 
 local Players = game:GetService("Players")
@@ -25,6 +27,16 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Gifts = {}
 
 Gifts.WHITE = "2026CGift_White"
+Gifts.TEAL = "2020CGift_Teal" -- opened by hand on 2026-12-24: button, then box, then "TealBall"
+
+-- The gift names each choice of `opener.gifts` opens; nil = every gift.
+Gifts.CHOICES = {
+    ["White Gifts"] = { [Gifts.WHITE] = true },
+    ["Teal Gifts"] = { [Gifts.TEAL] = true },
+    ["White And Teal"] = { [Gifts.WHITE] = true, [Gifts.TEAL] = true },
+    ["All Gifts"] = false,
+}
+Gifts.CHOICE_ORDER = { "White Gifts", "Teal Gifts", "White And Teal", "All Gifts" }
 
 function Gifts.models()
     return workspace:FindFirstChild("PlayerModels")
@@ -65,7 +77,33 @@ local function partOf(model)
 end
 Gifts.partOf = partOf
 
--- Own gifts (only `wanted` names, or all gifts when wanted is nil) and own loose boxes within `range` of the position.
+Gifts.HEIGHT = 12 -- studs above or below the character that still count (the domain is a circle on the ground)
+Gifts.REACH = 9 -- studs: the game's own reach for interactions (ObjectInteractionClient), unless the item has a Range value
+
+-- The game's own reach (its client script lets you interact within it; whether its server checks it too is not known).
+function Gifts.inReach(head, model, part)
+    local range = model:FindFirstChild("Range")
+    local reach = range and tonumber(range.Value) or Gifts.REACH
+    local half = part.Size / 2
+    local inside = part.CFrame:PointToObjectSpace(head)
+    local nearest = Vector3.new(
+        math.clamp(inside.X, -half.X, half.X),
+        math.clamp(inside.Y, -half.Y, half.Y),
+        math.clamp(inside.Z, -half.Z, half.Z)
+    )
+    return (inside - nearest).Magnitude < reach
+end
+
+-- Distance across the ground, or nil when the spot is more than HEIGHT above or below.
+function Gifts.flatDistance(from, to)
+    if math.abs(to.Y - from.Y) > Gifts.HEIGHT then
+        return nil
+    end
+    return Vector3.new(to.X - from.X, 0, to.Z - from.Z).Magnitude
+end
+
+-- Own gifts (only `wanted` names, or all gifts when wanted is nil) and own loose boxes within `range` of the position, measured across
+-- the ground (the domain is a circle round the character).
 function Gifts.near(position, range, wanted)
     local gifts, boxes = {}, {}
     local folder = Gifts.models()
@@ -76,8 +114,8 @@ function Gifts.near(position, range, wanted)
         if model:IsA("Model") then
             local part = partOf(model)
             if part then
-                local distance = (part.Position - position).Magnitude
-                if distance <= range and Gifts.mine(model) then
+                local distance = Gifts.flatDistance(position, part.Position)
+                if distance and distance <= range and Gifts.mine(model) then
                     if Gifts.isGift(model) then
                         local item = model:FindFirstChild("ItemName")
                         if not wanted or (item and wanted[item.Value]) then

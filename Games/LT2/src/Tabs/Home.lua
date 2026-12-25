@@ -14,10 +14,10 @@ return function(window)
 
     local status = tab:AddCard("Ball Opener")
     local now = Widgets.headline(status)
-    local tiles = Widgets.tiles(status, { { "In Range", "Openable", "Boxes" }, { "Gifts Opened", "Boxes Opened", "Sends / s" } })
+    local tiles = Widgets.tiles(status, { { "Targeted", "Openable", "Boxes" }, { "Gifts Opened", "Boxes Opened", "Gifts / s" } })
 
     local quick = tab:AddCard("Quick", true)
-    quick:AddSwitch({ Text = "Ball Opener", Flag = "opener.enabled", Tooltip = "Opens your white gifts within the range, then the box each turns into. Settings in Gifts" })
+    quick:AddSwitch({ Text = "Ball Opener", Flag = "opener.enabled", Tooltip = "Opens your gifts within the range (which ones: Gifts tab), then the box each turns into" })
     quick:AddSwitch({ Text = "Show Range", Flag = "opener.showrange" })
     quick:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
 
@@ -26,18 +26,21 @@ return function(window)
         local gifts = #Opener.inRange.gifts
         if not Config.get("opener.enabled") then
             now:Set("Ball Opener is off", "Disabled")
+        elseif stats.ready > 0 and stats.reachable == 0 then
+            now:Set(("%d gifts can be opened, none within the game's reach (%d studs): walk closer"):format(stats.ready, 9), "Caution")
         elseif stats.ready > 0 then
-            now:Set(("Opening %d gifts"):format(stats.ready), "Good")
+            local pace = stats.giftPace and Config.get("opener.smart") and (", the game takes one every %.2f s"):format(stats.giftPace) or ""
+            now:Set(("Opening %d gifts%s"):format(stats.ready, pace), "Good")
         elseif gifts > 0 then
-            now:Set(("%d gifts in range, waiting until they can be opened"):format(gifts), "Caution")
+            now:Set(("%d gifts targeted, waiting until they can be opened"):format(gifts), "Caution")
         else
-            now:Set("No gifts of yours in range", "Caution")
+            now:Set("No gifts of yours in the circle", "Caution")
         end
-        tiles:Set("In Range", tostring(gifts))
+        tiles:Set("Targeted", tostring(gifts))
         tiles:Set("Openable", tostring(stats.ready))
         tiles:Set("Boxes", tostring(stats.boxes))
         tiles:Set("Gifts Opened", tostring(stats.giftsOpened))
         tiles:Set("Boxes Opened", tostring(stats.boxesOpened))
-        tiles:Set("Sends / s", tostring(stats.perSecond))
+        tiles:Set("Gifts / s", ("%.1f"):format(stats.giftRate)) -- what the game really took, last 5 s
     end)
 end
