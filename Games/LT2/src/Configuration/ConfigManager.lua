@@ -16,6 +16,17 @@ local HttpService = game:GetService("HttpService")
 local SAVE_AFTER = 1 -- s
 
 local DEFAULTS = {
+    -- Player tab (Features/Body.lua, Features/Fly.lua, UI/FlyPanel.lua)
+    ["player.walk"] = false,
+    ["player.walkspeed"] = 40, -- studs a second; the game's own is 16
+    ["player.jump"] = false,
+    ["player.jumppower"] = 80, -- the game's own is 50
+    ["fly.enabled"] = false, -- never kept: a start in mid-air would surprise (App.lua)
+    ["fly.speed"] = 60,
+    ["fly.key"] = "None",
+    ["fly.gui"] = false, -- the small panel for phones
+    ["fly.guiplace"] = {},
+
     ["misc.antiafk"] = true,
 
     ["ui.autoupdate"] = true, -- start a new version from GitHub by itself (Loading/VersionWatch)

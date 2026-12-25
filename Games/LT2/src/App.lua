@@ -9,8 +9,12 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local AntiAfk = require("Features/AntiAfk")
+local Body = require("Features/Body")
 local Config = require("Configuration/ConfigManager")
+local Device = require("Core/Device")
 local Env = require("Core/Env")
+local Fly = require("Features/Fly")
+local FlyPanel = require("UI/FlyPanel")
 local Info = require("Configuration/Info")
 local Items = require("Game/Items")
 local Library = require("UI/Library")
@@ -24,7 +28,7 @@ local Util = require("Core/Util")
 local VersionWatch = require("Loading/VersionWatch")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Settings" }
+local TABS = { "Home", "Player", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local State = {}
@@ -60,6 +64,7 @@ end
 return function(launcher)
     local update = launcher.update or {}
     Config.load()
+    Config.set("fly.enabled", false)
     Theme.apply(Config.get("ui.theme"))
     local width, height = Config.get("ui.width"), Config.get("ui.height")
     local window = Library.new({
@@ -91,7 +96,7 @@ return function(launcher)
             if app.updateNow then
                 return true
             end
-            return Config.get("ui.autoupdate") -- off: Settings > Update Now starts it
+            return Config.get("ui.autoupdate") and not Config.get("fly.enabled") -- off: Settings > Update Now starts it
         end,
         Handover = function()
             return { Hidden = not window.Visible, Minimized = window.Minimized }
@@ -107,6 +112,8 @@ return function(launcher)
         end
         closed = true
         AntiAfk.setEnabled(false)
+        Fly.setEnabled(false)
+        Body.stop()
         TaskManager:CancelAll()
         Config.shutdown()
         window:Destroy()
@@ -126,6 +133,18 @@ return function(launcher)
     end
 
     Config.watch("misc.antiafk", AntiAfk.setEnabled)
+    Body.start()
+    Config.watch("fly.enabled", Fly.setEnabled)
+    window.Maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input, taken)
+        local key = Config.get("fly.key")
+        if not taken and not window.Capturing and key ~= "None" and input.KeyCode.Name == key then
+            Config.set("fly.enabled", not Config.get("fly.enabled"))
+        end
+    end))
+    if Device.mobile() then
+        local panel = FlyPanel.build(window)
+        Config.watch("fly.gui", panel.SetShown)
+    end
 
     Config.watch("ui.theme", Theme.apply)
     Config.watch("ui.animatedbg", function(on)
@@ -164,6 +183,7 @@ return function(launcher)
         Config = Config,
         Logger = Logger,
         Window = window,
+        Fly = Fly,
         Items = Items,
         Stats = Stats,
         Stop = app.unload,

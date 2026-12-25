@@ -188,6 +188,9 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
   comes within 15 s of a change of `Player.CurrentSaveSlot` (only read) is a loaded slot, no income. Both names are from memory, NOT checked live.
 - `Game/Items.lua`: the item teleport (`Items.send(model, cframe)`, `Items.move(list, targetOf, continue, report)`), in no tab yet; `getgenv().ToTLumber.Items`. Own items only, never one joined to something
   (a truck), not while sitting in a vehicle.
+- `Tabs/Player.lua` (owner: "Player tab ... speed, walkspeed and add a fly thing, detect whether user is on mobile or pc"): Walk Speed and Jump Power (`Features/Body.lua`), Fly and Fly Speed (`Features/Fly.lua`: BodyVelocity + BodyGyro,
+  steered by Humanoid.MoveDirection and the camera). `Core/Device.lua`: mobile = touch and no keyboard. Mobile gets Fly GUI (`UI/FlyPanel.lua`: -, speed, +, Fly button, draggable), PC gets Fly Keybind ("?" = none, "..." = waiting;
+  own copy of `UI/Controls/Keybind.lua`). Fly is off at every start; an update waits while flying. Whether the game kicks for speed or flying is NOT known: its scripts were not read for it.
 - `Tabs/Settings.lua`: window, Anti AFK, updates.
 Offline: test `lumber` (also BLIND = true: no isnetworkowner): the numbers, 12 of 12 items stay on a stand-in server that does what is measured below. NOT run live: 2.0.x, this version of the item teleport.
 Not wanted from Claude here: dupes, save slots, other players' items or plots.

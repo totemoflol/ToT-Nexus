@@ -1,5 +1,6 @@
 -- The Lumber Tycoon 2 script (Games/LT2/Main.lua): Home's numbers, and the item teleport against a stand-in server that does what was
 -- measured in the game: one item at a time, near the character only, a move that has not arrived yet is lost when the next is asked for.
+--   TOUCH = true     a phone: the fly panel instead of the key
 --   BLIND = true     an executor without isnetworkowner
 local mk = SIM.w.mk
 recOf(game).p.PlaceId = 13822889
@@ -77,7 +78,7 @@ if not hub then
     return
 end
 local home = hub.Window.TabsByName.Home
-SIM.check("Home and Settings, nothing of the old script", home ~= nil and hub.Window.TabsByName.Settings ~= nil and hub.Window.TabsByName.Gifts == nil)
+SIM.check("the tabs, nothing of the old script", home ~= nil and hub.Window.TabsByName.Settings ~= nil and hub.Window.TabsByName.Gifts == nil)
 local function tile(name)
     for _, object in ipairs(home.Frame:GetDescendants()) do
         if object.Name == name and object:FindFirstChild("Value") then
@@ -104,6 +105,94 @@ end
 hub.Stats.reset()
 SIM.run(1.5)
 SIM.check("start counting again", tile("Earned") == "$0" and tile("Money") == "$5.05M")
+
+-- the Player tab
+local set, get = hub.Config.set, hub.Config.get
+local human = SIM.player.Character:FindFirstChildOfClass("Humanoid")
+local usual, player = human.WalkSpeed, hub.Window.TabsByName.Player
+local function row(text)
+    for _, object in ipairs(player.Frame:GetDescendants()) do
+        if object:IsA("TextLabel") and object.Text == text then
+            return object
+        end
+    end
+end
+SIM.check("the right controls for " .. (TOUCH and "a phone" or "a PC"), (row("Fly GUI") ~= nil) == (TOUCH == true) and (row("Fly Keybind") ~= nil) == (TOUCH ~= true) and row("Fly") ~= nil)
+player:Select()
+SIM.run(1)
+if PICTURE then
+    SIM.snap("player")
+end
+set("player.walk", true)
+SIM.run(0.2)
+local quick = human.WalkSpeed
+human.WalkSpeed = 12 -- the game writes its own
+SIM.run(0.2)
+local still = human.WalkSpeed
+set("player.walk", false)
+SIM.run(0.2)
+SIM.check(("walk speed %d, held against the game, then its own %d again"):format(quick, human.WalkSpeed), quick == 40 and still == 40 and human.WalkSpeed == 12)
+human.WalkSpeed = usual
+local function flying()
+    return SIM.player.Character.HumanoidRootPart:FindFirstChild("ToTFly") ~= nil and human.PlatformStand
+end
+if TOUCH then
+    local panel = hub.Window.Hud:FindFirstChild("FlyPanel", true)
+    SIM.check("the panel is there but hidden", panel ~= nil and not panel.Visible)
+    set("fly.gui", true)
+    hub.Window:SetVisible(false)
+    SIM.run(0.5)
+    if PICTURE then
+        SIM.snap("flypanel")
+    end
+    local a = SIM.press(panel.Fly, true)
+    SIM.run(0.3)
+    SIM.check("its Fly button flies", a and flying() and panel.Fly.Label.Text == "Stop Flying")
+    SIM.press(panel.Faster, true)
+    SIM.press(panel.Faster, true)
+    SIM.press(panel.Slower, true)
+    SIM.run(0.2)
+    SIM.check("+ and -: " .. panel.Speed.Text, get("fly.speed") == 70 and panel.Speed.Text == "70")
+    SIM.press(panel.Fly, true)
+    SIM.run(0.3)
+    SIM.check("and stops", not flying() and not human.PlatformStand)
+    set("fly.gui", false)
+    SIM.check("hidden again", not panel.Visible)
+    hub.Window:SetVisible(true)
+else
+    local label = row("Fly Keybind")
+    local box = label.Parent
+    SIM.check("no key: ?", box.Value.Text == "?")
+    SIM.press(box)
+    SIM.check("waiting: ...", box.Value.Text == "...")
+    SIM.key("G")
+    SIM.run(0.2)
+    SIM.check("bound: " .. box.Value.Text, box.Value.Text == "G" and get("fly.key") == "G" and not get("fly.enabled"))
+    SIM.key("G")
+    SIM.run(0.3)
+    SIM.check("the key flies", flying())
+    SIM.key("G")
+    SIM.run(0.3)
+    SIM.check("and stops", not flying() and not human.PlatformStand)
+end
+-- steering: the camera looks 45 degrees up along -Z
+set("fly.speed", 60)
+set("fly.enabled", true)
+SIM.run(0.2)
+SIM.check("still: hovers", SIM.player.Character.HumanoidRootPart.ToTFly.Velocity.Magnitude < 0.01)
+local upwards = CFrame.lookAt(Vector3.zero, Vector3.new(0, 1, -1))
+local function goes(camera, wish, up, x, y, z)
+    return (hub.Fly.way(camera, wish, up) - Vector3.new(x, y, z)).Magnitude < 0.01
+end
+local half = math.sqrt(0.5)
+SIM.check("ahead goes up with the look", goes(upwards, Vector3.new(0, 0, -1), 0, 0, half, -half))
+SIM.check("back goes down", goes(upwards, Vector3.new(0, 0, 1), 0, 0, -half, half))
+SIM.check("sideways stays level", goes(upwards, Vector3.new(1, 0, 0), 0, 1, 0, 0))
+SIM.check("half a stick is half the speed", goes(CFrame.new(), Vector3.new(0, 0, -0.5), 0, 0, 0, -0.5))
+SIM.check("up, and both together are not faster", goes(CFrame.new(), Vector3.zero, 1, 0, 1, 0) and goes(CFrame.new(), Vector3.new(0, 0, -1), 1, 0, half, -half))
+set("fly.enabled", false)
+SIM.run(1)
+SIM.check("nothing of it is left on the character", not flying() and SIM.player.Character.HumanoidRootPart:FindFirstChild("ToTFlyTurn") == nil)
 
 local root = SIM.player.Character.HumanoidRootPart
 root.CFrame = CFrame.new(0, 3, 0)
