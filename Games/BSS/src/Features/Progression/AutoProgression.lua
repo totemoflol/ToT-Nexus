@@ -63,6 +63,7 @@ local Toys = require("Game/Toys")
 local Blender = require("Features/Progression/Blender")
 local JellyShop = require("Features/Progression/JellyShop")
 local Materials = require("Features/Progression/Materials")
+local FarmState = require("Features/Farming/FarmState")
 
 local AutoProgression = {}
 
@@ -853,6 +854,22 @@ function AutoProgression.shortItems()
     return list
 end
 
+-- The material that keeps `item` out of reach now ("Stinger"), or nil: nothing that is switched on brings it.
+function AutoProgression.outOfReach(item)
+    local view = glance()
+    local stats = view and GameModules.stats()
+    for _, entry in ipairs(stats and view.list or {}) do
+        if entry.item == item and entry.missing then
+            for _, row in ipairs(Materials.rows(entry.materials, stats)) do
+                if not row.reach then
+                    return (string.gsub(row.material, "(%l)(%u)", "%1 %2"))
+                end
+            end
+        end
+    end
+    return nil
+end
+
 -- { [item] = its place } of the open items, in the order they are gone about.
 function AutoProgression.order()
     local view = glance()
@@ -1339,6 +1356,7 @@ function AutoProgression.cycle()
     local beesIndex, beesStatus, beesPrice = nil, nil, nil -- the bee goal still being worked on
     local function done(index, item)
         currentIndex, workingOn = index, index and { step = index, item = item } or nil
+        FarmState.routeField = field
         if field and Config.get("autofarm.field1") ~= field then
             Logger.info("Auto Progression: farming " .. field)
             Config.setLocal("autofarm.field1", field) -- this account's own

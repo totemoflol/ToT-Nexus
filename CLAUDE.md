@@ -175,6 +175,10 @@ stutter; along the corridors; slightly slower; faster beast checks):
   down, the SAME computer. Never another computer because of the beast, no time limit (owner).
 Live (BJDHC1, Delta): 18 studs up through the lobby ceiling and back; the farm waited through a head start and began when the round went live.
 NOT seen live: the corridor route flown, a real beast hide and coming out.
+FTF 1.0.12, 2026-12-25 (owner: "see what qol things u can improve"): Hide Range slider (`farm.hiderange`, 20-80, default 40; out at +10; in Blatant
+`pickComputer` leaves computers within range + 10 of the beast for later), Autofarm Key (`farm.key`, Settings > Window, flips `farm.enabled`, not while
+typing), the status while hiding says how far the beast is and where it comes out, Home > This Session (hacked, freed, escaped, hid). Compiled and
+linted only; NOT run in the game (the client was in Bee Swarm).
 
 ## Lumber Tycoon 2 (`Games/LT2/`, place 13822889), 2026-12-24
 
@@ -1931,7 +1935,7 @@ the farming is very slow"; "dont make it avoid random fields just becus it dies 
 Offline scenes `badges`, `badgeorder`, `mondo`. Full round 74 ok.
 Live (BJDHC1, test build dd636bd, 3 min): the Mondo Chick was up: Cactus Field at once (1821 pollen a second, no hit) instead of the Mountain Top;
 Stump left out for its snail; order shown and fitting: Mushroom 40 min, Dandelion 52, Cactus 70, so no trip. NOT seen live: a trip to a badge by the
-new order, deaths not closing a field, a lost fight. Open: what killed it on the Mountain Top twice at 11:47, with no Mondo Chick logged.
+new order, deaths not closing a field, a lost fight. Open: what killed it on the Mountain Top twice at 11:47, with no Mondo Chick logged (a Vicious Bee, most likely: 1.1.14).
 
 Field Choice, 2026-12-24 (owner: a dropdown at the field chooser with best blue / red / white, "maybe a versatile option that can check what bees u
 have then choose a field"; "im too early to farm full blue"): Farming > Field Choice (`autofarm.fieldchoice`, `Features/Farming/FieldChoice.lua`): The Field
@@ -2175,6 +2179,25 @@ Offline: scenes `nofights`, `arriving` (all fail on 1.1.9: 40 eggs used on a hiv
 - First update seen live: pushed at 13:42:33, noticed within 4 s, the trip to the Blender finished first, 1.1.11 started at 13:42:43 in 1.5 s and farmed on. After an update the old copy's modules still hang on the new handle
   (`update.Previous`): whoever walks through `getgenv().AtlasX.Reload` finds those first; start from `AtlasX.Window` instead.
 Seen live for the first time: `Games/BSS/Loader.lua` picks the beta for that account and starts it in 3.2 s; a whole Memory Match by itself (3 pairs); the sprinkler of 1.1.9 stands at the first try, in two fields; the field trial there.
+
+Vicious Bee in the field, 2026-12-25, 1.1.14: seen live on BJDHC1 (28 bees, hunts off, 1.1.13): a Vicious Bee (Lvl 8) on the Mountain Top killed the character twice within a minute, a bag of 640k with it (Target nil, so it is no field bug and
+Fight Field Mobs does not see it; a thorn takes 33 health every few seconds). Probably what killed it there on 2026-12-24 at 11:47 too. `Safety.avoided`: a field with a Vicious Bee that has HURT the character (under 70% health beside it) is left
+until that bee is gone, unless the player hunts it (level range, gifted only). It is about the bee that is there, not about dying: the owner's rule that deaths close no field stands. `Autofarm.collectTargets` asks for the field before every
+target now (it went on for up to 40 of them). Offline scene `vicious` (1.1.13 stays there). Live: the same idea patched into the running copy sent it to the Pumpkin Patch and back when the bee had gone; 1.1.14 itself seen the same day (next paragraph).
+
+Stingers and the Vicious Bee, 2026-12-25 (owner: "its targeting blue port o hive but the next item is belt bag which is 450k", then "dont make it buy stingers, its a huge waste, just on kill vicious bee and on kill spider mantis,
+scorpions and werewolves"): the Belt Bag lacked only 3 Stingers and nothing brought any with the hunts off. The game sells them for 10 tickets; Claude bought 3 by hand and 1.1.15 had a switch for it. The owner does not want that: the
+switch is gone again since 1.1.18. NEVER spend tickets on Stingers. Instead `Materials.FIGHTS` counts a Stinger as within reach while the Vicious Bee, Spider, Mantis, Scorpion or Werewolf is hunted (that those four drop them is the
+owner's word). View Progress says why a cheaper item is passed over ("can't get Stinger yet", `AutoProgression.outOfReach`). Offline scene `stingers`.
+- The old fight (walking round the bee in legs of 9 studs) at 5 FPS: stuck all the time, dead with a bag of 712k, about 60 health a second off the bee. Now `Features/Combat/ThornFight.lua` + `Hunter.huntBee`: a bag of 20% or more is converted
+  first, the character stands beside the bee and steps out of the red circles, flies off below 60% health, comes back at 90%, leaves a bee it gets nowhere with (60 s and longer). The owner's "stand still in fights" stays for field mobs.
+- Read live (level 6, Cactus Field, 21,000 health): the bee chases nobody and never leaves (NoTimeout; 45 minutes there); about 20 circles at a time all over the field on a grid of 4 studs (Particles "WarningDisk", 10 wide, 2.0 s), then
+  the "Thorn" (up for about 1.5 s); AttackRadius 4.5 in `MonsterTypes["Vicious Bee"]`; a hit takes about 27. Hide Particles and Lite Mode let all effects through during this fight, else no circle would be seen.
+- Seen live with the switches on (BJDHC1): a Mantis down in 16 s without a scratch; 7 Stingers in about 15 minutes (from which of them was not seen), so the goal became the Mondo Belt Bag by itself. NOT seen live: the new
+  fight (1.1.18 runs there, but no Vicious Bee was hunted since). Offline scene `thorns` (the same pattern of circles) at 5, 14 and 30 FPS: 0 or 1 hits, no death.
+
+Why this field, 2026-12-25 (owner: "i want it to show a reason like Farming Cactus Field (Quest) or (Materials)"): title bar, Mini Status, Home and Accounts show `Autofarm.statusText()`: Quest, Materials, Badge, Sprout, Boosted, Guiding Star,
+Crab Is Up, Accounts Tab, Route, Best Field / Best Blue ..., Testing (field trial), Safer Field, Other Is Locked, Your Pick. `Runner.status()` stays plain: features compare it. A new `FarmState.setOverride` source needs a word in `REASONS` (Autofarm.lua). Offline scene `reason`.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".

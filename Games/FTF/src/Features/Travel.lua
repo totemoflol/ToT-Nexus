@@ -3,7 +3,7 @@
     Gets the character to a spot, by `farm.mode`:
       Blatant  flies the character there in a straight line through walls, floors and ceilings at `farm.tweenspeed`
                studs a second (see "Flights" below; a teleport got the owner kicked, 2026-12-24: never set the
-               character far in one frame). Travel.hide goes straight up onto the roof when the beast comes.
+               character far in one frame). With the beast close it flies on lifted out of its reach (Travel.liftFor).
       Normal   walks a path planned over the map's real geometry (Game/NavGrid): windows are double-jumped through,
                vents crawled through (the crawl key held), closed doors opened with E, and cells near the beast cost
                more. While the beast is within 60 studs the path is planned again every 2 s; a stuck leg is planned
@@ -109,10 +109,23 @@ end
 ]]
 local SENT_BACK = 30 -- studs off the flight's own spot after a physics step = the game put the character elsewhere
 local MAX_FRAME = 0.1 -- s of flight per frame at most
-local ROUND = 3 -- studs: corners of a route are rounded off over this much on each side
+local ROUND = 5 -- studs: corners of a route are rounded off over this much on each side
+local CURVE_POINTS = 8 -- pieces of each rounded corner
+local EASE_IN = 0.3 -- s from the slowest to full speed when a flight starts
+local EASE_OUT = 4 -- studs before the end where it slows down
+local SLOWEST = 0.3 -- of the speed, at the start and the very end
 local TURN = 10 -- how fast the facing follows the way it flies (per second, exponential)
+local LIFT_UP, LIFT_DOWN = 40, 20 -- studs a second the beast lift rises and comes down
+
+--[[
+    Beast lift: `Travel.liftFor(spot)` (set by the Autofarm, nil = none) says how many studs above the route the root
+    has to be right now so that the beast cannot reach it. Every flight rises to that while it goes on along its route
+    and comes down again when it is 0. A flight that has reached its end waits above it until the lift is 0, then lands.
+]]
+Travel.liftFor = nil
 
 local flight = nil -- the flight while one runs or holds: see startFlight
+local flightCount = 0 -- names the render step of each flight
 
 -- Ends the flight (or hover): collisions back, no velocity, the Humanoid falls and stands up by itself.
 -- Safe to call at any time.
@@ -159,8 +172,8 @@ local function rounded(points)
             table.insert(out, corner)
         else
             local p0, p2 = corner - into.Unit * r, corner + outOf.Unit * r
-            for k = 0, 4 do
-                local t = k / 4
+            for k = 0, CURVE_POINTS do
+                local t = k / CURVE_POINTS
                 table.insert(out, p0 * (1 - t) ^ 2 + corner * (2 * (1 - t) * t) + p2 * t ^ 2)
             end
         end
@@ -169,8 +182,13 @@ local function rounded(points)
     return out
 end
 
--- One frame of the flight (before drawing and before physics).
+-- One placement of the flight: before the camera, before physics and after physics, every frame. A root found far
+-- from where the last placement and the flight's own speed can have taken it was moved by the game: the flight
+-- stops there (`current.moved`) instead of pulling it back.
 local function drive(current)
+    if current.moved then
+        return
+    end
     local now = os.clock()
     local dt = math.min(now - current.last, MAX_FRAME)
     current.last = now
@@ -184,7 +202,17 @@ local function drive(current)
         return
     end
     local speed = math.max(Config.get("farm.tweenspeed"), 1)
+    local off = (root.Position - current.spot).Magnitude
+    if off > SENT_BACK + speed * MAX_FRAME then
+        current.moved = off
+        return
+    end
     local path, at = current.path, current.at
+    -- ease in and out (smoothstep), so it does not jump from standing to full speed or stop dead
+    local started = math.clamp((now - current.began) / EASE_IN, 0, 1)
+    local left = math.clamp((current.total - current.along) / EASE_OUT, 0, 1)
+    local ease = math.min(started * started * (3 - 2 * started), math.sqrt(left))
+    speed *= SLOWEST + (1 - SLOWEST) * ease
     current.along = math.min(current.total, current.along + speed * dt)
     local i = current.segment
     while i < #path - 1 and at[i + 1] <= current.along do
@@ -194,6 +222,16 @@ local function drive(current)
     local span = at[i + 1] - at[i]
     local spot = span > 0 and path[i]:Lerp(path[i + 1], math.clamp((current.along - at[i]) / span, 0, 1)) or path[i + 1]
     local direction = span > 0 and (path[i + 1] - path[i]) / span or Vector3.zero
+    local wantLift = Travel.liftFor and Travel.liftFor(spot) or 0
+    current.liftTarget = wantLift
+    local before = current.lift
+    if wantLift > current.lift then
+        current.lift = math.min(wantLift, current.lift + LIFT_UP * dt)
+    else
+        current.lift = math.max(wantLift, current.lift - LIFT_DOWN * dt)
+    end
+    local climb = dt > 0 and (current.lift - before) / dt or 0
+    spot += Vector3.new(0, current.lift, 0)
     local moving = current.total - current.along > 0.05
     local wanted = moving and yaw(direction)
     if wanted then
@@ -201,12 +239,12 @@ local function drive(current)
     end
     current.spot = spot
     root.CFrame = CFrame.new(spot) * current.facing
-    root.AssemblyLinearVelocity = moving and direction * speed or Vector3.zero
+    root.AssemblyLinearVelocity = (moving and direction * speed or Vector3.zero) + Vector3.new(0, climb, 0)
     root.AssemblyAngularVelocity = Vector3.zero
 end
 
-local function setPath(current, points)
-    local path, at = { current.root.Position }, { 0 }
+local function setPath(current, points, start)
+    local path, at = { start or current.root.Position }, { 0 }
     for _, point in ipairs(points) do
         local length = (point - path[#path]).Magnitude
         if length > 0.05 then
@@ -219,7 +257,7 @@ local function setPath(current, points)
         table.insert(at, 0)
     end
     current.path, current.at, current.total = path, at, at[#at]
-    current.along, current.segment, current.last = 0, 1, os.clock()
+    current.along, current.segment, current.last, current.began = 0, 1, os.clock(), os.clock()
 end
 
 local function startFlight(root, human)
@@ -233,22 +271,30 @@ local function startFlight(root, human)
             collide[part] = part.CanCollide
         end
     end
-    local current = { root = root, human = human, collide = collide, spot = root.Position,
+    local current = { root = root, human = human, collide = collide, spot = root.Position, lift = 0, liftTarget = 0,
         facing = yaw(root.CFrame.LookVector) or CFrame.identity }
     setPath(current, {})
-    -- Before the frame is drawn and before physics. Measured live: with Stepped alone the drawn speed jumped between
-    -- 12 and 46 studs/s at a setting of 30 (0, 1 or 2 physics steps a frame carry it on by the velocity); placed again
-    -- before drawing, the screen shows the spot of that moment.
-    local before = RunService.RenderStepped:Connect(function()
+    -- Placed on the line of the moment three times a frame. Measured live: with Stepped alone the drawn speed jumped
+    -- between 12 and 46 studs/s at a setting of 30 (0, 1 or 2 physics steps a frame carry it on by the velocity); with
+    -- a RenderStepped connection too, at 17 FPS (BJDHC2) the state after physics still jumped between 11 and 60 at 24.
+    -- So: right before the camera (BindToRenderStep, so the camera follows the spot that is drawn), before physics,
+    -- and after physics (what the server gets and the next frame starts from).
+    flightCount += 1
+    local bind = "ToTFlight" .. flightCount
+    RunService:BindToRenderStep(bind, Enum.RenderPriority.Camera.Value - 1, function()
         drive(current)
     end)
     local stepped = RunService.Stepped:Connect(function()
         drive(current)
     end)
+    local after = RunService.Heartbeat:Connect(function()
+        drive(current)
+    end)
     current.drive = {
         Disconnect = function()
-            before:Disconnect()
+            pcall(RunService.UnbindFromRenderStep, RunService, bind)
             stepped:Disconnect()
+            after:Disconnect()
         end,
     }
     pcall(human.ChangeState, human, Enum.HumanoidStateType.Physics)
@@ -257,7 +303,7 @@ local function startFlight(root, human)
 end
 
 -- Flies the root along the points (root positions) to the last one. keep: it holds the last spot after arriving
--- (a hover). True when there.
+-- (a hover); "go on": it never lands, also when stopped (the caller flies on or lands). True when there.
 local function fly(points, stop, keep)
     local root, human = body()
     if not root or #points == 0 then
@@ -265,7 +311,10 @@ local function fly(points, stop, keep)
     end
     local goal = points[#points]
     local current = startFlight(root, human)
-    setPath(current, rounded({ root.Position, table.unpack(points) }))
+    local from = root.Position - Vector3.new(0, current.lift, 0) -- the route itself; the lift stays on top of it
+    local smooth = rounded({ from, table.unpack(points) })
+    table.remove(smooth, 1)
+    setPath(current, smooth, from)
     current.spot = root.Position
     local arrived = false
     while true do
@@ -276,17 +325,17 @@ local function fly(points, stop, keep)
         if flight ~= current or not root.Parent or human.Health <= 0 then
             break
         end
-        local off = (root.Position - current.spot).Magnitude
-        if off > SENT_BACK then
-            Logger.info(("Travel: the game moved the character %d studs, flight stopped"):format(math.floor(off)))
+        if current.moved then
+            Logger.info(("Travel: the game moved the character %d studs, flight stopped"):format(math.floor(current.moved)))
             break
         end
-        if current.along >= current.total and (root.Position - goal).Magnitude <= 1 then
+        if current.along >= current.total and current.lift < 0.05 and current.liftTarget <= 0
+            and (root.Position - goal).Magnitude <= 1 then
             arrived = true
             break
         end
     end
-    if flight == current and not (keep and arrived) then
+    if flight == current and keep ~= "go on" and not (keep and arrived) then
         Travel.land()
     end
     return arrived
@@ -302,11 +351,15 @@ end
 local ROUTE_FROM = 12 -- studs: shorter trips go straight
 local function route(goal)
     local root = body()
-    if not root or (goal - root.Position).Magnitude < ROUTE_FROM then
+    if not root then
+        return { goal }
+    end
+    local start = root.Position - Vector3.new(0, flight and flight.root == root and flight.lift or 0, 0) -- under a lift
+    if (goal - start).Magnitude < ROUTE_FROM then
         return { goal }
     end
     NavLinks.ensure(Facility.map())
-    local ok, steps, why = pcall(NavGrid.plan, root.Position, goal, { beast = beastPosition(), yield = function()
+    local ok, steps, why = pcall(NavGrid.plan, start, goal, { beast = beastPosition(), yield = function()
         task.wait()
     end })
     if not ok or not steps then
@@ -332,56 +385,10 @@ function Travel.fly(position, stop)
     return fly(points, stop, false)
 end
 
---[[
-    Where to hide from the beast: straight above the character, on top of whatever roof is over it (the topmost
-    surface within HIDE_STACK studs over the first ceiling, root HEADROOM above it), or HOVER studs up in the air
-    where nothing is above within ROOF_LIMIT. A short vertical flight instead of a long one across the map.
-    Returns the root position and "roof" or "air", or nil without a character.
-]]
-local ROOF_LIMIT = 70 -- studs: a ceiling higher than this is not used
-local HIDE_STACK = 30 -- studs over the ceiling that still count as its roof
-local HEADROOM = 3.2 -- the root over the roof's top (a standing root is 3.0 above its floor)
-local HOVER = 22 -- studs up where there is no roof
-
-local function solidRay(from, direction)
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.RespectCanCollide = true
-    local characters = {}
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player.Character then
-            table.insert(characters, player.Character)
-        end
-    end
-    params.FilterDescendantsInstances = characters
-    return workspace:Raycast(from, direction, params)
-end
-
-function Travel.hideSpot()
-    local root = body()
-    if not root then
-        return nil
-    end
-    local from = root.Position
-    local ceiling = solidRay(from, Vector3.new(0, ROOF_LIMIT, 0))
-    if not ceiling then
-        return from + Vector3.new(0, HOVER, 0), "air"
-    end
-    local top = solidRay(Vector3.new(from.X, ceiling.Position.Y + HIDE_STACK, from.Z), Vector3.new(0, -HIDE_STACK, 0))
-    local surface = top and top.Position.Y or ceiling.Position.Y
-    return Vector3.new(from.X, surface + HEADROOM, from.Z), "roof"
-end
-
--- Flies to the spot and holds it there until the next flight or Travel.land().
-function Travel.hide(position, stop)
-    return fly({ position }, stop, true)
-end
-
--- Is a hover holding the character at that spot (within 2 studs)?
-function Travel.holding(position)
+-- Is the character lifted over the beast (or about to be)?
+function Travel.lifted()
     local current = flight
-    return current ~= nil and current.root.Parent ~= nil and current.along >= current.total
-        and (current.path[#current.path] - position).Magnitude < 2 and (current.root.Position - position).Magnitude < 4
+    return current ~= nil and (current.lift > 0.05 or current.liftTarget > 0)
 end
 
 local function beastDistance(root)
@@ -496,6 +503,87 @@ local function pathTo(position, stop)
         end
     end
     return Travel.near(position)
+end
+
+--[[
+    Chasing a moving target (the beast's Autofarm). target() gives where it is now, or nil when it is gone; reach is
+    how near counts (across the ground, and less than 5 studs up or down). Blatant flies at it without landing in
+    between: along the corridors while it is far, straight once it is within CHASE_STRAIGHT, aimed anew every
+    CHASE_AIM s or when it has moved CHASE_MOVED studs. Normal walks the NavGrid route (no vents: the beast cannot
+    crawl), planned anew the same way, and straight at it when it is close and nothing is between. True when it got
+    within reach; it is then standing (Blatant lands there).
+]]
+local CHASE_AIM, CHASE_MOVED, CHASE_STRAIGHT = 0.8, 6, 20
+
+local function within(target, reach)
+    local root = body()
+    return root ~= nil and flat(root.Position, target) <= reach and math.abs(root.Position.Y - target.Y) < 5
+end
+
+local function clearBetween(a, b)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.RespectCanCollide = true
+    local characters = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Character then
+            table.insert(characters, player.Character)
+        end
+    end
+    params.FilterDescendantsInstances = characters
+    return workspace:Raycast(a, b - a, params) == nil
+end
+
+function Travel.chase(target, stop, reach)
+    local blatant = Config.get("farm.mode") == "Blatant"
+    while true do
+        local at = target()
+        if not at or (stop and stop()) then
+            break
+        end
+        if within(at, reach) then
+            Travel.land()
+            return true
+        end
+        local root, human = body()
+        if not root then
+            break
+        end
+        local started = os.clock()
+        local function retarget()
+            local now = target()
+            return not now or (stop and stop()) or within(now, reach) or (now - at).Magnitude > CHASE_MOVED
+                or os.clock() - started > CHASE_AIM
+        end
+        if blatant then
+            local goal = standPoint(at)
+            fly(flat(root.Position, at) < CHASE_STRAIGHT and { goal } or route(goal), retarget, "go on")
+        else
+            Travel.land()
+            if flat(root.Position, at) < CHASE_STRAIGHT and clearBetween(root.Position, at) then
+                walkTo(human, root, at, retarget, false, CHASE_AIM)
+            else
+                NavLinks.ensure(Facility.map())
+                local ok, steps = pcall(NavGrid.plan, root.Position, (Travel.floor(at) or at) + Vector3.new(0, 3, 0),
+                    { noVents = true })
+                steps = ok and steps or { { position = at } }
+                for _, step in ipairs(steps) do
+                    local done
+                    if step.kind then
+                        done = cross(step.kind, human, root, step.position, retarget, root.Position)
+                    else
+                        done = walkTo(human, root, step.position, retarget)
+                    end
+                    if not done or retarget() then
+                        break
+                    end
+                end
+            end
+        end
+    end
+    Travel.land()
+    local at = target()
+    return at ~= nil and within(at, reach)
 end
 
 function Travel.to(position, stop)

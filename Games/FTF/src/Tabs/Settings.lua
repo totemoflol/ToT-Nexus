@@ -21,6 +21,7 @@ return function(window, app)
 
     local use = tab:AddSection("Window", true)
     use:AddKeybind({ Text = "Toggle Key", Flag = "ui.togglekey" })
+    use:AddKeybind({ Text = "Autofarm Key", Flag = "farm.key", Clearable = true, Tooltip = "Switches the Autofarm on and off without opening the window. Not while you type in a chat or a box" })
     use:AddSwitch({ Text = "Mini Status", Flag = "ui.ministatus", Tooltip = "While the window is hidden, the round button shows the round and how far the beast is" })
     use:AddSwitch({ Text = "Messages", Flag = "ui.notifications" })
     local updates = tab:AddCard("Updates", true)

@@ -34,6 +34,7 @@ return {
     "Features/Combat/Puffshrooms",
     "Features/Combat/RoboChallenge",
     "Features/Combat/StickBug",
+    "Features/Combat/ThornFight",
     "Features/Farming/AutoDig",
     "Features/Farming/Autofarm",
     "Features/Farming/Badges",

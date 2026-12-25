@@ -68,6 +68,7 @@ local Config = require("Configuration/ConfigManager")
 local BeeModels = require("Game/BeeModels")
 local Characters = require("Game/Characters")
 local Effects = require("Game/Effects")
+local ThornFight = require("Features/Combat/ThornFight")
 local GameSettings = require("Game/GameSettings")
 local Scenery = require("Game/Scenery")
 local Notify = require("UI/Notify")
@@ -436,6 +437,9 @@ end
 
 local function effectAllowed(name)
     local lite = Config.get("special.lite")
+    if ThornFight.on() then
+        return true -- the circles on the ground tell where the next thorn comes up
+    end
     if PRECISE_EFFECTS[name] then
         return not (lite or Config.get("antilag.hideprecise"))
     end

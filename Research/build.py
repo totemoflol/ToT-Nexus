@@ -29,7 +29,7 @@ MARKER = 'local MODULES = nil -- @@MODULES@@'
 VERSION = 'Configuration/Version'
 GAMES = {
     'ACO': {'title': 'AFK Clone Obby', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Autopilot', 'Tabs/Settings']},
-    'FTF': {'title': 'Flee the Facility', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Visuals', 'Tabs/Survivor', 'Tabs/Settings']},
+    'FTF': {'title': 'Flee the Facility', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Autofarm', 'Tabs/Survivor', 'Tabs/Visuals', 'Tabs/Settings']},
     'LT2': {'title': 'Lumber Tycoon 2', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Gifts', 'Tabs/Settings']},
     'IPG': {'title': 'Idle Potato Game', 'file': 'MainScript.lua', 'modules': [
         VERSION, 'Loading/VersionWatch', 'gamedata', 'lib', 'SellTab', 'AutoTab', 'RebirthTab', 'MiscTab', 'ShopTab', 'BoostsTab',

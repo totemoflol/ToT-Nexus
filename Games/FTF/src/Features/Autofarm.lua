@@ -30,17 +30,18 @@ local RunService = game:GetService("RunService")
 
 local BEAST_NEAR_COMPUTER = 50 -- studs: such a computer is left for later (Avoid Beast)
 local BEAST_TOO_CLOSE = 25 -- studs: stop and go elsewhere (Avoid Beast)
-local BEAST_TOO_CLOSE_BLATANT = 40 -- a tween gets away sooner, so it leaves sooner
 local SKIP_FOR = 20 -- s a computer left because of the beast is not chosen again
 local UNREACHABLE_FOR = 30 -- s a computer or exit that could not be reached or used is left alone
 local HACK_LIMIT = 120 -- s on one computer at most
 local OPEN_LIMIT = 30 -- s to open an exit
 local FREE_LIMIT = 20 -- s to free one teammate
 
-local Autofarm = { status = "Off", hacked = 0, freed = 0 }
+local Autofarm = { status = "Off", hacked = 0, freed = 0, escaped = 0, hidden = 0 } -- counts for this session
 local running = false
 local rescuing = false
 local skipped = {} -- computer model -> os.clock() until it may be chosen again
+local opened = setmetatable({}, { __mode = "k" }) -- exit model -> where it was opened from (the inside of its door)
+local ESCAPE_RUNUP = 8 -- studs back towards the inside before walking through an exit's area
 
 local function me()
     return Players.LocalPlayer
@@ -111,7 +112,7 @@ local function beastTooClose()
         return false
     end
     local beast, mine = beastAt(), myPosition()
-    local limit = Config.get("farm.mode") == "Blatant" and BEAST_TOO_CLOSE_BLATANT or BEAST_TOO_CLOSE
+    local limit = Config.get("farm.mode") == "Blatant" and Config.get("farm.hiderange") or BEAST_TOO_CLOSE
     return beast ~= nil and mine ~= nil and (beast - mine).Magnitude < limit
 end
 
@@ -133,18 +134,12 @@ local function byDistance(list, position, at)
     return list
 end
 
--- Stands in the trigger, presses E and waits for done(). Returns true, or false and why. interrupt (optional) is
--- asked every frame on the way and while it works: true = break off now, why "beast".
-local function useTrigger(trigger, done, stop, limit, interrupt)
-    local function beast()
-        return interrupt ~= nil and interrupt()
-    end
-    if not Travel.to(trigger.Position, function()
-        return stop() or beast()
-    end) then
-        if beast() then
-            return false, "beast"
-        end
+local waitOutBeast -- set below: over the trigger out of the beast's reach until it is gone, then down onto it
+
+-- Stands in the trigger, presses E and waits for done(). Returns true, or false and why. The beast is waited out
+-- above the trigger (Blatant + Avoid Beast), the time up there does not count against `limit`.
+local function useTrigger(trigger, done, stop, limit)
+    if not Travel.to(trigger.Position, stop) then
         return false, stop() and "stopped" or "could not get there"
     end
     local player = me()
@@ -152,10 +147,10 @@ local function useTrigger(trigger, done, stop, limit, interrupt)
     while Facility.stat(player, "OnTrigger") ~= true do
         if stop() then
             return false, "stopped"
-        elseif beast() then
-            return false, "beast"
         end
-        if os.clock() - started > 1.5 then
+        if waitOutBeast(trigger, stop) then
+            started = os.clock()
+        elseif os.clock() - started > 1.5 then
             -- standing in it already gives no new touch: out and in again
             Travel.step(trigger.Position + Vector3.new(0, 0, 5))
             Travel.step(trigger.Position)
@@ -173,10 +168,13 @@ local function useTrigger(trigger, done, stop, limit, interrupt)
     while not done() do
         if stop() then
             return false, "stopped"
-        elseif beast() then
-            return false, "beast"
         elseif os.clock() - began > limit then
             return false, "took too long"
+        end
+        local up = os.clock()
+        if waitOutBeast(trigger, stop) then
+            began += os.clock() - up
+            lastPress = 0 -- press again as soon as it stands in the trigger
         end
         Travel.hold(trigger.Position)
         local timing = Facility.timing(player)
@@ -199,9 +197,14 @@ end
 
 local function pickComputer()
     local mine, beast = myPosition(), beastAt()
+    -- a computer nearer the beast than this is left for later; in Blatant never one it would hide from at once
+    local near = BEAST_NEAR_COMPUTER
+    if Config.get("farm.mode") == "Blatant" then
+        near = math.max(near, Config.get("farm.hiderange") + 10)
+    end
     local open = {}
     for _, computer in ipairs(Facility.computers(Facility.map())) do
-        local safe = not (Config.get("farm.avoid") and beast and (computer.screen.Position - beast).Magnitude < BEAST_NEAR_COMPUTER)
+        local safe = not (Config.get("farm.avoid") and beast and (computer.screen.Position - beast).Magnitude < near)
         if computer.state == "unhacked" and (skipped[computer.model] or 0) < os.clock() and safe then
             table.insert(open, computer)
         end
@@ -241,16 +244,20 @@ local function flee(stop)
 end
 
 --[[
-    Blatant with Avoid Beast: when the beast comes within range (on the way along the corridors or at a computer, asked
-    every frame), straight up into the ceiling, onto the roof over the character (or into the air where there is
-    none, Travel.hideSpot), instead of a long flight across the map to another computer. It stays up there, however
-    long, until the beast is HIDE_SAFE studs (across the ground) from where it hid and from where it is going, for
-    HIDE_CALM s; then straight back down to where it hid from, and the caller goes on to the same computer: never to
-    another one because of the beast (owner, 2026-12-25). True then; false only when stop() (round over, switched
-    off, frozen ...) or there is no character.
+    Beast lift (Blatant with Avoid Beast; owner, 2026-12-25: "it tweens up and continues on the route and once it gets far
+    enough it goes back down, it doesnt have to tween so high, aslong as the beast cant reach u"). Watched every frame:
+    the beast within Hide Range (across the ground) starts it, HIDE_MARGIN studs further for HIDE_CALM s ends it. While
+    it lasts the root is kept above the beast's reach, measured from the beast itself every frame: the top of its body
+    + its jump (its own Humanoid) + REACH_MARGIN + 3 (the root to the feet). On a floor below it that is no lift at all,
+    on a crate it is more. Every flight rises that far and goes on along its route (Travel.liftFor), and comes down
+    when it ends; at a computer or an exit it goes straight up over the trigger, waits, comes down and goes on. It never
+    goes to another computer because of the beast (owner). The earlier version hid on the roof and waited there.
 ]]
-local HIDE_SAFE = 50 -- studs across the ground: out of range (40) with a margin, so it does not hide again at once
+local HIDE_MARGIN = 10 -- studs past Hide Range (`farm.hiderange`, 40) before coming down, so it does not go up again at once
 local HIDE_CALM = 1 -- s the beast has to stay that far
+local REACH_MARGIN = 7 -- studs over the beast's jump that its hammer is assumed to reach: NOT measured, a guess
+local FEET = 3 -- studs from the root down to the feet (R6)
+local lifting, calmSince, liftRootY, liftStatus, liftShown = false, nil, nil, nil, 0
 
 local function hidingWorks()
     return Config.get("farm.mode") == "Blatant" and Config.get("farm.avoid")
@@ -260,40 +267,72 @@ local function across(a, b)
     return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude
 end
 
-local function hide(target, stop)
-    local down = myPosition()
-    local up, kind = Travel.hideSpot()
-    if not up or not down then
-        return false
-    end
-    say(kind == "roof" and "Beast close: in the ceiling" or "Beast close: up in the air")
-    Logger.info(("Autofarm: beast close, hiding %d studs up (%s)"):format(math.floor(up.Y - down.Y), kind))
-    local calm = nil
-    while not stop() do
-        if not Travel.holding(up) and not Travel.hide(up, stop) then
-            task.wait(0.1) -- the flight up broke off (the game moved the character): again from where it is
-        else
-            local beast = beastAt()
-            if not beast or (across(beast, down) >= HIDE_SAFE and across(beast, target) >= HIDE_SAFE) then
-                calm = calm or os.clock()
-                if os.clock() - calm >= HIDE_CALM then
-                    say("Beast gone, going on")
-                    Travel.tween(down, stop) -- straight back down, then on along the corridors
-                    return not stop()
-                end
-            else
-                calm = nil
+local function watchBeast()
+    local beast = Facility.beast()
+    local character = beast and beast ~= me() and beast.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local mine = myPosition()
+    local was = lifting
+    local ok, why = canPlay()
+    local movable = ok or why == "Round starting" -- frozen, down, escaped, the beast: nothing to lift
+    if not (running and hidingWorks() and root and mine and movable) then
+        lifting, calmSince = false, nil
+    else
+        local range, away = Config.get("farm.hiderange"), across(root.Position, mine)
+        if away < range then
+            lifting, calmSince = true, nil
+        elseif lifting and away >= range + HIDE_MARGIN then
+            calmSince = calmSince or os.clock()
+            if os.clock() - calmSince >= HIDE_CALM then
+                lifting, calmSince = false, nil
             end
-            RunService.Heartbeat:Wait() -- every frame
+        else
+            calmSince = nil
+        end
+        if lifting then
+            local measured, box, size = pcall(character.GetBoundingBox, character)
+            local top = measured and box.Position.Y + size.Y / 2 or root.Position.Y + 3
+            local human = character:FindFirstChildOfClass("Humanoid")
+            local jump = 7.2
+            if human then
+                jump = human.UseJumpPower and human.JumpPower ^ 2 / (2 * workspace.Gravity) or human.JumpHeight
+            end
+            liftRootY = top + jump + REACH_MARGIN + FEET
+            if os.clock() - liftShown > 0.25 then
+                liftShown = os.clock()
+                say(("Above the beast: %d studs away (down at %d)"):format(math.floor(away), range + HIDE_MARGIN))
+            end
         end
     end
-    Travel.land() -- no hovering left behind
-    return false
+    if lifting and not was then
+        liftStatus = Autofarm.status:sub(1, 16) ~= "Above the beast:" and Autofarm.status or nil -- never an old lift line
+        Autofarm.hidden += 1
+        Logger.info(("Autofarm: beast close, up out of its reach (root at y %d)"):format(math.floor(liftRootY or 0)))
+    elseif was and not lifting then
+        say(liftStatus or "Going on")
+    end
 end
 
--- Blatant with Avoid Beast: break off a trip or a hack the moment the beast is within range.
-local function beastInterrupt()
-    return hidingWorks() and beastTooClose()
+Travel.liftFor = function(spot)
+    if not lifting or not liftRootY then
+        return 0
+    end
+    return math.max(0, liftRootY - spot.Y)
+end
+
+waitOutBeast = function(trigger, stop)
+    if not lifting then
+        return false
+    end
+    Travel.tween(trigger.Position, stop) -- holds over the trigger, lifted, and lands on it when the beast is gone
+    return true
+end
+
+-- No computer is needed any more (ComputersLeft 0): seen live 2026-12-25, the farmer went on typing at a computer that
+-- no longer counted after another survivor had finished the last one ("FIND AN EXIT").
+local function allDone()
+    local left = Facility.round().computersLeft
+    return left ~= nil and left <= 0
 end
 
 local function hack(computer, stop)
@@ -302,25 +341,16 @@ local function hack(computer, stop)
     end)
     for _, trigger in ipairs(triggers) do
         if not taken(trigger) then
-            local ok, why
-            local hidden
-            repeat
-                say("Hacking a computer")
-                ok, why = useTrigger(trigger, function()
-                    return hackedState(computer.model) or (not hidingWorks() and beastTooClose())
-                end, stop, HACK_LIMIT, beastInterrupt)
-                hidden = false
-                if why == "beast" then
-                    hidden = hide(trigger.Position, stop) -- true: the beast went away, on to this computer
-                    if not hidden then
-                        return false -- stopped: not this computer's fault, it is not skipped
-                    end
-                end
-            until not hidden
+            say("Hacking a computer")
+            local ok, why = useTrigger(trigger, function()
+                return hackedState(computer.model) or allDone() or (not hidingWorks() and beastTooClose())
+            end, stop, HACK_LIMIT)
             if ok and hackedState(computer.model) then
                 Autofarm.hacked += 1
                 Logger.info("Autofarm: computer hacked")
                 return true
+            elseif ok and allDone() then -- the others finished the last one needed: on to the exit
+                return false
             elseif ok then -- the beast came (Normal mode)
                 skipped[computer.model] = os.clock() + SKIP_FOR
                 say("Beast close, going to another computer")
@@ -345,57 +375,90 @@ local function exitOpen(model)
     return false
 end
 
-local function escape(stop)
+-- Opens an exit itself (owner, 2026-12-25: "so it doesnt rely on anyone for door opening") and, with `through`, escapes
+-- through it. An open exit is used as it is; otherwise the nearest one whose trigger is free, never waiting at an
+-- exit somebody else is opening (its trigger is gone meanwhile, its light yellow).
+local function escape(stop, through)
     local mine = myPosition()
-    local exits = {}
-    for _, exit in ipairs(Facility.exits(Facility.map())) do
-        if (skipped[exit.model] or 0) < os.clock() then
-            table.insert(exits, exit)
-        end
-    end
-    if #exits == 0 or not mine then
-        say("No exit found")
+    if not mine then
         return
     end
-    table.sort(exits, function(a, b) -- an open one first, then the nearest
-        if a.open ~= b.open then
-            return a.open
+    local open, closed = nil, nil
+    for _, exit in ipairs(Facility.exits(Facility.map())) do
+        if (skipped[exit.model] or 0) < os.clock() then
+            local distance = (exit.part.Position - mine).Magnitude
+            if exit.open then
+                if not open or distance < open.distance then
+                    open = { exit = exit, distance = distance }
+                end
+            else
+                local trigger = Facility.triggers(exit.model, "ExitDoorTrigger")[1]
+                if trigger and not taken(trigger) and (not closed or distance < closed.distance) then
+                    closed = { exit = exit, distance = distance, trigger = trigger }
+                end
+            end
         end
-        return (a.part.Position - mine).Magnitude < (b.part.Position - mine).Magnitude
-    end)
-    local exit = exits[1]
-    if not exit.open then
-        local trigger = Facility.triggers(exit.model, "ExitDoorTrigger")[1]
-        if not trigger then
-            say("Waiting for an exit")
-            return
-        end
+    end
+    if not open and not closed then
+        say("Waiting for an exit")
+        return
+    end
+    if not open then
+        local exit, trigger = closed.exit, closed.trigger
         say("Opening the exit")
+        opened[exit.model] = trigger.Position
         local ok, why = useTrigger(trigger, function()
             return exitOpen(exit.model)
-        end, stop, OPEN_LIMIT, beastInterrupt)
-        if why == "beast" then
-            hide(trigger.Position, stop) -- then the next pass tries this exit again
-            return
-        elseif not ok then
+        end, stop, OPEN_LIMIT)
+        if not ok then
             Logger.info("Autofarm: exit not opened, " .. why)
             if why ~= "stopped" then
                 skipped[exit.model] = os.clock() + UNREACHABLE_FOR
             end
             return
         end
+        Logger.info("Autofarm: exit opened")
+        open = { exit = exit }
     end
+    if not through then
+        say("All computers done, an exit is open")
+        return
+    end
+    local exit = open.exit
     local area = Facility.exitArea(exit.model)
     if area then
         say("Escaping")
+        local inside = opened[exit.model] or exit.part.Position -- where the exit was opened from, else its light
         Travel.to(area.Position, stop)
-        local started = os.clock()
-        while Facility.stat(me(), "Escaped") ~= true and os.clock() - started < 4 and not stop() do
-            Travel.hold(area.Position)
-            task.wait(0.2)
+        if stop() or lifting then
+            return -- the next pass waits the beast out first
+        end
+        -- The server counts an escape on a touch of ExitArea. Landed inside it after a flight and standing still, it
+        -- was not counted (live 2026-12-25, twice): so a few studs back towards the inside on foot, then through it.
+        local root, human = Facility.root(me()), me().Character and me().Character:FindFirstChildOfClass("Humanoid")
+        if root and human then
+            local away = Vector3.new(inside.X - area.Position.X, 0, inside.Z - area.Position.Z)
+            away = away.Magnitude > 0.5 and away.Unit or -area.CFrame.LookVector
+            local function walk(point, seconds)
+                local started = os.clock()
+                while os.clock() - started < seconds and Facility.stat(me(), "Escaped") ~= true and not stop()
+                    and not lifting do
+                    human:MoveTo(Vector3.new(point.X, root.Position.Y, point.Z))
+                    if Vector3.new(point.X - root.Position.X, 0, point.Z - root.Position.Z).Magnitude < 1.5 then
+                        return
+                    end
+                    task.wait(0.1)
+                end
+            end
+            walk(area.Position + away * ESCAPE_RUNUP, 1.5)
+            walk(area.Position - away * 4, 3)
         end
         if Facility.stat(me(), "Escaped") ~= true then
             skipped[exit.model] = os.clock() + UNREACHABLE_FOR
+            Logger.info("Autofarm: walked through the exit, not escaped")
+        else
+            Autofarm.escaped += 1
+            Logger.info("Autofarm: escaped")
         end
     end
 end
@@ -434,14 +497,267 @@ local function frozenTeammates()
     return list
 end
 
+--[[
+    The beast (owner, 2026-12-25: "make it work as a beast, blatant and normal ... super smart pathfinding to make sure all
+    players are caught"). The game's own beast code (Character.Hammer.LocalClubScript, read live): a click fires
+    HammerEvent("HammerClick", true) and runs OnClick, which swings the hammer; its Handle touching another player sends
+    HammerEvent("HammerHit", part). A survivor knocked down (stat Ragdoll, Health > 0) is tied up with
+    HammerEvent("HammerTieUp", part, position) when the beast's head is within 6 studs of the part; the beast then carries
+    them (its CarriedTorso value is set) and puts them in an empty freeze pod with the pod's trigger + E ("Trap",
+    PodTrigger ActionSign 30). Each loop: carrying -> nearest empty pod; somebody down -> tie up; else the best survivor:
+    the nearest, with those freeing a teammate, hacking (they stand still) or near an exit first, and the same target
+    kept unless another is clearly better. With nobody to catch it waits by a pod with somebody in it (rescuers come).
+]]
+local HIT_REACH = 3.5 -- studs across the ground at which the swing starts (the hammer is a short reach)
+local TIE_REACH = 4.5 -- studs: the game's tie-up ray is 6 long from the head
+local KEEP_TARGET = 0.7 -- another survivor has to score this much better to take over
+local GIVE_UP_CHASE = 45 -- s on one survivor before trying another for a while
+local beastTarget, beastTargetSince, beastSkip = nil, 0, {}
+Autofarm.caught = 0
+
+local function beastStat(player, name)
+    return Facility.stat(player, name)
+end
+
+local function hammerParts()
+    local character = me().Character
+    local hammer = character and character:FindFirstChild("Hammer")
+    return hammer, hammer and hammer:FindFirstChild("HammerEvent"), hammer and hammer:FindFirstChild("LocalClubScript")
+end
+
+local function carrying()
+    local character = me().Character
+    local value = character and character:FindFirstChild("CarriedTorso")
+    return value ~= nil and value.Value ~= nil
+end
+
+-- Survivors still to catch: in the round, not frozen, not out.
+local function prey()
+    local list = {}
+    local map = Facility.map()
+    for _, player in ipairs(Players:GetPlayers()) do
+        local root = player ~= me() and Facility.root(player)
+        if root and not Facility.isBeast(player) and Facility.inRound(player) and beastStat(player, "Captured") ~= true
+            and beastStat(player, "Escaped") ~= true and Facility.inMap(map, root.Position) then
+            table.insert(list, { player = player, root = root, down = beastStat(player, "Ragdoll") == true })
+        end
+    end
+    return list
+end
+
+local function score(entry, mine, map)
+    local distance = (entry.root.Position - mine).Magnitude
+    local factor = 1
+    if beastStat(entry.player, "CurrentAnimation") == "Typing" then
+        factor *= 0.6 -- standing still at a computer
+    end
+    for _, pod in ipairs(Facility.pods(map)) do
+        if pod.occupied and (pod.part.Position - entry.root.Position).Magnitude < 15 then
+            factor *= 0.4 -- about to free somebody
+            break
+        end
+    end
+    for _, exit in ipairs(Facility.exits(map)) do
+        if (exit.part.Position - entry.root.Position).Magnitude < 30 then
+            factor *= 0.6 -- about to get out
+            break
+        end
+    end
+    if entry.player == beastTarget then
+        factor *= KEEP_TARGET
+    end
+    return distance * factor
+end
+
+local function pickPrey(list)
+    local mine, map = myPosition(), Facility.map()
+    local best, bestScore = nil, math.huge
+    for _, entry in ipairs(list) do
+        if (beastSkip[entry.player] or 0) < os.clock() then
+            local value = score(entry, mine, map)
+            if value < bestScore then
+                best, bestScore = entry, value
+            end
+        end
+    end
+    if best and best.player ~= beastTarget then
+        beastTarget, beastTargetSince = best.player, os.clock()
+    end
+    return best
+end
+
+-- Faces the survivor and swings the way a click does (the game's own OnClick through getsenv).
+local function swing(target)
+    local hammer, event, club = hammerParts()
+    local root = Facility.root(me())
+    local human = me().Character and me().Character:FindFirstChildOfClass("Humanoid")
+    if not (hammer and event and club and root and human) then
+        return false
+    end
+    local look = Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
+    if look.Magnitude > 0.1 then
+        human.AutoRotate = false
+        root.CFrame = CFrame.lookAt(root.Position, root.Position + look)
+    end
+    local env = getsenv and select(2, pcall(getsenv, club))
+    event:FireServer("HammerClick", true)
+    if type(env) == "table" and type(env.OnClick) == "function" then
+        pcall(env.OnClick)
+    else
+        Input.click() -- no getsenv: a real click in the middle of the screen
+    end
+    task.delay(0.6, function()
+        if human.Parent then
+            human.AutoRotate = true
+        end
+    end)
+    return true
+end
+
+local function tieUp(entry)
+    local _, event = hammerParts()
+    local part = entry.player.Character and (entry.player.Character:FindFirstChild("Torso")
+        or entry.player.Character:FindFirstChild("UpperTorso")) or entry.root
+    if not event or not part then
+        return false
+    end
+    event:FireServer("HammerTieUp", part, part.Position)
+    local started = os.clock()
+    while os.clock() - started < 1.5 and not carrying() do
+        task.wait(0.1)
+    end
+    return carrying()
+end
+
+local function emptyPod(mine)
+    local best, bestDistance = nil, math.huge
+    for _, pod in ipairs(Facility.pods(Facility.map())) do
+        if pod.trigger and not pod.occupied then
+            local distance = (pod.trigger.Position - mine).Magnitude
+            if distance < bestDistance then
+                best, bestDistance = pod, distance
+            end
+        end
+    end
+    return best
+end
+
+local function beastCanPlay()
+    local player = me()
+    local root = Facility.root(player)
+    return running and Config.get("farm.beast") and Facility.round().active and Facility.isBeast(player)
+        and root ~= nil and Facility.inMap(Facility.map(), root.Position)
+end
+
+local function beastStep()
+    local stop = function()
+        return not beastCanPlay()
+    end
+    local mine = myPosition()
+    if not mine then
+        return
+    end
+    if carrying() then
+        local pod = emptyPod(mine)
+        if not pod then
+            say("Beast: no empty freeze pod")
+            task.wait(0.5)
+            return
+        end
+        local torso = me().Character.CarriedTorso.Value
+        local victim = torso and Players:GetPlayerFromCharacter(torso.Parent)
+        say("Beast: to a freeze pod" .. (victim and (" with " .. victim.DisplayName) or ""))
+        local ok, why = useTrigger(pod.trigger, function()
+            return not carrying() or (victim ~= nil and beastStat(victim, "Captured") == true)
+        end, function()
+            return stop() or not carrying() -- dropped on the way: no trip to the pod for nobody
+        end, 10)
+        task.wait(0.3)
+        if victim and beastStat(victim, "Captured") == true then
+            Autofarm.caught += 1
+            Logger.info("Autofarm: froze " .. victim.DisplayName)
+        else
+            Logger.info(("Autofarm: freezing did not work (%s, still carrying: %s)"):format(
+                ok and "the carry ended" or tostring(why), tostring(carrying())))
+        end
+        return
+    end
+    local list = prey()
+    local downed = {}
+    for _, entry in ipairs(list) do
+        if entry.down then
+            table.insert(downed, entry)
+        end
+    end
+    local entry = pickPrey(#downed > 0 and downed or list)
+    if not entry then
+        -- nobody left to catch: wait by a pod with somebody in it, rescuers come there
+        for _, pod in ipairs(Facility.pods(Facility.map())) do
+            if pod.occupied then
+                say("Beast: guarding a freeze pod")
+                Travel.to(pod.part.Position + Vector3.new(0, 0, 6), stop)
+                task.wait(0.5)
+                return
+            end
+        end
+        say("Beast: nobody to catch")
+        task.wait(0.5)
+        return
+    end
+    local name = entry.player.DisplayName
+    if os.clock() - beastTargetSince > GIVE_UP_CHASE and not entry.down then
+        beastSkip[entry.player] = os.clock() + 20 -- cannot get at them: another one for a while
+        beastTarget = nil
+        return
+    end
+    local reach = entry.down and TIE_REACH or HIT_REACH
+    say((entry.down and "Beast: tying up " or "Beast: chasing ") .. name)
+    local function where()
+        local root = Facility.root(entry.player)
+        local valid = root and beastStat(entry.player, "Captured") ~= true and beastStat(entry.player, "Escaped") ~= true
+            and Facility.inRound(entry.player)
+        return valid and root.Position or nil
+    end
+    if not Travel.chase(where, function()
+        return stop() or carrying() or (not entry.down and beastStat(entry.player, "Ragdoll") == true)
+    end, reach) then
+        return
+    end
+    if entry.down or beastStat(entry.player, "Ragdoll") == true then
+        if tieUp(entry) then
+            Logger.info("Autofarm: tied up " .. name)
+        end
+    else
+        local at = where()
+        if at then
+            swing(at)
+            task.wait(0.5)
+        end
+    end
+end
+
+-- Can the character be moved at all right now? Also during the settle after arriving, when no task starts yet: the
+-- beast lift must not wait for that (seen live 2026-12-25: the beast hit a freshly started copy in those 2 s).
+local function canMove()
+    local ok, why = canPlay()
+    return ok or why == "Round starting"
+end
+
 local function farmLoop()
     local function stop()
         return not running or rescuing or not canPlay()
     end
+    local function moveStop()
+        return not running or rescuing or not canMove()
+    end
     while running do
         local ok, why = canPlay()
-        if rescuing then
+        if beastCanPlay() then
+            beastStep()
+        elseif rescuing then
             task.wait(0.5)
+        elseif lifting and canMove() then -- whatever it is doing between tasks: up out of reach until the beast is gone
+            Travel.tween(myPosition(), moveStop)
         elseif not ok then
             Travel.land() -- a hover from hiding is not left on while the round is over, you are frozen ...
             say(why)
@@ -452,22 +768,15 @@ local function farmLoop()
                 local computer = pickComputer()
                 if computer then
                     hack(computer, stop)
-                elseif beastTooClose() then
-                    if hidingWorks() then
-                        hide(myPosition(), stop)
-                    else
-                        flee(stop)
-                    end
+                elseif beastTooClose() and not hidingWorks() then
+                    flee(stop)
                 else
                     say(beastAt() and Config.get("farm.avoid") and "Waiting: the beast is by every computer left" or "No free computer")
                     task.wait(0.5)
                 end
-            elseif Config.get("farm.escape") then
-                escape(stop)
-                task.wait(0.3)
             else
-                say("All computers done")
-                task.wait(0.5)
+                escape(stop, Config.get("farm.escape")) -- an exit is opened either way, walked through only with the switch
+                task.wait(0.3)
             end
         end
     end
@@ -477,7 +786,10 @@ function Autofarm.setEnabled(on)
     running = on
     TaskManager:Cancel("autofarm")
     Travel.land() -- the cancelled thread may have been in the middle of a flight
+    lifting, calmSince = false, nil
+    TaskManager:Cancel("autofarm.beast")
     if on then
+        TaskManager:Add("autofarm.beast", RunService.Heartbeat:Connect(watchBeast))
         if not Input.available() then
             Logger.warn("Autofarm: VirtualInputManager is not there on this executor, E cannot be pressed")
         end

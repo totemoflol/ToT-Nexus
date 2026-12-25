@@ -253,14 +253,17 @@ function Bootstrap.start(launcher)
     end
 
     -- 7. Run ----------------------------------------------------------------------
-    local function showStatus(text)
+    local Autofarm = require("Features/Farming/Autofarm")
+    local function showStatus()
+        local text = Autofarm.statusText()
         window:SetStatus(text ~= "" and text or "Ready", Runner.isPaused() and "pause" or Runner.current() and "run" or "idle")
     end
     maid:Give(Runner.onStatus(showStatus))
     Pacer.complete()
     handle.Loading = false
     window:SetProgress(nil)
-    showStatus(Runner.status())
+    showStatus()
+    TaskManager:Loop("ui.status", 1, showStatus) -- the reason can change while the field stays
 
     local seconds = os.clock() - startedAt
     Logger.success(("Loaded in %.1f s (%d UI ops)"):format(seconds, Pacer.opsBuilt()))

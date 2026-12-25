@@ -15,6 +15,7 @@
         NavGrid.plan(from, to, options) -> { { position, kind } ... } or nil, why
             kind: nil (walk), "jump", "climb" (double jump), "Window", "Vent", "Door"
             options.beast   Vector3 or nil
+            options.noVents true: no Vent links (the beast cannot crawl)
             options.yield   function, called now and then (the work is spread over frames)
 
     Measured 2026-12-24 ("Abandoned Facility Optimus", R6): gravity 196.2, JumpPower 36 -> 3.3 studs a jump;
@@ -257,7 +258,7 @@ function NavGrid.plan(from, to, options)
                 end
             end
             for _, edge in ipairs(links[node.ix .. "," .. node.iz] or {}) do
-                local floor = floorOf(edge[1], edge[2], edge[3], ray)
+                local floor = not (options.noVents and edge[4] == "Vent") and floorOf(edge[1], edge[2], edge[3], ray)
                 if floor then
                     offer(edge[1], edge[2], floor, edge[6], edge[4], edge[5])
                 end

@@ -241,6 +241,12 @@ tell("stop", false)
 SIM.check("and on again", not Runner.isPaused())
 reply = tell("field", "Coconut Field")
 SIM.check("a field its bees cannot enter", not reply.ok and reply.text:find("needs 35 bees, it has 30", 1, true) ~= nil and FarmState.override() == nil)
+SIM.w.noMonsters = true -- a lost fight on the way there would send it elsewhere, as it should
+for _, monster in ipairs(workspace.Monsters:GetChildren()) do
+    monster:Destroy()
+end
+table.clear(SIM.w.monsters)
+SIM.ch.hum.i.Health = 100
 reply = tell("field", "Clover Field")
 SIM.run(5)
 report = HttpService:JSONDecode(FILESYS[FOLDER .. PLAYER .. ".json"])

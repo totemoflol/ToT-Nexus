@@ -150,7 +150,8 @@ end
 
 -- Vicious Bee wins every time
 function SCENES.lostfight()
-    world.monster("Vicious Bee (Lvl 5)", pine, { hp = 700 })
+    world.monster("Vicious Bee (Lvl 5)", pine + Vector3.new(0, 10, 0), { hp = 60000, still = true, thorns = 1, dps = 20 })
+    world.noCircles, world.hidden = true, world.mk("Folder", { Name = "Hidden" }, workspace) -- no circle is seen: every thorn hits
     SIM.settings("combat.killvicious=true;combat.autostinger=true;combat.stingers=true")
     play(60)
     SIM.check("gives up after 3 deaths", world.deaths <= 3)
@@ -987,6 +988,54 @@ function SCENES.events()
 end
 
 -- the Mondo Chick on the Mountain Top Field, a badge that does not count, and the stump nobody may delete
+-- A Vicious Bee in the field of a weak hive that hunts nothing (seen in the game: dead twice within a minute)
+function SCENES.viciousfield()
+    local Autofarm = SIM.require("Features/Farming/Autofarm")
+    local Runner = SIM.require("Features/Runner")
+    local TOP = "Mountain Top Field"
+    local config = SIM.settings("autofarm.field1=Mountain Top Field;autofarm.leavedanger=true;combat.avoidmobs=true;combat.killvicious=false;autofarm.farmtokens=true;vars.walkspeedenabled=true;vars.walkspeed=70")
+    table.clear(world.badges)
+    world.noMonsters = true
+    SIM.runUntil(function()
+        return Runner.status() == "Farming " .. TOP
+    end, 60)
+    local field = world.fields[TOP]
+    local function bee()
+        return world.monster("Vicious Bee (Lvl 8)", Vector3.new(field[1] + 20, field[2] + 3, field[3] + 10), { hp = 33527, speed = 0, hit = 0, still = true })
+    end
+    local function gone()
+        for _, model in ipairs(workspace.Monsters:GetChildren()) do
+            model:Destroy()
+        end
+        table.clear(world.monsters)
+    end
+    local first = bee()
+    SIM.run(6)
+    SIM.check("one that does no harm: it farms on", Autofarm.currentField() == TOP and Runner.status() == "Farming " .. TOP)
+    SIM.ch.hum.i.Health = 67 -- a thorn
+    local at = NOW
+    local left = SIM.runUntil(function()
+        return Runner.status():find("^Travelling to") ~= nil
+    end, 10)
+    SIM.check(("hurt: away after %.1f s, before the next thorn"):format(NOW - at), left and NOW - at < 2.5 and Autofarm.currentField() ~= TOP)
+    SIM.ch.hum.i.Health = 100
+    SIM.run(100)
+    SIM.check("not back while it is there, also with full health", Autofarm.currentField() ~= TOP)
+    config.set("combat.killvicious", true)
+    SIM.check("unless it is hunted", Autofarm.currentField() == TOP)
+    config.set("combat.viciousmax", 7)
+    SIM.check("a level that is left out is not hunted", Autofarm.currentField() ~= TOP)
+    config.set("combat.killvicious", false)
+    config.set("combat.viciousmax", 12)
+    gone()
+    SIM.run(3)
+    SIM.check("gone: back again", Autofarm.currentField() == TOP)
+    bee()
+    SIM.run(20)
+    SIM.check("the next one has to hurt first", Autofarm.currentField() == TOP and first ~= nil)
+    gone()
+end
+
 function SCENES.mondo()
     local Autofarm = SIM.require("Features/Farming/Autofarm")
     local Badges = SIM.require("Features/Farming/Badges")
@@ -1906,6 +1955,147 @@ function SCENES.oneorder()
     SIM.check("only jelly missing: bought while the Blender works", bought == 3 and table.find(world.stats.Accessories, "Elite Blue Guard") ~= nil)
 end
 
+-- A Vicious Bee as in the game: circles all over the field, then the thorns
+function SCENES.thorns()
+    local Runner, Player = SIM.require("Features/Runner"), SIM.require("Game/Player")
+    local config = SIM.settings("autofarm.field1=Cactus Field;autofarm.leavedanger=true;combat.killvicious=true;combat.bugloot=true;autofarm.farmtokens=true;vars.walkspeedenabled=true;vars.walkspeed=70")
+    table.clear(world.badges)
+    world.noMonsters = true
+    local fps, FIELD = FPS or 5, world.fields["Cactus Field"]
+    local function pass(seconds, until_)
+        local ends = NOW + seconds
+        while NOW < ends and not (until_ and until_()) do
+            SIM.step(1 / fps)
+        end
+        return until_ == nil or until_()
+    end
+    pass(3)
+    world.pollen.p.Value = world.capacity.p.Value * 0.7
+    local kills = world.kills or 0
+    local bee = world.monster("Vicious Bee (Lvl 6)", Vector3.new(FIELD[1] + 14, FIELD[2] + 13, FIELD[3] + 8), { hp = 7000, still = true, thorns = 1, dps = 80 })
+    local converted, stood, walked = nil, 0, 0
+    local lowest = 100
+    local downAt = nil
+    local startedAt = NOW
+    pass(420, function()
+        if Runner.status():find("^Fighting Vicious") then
+            converted = converted or SIM.logged("Converted honey") ~= nil
+            local velocity = SIM.ch.root.i.AssemblyLinearVelocity
+            walked += velocity.X ^ 2 + velocity.Z ^ 2 > 100 and 1 or 0
+            stood += 1
+        end
+        lowest = math.min(lowest, SIM.ch.hum.i.Health)
+        downAt = (world.kills or 0) > kills and NOW or nil
+        return downAt ~= nil
+    end)
+    SIM.print(("%d fps: %s after %.0f s, %d thorns hit, lowest health %d, %d deaths, on the move %d%% of the time"):format(fps, downAt and "down" or "still up", NOW - startedAt, world.stings or 0, lowest, world.deaths, walked / math.max(stood, 1) * 100))
+    SIM.check("the bag was converted first", converted == true)
+    SIM.check("it goes down", downAt ~= nil)
+    SIM.check("nobody dies", world.deaths == 0)
+    SIM.check("hardly a thorn hits", (world.stings or 0) <= 4)
+    pass(20)
+    SIM.check("then it goes on: " .. Runner.status(), Runner.status():find("Vicious") == nil)
+
+    -- one too strong: every thorn hits (no circle is seen), so it has to leave in time
+    world.stings = 0
+    world.noCircles, world.hidden = true, world.mk("Folder", { Name = "Hidden" }, workspace)
+    world.monster("Vicious Bee (Lvl 9)", Vector3.new(FIELD[1] + 14, FIELD[2] + 13, FIELD[3] + 8), { hp = 60000, still = true, thorns = 1, dps = 20 })
+    SIM.ch.hum.i.Health = 100
+    local fights, before = 0, nil
+    pass(240, function()
+        local now = Runner.status()
+        if now ~= before and now:find("^Fighting Vicious") then
+            fights += 1
+        end
+        before = now
+        return false
+    end)
+    SIM.print(("too strong: %d fights, %d thorns hit, %d deaths, %s"):format(fights, world.stings, world.deaths, Runner.status()))
+    SIM.check("it flees; two thorns in one moment may still kill", world.deaths <= 1 and SIM.logged("its thorns are winning") ~= nil)
+    SIM.check("and does not keep trying", fights <= 4)
+    config.set("combat.killvicious", false)
+end
+
+-- A Belt Bag for 440k that lacks only three Stingers, hunts off and on. Items, amounts and prices of the alt it was
+-- seen on, 2026-12-25
+function SCENES.stingers()
+    local AP = SIM.require("Features/Progression/AutoProgression")
+    local Timeline = SIM.require("Features/Progression/Timeline")
+    local config = SIM.settings("ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.skipworse=false;autofarm.enabled=false;planters.enabled=false;combat.killvicious=false")
+    openShop()
+    table.clear(world.badges)
+    world.noMonsters = true
+    world.stats.Badges = { Old = 20 }
+    local eggs, honey = world.stats.Eggs, world.honey.p
+    for name in pairs(eggs) do
+        eggs[name] = 0
+    end
+    for name, amount in pairs({ Ticket = 211, BlueExtract = 2, SoftWax = 3, Pineapple = 682, SunflowerSeed = 645 }) do
+        eggs[name] = amount
+    end
+    world.stats.Accessories = { "Pouch" }
+    honey.Value = 9.2e6
+    local ITEMS = {
+        ["Belt Bag"] = { 440000, Pineapple = 50, SunflowerSeed = 50, Stinger = 3 },
+        ["Mondo Belt Bag"] = { 12.4e6, SoftWax = 1, Pineapple = 150, SunflowerSeed = 150, Stinger = 10 },
+        ["Blue Port-O-Hive"] = { 12.5e6, BlueExtract = 2, SoftWax = 2 },
+    }
+    for name, item in pairs(ITEMS) do
+        local list = { { Category = "Honey", Amount = item[1] } }
+        for material, amount in pairs(item) do
+            if material ~= 1 then
+                table.insert(list, { Type = material, Category = "Eggs", Amount = amount })
+            end
+        end
+        world.prices.Accessory[name] = list
+    end
+    world.prices.Eggs.Stinger = function(package)
+        return { Type = "Ticket", Category = "Eggs", Amount = 10 * (package.Amount or 1) }
+    end
+    local bought = {}
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        local item = ITEMS[package.Type]
+        if action == "Purchase" and package.Category == "Eggs" then
+            table.insert(bought, package.Type)
+        elseif action == "Purchase" and item then
+            for material, amount in pairs(item) do
+                if material ~= 1 then
+                    if eggs[material] < amount then
+                        return false
+                    end
+                    eggs[material] -= amount
+                end
+            end
+            honey.Value -= item[1]
+            table.insert(world.stats.Accessories, package.Type)
+            table.insert(bought, package.Type)
+        end
+        return true
+    end
+    local function note(name)
+        for _, row in ipairs(Timeline.build().Rows) do
+            if row.Text == name then
+                return row.Note, row.State
+            end
+        end
+    end
+    config.set("progression.route", { { Type = "Purchase", Data = { "Belt Bag", "Mondo Belt Bag", "Blue Port-O-Hive" }, Craft = true, Continue = true } })
+    SIM.settings("progression.enabled=true")
+    SIM.run(15)
+    SIM.print((AP.doing()), "/", note("Belt Bag"))
+    SIM.check("off, as it comes: no ticket is spent, and the list says why the cheaper ones are passed over",
+        eggs.Ticket == 211 and AP.task().item == "Blue Port-O-Hive" and note("Belt Bag") == "can't get Stinger yet" and note("Mondo Belt Bag") == "can't get Stinger yet")
+
+    SIM.settings("combat.bugtypes.Scorpion=true")
+    SIM.run(12)
+    SIM.print((AP.doing()))
+    SIM.check("a mob that drops them is hunted: the cheapest one is the goal, and nothing is bought for tickets",
+        AP.task().item == "Belt Bag" and note("Mondo Belt Bag") ~= "can't get Stinger yet" and eggs.Ticket == 211 and #bought == 0)
+    eggs.Stinger = 3
+    SIM.run(15)
+    SIM.check("three came: bought", table.concat(bought, ", ") == "Belt Bag" and eggs.Stinger == 0)
+end
+
 -- What is in the Blender counts for what is still to be got (seen in the game: the last Soft Wax was being made, no
 -- Honeysuckle was left for another one, and the goal was a pair of boots that takes 70 Royal Jelly for five minutes)
 function SCENES.making()
@@ -2682,6 +2872,32 @@ function SCENES.badgeorder()
 end
 
 -- Field Choice with the hive, collector and speeds of a real account (28 bees, 2026-12-23/24)
+function SCENES.reason()
+    local Autofarm, FarmState = SIM.require("Features/Farming/Autofarm"), SIM.require("Features/Farming/FarmState")
+    local Safety = SIM.require("Features/Farming/Safety")
+    world.noMonsters = true
+    table.clear(world.badges)
+    SIM.settings("autofarm.field1=Clover Field;autofarm.fieldchoice=The Field Above;autofarm.leavedanger=true")
+    local function shown(text)
+        return SIM.runUntil(function()
+            return SIM.window().TitleBar.Text == text
+        end, 40)
+    end
+    SIM.check("the player's own field", shown("Farming Clover Field (Your Pick)"))
+    for source, word in pairs({ quest = "Quest", grind = "Materials", badges = "Badge" }) do
+        FarmState.setOverride(source, "Clover Field", 90)
+        SIM.check(word .. ": the same field, another reason", shown(("Farming Clover Field (%s)"):format(word)))
+        FarmState.clearOverride(source)
+    end
+    SIM.settings("autofarm.fieldchoice=Best For My Bees")
+    SIM.run(8)
+    local reason = Autofarm.reason(Autofarm.currentField())
+    SIM.check("chosen for the bees: " .. reason, reason == "Best Field" or reason == "Testing")
+    SIM.settings("autofarm.fieldchoice=The Field Above")
+    Safety.flee("Clover Field")
+    SIM.check("a lost fight", Autofarm.reason(Autofarm.currentField()) == "Safer Field")
+end
+
 function SCENES.fieldchoice()
     local Autofarm = SIM.require("Features/Farming/Autofarm")
     local FieldScore = SIM.require("Game/FieldScore")

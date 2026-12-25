@@ -193,8 +193,8 @@ local function mobPosition(typeName, spawner)
     return best
 end
 
--- Walks over the tokens lying round `centre` (what the mob dropped).
-local function collectDrops(job, centre)
+-- Walks over the tokens lying round `centre` (what the mob dropped). Also for a Vicious Bee (Hunter).
+function BugRun.collectDrops(job, centre)
     local started = os.clock()
     local taken = {}
     while os.clock() - started < LOOT_SECONDS and Runner.shouldContinue(job) do
@@ -351,7 +351,7 @@ local function hunt(job)
         Logger.success(("Monsters: %s is down (%d this session)"):format(typeName, kills[typeName]))
         if Config.get("combat.bugloot") == true then
             Runner.setStatus("Monsters: picking up what " .. typeName .. " dropped")
-            collectDrops(job, diedNear)
+            BugRun.collectDrops(job, diedNear)
         end
     elseif noShow then
         Logger.info(("Monsters: no %s came out at %s; trying again in %d s"):format(typeName, spawner.Name, RETRY_AFTER))

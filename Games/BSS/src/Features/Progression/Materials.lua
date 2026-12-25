@@ -44,10 +44,23 @@ local ELSEWHERE = { -- comes in along the way
     RoyalJelly = "dispenser, tokens",
     MagicBean = "tickets, quests",
 }
-local FIGHTS = { -- dropped by one that has to be switched on
-    Stinger = { "Vicious Bee", "combat.killvicious" },
+local FIGHTS = { -- dropped by these; one of them has to be switched on. The four field mobs: by the owner
+    Stinger = {
+        "Vicious Bee", "combat.killvicious", "combat.bugtypes.Spider", "combat.bugtypes.Mantis",
+        "combat.bugtypes.Scorpion", "combat.bugtypes.Werewolf",
+    },
     Coconut = { "Coconut Crab", "combat.killcrab" },
 }
+
+local function fought(fight)
+    for index = 2, #fight do
+        if Config.get(fight[index]) == true then
+            return true
+        end
+    end
+    return false
+end
+
 -- material -> its token's name (Game/TokenKinds)
 Materials.TOKENS = {
     Blueberry = "Blueberry",
@@ -92,7 +105,7 @@ local function elsewhere(material)
         return "shop, dispenser", true
     elseif not fight then
         return ELSEWHERE[material], ELSEWHERE[material] ~= nil
-    elseif Config.get(fight[2]) == true then
+    elseif fought(fight) then
         return fight[1], true
     elseif dispenser and Toys.exists(dispenser) and not Toys.blockedReason(dispenser) then
         return "dispenser", true

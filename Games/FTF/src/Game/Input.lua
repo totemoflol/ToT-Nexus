@@ -58,6 +58,25 @@ function Input.press(key)
     return ok
 end
 
+-- One left click in the middle of the screen (the beast's swing when the game's own OnClick cannot be reached).
+function Input.click()
+    local keys = keyManager()
+    local camera = workspace.CurrentCamera
+    if not keys or not camera then
+        return false
+    end
+    local x, y = camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2
+    local ok = pcall(function()
+        keys:SendMouseButtonEvent(x, y, 0, true, game, 0)
+    end)
+    task.delay(0.05, function()
+        pcall(function()
+            keys:SendMouseButtonEvent(x, y, 0, false, game, 0)
+        end)
+    end)
+    return ok
+end
+
 -- Holds a key down (true) or lets it go (false): LeftShift is the game's crawl key while held.
 function Input.hold(key, down)
     local keys = keyManager()
