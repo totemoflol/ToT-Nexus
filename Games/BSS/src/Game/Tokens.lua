@@ -23,8 +23,7 @@
       fuzzbombs       autofarm.farmfuzzbombs     Particles "DustBunnyInstance"
       fireflies       autofarm.farmfireflies     NPCBees "Firefly"
       blooms          autofarm.farmblooms        Happenings.PoppablePlants (Stem)
-      petals          autofarm.farmpetals        Particles "PetalPart"
-      triangulate     autofarm.farmtriangulate   Particles "Triangle"
+      petals          autofarm.farmpetals        Particles "PetalPart", while it falls
       coconuts        autofarm.farmcoconuts      Particles "WarningDisk", 20-40
                                                  wide, no GuiAttach
       combococonuts   autofarm.farmcombococonuts the same with a GuiAttach
@@ -36,8 +35,13 @@
                                                  stood on until charged
 
     Kinds in URGENT are picked before anything else (something is about to
-    land there); HOLD kinds are stood on until they are gone. Both are Atlas
-    X's choice: Atlas's own target order is in its protected part.
+    land there); HOLD kinds are stood on until they are gone. Both are ToT
+    Hub's choice: Atlas's own target order is in its protected part.
+
+    Not a target: the triangle of a Vector Bee (Atlas: autofarm.farmtriangulate). Its corners are the spot of
+    its token, the bee and the character itself, so walking to it squeezes it flat: 11 to 15 flowers when it goes
+    off, about 25 when it is left alone (measured in the game). And the game draws it anew every frame, so there
+    was never anything to arrive at.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -62,7 +66,7 @@ local PRECISE_MARK_DECAL = "http://www.roblox.com/asset/?id=8173559749" -- [Atla
 -- each when touched, so they come before tokens; the farmer touches each and
 -- moves on (no hold; Precise Convert holds the last one, Autofarm.lua).
 Tokens.URGENT = { coconuts = true, combococonuts = true, showers = true, meteorshowers = true, precise = true }
-Tokens.TIER = { duped = 1 } -- taken before ordinary tokens, like a priority token
+Tokens.TIER = { duped = 1, petals = 1 } -- taken before ordinary tokens, like a priority token
 Tokens.HOLD = { coconuts = 4, combococonuts = 4, showers = 4, meteorshowers = 4, duped = 6 } -- max seconds
 
 -- Settings key (autofarm.<key>) for each kind.
@@ -80,7 +84,6 @@ Tokens.SettingKeys = {
     { kind = "fireflies", key = "farmfireflies" },
     { kind = "blooms", key = "farmblooms" },
     { kind = "petals", key = "farmpetals" },
-    { kind = "triangulate", key = "farmtriangulate" },
     { kind = "coconuts", key = "farmcoconuts" },
     { kind = "combococonuts", key = "farmcombococonuts" },
     { kind = "showers", key = "farmshowers" },
@@ -110,6 +113,50 @@ local function partOf(instance)
         return instance.PrimaryPart
     end
     return instance:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- A token that was picked up does not go at once: it rises and turns on its side for 0.8 s, as solid as before
+-- (the game's CollectiblesAnimator.AnimateCollect). One that waits only spins, upright.
+local function pickedUp(token)
+    return token.CFrame.UpVector.Y < 0.97
+end
+
+--[[
+    A petal of a popped Bloom flies up to its place in the first 0.3 s, falls straight down for 1.7 s and is gone
+    (the game's LocalFX.PluckedPetal). Whoever runs under it catches it, at any height; it then grows and floats
+    for half a second. A catch gives 8 s of pollen (x1.25 to x3, by the colour) and 40% instant conversion, and
+    each further petal of that colour within the 8 s makes it stronger: so petals come before tokens (TIER).
+]]
+local PETAL_SECONDS = 1.8 -- (the server hears of the character a little later than it moves here)
+local petals = Util.instanceMap() -- part -> what was seen of it
+
+-- What is known of a petal, looked at again (at most once a frame).
+local function petalSeen(part)
+    local now = os.clock()
+    local place, size = part.Position, part.Size.X
+    local seen = petals[part]
+    if not seen then
+        seen = { x = place.X, z = place.Z, size = size, at = now, looked = now, falls = false }
+        petals[part] = seen
+    elseif now - seen.looked > 0.01 then
+        seen.falls = seen.falls or math.abs(place.X - seen.x) + math.abs(place.Z - seen.z) < 0.05
+        seen.x, seen.z, seen.looked = place.X, place.Z, now
+    end
+    seen.caught = seen.caught or math.abs(size - seen.size) > 0.01
+    return seen
+end
+
+-- Seconds a token or petal is still there; nil: long enough. A token gets more see-through all along its last
+-- two seconds, up to 0.75 (the game's CollectiblesAnimator.Update).
+local FADE = 2
+local function secondsLeft(part, kind)
+    if kind == "tokens" then
+        local shade = part.Transparency
+        return shade > 0 and math.max(FADE * (1 - shade / 0.75), 0) or nil
+    elseif kind == "petals" then
+        return PETAL_SECONDS - (os.clock() - petalSeen(part).at)
+    end
+    return nil
 end
 
 -- Parts of the children of `container` that pass `filter(child)`.
@@ -356,11 +403,11 @@ end
 
 Tokens.Providers = {
     tokens = function()
-        if not Tokens.ignoreHoney then
-            return partsIn(workspace:FindFirstChild("Collectibles"), nil, true)
-        end
         return partsIn(workspace:FindFirstChild("Collectibles"), function(token)
-            local decal = token:FindFirstChild("FrontDecal")
+            if token:IsA("BasePart") and pickedUp(token) then
+                return false
+            end
+            local decal = Tokens.ignoreHoney and token:FindFirstChild("FrontDecal")
             return not (decal and decal.Texture == HONEY_TOKEN_DECAL)
         end, true)
     end,
@@ -468,10 +515,13 @@ Tokens.Providers = {
         return parts
     end,
     petals = function()
-        return particles("PetalPart")
-    end,
-    triangulate = function()
-        return particles("Triangle")
+        return partsIn(workspace:FindFirstChild("Particles"), function(child)
+            if child.Name ~= "PetalPart" or not child:IsA("BasePart") then
+                return false
+            end
+            local seen = petalSeen(child)
+            return seen.falls and not seen.caught
+        end)
     end,
     coconuts = function()
         return partsIn(workspace:FindFirstChild("Particles"), function(child)
@@ -578,17 +628,12 @@ local function recentlyVisited(part)
     return untilTime ~= nil and os.clock() < untilTime
 end
 
---[[
-    The target to go to next inside `fieldName`: an URGENT kind first, else
-    the nearest of any kind, within `radius` studs of `origin` (math.huge =
-    the whole field). Returns part, distance, kind.
-    kinds: list of provider names, e.g. { "tokens", "bubbles" }.
-]]
 -- Each kind's parts are listed at most every PROVIDER_TTL seconds: the
 -- farmer asks for the nearest target dozens of times a second, and a fresh
 -- scan of every token each time was most of ToT Hub's garbage. Targets that
 -- vanish inside the window are caught by Tokens.available.
 local PROVIDER_TTL = 0.08
+local REACT = 0.1 -- s until the game knows that the character stands on a token
 local providerAt = {}
 local providerParts = {}
 
@@ -605,13 +650,44 @@ local function partsOfKind(kind)
 end
 Tokens.partsOfKind = partsOfKind
 
-function Tokens.nearest(kinds, fieldName, origin, radius)
+-- Studs of running it takes to get to something dx, dz away (`distance` studs): a turn costs some as well.
+-- `motion`: see Tokens.nearest. math.huge for a token that will be gone by then.
+local function costOf(part, kind, dx, dz, distance, motion)
+    local cost = distance
+    if distance > 0.1 then
+        cost += motion.turn * (1 - (dx * motion.x + dz * motion.z) / distance) / 2
+    end
+    local left = secondsLeft(part, kind)
+    if left and cost / motion.speed + REACT > left then
+        return math.huge
+    end
+    return cost
+end
+
+function Tokens.cost(part, kind, here, motion)
+    local dx, dz = part.Position.X - here.X, part.Position.Z - here.Z
+    return costOf(part, kind, dx, dz, math.sqrt(dx * dx + dz * dz), motion)
+end
+
+--[[
+    The target to go to next inside `fieldName`: an URGENT kind first, else
+    the nearest of any kind, within `radius` studs of `origin` (math.huge =
+    the whole field). Returns part, distance, kind, cost.
+    kinds: list of provider names, e.g. { "tokens", "bubbles" }.
+    motion (optional: Autofarm, while it runs from target to target) says how
+    the character runs: { x, z = the way, length 1; turn = studs a complete
+    turn round costs at this speed; speed = studs a second }. Then the target
+    that is reached soonest wins, not the nearest one: what lies ahead goes
+    before what lies behind, and a token that will be gone by then is left
+    out. `cost` is that way in studs (without motion the distance).
+]]
+function Tokens.nearest(kinds, fieldName, origin, radius, motion)
     local best, bestDistance, bestKind = nil, radius or math.huge, nil
-    local bestTier = -1
+    local bestTier, bestCost = -1, math.huge
     -- the field's rectangle, read once (plus 2 studs of margin)
     local zone = Fields.zone(fieldName)
     if not zone then
-        return nil, bestDistance, nil
+        return nil, bestDistance, nil, math.huge
     end
     local inverse = zone.CFrame:Inverse()
     local halfX, halfZ = zone.Size.X / 2 + 2, zone.Size.Z / 2 + 2
@@ -631,25 +707,28 @@ function Tokens.nearest(kinds, fieldName, origin, radius)
                         if tier == 0 and priorityIds and kind == "tokens" and isPriority(part) then
                             tier = 1
                         end
+                        local cost = motion and costOf(part, kind, dx, dz, distance, motion) or distance
                         local better
-                        if tier ~= bestTier then
+                        if cost == math.huge then
+                            better = false
+                        elseif tier ~= bestTier then
                             better = tier > bestTier and distance <= maxRadius
                         else
-                            better = distance < bestDistance
+                            better = cost < bestCost and distance <= maxRadius
                         end
                         if better then
-                            best, bestDistance, bestKind, bestTier = part, distance, kind, tier
+                            best, bestDistance, bestKind, bestTier, bestCost = part, distance, kind, tier, cost
                         end
                     end
                 end
             end
         end
     end
-    return best, bestDistance, bestKind
+    return best, bestDistance, bestKind, bestCost
 end
 
--- True while `part` can still be collected: in the game and, for tokens
--- and bubbles, not fading out after a pickup.
+-- True while `part` can still be collected: in the game and, for tokens and bubbles, not picked up or
+-- fading out.
 function Tokens.available(part, kind)
     if not part or not part.Parent then
         return false
@@ -660,8 +739,12 @@ function Tokens.available(part, kind)
         end
         return Tokens.preciseOpen(part)
     end
-    if kind == "tokens" or kind == "bubbles" then
+    if kind == "tokens" then
+        return visible(part) and not pickedUp(part)
+    elseif kind == "bubbles" then
         return visible(part)
+    elseif kind == "petals" then
+        return not petalSeen(part).caught
     end
     return true
 end

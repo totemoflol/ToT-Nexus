@@ -119,7 +119,7 @@ function FieldChoice.field()
         FieldTrial.stop()
         return own
     end
-    if os.clock() >= lookAt or mode ~= chosenMode or (chosen and Safety.avoided(chosen)) then
+    if os.clock() >= lookAt or mode ~= chosenMode or FieldTrial.ended() or (chosen and Safety.avoided(chosen)) then
         lookAt = os.clock() + LOOK_SECONDS
         local field, line, news = pick(mode)
         chosen, chosenMode, text = field, mode, line

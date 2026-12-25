@@ -591,15 +591,38 @@ local function stepCharacter(ch, dt)
     local hip = 3
     local floorY, floorPart = floorBelow(pos + V3(0, 0.5, 0), ch.model, 600)
     local grounded = floorY and pos.Y - floorY <= hip + 0.3 and ch.vy <= 0
+    -- The run: towards the goal at full speed, until it is less than a stud away; the humanoid changes its velocity by
+    -- RUN_CHANGE studs/s a second at most, so it brakes behind the goal and takes turns wide (both measured in the game).
     local move = V3(0, 0, 0)
-    if ch.goal then
-        local d = V3(ch.goal.X - pos.X, 0, ch.goal.Z - pos.Z)
-        if d.Magnitude < 1 or NOW - ch.goalAt > 8 then
-            local ok = d.Magnitude < 1
-            ch.goal = nil
-            fireEvent(hum, "MoveToFinished", ok)
-        else
-            move = d.Unit * mathmin(speed, d.Magnitude / dt)
+    do
+        local parts = 8 -- Roblox works in small steps, however long the frame is
+        local part = dt / parts
+        local x, z = pos.X, pos.Z
+        local runX, runZ = ch.runX or 0, ch.runZ or 0
+        if ch.wrote and (vel.X ~= ch.wrote.X or vel.Z ~= ch.wrote.Z) then -- something else moved it (a flight, a script)
+            runX, runZ = 0, 0
+        end
+        for _ = 1, parts do
+            local wantX, wantZ = 0, 0
+            if ch.goal then
+                local dx, dz = ch.goal.X - x, ch.goal.Z - z
+                local d = math.sqrt(dx * dx + dz * dz)
+                if d < 1 or NOW - ch.goalAt > 8 then
+                    ch.goal = nil
+                    fireEvent(hum, "MoveToFinished", d < 1)
+                else
+                    wantX, wantZ = dx / d * speed, dz / d * speed
+                end
+            end
+            local changeX, changeZ = wantX - runX, wantZ - runZ
+            local change, most = math.sqrt(changeX * changeX + changeZ * changeZ), (SIM.runChange or 750) * part
+            local share = change > most and most / change or 1
+            runX, runZ = runX + changeX * share, runZ + changeZ * share
+            x, z = x + runX * part, z + runZ * part
+        end
+        ch.runX, ch.runZ = runX, runZ
+        if dt > 0 then
+            move = V3((x - pos.X) / dt, 0, (z - pos.Z) / dt)
         end
     end
     if P(hum, "Jump") then
@@ -622,6 +645,7 @@ local function stepCharacter(ch, dt)
         if hit then
             nx, nz = pos.X, pos.Z
             move = V3(0, 0, 0)
+            ch.runX, ch.runZ = 0, 0
         end
     end
     local ny = pos.Y

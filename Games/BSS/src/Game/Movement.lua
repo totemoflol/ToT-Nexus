@@ -21,7 +21,9 @@
       Walk   uses Humanoid:MoveTo at the target's spot on the
              character's own height, re-issued every 2 s (Roblox drops
              MoveTo after 8 s) or at once when the character stops short,
-             and jumps when stuck.
+             and jumps when stuck. With options.flow it does not stop on the
+             target: it runs through it at full speed and goes on that way
+             until the next order (Autofarm, from token to token).
 
     Only one movement runs at a time; starting a new one or calling
     Movement.stop() cancels the current one.
@@ -58,6 +60,7 @@ local Util = require("Core/Util")
 local Movement = {}
 
 local generation = 0
+local flowing = nil -- the generation of the last flowing walk (options.flow) while its order may still stand
 local noclipConnection = nil
 local savedCollisions = Util.instanceMap()
 local noclipParts = {}
@@ -673,6 +676,91 @@ local function walkLeg(token, target, options, tolerance, deadline, verticalLimi
     return false, "timed out"
 end
 
+--[[
+    options.flow: one leg of a run that goes on. The humanoid brakes on the point it is sent to, and from 70
+    studs a second to a stop and back costs a fifth of a second; from token to token that was a third of the way
+    (measured in the game: 43 of 70 studs a second). So it is sent RUN_OUT studs past the target, and the leg is
+    over in the frame the target comes within `tolerance`, or was passed that close since the frame before. The
+    walk order stays: the caller gives the next one at once, or calls Movement.rest().
+    options.bounds(point) keeps the point it runs out to on the ground it belongs to.
+]]
+local RUN_OUT = 12
+local ORDER_ANGLE = math.cos(math.rad(3)) -- a new order when the way there has turned by more than this
+local ORDER_EVERY = 1 -- ...and at least this often (s)
+
+-- Studs between `point` and the way from `a` to `b` (seen from above).
+local function besideWay(a, b, point)
+    local wayX, wayZ = b.X - a.X, b.Z - a.Z
+    local toX, toZ = point.X - a.X, point.Z - a.Z
+    local length = wayX * wayX + wayZ * wayZ
+    local share = length > 0 and math.clamp((toX * wayX + toZ * wayZ) / length, 0, 1) or 0
+    local x, z = toX - wayX * share, toZ - wayZ * share
+    return math.sqrt(x * x + z * z)
+end
+
+local function flowLeg(token, target, options, tolerance, deadline)
+    local root = Player.root()
+    if not root then
+        return false, "no character"
+    end
+    local before, startY = root.Position, root.Position.Y
+    local orderedAt, orderX, orderZ = -math.huge, 0, 0
+    local lastCheck, lastDistance = Pace.clock(), distance(before, target)
+    local attempts = 0
+    while Pace.clock() < deadline do
+        if not Movement.isCurrent(token) or not Player.alive() then
+            return false, "cancelled"
+        end
+        root = Player.root()
+        local humanoid = Player.humanoid()
+        if not root or not humanoid then
+            return false, "no character"
+        end
+        local position = root.Position
+        if (position - before).Magnitude >= SENT_BACK_WALK then
+            return false, "sent back by the game", position
+        end
+        if besideWay(before, position, target) <= tolerance then
+            return true
+        end
+        before = position
+        if options.shouldContinue and not options.shouldContinue() then
+            return false, "cancelled"
+        end
+        if startY - position.Y > 7 and target.Y > startY - 4 then
+            return false, "stuck", position -- fell off something
+        end
+        local now = Pace.clock()
+        local dx, dz = target.X - position.X, target.Z - position.Z
+        local remaining = math.max(math.sqrt(dx * dx + dz * dz), 0.01)
+        dx, dz = dx / remaining, dz / remaining
+        if now - lastCheck > STUCK_CHECK then
+            if lastDistance - remaining < STUCK_PROGRESS then
+                attempts += 1
+                if attempts == 1 then
+                    humanoid.Jump = true
+                elseif attempts == 2 then
+                    local side = token % 2 == 0 and 6 or -6
+                    humanoid:MoveTo(position + Vector3.new(-dz * side, 0, dx * side))
+                    orderedAt, orderX, orderZ = now - ORDER_EVERY + 0.4, dx, dz -- (0.4 s of it)
+                else
+                    return false, "stuck", position
+                end
+            else
+                attempts = 0
+            end
+            lastCheck, lastDistance = now, remaining
+        end
+        if now - orderedAt >= ORDER_EVERY or attempts ~= 2 and dx * orderX + dz * orderZ < ORDER_ANGLE then
+            local ahead = Vector3.new(target.X + dx * RUN_OUT, position.Y, target.Z + dz * RUN_OUT)
+            humanoid:MoveTo(options.bounds and options.bounds(ahead) or ahead)
+            orderedAt, orderX, orderZ = now, dx, dz
+        end
+        task.wait()
+    end
+    return false, "timed out"
+end
+
 -- Waits (up to `limit` s) until the character stands on something: a jump asked
 -- for in mid-air (just after the landing of the one before) is lost, which used
 -- to leave the character standing on a ledge for two seconds.
@@ -850,6 +938,9 @@ local function walkTo(token, target, options)
     local walkSpeed = math.max(humanoid.WalkSpeed, 8)
     local startDistance = distance(root.Position, target)
     local deadline = Pace.clock() + (options.timeout or (startDistance / walkSpeed * 2 + 4))
+    if options.flow then
+        return flowLeg(token, target, options, tolerance, deadline)
+    end
 
     -- Planning: only for real trips whose straight line is not walkable.
     local steps = { { position = target } }
@@ -1111,6 +1202,10 @@ end
         neverLocked     true: a place that is never closed (the own hive): always tried again
         fallbackTween   a walk that fails: nil = fly there when there is no way or it stays stuck,
                         true = after any failure, false = never
+        flow            a short walk on open ground that goes on: through the target at full speed, and
+                        nothing halts the character afterwards, also when shouldContinue ends the walk.
+                        Give the next order at once, or call Movement.rest()
+        bounds          with flow: function(point) returning the point it may run out to
 ]]
 function Movement.to(target, options)
     options = options or {}
@@ -1122,6 +1217,7 @@ function Movement.to(target, options)
     local startPosition = Player.position()
     local startTime = os.clock()
     local mode = options.mode or Config.get("vars.movement")
+    local clockBefore = Pace.clock()
     local blocked = not options.neverLocked and blockedEntry(target)
     if blocked then
         local noted = blocked.notedAt ~= nil and startTime - blocked.notedAt < BLOCK_NOTE_SECONDS
@@ -1145,7 +1241,9 @@ function Movement.to(target, options)
     if mode == "Walk" then
         local fallback = options.fallbackTween
         ok, reason, sentTo = walkTo(token, target, options)
-        if not ok and Movement.isCurrent(token) then
+        if options.flow and Movement.isCurrent(token) then
+            flowing = token -- the walk order stays, for the next one or Movement.rest()
+        elseif not ok and Movement.isCurrent(token) then
             haltWalk() -- given up or interrupted: the walk order must not stay
         end
         if reason == "sent back by the game" then
@@ -1174,10 +1272,18 @@ function Movement.to(target, options)
         distance = startPosition and (startPosition - target).Magnitude or 0,
         seconds = os.clock() - startTime,
     }, options)
-    if not ok then
+    if not ok and not (options.flow and Pace.clock() > clockBefore) then
         task.wait() -- a trip can fail at once: a caller that tries again in a loop must not freeze the game
     end
     return ok, reason
+end
+
+-- Ends what a flowing walk left behind: the character stops, unless something has moved it since.
+function Movement.rest()
+    if flowing == generation then
+        haltWalk()
+    end
+    flowing = nil
 end
 
 -- Instant teleport (used sparingly: short hops inside a field).

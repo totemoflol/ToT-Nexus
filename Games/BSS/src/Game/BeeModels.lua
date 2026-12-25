@@ -13,9 +13,9 @@
     Others: the game's own setting "Hide Other Bees". The server then stops sending them (113
     messages a second before, none after) and sends them all again when it is off.
     Your own: taken out of the two lists the game goes through each frame (LocalFlyingEntity and
-    LocalAnimation/LocalBees) and put back later. Two effects the hub farms start at a bee, so the
-    game has to know where that bee is: Triangulate (Vector bees) and Precise targets (Precise bees).
-    Those stay in the first list while they are farmed; they are not drawn either.
+    LocalAnimation/LocalBees) and put back later. Precise targets start at a bee, so the game has to
+    know where the Precise bees are: those stay in the first list while the targets are farmed; they
+    are not drawn either.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -104,7 +104,6 @@ end
 -- Bees whose place is needed: bee type -> true
 local function needed()
     return {
-        Vector = Config.get("autofarm.farmtriangulate") == true,
         Precise = not Paused.Precise and (Config.get("autofarm.farmprecise") == true or Config.get("convert.standInPrecise") == true),
     }
 end

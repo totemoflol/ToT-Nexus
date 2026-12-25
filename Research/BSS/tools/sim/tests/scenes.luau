@@ -1117,7 +1117,7 @@ function SCENES.lite()
     local RS, Players = SIM.service("ReplicatedStorage"), SIM.service("Players")
     local RunService = SIM.service("RunService")
     local mk, me = world.mk, Players.LocalPlayer
-    local config = SIM.settings("autofarm.enabled=false;combat.avoidmobs=false;autofarm.farmtriangulate=false")
+    local config = SIM.settings("autofarm.enabled=false;combat.avoidmobs=false")
     world.noMonsters, world.noTokens = true, true
     world.stats.Settings = { PollenPopUps = true, HideOtherBees = false }
     local work = {} -- how often the game's client did what
@@ -1161,7 +1161,7 @@ function SCENES.lite()
         nextBee += 1
         local entity = setmetatable({ ID = nextBee, Alive = true }, Entity)
         entities[nextBee] = entity
-        local record = { FlyingEntity = entity, OwnerID = ownerId, File = { Type = nextBee % 2 == 0 and "Vector" or "Spicy" }, Body = mk("Part", { Name = "Bee" .. nextBee, Anchored = true, CanCollide = false }, workspace.Bees) }
+        local record = { FlyingEntity = entity, OwnerID = ownerId, File = { Type = nextBee % 2 == 0 and "Precise" or "Spicy" }, Body = mk("Part", { Name = "Bee" .. nextBee, Anchored = true, CanCollide = false }, workspace.Bees) }
         drawn[nextBee] = record
         owners[ownerId] = owners[ownerId] or {}
         table.insert(owners[ownerId], record)
@@ -1392,16 +1392,20 @@ function SCENES.lite()
     SIM.check("the lamp has one colour", next(lampParts) == nil)
 
     -- while it is on
-    SIM.settings("autofarm.farmtriangulate=true")
+    local Paused = SIM.require("Configuration/Paused")
+    local paused = Paused.Precise
+    Paused.Precise = nil -- (Precise targets are the only thing a bee's own place is needed for)
+    SIM.settings("autofarm.farmprecise=true")
     SIM.run(4)
-    local vectors = 0
+    local needed = 0
     for _, record in ipairs(owners[me.UserId]) do
-        vectors += record.File.Type == "Vector" and 1 or 0
+        needed += record.File.Type == "Precise" and 1 or 0
     end
     local flown = perSecond("flown", 1)
-    SIM.check(("Triangulate: only the %d Vector bees are worked out (%d a second), none is drawn"):format(vectors, flown), vectors > 0 and vectors < 3 and flown > 0
-        and flown <= vectors * 61 and work.drawn == nil)
-    SIM.settings("autofarm.farmtriangulate=false")
+    SIM.check(("Precise targets: only the %d Precise bees are worked out (%d a second), none is drawn"):format(needed, flown), needed > 0 and needed < 3 and flown > 0
+        and flown <= needed * 61 and work.drawn == nil)
+    SIM.settings("autofarm.farmprecise=false")
+    Paused.Precise = paused
     local fresh = bee(me.UserId)
     join("Alt3", 503)
     others.Alt1.model:Destroy()
@@ -2579,6 +2583,19 @@ function SCENES.fieldtrial()
     end
     play(10)
     SIM.check("in turns, three times", table.concat(order, ", "):find(("Pepper Patch, Rose Field, Strawberry Field, "):rep(3), 1, true) ~= nil)
+    -- a try ends at the hive: from there to the next field, not back to the old one first
+    local ended, back, tries = nil, 0, 0
+    for _, entry in ipairs(SIM.logs) do
+        local field = entry.text:match("Field Choice: (.+) made ")
+        if field then
+            ended = field
+            tries += 1
+        elseif ended and entry.text:find("[Tween OK] reached", 1, true) then
+            back += entry.text:find("reached " .. ended, 1, true) and 1 or 0
+            ended = nil
+        end
+    end
+    SIM.check(("a try that ended at the hive: straight to the next field (%d of %d went back first)"):format(back, tries), tries >= 9 and back == 0)
     SIM.check("each was tried", FieldTrial.rate("Pepper Patch") ~= nil and FieldTrial.rate("Rose Field") ~= nil and FieldTrial.rate("Strawberry Field") ~= nil)
     SIM.check("the rates are what they made", FieldTrial.rate("Rose Field") > 70000 and FieldTrial.rate("Rose Field") < 98000 and FieldTrial.rate("Pepper Patch") > 20000 and FieldTrial.rate("Pepper Patch") < 50000)
     SIM.check("the one that pays most is kept", Autofarm.currentField() == "Rose Field")
@@ -3522,6 +3539,220 @@ function SCENES.giftedroll()
     honey.Value = 42e9
     play(90)
     SIM.check("...from 40B, down to 30B", uses >= 15 and honey.Value >= 30e9 and honey.Value < 31.1e9)
+end
+
+-- Runs from target to target without stopping on them. Tokens, flames and frame rate as on the owner's account on
+-- 2026-12-24 (Rose Field, walk speed 70: it made 43 studs a second there and stood 18% of the time in stops of a tenth
+-- of a second).
+function SCENES.flow()
+    local Runner, Player, Fields = SIM.require("Features/Runner"), SIM.require("Game/Player"), SIM.require("Game/Fields")
+    local FIELD, SPEED, FPS = "Rose Field", 70, FPS or 25
+    local TOP = SPEED * math.min(FPS / 15, 1) -- (a frame moves the world by 1/15 s at most)
+    local field = world.fields[FIELD]
+    world.noMonsters, world.noTokens = true, true
+    world.capacity.p.Value = 1e12
+    world.digRate = 1000
+    local config = SIM.settings(("autofarm.field1=%s;autofarm.enabled=true;autofarm.farmtokens=true;autofarm.farmflames=true;autofarm.farmtriangulate=true;autofarm.farmcoconuts=true;autofarm.autosprinkler=false;combat.avoidmobs=false;vars.walkspeedenabled=true;vars.walkspeed=%d;autofarm.ignorehoneytokens=false"):format(FIELD, SPEED))
+    SIM.runUntil(function()
+        return Fields.contains(FIELD, Player.position()) and Runner.status() == "Farming " .. FIELD
+    end, 60)
+    SIM.run(2)
+    local rates = { token = 3.4, flame = 1.2 }
+    local due, spawned = { token = NOW, flame = NOW }, { token = 0, flame = 0 }
+    local flames = {}
+    local function spot()
+        return field[1] + (math.random() - 0.5) * field[4] * 0.92, field[2] + 1.5, field[3] + (math.random() - 0.5) * field[5] * 0.92
+    end
+    -- A Vector Bee's triangle as the game draws it (7.2 a minute for the hive measured, 3 s each): its corners are
+    -- the spot of the token, the bee, which flies 54 studs away in a straight line, and the character. Two wedges,
+    -- made anew every frame.
+    local triangle, nextTriangle, wedges, sizes = nil, NOW + 3, {}, {}
+    local function draw()
+        for _, wedge in ipairs(wedges) do
+            wedge:Destroy()
+        end
+        table.clear(wedges)
+        local me = Player.position()
+        if not triangle and NOW >= nextTriangle and rates.token > 0 then
+            local angle = math.random() * 2 * math.pi
+            triangle = { foot = Vector3.new(me.X, field[2] + 2, me.Z), way = Vector3.new(math.cos(angle), 0, math.sin(angle)) * 18, at = NOW }
+            nextTriangle = NOW - math.log(1 - math.random()) * 5.3 + 3
+        end
+        if not triangle then
+            return
+        end
+        local foot, bee = triangle.foot, triangle.foot + triangle.way * (NOW - triangle.at)
+        local corner = Vector3.new(me.X, foot.Y, me.Z)
+        if NOW - triangle.at >= 3 then
+            table.insert(sizes, (bee - foot):Cross(corner - foot).Magnitude / 2)
+            triangle = nil
+            return
+        end
+        for _, ends in ipairs({ { foot, corner }, { bee, corner } }) do
+            local length = (ends[2] - ends[1]).Magnitude
+            table.insert(wedges, (world.mk("WedgePart", { Name = "Triangle", Size = Vector3.new(0.05, math.max(length / 2, 0.05), math.max(length, 0.05)), Position = (foot + bee + corner) / 3 * 0.5 + (ends[1] + ends[2]) / 4,
+                Anchored = true, CanCollide = false }, workspace.Particles)))
+        end
+    end
+    -- The petals of a bloom, as the game lets them fly (LocalFX.PluckedPetal): three at a time, up to their place in
+    -- 0.3 s, straight down until 2 s; caught by whoever is within 4 studs from 0.5 s on; then they float for 0.5 s.
+    local petals, bloom, nextPetals = {}, nil, math.huge
+    local made, caught = 0, 0
+    local function pluck()
+        if NOW >= nextPetals then
+            nextPetals = NOW + 4
+            for _ = 1, 3 do
+                local angle, away = math.random() * 2 * math.pi, 28 * math.sqrt(math.random())
+                local x, y, z = bloom.X + math.cos(angle) * away, bloom.Y, bloom.Z + math.sin(angle) * away
+                made += 1
+                table.insert(petals, { at = NOW, goal = Vector3.new(x, y, z), part = world.mk("Part", { Name = "PetalPart", Size = Vector3.new(2, 0.3, 2), Position = bloom, Anchored = true, CanCollide = false }, workspace.Particles) })
+            end
+        end
+        local me = Player.position()
+        for index = #petals, 1, -1 do
+            local petal = petals[index]
+            local share = (NOW - petal.at) / 2
+            local top = petal.goal + Vector3.new(0, 25, 0)
+            if petal.caught then
+                petal.part.Size = Vector3.new(4, 0.6, 4)
+            elseif share < 0.15 then
+                petal.part.Position = bloom:Lerp(top, 1 - (1 - share / 0.15) ^ 2)
+            else
+                petal.part.Position = top:Lerp(petal.goal - Vector3.new(0, 2, 0), math.min((share - 0.15) / 0.85, 1))
+                if share > 0.25 and share < 1 and Vector3.new(me.X - petal.goal.X, 0, me.Z - petal.goal.Z).Magnitude < 4 then
+                    petal.caught = NOW
+                    caught += 1
+                end
+            end
+            if petal.caught and NOW - petal.caught > 0.5 or not petal.caught and share >= 1 then
+                petal.part:Destroy()
+                table.remove(petals, index)
+            end
+        end
+    end
+    local function drop()
+        draw()
+        pluck()
+        for kind, rate in pairs(rates) do
+            while rate > 0 and NOW >= due[kind] do
+                due[kind] += -math.log(1 - math.random()) / rate
+                spawned[kind] += 1
+                local x, y, z = spot()
+                if kind == "token" then
+                    local dice = math.random()
+                    world.token(x, y, z, "rbxassetid://1629547638", dice < 0.65 and 4 or dice < 0.95 and 8 or 12)
+                else
+                    table.insert(flames, { NOW + 6, world.mk("Part", { Name = "Flm" .. spawned.flame, Size = Vector3.new(4, 4, 4), Position = Vector3.new(x, y, z), Anchored = true, CanCollide = false }, workspace.PlayerFlames) })
+                end
+            end
+        end
+        for index = #flames, 1, -1 do
+            if NOW > flames[index][1] then
+                flames[index][2]:Destroy()
+                table.remove(flames, index)
+            end
+        end
+    end
+    local function outside()
+        local at = Player.position()
+        return math.max(math.abs(at.X - field[1]) - field[4] / 2, math.abs(at.Z - field[3]) - field[5] / 2, 0)
+    end
+    -- { studs a second, share of the time it stands, targets a minute, studs it got outside of the field }
+    local function measure(seconds)
+        local studs, still, far, before, got = 0, 0, 0, Player.position(), world.collected
+        local stop = NOW + seconds
+        while NOW < stop do
+            drop()
+            SIM.step(1 / FPS)
+            local at = Player.position()
+            local step = Vector3.new(at.X - before.X, 0, at.Z - before.Z).Magnitude
+            studs += step
+            still += step * FPS < 4 and 1 / FPS or 0
+            far = math.max(far, outside())
+            before = at
+        end
+        return studs / seconds, still / seconds, (world.collected - got) / seconds * 60, far
+    end
+    local speed, still, got, far = measure(90)
+    SIM.print(("%.1f studs a second of %d, standing %.1f%% of the time, %.0f tokens a minute of %.0f, up to %.1f studs outside"):format(speed, SPEED, still * 100, got, rates.token * 60, far))
+    SIM.check("it hardly ever stops", still < 0.02)
+    SIM.check("it runs at 80% of its speed or more, turns and all", speed > TOP * 0.8)
+    SIM.check("it picks up most tokens, with the flames to go to as well", got > rates.token * 60 * 0.6)
+    local sum = 0
+    for _, size in ipairs(sizes) do
+        sum += size
+    end
+    SIM.check(("the triangles are not walked flat: %d, %.0f square studs"):format(#sizes, sum / math.max(#sizes, 1)), sum / math.max(#sizes, 1) > 250)
+    SIM.check("it stays in the field", far < 6)
+    SIM.check("no error, nothing stuck", not SIM.logged("[Error]") and not SIM.logged("could not be reached"))
+
+    -- a bloom pops: its petals come before tokens, and only those that can still be reached
+    bloom, nextPetals = Vector3.new(field[1] + 15, field[2] + 3, field[3] - 10), NOW
+    speed, still, got = measure(60)
+    nextPetals = math.huge
+    measure(3)
+    SIM.check(("petals: %d of %d caught, %.0f tokens a minute meanwhile"):format(caught, made, got), caught > made * 0.6 and got > rates.token * 60 * 0.45)
+
+    -- only flames, then nothing at all: the pattern
+    rates.token = 0
+    speed, still = measure(20)
+    SIM.check(("only flames: %.1f studs a second, standing %.1f%%"):format(speed, still * 100), speed > TOP * 0.75 and still < 0.03)
+    rates.flame = 0
+    measure(10)
+    speed, still, _, far = measure(25)
+    SIM.check(("only the pattern: %.1f studs a second, standing %.1f%%"):format(speed, still * 100), speed > TOP * 0.85 and still < 0.01 and far < 6)
+
+    -- a coconut is about to land: it stands under it until it has
+    local disk = world.mk("Part", { Name = "WarningDisk", Size = Vector3.new(30, 0.2, 30), Position = Vector3.new(field[1] + 10, field[2] + 0.5, field[3] + 10), Anchored = true, CanCollide = false }, workspace.Particles)
+    measure(1.6)
+    local at = Player.position()
+    SIM.check("it goes under a coconut", Vector3.new(at.X - disk.Position.X, 0, at.Z - disk.Position.Z).Magnitude < 4)
+    speed, still = measure(1)
+    SIM.check("and waits there", still > 0.9)
+    disk:Destroy()
+    speed, still = measure(3)
+    SIM.check("then it goes on", speed > TOP * 0.6)
+
+    -- Stop Everything, and Autofarm off: it does not run on
+    rates.token, rates.flame = 3.4, 1.2
+    measure(4)
+    for _, way in ipairs({ "Stop Everything", "Autofarm off" }) do
+        at = Player.position()
+        if way == "Stop Everything" then
+            Runner.setPaused(true)
+        else
+            config.set("autofarm.enabled", false)
+        end
+        measure(1)
+        local studs = (Player.position() - at).Magnitude
+        speed, still = measure(2)
+        SIM.check(("%s: it stops after %.1f studs"):format(way, studs), studs < 11 and still > 0.99) -- (0.1 s to notice, then it brakes)
+        if way == "Stop Everything" then
+            Runner.setPaused(false)
+        else
+            config.set("autofarm.enabled", true)
+        end
+        measure(3)
+    end
+
+    -- a pattern of one point is stood on when there is nothing to pick up
+    rates.token, rates.flame = 0, 0
+    config.set("autofarm.pattern", "Stationary")
+    measure(16) -- (what still lies there goes first)
+    speed, still = measure(5)
+    at = Player.position()
+    SIM.check(("Stationary: it stands in the middle (still %.0f%%, %.1f studs off)"):format(still * 100, Vector3.new(at.X - field[1], 0, at.Z - field[3]).Magnitude), still > 0.7 and Vector3.new(at.X - field[1], 0, at.Z - field[3]).Magnitude < 5)
+    -- and a full bag takes it to the hive
+    config.set("autofarm.pattern", "Snake")
+    rates.token = 3.4
+    measure(3)
+    world.capacity.p.Value = 1000
+    world.pollen.p.Value = 1000
+    local limit = NOW + 25
+    while NOW < limit and not (world.making or Runner.status() == "Converting honey") do
+        measure(1)
+    end
+    SIM.check("a full bag: off to the hive", Runner.status() == "Converting honey" or world.making)
 end
 
 SCENES[SCENE]()

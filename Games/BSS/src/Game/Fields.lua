@@ -104,6 +104,20 @@ function Fields.contains(name, position, margin)
     return math.abs(localPoint.X) <= halfX and math.abs(localPoint.Z) <= halfZ and math.abs(localPoint.Y) < 40
 end
 
+-- `position`, or the point nearest to it that is at most `margin` studs outside the field.
+function Fields.clamp(name, position, margin)
+    local zone = Fields.zone(name)
+    if not zone then
+        return position
+    end
+    local inside = zone.CFrame:PointToObjectSpace(position)
+    local halfX, halfZ = zone.Size.X / 2 + margin, zone.Size.Z / 2 + margin
+    if math.abs(inside.X) <= halfX and math.abs(inside.Z) <= halfZ then
+        return position
+    end
+    return zone.CFrame * Vector3.new(math.clamp(inside.X, -halfX, halfX), inside.Y, math.clamp(inside.Z, -halfZ, halfZ))
+end
+
 -- Name of the field containing `position`, or nil.
 function Fields.at(position)
     if not position then

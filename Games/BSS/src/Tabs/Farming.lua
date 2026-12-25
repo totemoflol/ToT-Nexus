@@ -42,7 +42,6 @@ local IN_FIELD = {
     { Text = "Fireflies", Flag = "autofarm.farmfireflies" },
     { Text = "Blooms", Flag = "autofarm.farmblooms" },
     { Text = "Petals", Flag = "autofarm.farmpetals" },
-    { Text = "Triangles", Flag = "autofarm.farmtriangulate" },
     { Text = "Precise Marks", Flag = "autofarm.farmprecisemark" },
 }
 local FALLING = {

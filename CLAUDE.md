@@ -1937,7 +1937,7 @@ need to but keep collision", hiding players should hide their bees):
   game module replaced in its own table), `Game/GameSettings` (the game's settings menu: client cache AND server; the server call alone does nothing before a rejoin).
   Hide Players / Bees / Flowers / Decorations are undone when switched off now; older notes that call them permanent are out of date.
 - Other players' bees: the game's own setting Hide Other Bees. The server stops sending them (113 messages a second -> 0) and sends all again when it is off.
-- Own bees are not drawn in Lite Mode either; Vector bees stay worked out while Triangulate is on. Deleting is pointless: 41,000 flower objects gave back 9 MB of 1,872.
+- Own bees are not drawn in Lite Mode either (nothing needs a Vector bee's place any more, see "Collecting without stops"). Deleting is pointless: 41,000 flower objects gave back 9 MB of 1,872.
 - `special.fpslimit`: FPS limit, never under 10.
 - NEVER use Disable / Enable of `getconnections` results: on Delta Enable does not bring them back (it froze all bees in the owner's client). ScriptProfilerService works there
   and is the way to measure; frame times are cut off at 60.
@@ -2051,6 +2051,30 @@ the score was only ever fitted to fields with 1 to 4). Measured on it (totemoflo
 - `FieldScore` counts a GeneralMultiplier above 4 as 4 since then: the Pepper Patch still comes first for that hive, the Rose Field second (it was fourth, behind Coconut and Mountain Top, so "Best For My Bees" would
   not have tried it).
 Offline scene `fieldtrial` (with that hive as read in the game). NOT seen live: the trial itself (the owner had changed account and game by then).
+
+Collecting without stops, 2026-12-24 (owner: "why is it like pausing after collecting a token ... make it like smoothly collect the tokens without stuttering"), released in 1.1.8. Read and measured on the main:
+- The worst of it was Triangles. `LocalFX.Triangulate` draws a Vector Bee's triangle anew EVERY FRAME, so a "Triangle" part lives 40 ms: the farmer picked one, it was gone, the character was halted, the next one,
+  about 5 times a second for 3 s, 7 times a minute. Its corners are the spot of the token (fixed), the bee (flies 54 studs away from there in 3 s) and the CHARACTER, so walking to it also squeezed it flat. Never a
+  target again: the switch is gone, `autofarm.farmtriangulate` stays in the format. Running away from it on purpose brings little more than leaving it alone (worked out on 71 s of the main's real drops). No other
+  target kind is made anew each frame (checked: flames, bubbles, petals, crosshairs, fuzz bombs).
+- The rest: it braked on every target and got its next order a frame or two later. The humanoid changes its velocity by about 750 studs/s a second, so a stop from 70 and back costs 0.2 s. A token is picked up at full
+  speed as well (within about 4 studs; the client is told 0.15 s later).
+- `Movement.to` with `flow`: MoveTo aims 12 studs past the target, the leg is over in the frame the target was passed within the tolerance, and the order STAYS until the next one. Whoever uses it gives the next order at once
+  or calls `Movement.rest()`; `bounds` keeps the point it aims at in the field. Autofarm uses it for all targets that are not stood on (Tokens.HOLD) and for patterns of more than one point.
+- `Tokens.nearest(..., motion)`: what is reached soonest, turns counted, instead of what is nearest. Left out: tokens already picked up (they rise and lie on their side for 0.8 s, still solid: `UpVector.Y < 0.97`) and
+  those gone before the character is there (in their last 2 s they fade up to 0.75: `CollectiblesAnimator`).
+- Petals (`LocalFX.PluckedPetal`, `Buffs["Petal Buffs"]`, `PetalTypes`): a Bloom that pops lets three fly every few seconds, a big one over a hundred at once. Up in 0.3 s, straight down until 2 s, caught by running under it at
+  any height, then it floats for 0.5 s more. Each colour is a buff of 8 s, x1.25 to x2 pollen of its colour (Red, Blue, White), x2 to x3 flame / tool / bomb / bubble / bee pollen, crits, and 40 to 60% instant conversion; it
+  grows with every further one of the colour up to 100. So they come before tokens (`Tokens.TIER`), are listed only once they fall (the first 0.3 s are the way there) and only when they can still be reached.
+- Flames only fill Flame Heat (standing near them; `TileGrid` icon 4097473201, x1.2 to x2 red pollen): it is full nearly all the time, so nothing to gain there. A shot on a purple Precise target uses all of it up.
+- A trip to a field is broken off when another field is wanted meanwhile (`Autofarm.run`), and Field Choice looks again the moment a try ends (`FieldTrial.ended`): it flew to the old field first.
+Live (totemoflol, Delta, 20 to 24 FPS, only the time it farmed inside the field, walk speed 70): 1.0.0 in the Pepper Patch, 217 s: 41.5 studs a second, standing 11%, under half speed 40%, 77 of 149 tokens a minute, triangles 244
+square studs. 1.1.7 there, 131 s: 59.4, 3%, 11%, 91 of 144 (52% -> 63% of the tokens); in Rose and Strawberry, 424 s: 59.6, 1%, 9%, 97 of 158. Triangles 594. Petals that fell in its field: 29 of 70 caught with 1.1.6, 339 of 483 with 1.1.7 (bursts
+of a hundred at once in it). Honey a second in the Pepper Patch 13.0M before, 20.0M after, Strawberry 19.3M with two blooms, Rose 11.2M: noisy, a star or a bloom changes it more than this does. The hub's own farming loop costs 7.5 ms a second. The
+field trial ran there for the first time, with the trips to the hive: Pepper Patch 9.7M, Rose Field 9.1M, Strawberry Field 18.4M a second.
+Offline scene `flow` (drops, flames, triangles and petals as on the main): 48 -> 64 studs a second, 93 to 101 -> 139 to 158 tokens a minute, petals 17 -> 38 of 45. The offline character has that inertia now, so walking tests
+are stricter than before.
+Two sessions can share Superbia: it shows whichever client connected last, so read the player's name before every step.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".

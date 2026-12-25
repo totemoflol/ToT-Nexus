@@ -6,8 +6,11 @@
       1. Pick the field (the Field setting, or a field another feature asks for).
       2. Travel there, place sprinklers when needed.
       3. Walk the selected pattern while swinging the collector; between
-         pattern points walk to the nearest token/bubble/flame/cloud inside
-         the field (autofarm.farmtokens, farmbubbles, ...).
+         pattern points run through the tokens, bubbles, flames ... inside
+         the field (autofarm.farmtokens, farmbubbles, ...). It does not stop
+         on them (Movement's options.flow): a token is picked up at full
+         speed as well (measured in the game). Only what has to land first
+         (a coconut, a shower) is stood on.
     The job yields to Convert (bag full), toys, planters and combat jobs
     through Runner.shouldContinue().
 ]]
@@ -46,6 +49,11 @@ local Autofarm = {}
 local MAX_TARGETS_PER_POINT = 40 -- targets collected before the pattern moves on
 local RECHECK_INTERVAL = 0.1 -- seconds between looks for a better target while walking
 local RETARGET_GAIN = 6 -- switch to a new target this many studs nearer than the current one
+local THROUGH = 2.5 -- studs: a target that was passed this close has been run through
+local POINT_THROUGH = 4 -- ...and a point of the pattern
+local PASSED_SECONDS = 0.6 -- a token that still lies there this long after it was not picked up: once more
+local TURN_RATE = 750 -- studs/s a second: how fast the humanoid changes its run (measured in the game)
+local RUN_OUT = 3 -- studs outside the field it may be sent to
 
 -- The field Autofarm would farm, leaving out one override source (the Coconut
 -- Crab rule asks what the field is without its own override).
@@ -209,6 +217,27 @@ local function standInPurple(job)
     return acted
 end
 
+-- How the character runs at the moment (Tokens.nearest). One table for all calls.
+local running = { x = 0, z = 0, turn = 0, speed = 16 }
+
+local function motion()
+    local root, humanoid = Player.root(), Player.humanoid()
+    if not root or not humanoid then
+        return nil
+    end
+    local velocity = root.AssemblyLinearVelocity
+    local speed = math.sqrt(velocity.X * velocity.X + velocity.Z * velocity.Z)
+    running.speed = math.max(humanoid.WalkSpeed, 8)
+    if speed > 1 then
+        running.x, running.z = velocity.X / speed, velocity.Z / speed
+        speed = math.min(speed, running.speed)
+        running.turn = 2 * speed * speed / TURN_RATE -- braking, and the way back to where it began to brake
+    else
+        running.x, running.z, running.turn = 0, 0, 0
+    end
+    return running
+end
+
 -- Stands on a HOLD target (a falling coconut, a shower, a duped token) until
 -- it is gone (a duped token: charged) or its time is up.
 local function holdOn(part, seconds, shouldContinue, kind)
@@ -246,15 +275,26 @@ local function collectTargets(job, field, radiusOverride, origin, stopAt)
     local function jobRuns()
         return Runner.shouldContinue(job)
     end
+    -- the character runs on after a target: only plain farming has the next order ready at once
+    local function leave(answer)
+        if radiusOverride ~= nil or not answer or not jobRuns() then
+            Movement.rest()
+        end
+        return answer
+    end
+    local function bounds(point)
+        return Fields.clamp(field, point, RUN_OUT)
+    end
     for _ = 1, MAX_TARGETS_PER_POINT do
         if not Runner.shouldContinue(job) then
-            return false
+            return leave(false)
         end
         if stopAt and os.clock() >= stopAt then
-            return true
+            return leave(true)
         end
         -- a bug in the field comes first (Avoid Mobs)
         if own and MobAvoidance.threat(field) then
+            Movement.rest()
             Runner.setStatus("Field mobs: fighting in " .. field)
             MobAvoidance.fight(field, function()
                 return Runner.shouldContinue(job)
@@ -275,13 +315,14 @@ local function collectTargets(job, field, radiusOverride, origin, stopAt)
         end
         local position = Player.position()
         if not position then
-            return false
+            return leave(false)
         end
-        local target, _, kind = Tokens.nearest(kinds, field, origin or position, radius)
+        local target, _, kind = Tokens.nearest(kinds, field, origin or position, radius, not origin and motion() or nil)
         if not target then
-            return true
+            return leave(true)
         end
         Tokens.markVisited(target)
+        local flow = not Tokens.HOLD[kind] and kind ~= "precise"
         if kind == "precise" then
             Stats.increment("precisevisits")
             Tokens.lockGroup(target) -- Finish Precise Groups: the other targets of its token come first
@@ -307,16 +348,20 @@ local function collectTargets(job, field, radiusOverride, origin, stopAt)
                     return false
                 end
                 local here = Player.position()
-                local other, otherDistance, otherKind = Tokens.nearest(kinds, field, origin or here or position, radius)
+                local run = not origin and motion() or nil
+                local other, _, otherKind, otherCost = Tokens.nearest(kinds, field, origin or here or position, radius, run)
+                local cost = here and run and Tokens.cost(target, kind, here, run) or 0
+                if cost == math.huge then
+                    return false -- it will be gone before the character is there
+                end
                 if here and other and other ~= target then
-                    local remaining = Vector3.new(target.Position.X - here.X, 0, target.Position.Z - here.Z).Magnitude
                     -- Switch to something that matters more, or to something clearly nearer of the
                     -- same kind of importance. Never to a LESS important one: with a far precise
                     -- target and a nearer plain token, the old rule dropped the precise target, picked
                     -- it again next loop, and spun without moving until the target was gone.
                     local otherTier, targetTier = Tokens.tier(other, otherKind), Tokens.tier(target, kind)
                     -- (distances from a fixed spot say nothing about which is nearer to the character)
-                    if otherTier > targetTier or (not origin and otherTier == targetTier and otherDistance + RETARGET_GAIN < remaining) then
+                    if otherTier > targetTier or (run and otherTier == targetTier and otherCost + RETARGET_GAIN < cost) then
                         switched = true
                         return false
                     end
@@ -360,8 +405,10 @@ local function collectTargets(job, field, radiusOverride, origin, stopAt)
             mode = "Walk",
             avoid = false, -- token hops inside the field: no route planning
             fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
-            tolerance = 2,
+            tolerance = flow and THROUGH or 2,
             timeout = 3,
+            flow = flow,
+            bounds = bounds,
             shouldContinue = innerContinue,
         })
         if kind == "precise" and arrived and chaseFrom and chaseFrom > 3 then
@@ -369,8 +416,10 @@ local function collectTargets(job, field, radiusOverride, origin, stopAt)
         end
         if switched then
             Tokens.unmarkVisited(target) -- still there: come back for it later
+        elseif flow and kind == "tokens" then
+            Tokens.markVisited(target, PASSED_SECONDS)
         end
-        if not arrived and os.clock() - chosenAt < 0.03 then
+        if not flow and not arrived and os.clock() - chosenAt < 0.03 then
             task.wait() -- nothing happened this frame: never loop without yielding
         end
         local hold = Tokens.HOLD[kind]
@@ -383,7 +432,7 @@ local function collectTargets(job, field, radiusOverride, origin, stopAt)
             end
         end
     end
-    return true
+    return leave(true)
 end
 
 Autofarm.collectTargets = collectTargets
@@ -554,14 +603,25 @@ function Autofarm.run(job)
     if not Fields.contains(field, Player.position(), -2) then
         Runner.setStatus("Travelling to " .. field)
         local center = Fields.center(field)
+        -- another field can be wanted on the way (Field Choice ended a try at the hive, a quest is done): then there at once
+        local nextLook = 0
+        local function wanted()
+            if os.clock() >= nextLook then
+                nextLook = os.clock() + 0.25
+                if Autofarm.currentField() ~= field then
+                    return false
+                end
+            end
+            return continue()
+        end
         local arrived, reason
         if Config.get("combat.avoidmobs") and #MobAvoidance.threats(field, true) > 0 then
             -- a mob there: to the middle, never into it
-            arrived, reason = MobAvoidance.flyToMiddle(field, continue, field)
+            arrived, reason = MobAvoidance.flyToMiddle(field, wanted, field)
         else
             arrived, reason = Movement.to(center + Vector3.new(0, 3, 0), {
                 tolerance = 8,
-                shouldContinue = continue,
+                shouldContinue = wanted,
                 label = field,
             })
         end
@@ -608,7 +668,9 @@ function Autofarm.run(job)
     local ok, err = pcall(function()
         local moveMode = Config.get("autofarm.movement")
         local kinds = targetKinds()
-        for _, target in ipairs(patternTargets(field)) do
+        local route = patternTargets(field)
+        local flow = moveMode == "Walk" and #route > 1 -- (a pattern of one point is stood on)
+        for _, target in ipairs(route) do
             if not continue() or Autofarm.currentField() ~= field then
                 return
             end
@@ -616,6 +678,7 @@ function Autofarm.run(job)
                 return
             end
             if MobAvoidance.threat(field) then -- collectTargets looks only when something is to be collected
+                Movement.rest()
                 Runner.setStatus("Field mobs: fighting in " .. field)
                 MobAvoidance.fight(field, continue)
                 if Autofarm.currentField() ~= field then
@@ -633,8 +696,12 @@ function Autofarm.run(job)
                     mode = moveMode,
                     avoid = false, -- inside the field: open ground, no route planning per hop
                     fallbackTween = false, -- never fly a short hop (see UNREACHABLE_SECONDS)
-                    tolerance = 3,
+                    tolerance = flow and POINT_THROUGH or 3,
                     timeout = 5,
+                    flow = flow,
+                    bounds = function(point)
+                        return Fields.clamp(field, point, RUN_OUT)
+                    end,
                     shouldContinue = function()
                         if not continue() or MobAvoidance.threat(field) then
                             return false
@@ -645,7 +712,7 @@ function Autofarm.run(job)
                                 return false
                             end
                             local here = Player.position()
-                            if #kinds > 0 and here and Tokens.nearest(kinds, field, here) then
+                            if #kinds > 0 and here and Tokens.nearest(kinds, field, here, nil, motion()) then
                                 return false
                             end
                         end
@@ -659,6 +726,9 @@ function Autofarm.run(job)
             end
         end
     end)
+    if not (ok and continue() and Autofarm.currentField() == field) then
+        Movement.rest() -- (else the next run goes on where this one ended)
+    end
     if not ok then
         error(err, 0)
     end
