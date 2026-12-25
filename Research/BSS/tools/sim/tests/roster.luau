@@ -165,6 +165,7 @@ do
     local list = rows()
     SIM.check("told apart by number", texts(list[1]):find("Account 1 (this one)", 1, true) ~= nil and texts(list[2]):find("Account 2", 1, true) ~= nil and texts(list[3]):find("Account 3", 1, true) ~= nil)
     clean("the tab", window.Gui, window.Hud)
+    if SNAP then SIM.snap("accounts2") end
     SIM.check("a hive slot of another account of mine", slot.Text == "X" and stranger.Text == "Somebody")
     -- it works as before
     SIM.press(list[2])
