@@ -7,7 +7,7 @@ WANT = """Instance DataModel Workspace Players Player PlayerGui PlayerScripts Co
 Lighting TweenService RunService UserInputService GuiService LogService VirtualUser VirtualInputManager Stats HttpService
 TeleportService NetworkClient NetworkServer Debris MarketplaceService SoundService ContextActionService TextService CollectionService ServerStorage
 Folder Model Configuration Part MeshPart UnionOperation WedgePart Terrain Decal Texture ParticleEmitter Beam Trail Fire Smoke Sparkles
-Attachment AlignPosition AlignOrientation BodyVelocity BodyGyro BodyPosition Humanoid Animator Tool Accessory Camera
+Attachment AlignPosition AlignOrientation BodyVelocity BodyGyro BodyPosition Humanoid Animator Backpack Tool Accessory Camera
 StringValue NumberValue IntValue BoolValue ObjectValue Vector3Value CFrameValue Color3Value DoubleConstrainedValue
 RemoteEvent RemoteFunction BindableEvent BindableFunction ModuleScript LocalScript Script
 ScreenGui SurfaceGui BillboardGui Frame TextLabel TextButton TextBox ImageLabel ImageButton ScrollingFrame ViewportFrame CanvasGroup

@@ -106,6 +106,61 @@ hub.Stats.reset()
 SIM.run(1.5)
 SIM.check("start counting again", tile("Earned") == "$0" and tile("Money") == "$5.05M")
 
+-- noclip, infinite jump, btools
+do
+    local set, character = hub.Config.set, SIM.player.Character
+    local body = character.HumanoidRootPart
+    body.CanCollide = true
+    set("player.noclip", true)
+    SIM.run(0.2)
+    local through = not body.CanCollide
+    body.CanCollide = true -- the engine does that
+    SIM.run(0.1)
+    SIM.check("noclip: nothing of the character is solid", through and not body.CanCollide)
+    set("player.noclip", false)
+    SIM.check("off: solid again", body.CanCollide)
+
+    local person, states = character:FindFirstChildOfClass("Humanoid"), 0
+    local link = person.StateChanged:Connect(function(_, new)
+        states += new == Enum.HumanoidStateType.Jumping and 1 or 0
+    end)
+    local function ask()
+        fireEvent(recOf(game:GetService("UserInputService")), "JumpRequest")
+        SIM.run(0.3)
+    end
+    ask()
+    local without = states
+    set("player.infinitejump", true)
+    ask()
+    ask()
+    SIM.check(("infinite jump: %d jumps for 2 presses, %d without it"):format(states - without, without), states - without == 2 and without == 0)
+    set("player.infinitejump", false)
+    link:Disconnect()
+
+    local pack = SIM.player:FindFirstChildOfClass("Backpack") or mk("Backpack", { Name = "Backpack" }, SIM.player)
+    local tree = mk("Part", { Name = "Tree", Position = Vector3.new(500, 5, 0), Size = Vector3.new(4, 10, 4), Anchored = true }, workspace)
+    local tools = hub.BTools
+    set("player.btools", true)
+    SIM.run(0.5)
+    SIM.check("four tools", pack:FindFirstChild("Delete") and pack:FindFirstChild("Copy") and pack:FindFirstChild("Move") and pack:FindFirstChild("Undo") and true or false)
+    pack:ClearAllChildren()
+    SIM.run(1.5)
+    SIM.check("a new character gets them again", #pack:GetChildren() == 4)
+    tools.delete(tree)
+    local gone = tree.Parent == nil
+    tools.undo()
+    SIM.check("delete and undo", gone and tree.Parent == workspace)
+    local copy = tools.copy(tree)
+    SIM.check("a copy on top of it", copy ~= nil and copy.Parent == workspace and copy.Position.Y == 15)
+    tools.move(tree, Vector3.new(520, 5, 0))
+    tools.delete(body)
+    SIM.check("moved; characters are left alone", tree.Position.X == 520 and body.Parent == character)
+    tools.delete(tree)
+    set("player.btools", false)
+    SIM.check("off: the tools are gone and all is as before", #pack:GetChildren() == 0 and tree.Parent == workspace and tree.Position.X == 500 and copy.Parent == nil)
+    tree:Destroy()
+end
+
 -- the Game tab
 do
     local set, Lighting = hub.Config.set, game:GetService("Lighting")

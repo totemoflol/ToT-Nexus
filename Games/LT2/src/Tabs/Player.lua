@@ -1,7 +1,8 @@
 --[[
     Tabs/Player.lua
-    left   Movement: walk speed, jump power
-    right  Fly: on a phone or tablet the switch for the small fly panel, on a PC the key that turns flying on and off
+    left   Movement: walk speed, jump power, infinite jump, noclip
+    right  Fly: on a phone or tablet the switch for the small fly panel, on a PC the key that turns flying on and off;
+           Tools: BTools, Hard Dragger (on hold)
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -17,6 +18,8 @@ return function(window)
     move:AddSlider({ Text = "Speed", Flag = "player.walkspeed", Min = 16, Max = 200, Step = 1 })
     move:AddSwitch({ Text = "Jump Power", Flag = "player.jump", Tooltip = "Jumps with the power below instead of the game's own (50)" })
     move:AddSlider({ Text = "Power", Flag = "player.jumppower", Min = 50, Max = 300, Step = 5 })
+    move:AddSwitch({ Text = "Infinite Jump", Flag = "player.infinitejump", Tooltip = "Jump again in the air, as often as you press" })
+    move:AddSwitch({ Text = "Noclip", Flag = "player.noclip", Tooltip = "Walk and fly through walls. The ground still holds you" })
 
     local mobile = Device.mobile()
     local fly = tab:AddCard("Fly", true)
@@ -32,4 +35,8 @@ return function(window)
     else
         fly:AddKeybind({ Text = "Fly Keybind", Flag = "fly.key", Clearable = true, Tooltip = "Press the box, then the key that turns flying on and off. Backspace clears it, Escape leaves it as it is" })
     end
+
+    local tools = tab:AddCard("Tools", true)
+    tools:AddSwitch({ Text = "BTools", Flag = "player.btools", Tooltip = "Four tools in your hotbar: Delete, Copy, Move (click the part, then the spot) and Undo. Only you see the changes, and switching this off puts everything back" })
+    tools:AddMissing("Switch", "Hard Dragger") -- on hold: how the game drags has to be looked at live (CLAUDE.md, Lumber Tycoon 2)
 end
