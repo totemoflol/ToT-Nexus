@@ -7,8 +7,8 @@
       ... "ConfirmPurchase"     "Thanks": paid, the box is the player's (it moves to PlayerModels); "NoThanks": not enough money
       ... "EndChat"
     - ONE item each time, whichever the cashier sees first. The player may stand anywhere.
-    - Too fast (0.15 s after the last word) gets nil; 0.35 s worked. Where the line is, is found out here: a little faster after each sale, and
-      from the first unanswered confirmation on just above that.
+    - The confirmation: too early gets nil (0.10 s after the question did, 0.18 worked, live). The line is found out here: a little faster after each sale,
+      and from the first unanswered one on just above that. A box is noticed about 0.3 s after it was put down; asking earlier gets nil and costs nothing.
     - NEVER without the ID: the server's script fails on it and the shops do not answer that player any more until they rejoin (it happened).
       The game tells the IDs itself (PromptChat) when the character comes near a cashier.
 
@@ -21,15 +21,15 @@ local _require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local GAP, GAP_LEAST, GAP_MAX = 0.35, 0.18, 1.2 -- s between a question and its confirmation
-local FASTER, SLOWER = 0.03, 0.05
-local ASK, ASK_MORE, ASK_MAX = 0.2, 0.1, 0.9 -- s before asking again: longer each time nothing comes, as asking too early starts the wait anew
+local GAP, GAP_LEAST, GAP_MAX = 0.22, 0.18, 1.2 -- s between a question and its confirmation
+local FASTER, SLOWER = 0.02, 0.05
+local ASK, ASK_MORE, ASK_MAX = 0.04, 0.04, 0.6 -- s before asking again; a little longer each time nothing comes
 
 local Cashier = {}
 local told = {} -- cashier's model -> what the game told
 local link = nil
 local gap, least, lastWord = GAP, GAP_LEAST, -math.huge
-local ask, askLeast = ASK, ASK
+local ask = ASK
 
 local function remote(name)
     local folder = ReplicatedStorage:FindFirstChild("NPCDialog")
@@ -88,15 +88,14 @@ function Cashier.turn(store, wanted)
         ask = math.min(ask + ASK_MORE, ASK_MAX)
         return "nothing"
     end
-    askLeast = ask > askLeast + ASK_MORE / 2 and askLeast + ASK_MORE / 2 or math.max(askLeast - ASK_MORE / 4, ASK) -- near what worked
-    ask = askLeast
+    ask = ASK
     local text = answer:IsA("DialogChoice") and answer.ResponseDialog or ""
     if not wanted(text) then
         say(info, "EndChat", 0)
         return "other", text
     end
     ok, answer = say(info, "ConfirmPurchase", gap)
-    say(info, "EndChat", 0)
+    task.spawn(say, info, "EndChat", 0) -- nobody waits for the answer to that; the next word reaches the server after it
     local name = ok and typeof(answer) == "Instance" and answer.Name or nil
     if name == "Thanks" then
         gap = math.max(gap - FASTER, least)

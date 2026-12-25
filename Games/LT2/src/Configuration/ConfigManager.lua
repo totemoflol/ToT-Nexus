@@ -40,7 +40,6 @@ local DEFAULTS = {
     -- Auto Buy tab (Features/AutoBuy.lua)
     ["buy.items"] = {}, -- { [label] = true }
     ["buy.amount"] = 1,
-    ["buy.fast"] = false, -- no switch yet (Tabs/Buy.lua)
     ["buy.open"] = false,
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
 

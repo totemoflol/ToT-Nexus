@@ -68,7 +68,7 @@ return function(window)
                 return
             end
             Config.set("fly.enabled", false)
-            local ok, why = AutoBuy.start(chosen(), Config.get("buy.amount"), { fast = Config.get("buy.fast"), open = Config.get("buy.open") })
+            local ok, why = AutoBuy.start(chosen(), Config.get("buy.amount"), { open = Config.get("buy.open") })
             if not ok then
                 window:Notify("Auto Buy", why, 4)
             end
@@ -85,7 +85,7 @@ return function(window)
         Flag = "buy.open",
         Tooltip = "Opens the boxes of axes and loose items once they are here, about 2 seconds each. Machines, furniture, vehicles and wires stay in their box: opening those means placing them",
     })
-    options:AddMissing("Switch", "Truck Buy") -- on hold: Features/AutoBuy.lua, `fast`
+    options:AddMissing("Switch", "Truck Buy") -- on hold
 
     local function refresh()
         local running, state = AutoBuy.running(), AutoBuy.state

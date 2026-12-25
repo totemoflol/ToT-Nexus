@@ -1,15 +1,16 @@
 -- Lumber Tycoon 2's Auto Buy (Games/LT2/src/Features/AutoBuy.lua) against a stand-in shop that does what was seen live on 2026-12-25:
 --   a box is handed to a client whose character is near it (as the server knows it, HOP_LAG late), one at a time, for 1.75 s
---   the cashier sells one thing at a time, only what the player put on the counter within the last 4 s, and only when not spoken to faster than PACE
+--   the cashier sells one thing at a time, only what the player put on the counter within the last 4 s, notices it NOTICE s after that, and takes
+--   the confirmation only PACE s after the question
 --   a call without the cashier's ID breaks the shops for that player for good
---   FAST = true      Fast Buy        OPEN = true     Open Boxes       TOUCH, VIEWX, VIEWY   a phone
+--   OPEN = true     Open Boxes       TOUCH, VIEWX, VIEWY   a phone
 --   Seen since: a box takes 2 s to open and no other is taken meanwhile; now and then a paid box jumps back to the shop when the next one is asked for
 --   MANY = true     full shelves
 --   Says nothing about the real server beyond that.
 local mk = SIM.w.mk
-FAST, OPEN = FAST == true, OPEN == true
+OPEN = OPEN == true
 local MANY = MANY == true
-PACE = PACE or 0.3
+PACE, NOTICE = PACE or 0.15, NOTICE or 0.28
 LAG = LAG or 0.05
 recOf(game).p.PlaceId = 13822889
 recOf(game:GetService("Players")).p.MaxPlayers = 6
@@ -141,7 +142,7 @@ local function on(each)
     for _, shelf in ipairs(shelves) do
         for _, box in ipairs(shelf:GetChildren()) do
             local away = (box.Main.Position - each.counter.Position)
-            if math.abs(away.X) < 4.5 and math.abs(away.Z) < 2.5 and math.abs(away.Y) < 4 and touched[box] and os.clock() - touched[box] < 4 and away.Magnitude < distance
+            if math.abs(away.X) < 4.5 and math.abs(away.Z) < 2.5 and math.abs(away.Y) < 4 and touched[box] and os.clock() - touched[box] < 4 and os.clock() - touched[box] > NOTICE and away.Magnitude < distance
                 and not (goodOf[box][4] == "Blueprint" and blueprints:FindFirstChild(goodOf[box][1])) then
                 best, distance = box, away.Magnitude
             end
@@ -158,18 +159,13 @@ SIM.invoke.PlayerChatted = function(who, word)
     end
     local each = who.ID == wood.id and wood or cars
     if word == "EndChat" then
-        asked, lastWord = nil, os.clock()
-        return nil
-    end
-    local fast = os.clock() - lastWord < PACE - 0.13 -- 0.06 s are the way here
-    lastWord = os.clock()
-    if fast then
-        count.tooFast += 1
+        asked = nil
         return nil
     end
     if word == "Initiate" then
         asked = on(each)
         if asked then
+            lastWord = os.clock()
             each.choice.ResponseDialog = ("Buy this %s for $%d?"):format(goodOf[asked][2], goodOf[asked][3])
             return each.choice
         end
@@ -177,6 +173,10 @@ SIM.invoke.PlayerChatted = function(who, word)
     end
     local box = asked
     asked = nil
+    if os.clock() - lastWord < PACE then
+        count.tooFast += 1
+        return nil
+    end
     if not box or on(each) == nil then
         return nil
     end
@@ -215,7 +215,7 @@ SIM.invoke.ClientInteracted = function(box, action)
 end
 
 -- the script
-FILESYS["ToTHub/lumber-tycoon.json"] = game:GetService("HttpService"):JSONEncode({ ["ui.autoupdate"] = false, ["buy.fast"] = FAST, ["buy.open"] = OPEN })
+FILESYS["ToTHub/lumber-tycoon.json"] = game:GetService("HttpService"):JSONEncode({ ["ui.autoupdate"] = false, ["buy.open"] = OPEN })
 SIM.run(1)
 local root = body()
 root.CFrame = CFrame.new(0, 3, 0)
@@ -312,11 +312,9 @@ for _, box in ipairs(models:GetChildren()) do
     table.insert(lying, box)
 end
 local state = hub.AutoBuy.state
-SIM.print(("RESULT fast %s%s: %d of %d in %.1f s (%.2f s each), too fast %d, refused %d: %s"):format(tostring(FAST), MANY and ", full shelves" or "", state.done, state.total, took, took / math.max(state.done, 1), count.tooFast, count.refused, state.text))
+SIM.print(("RESULT%s: %d of %d in %.1f s (%.2f s each), too fast %d, refused %d: %s"):format(MANY and ", full shelves" or "", state.done, state.total, took, took / math.max(state.done, 1), count.tooFast, count.refused, state.text))
 SIM.check("everything bought, for the right price", state.done == 11 and state.total == 11 and count.sold == 11 and money.Value == 100000 - 5 * 12 - 5 * 80 - 100 and state.spent == 560)
-if FAST then
-    SIM.check(("several boxes were on the counter at once (%d)"):format(most), most >= 2)
-end
+SIM.check(("several boxes were on the counter at once (%d)"):format(most), most >= 2)
 if OPEN then
     SIM.check("the five hatchets are open, nothing else", count.opened == 5 and count.foreign == 0 and mine == 6 and close == 6)
 else

@@ -4,11 +4,10 @@
 
     One thing: the character goes to the shelf, is handed the box (as when dragging it), the box is put on the counter, the cashier is paid
     (Game/Cashier.lua), the box goes to the player. The player walks on as a phantom meanwhile (Features/Phantom.lua).
-    `fast` is a pipeline: while one box is being paid the character already brings the next one (CAP). Offline it wins nothing: the cashier takes one box at a
-    time and about 0.6 s for it, and the plain way, where the box stays in this client's hands from the shelf to the player, is at 0.7 s. That
-    is also why a truck full of boxes would not be faster at the counter. On hold until it was measured in the game; the owner asked for it as "truck auto buy".
+    It is a pipeline, because of what was measured live (2026-12-25): the cashier notices a box some 0.3 s after it was put there, and answers at once when it
+    already lies there. So the next box is brought while the last one is being paid (CAP), and paid boxes are fetched when there is no room or nothing else to do.
 
-        AutoBuy.start(items, amount, { fast, open }) -> true, or false and why     items: from Shop.list(); amount: of each (a blueprint: one)
+        AutoBuy.start(items, amount, { open }) -> true, or false and why     items: from Shop.list(); amount: of each (a blueprint: one)
         AutoBuy.stop()          what is paid is still brought, but not opened any more
         AutoBuy.running()       AutoBuy.state -> { text, done, total, spent }
         AutoBuy.OnEnd = function(state, why) end
@@ -25,15 +24,16 @@ local Shop = require("Game/Shop")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local CAP = 2 -- Fast Buy: one box being paid, one waiting. More only grow stale there (offline: slower)
+local CAP = 2 -- unpaid boxes on the counter: one being paid, one that the cashier has noticed when its turn comes
+local PAID = 4 -- paid boxes that may wait there: fetching several in a row saves the way
 local GRAB = 2 -- s to be handed a box
 local SETTLE = 0.1 -- s for a move to reach the server
-local ARRIVE = 0.2 -- s, the same for a box brought to the player: with 0.1 one of three jumped back (live)
+local ARRIVE = 0.12 -- s, the same for a box brought to the player: 0 of 16 jumped back at 0.1 s, 3 of 16 at 0.07 (live)
 local STRAY = 40 -- studs from where it was put: it may roll, but not that far
 local OPENING = 6 -- s for one box to open (2.1 and 2.6 were measured)
 local HOP = 0.05 -- s after the character was put somewhere
 local NEAR = 13 -- studs: boxes that near are handed over without going there (granted at 17, refused at 30.6, live)
-local BATCH = 1 -- Fast Buy: paid boxes on the counter before they are fetched
+local TOWARDS = 11 -- studs from the box towards the counter: there both are within reach in a small shop
 local KEEP = 2.5 -- s: the game forgets who put a box on the counter after some four seconds, so it is touched again
 local MEET = 6 -- s to get to know a cashier
 local SILENT = 10 -- s without a sale although something lies there
@@ -71,13 +71,20 @@ local function go(mine, position)
 end
 
 -- The box in the hands of this client.
-local function hold(mine, model, part)
+local function hold(mine, model, part, counter)
     if mine.at and (mine.at - part.Position).Magnitude <= NEAR then
         if Items.grab(model, GRAB / 4) then
             return true
         end
     end
-    go(mine, part.Position + Vector3.new(0, 3, 0))
+    local stand = part.Position
+    if counter then
+        local way = (counter.Position - stand) * Vector3.new(1, 0, 1)
+        if way.Magnitude > 0.1 then
+            stand += way.Unit * math.min(way.Magnitude, TOWARDS)
+        end
+    end
+    go(mine, stand + Vector3.new(0, 3, 0))
     return Items.grab(model, GRAB)
 end
 
@@ -87,12 +94,14 @@ local function room(mine, counter, size)
     local length, need = alongX and counter.Size.X or counter.Size.Z, math.max(size.X, size.Z)
     local taken = {}
     for _, entry in ipairs(mine.queue) do
-        table.insert(taken, entry)
+        if entry.store.counter == counter then
+            table.insert(taken, entry)
+        end
     end
     table.sort(taken, function(a, b)
         return a.from < b.from
     end)
-    if #taken == 0 and (not mine.fast or need >= length) then
+    if #taken == 0 and need >= length then
         return -need / 2, need / 2, alongX -- in the middle
     end
     local at = -length / 2
@@ -121,7 +130,7 @@ local function bring(mine, want, model, store)
         return false
     end
     mine.state.text = "Fetching " .. want.item.name
-    if not hold(mine, model, part) then
+    if not hold(mine, model, part, store.counter) then
         mine.skip[model] = os.clock() + 10
         mine.fails += 1
         if mine.fails >= FAILS then
@@ -369,23 +378,26 @@ local function carrier(mine)
                 end
             end
         end
-        if soldEntry and (not mine.fast or sold >= BATCH or waiting == 0 or mine.batch or Items.held(soldEntry.model)) then
-            mine.batch = sold > 1 -- all of them while the character is there
+        local want, model, where = nil, nil, nil
+        local stale = oldest and os.clock() - oldest.touched > KEEP
+        if not stale and waiting < CAP and sold < PAID then
+            want, model, where = pick(mine, waiting > 0 and store or nil)
+        end
+        if want and (sold > 0 and where.model ~= store.model or sold + waiting > 0 and not room(mine, where.counter, Shop.main(model).Size)) then
+            want = nil -- first take away what lies there
+        end
+        if stale then
+            if hold(mine, oldest.model, oldest.part) and not paid(oldest) then
+                Items.place(oldest.model, oldest.frame)
+                task.wait(SETTLE)
+            end
+            oldest.touched = os.clock()
+        elseif soldEntry and not want then
             if deliver(mine, soldEntry) then
                 table.remove(mine.queue, table.find(mine.queue, soldEntry))
             end
-        elseif oldest and os.clock() - oldest.touched > KEEP then
-            if hold(mine, oldest.model, oldest.part) and not paid(oldest) then
-                Items.place(oldest.model, oldest.frame)
-            end
-            oldest.touched = os.clock()
         else
-            local want, model, where = nil, nil, nil
-            if waiting < (mine.fast and CAP or 1) then
-                want, model, where = pick(mine, waiting > 0 and store or nil)
-            end
             local acted = false
-            mine.batch = sold > 0 and not want -- nothing to fetch: then those
             if want and money() < owed + want.item.price then
                 if waiting == 0 then
                     finish(mine, "Out of money")
@@ -472,7 +484,7 @@ function AutoBuy.start(items, amount, options)
     local state = { text = "Starting", done = 0, total = total, spent = 0 }
     local mine = {
         going = true, wants = wants, queue = {}, brought = {}, skip = {}, fails = 0, lost = 0, state = state, body = body,
-        fast = options.fast == true, open = options.open == true, last = os.clock(),
+        open = options.open == true, last = os.clock(),
         target = CFrame.lookAt(ground, ground + look), pack = { x = 0, y = 0, z = 0, row = 0, layer = 0 },
     }
     run, AutoBuy.state = mine, state
