@@ -179,7 +179,9 @@ press waits in a line), SHARED (gifts and boxes one limit), REACH (+ CONSUME: a 
 (run.py adds 2193f7d = 1.0.3). 8 cases are in the round. The mock got CylinderHandleAdornment and SelectionBox (they were missing). Times for 24 gifts, GAP 0.4:
 1.0.3 / 1.0.7: parallel 0.3 / 0.3 s, cooldown 11.8 / 11.6, queue 9.5 / 9.5 (764 / 48 presses), shared queue 62 / 19.0, reset STUCK / 21.2, shared reset STUCK / 40.6,
 reach that counts STUCK / 11.6, shared cooldown 23.6 / 21.5. Found offline: 1.0.3-1.0.6 opened a box bought in a shop lying among the gifts (a box near an opened
-gift counted); now only a box that came after the gift beside it was pressed. The owner saw 1.0.3 open gifts one by one, so the real server is not "reset" (1.0.3 would
+gift counted); now only a box that came after the gift beside it was pressed. 100 gifts (GIFTS = 100: a 1.6-stud grid in stacked layers like a real
+pile), 1.0.3 / 1.0.7: parallel 0.5 / 0.5 s, cooldown 52 / 43, queue 40 / 40 (8168 / 200 presses), shared queue not done in 400 s / 80, shared cooldown 81 / 83,
+reset STUCK / 83, shared reset STUCK / 161. The owner saw 1.0.3 open gifts one by one, so the real server is not "reset" (1.0.3 would
 have opened one): most likely cooldown or queue. NOT known which; 1.0.7 NOT run in the game.
 Smart Pacing since 1.0.7 (`Features/OpenPace.lua`, per kind, learned for the session): probe (each new item pressed once, no repeats) -> two taken within 0.06 s =
 parallel (all again every 0.15 s); three taken one by one = queue (no repeats while anything of any kind is taken; then after max(2 s, 4 x gap)); no second one within

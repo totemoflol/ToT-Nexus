@@ -7,7 +7,8 @@
 --   GAP = 0.4            SHARED = true: gifts and boxes wait for each other (one limit for both)
 --   REACH = 9            the server takes presses only within that many studs of the head (nil: no check); CONSUME = true:
 --                        a press turned down for distance still uses up the turn
---   GIFTS = 24 within the game's reach, FAR = 0 more 10 to 14 studs away, RANGE = the circle (opener.range)
+--   GIFTS = 24 within the game's reach (over 24: a closer grid and stacked layers, like a real pile), FAR = 0 more 10 to 14 studs
+--                        away, RANGE = the circle (opener.range)
 --   WHITE = 3            the gifts have no button at first; it comes after that many seconds (the 2026 white gifts)
 --   BUILD = "main"       or a commit of an older build, for comparison (run.py adds the older builds it knows)
 --   SMART = false        Smart Pacing off (everything pressed again every 0.15 s, as before 1.0.5)
@@ -19,7 +20,7 @@ GIFTS = GIFTS or 24
 FAR = FAR or 0
 RANGE = RANGE or 9
 BUILD = BUILD or "main"
-LIMIT = LIMIT or 150
+LIMIT = LIMIT or math.max(150, GIFTS * 4)
 local UP, DOWN, WORK = 0.05, 0.05, 0.05 -- s: to the server, back, and the server's own work on an open
 
 local mk = SIM.w.mk
@@ -71,18 +72,28 @@ local function addGift(position, near)
     byModel[model] = entry
 end
 do
+    -- big piles are stacked, as on a real plot: more gifts than one layer holds go on a closer grid, then on top
+    local spacing = GIFTS > 24 and 1.6 or 2.5
     local spots = {}
-    for x = -7.5, 7.5, 2.5 do
-        for z = -7.5, 7.5, 2.5 do
-            local flat = Vector3.new(x, 0, z).Magnitude
-            if flat >= 2.5 and flat <= 7.6 then
-                table.insert(spots, Vector3.new(x, 0.75, z))
+    for layer = 0, 5 do
+        for x = -7.6, 7.6, spacing do
+            for z = -7.6, 7.6, spacing do
+                local flat = Vector3.new(x, 0, z).Magnitude
+                if flat >= 2.5 and flat <= 7.6 then
+                    table.insert(spots, { at = Vector3.new(x, 0.75 + layer * 1.5, z), layer = layer, flat = flat })
+                end
             end
         end
     end
     table.sort(spots, function(a, b)
-        return a.Magnitude < b.Magnitude
+        if a.layer ~= b.layer then
+            return a.layer < b.layer
+        end
+        return a.flat < b.flat
     end)
+    for index, spot in ipairs(spots) do
+        spots[index] = spot.at
+    end
     assert(#spots >= GIFTS, "the grid holds " .. #spots .. " gifts")
     for index = 1, GIFTS do
         addGift(spots[index], true)
