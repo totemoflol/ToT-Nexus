@@ -500,7 +500,7 @@ if BUILD == "main" then
     mk("RemoteEvent", { Name = "DestroyStructure" }, interaction)
     SIM.invoke.DestroyStructure = function(model)
         buttons += 1
-        if not REACH then
+        if not REACH or (BUTTON == "near" and reachOf(model.Main) <= 15) then
             task.delay(0.1, model.Destroy, model)
         end
     end
@@ -533,6 +533,25 @@ if BUILD == "main" then
     end
     SIM.check(("the character never follows a die under the map (lowest %.0f)"):format(lowest), lowest > -5)
     SIM.check(("back where it started (%.0f studs off)"):format((human.Position - start).Magnitude), (human.Position - start).Magnitude < 8)
+    hub.Config.set("opener.everywhere", false)
+    -- the circle only: a die that came out of a gift and rolled off is fetched all the same, one that lay there is not
+    models:ClearAllChildren()
+    table.clear(made)
+    local close = item("2026CGift_Dice", human.Position + Vector3.new(4, -2, 0), { ItemName = "2026CGift_Dice", Type = "Gift" })
+    giveButton(close)
+    close.Parent = models
+    table.insert(made, false) -- (the next one is plain)
+    SIM.runUntil(function()
+        return #made == 2
+    end, 10)
+    local rolled = made[2]
+    SIM.run(0.5)
+    rolled.Main.CFrame = CFrame.new(human.Position + Vector3.new(70, -2, 0))
+    local lying = die(SIM.player, human.Position + Vector3.new(75, -2, 0), PLAIN)
+    start = human.Position
+    SIM.run(9)
+    SIM.check("out of the circle: the one from the gift is fetched, the other stays", thrown(rolled) and not thrown(lying))
+    SIM.check("the character is back", (human.Position - start).Magnitude < 8)
     hub.Config.set("opener.enabled", false)
     hub.Stop()
     SIM.run(1)
