@@ -2,7 +2,7 @@
     Games/FTF/Version.lua (written by Research/build.py)
     The number of Games/FTF/Main.lua. Copies that are running read this file on GitHub and restart into a new
     version (Games/BSS/src/Loading/VersionWatch.lua), so both go to the main branch together.
-    Build: e342388d0cea1b3a
+    Build: 70f08c7d5867b0cf
 ]]
 
-return "1.0.21"
+return "1.0.23"

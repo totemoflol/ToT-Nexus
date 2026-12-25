@@ -39,13 +39,15 @@ local READ_EVERY = 0.1 -- s
 local PLAN_RANGE = 160 -- studs across the ground: no route planned farther away
 local PLAN_EVERY = 0.6 -- s between routes while it is within PLAN_RANGE
 local ROUTE_STALE = 3 -- s a route counts after it was planned
+local KEEP_WHILE_PLANNING = 8 -- s it still counts while the next one is being searched
 local REACH_UP = 13 -- studs from a floor to your feet it can still hit: its double jump (about 6.6) + body + hammer; a guess
 local DANGER_ETA, CLOSE_ETA = 3, 8 -- s by its route
 local TOUCHING = 8 -- studs: this close on the same level is danger, whatever the route says
 
 local Alerts = { beastDistance = nil, beastName = nil, reading = nil }
 local warned = false
-local route = { at = 0, walk = nil, canReach = nil, floorY = nil, beast = nil }
+local route = { at = 0, walk = nil, canReach = nil, floorY = nil, beast = nil, noWay = 0 }
+local NO_WAY_TIMES = 2 -- searches in a row that find no way before it counts (seen live: one alone, then a way again)
 local planning = false
 local lastAcross, lastAt = nil, nil
 
@@ -92,7 +94,11 @@ local function planRoute(beastRoot, mine, beast)
                 canReach = false -- searched every place it can walk to: yours is not one of them
             end -- "too far to plan" or an error: not known
         end
-        route = { at = os.clock(), walk = walk, canReach = canReach, floorY = floorY, beast = beast }
+        local noWay = canReach == false and (route.beast == beast and route.noWay or 0) + 1 or 0
+        if canReach == false and noWay < NO_WAY_TIMES then
+            canReach = nil -- not sure yet: the straight distance counts meanwhile
+        end
+        route = { at = os.clock(), walk = walk, canReach = canReach, floorY = floorY, beast = beast, noWay = noWay }
         planning = false
     end)
 end
@@ -143,7 +149,10 @@ local function read()
     if across <= PLAN_RANGE and not planning and (now - route.at > PLAN_EVERY or route.beast ~= beast) then
         planRoute(theirs, mine, beast)
     end
-    local fresh = route.beast == beast and now - route.at < ROUTE_STALE and across <= PLAN_RANGE
+    -- the last route counts while a new one is searched (a long one takes seconds at a low frame rate), up to KEEP_WHILE_PLANNING
+    local age = now - route.at
+    local fresh = route.beast == beast and across <= PLAN_RANGE
+        and (age < ROUTE_STALE or (planning and age < KEEP_WHILE_PLANNING))
     local walk = fresh and route.walk or nil
     local canReach = fresh and route.canReach
     if not fresh then
