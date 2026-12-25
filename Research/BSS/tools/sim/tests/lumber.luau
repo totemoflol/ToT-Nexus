@@ -168,23 +168,126 @@ do
     tree:Destroy()
 end
 
--- the Property tab: both on hold
+-- water, hard dragger
+do
+    local set, body = hub.Config.set, SIM.player.Character.HumanoidRootPart
+    local home = body.CFrame
+    local sea = mk("Part", { Name = "Water", Position = Vector3.new(2000, -12.5, 0), Size = Vector3.new(400, 1, 400), Anchored = true, CanCollide = false }, mk("Model", { Name = "Water" }, workspace))
+    set("game.nowater", true)
+    SIM.run(0.2)
+    SIM.check("remove water: cannot be seen, its collision untouched", sea.Transparency == 1 and sea.CanCollide == false)
+    set("game.nowater", false)
+    SIM.check("and back", sea.Transparency == 0)
+    body.CFrame = CFrame.new(2000, 5, 0)
+    set("game.waterwalk", true)
+    SIM.run(3)
+    SIM.check(("walk on water: stands on it (y %.1f)"):format(body.Position.Y), body.Position.Y > -12 and body.Position.Y < -5 and sea.CanCollide == false)
+    local floor = workspace.ToTWaterFloor:FindFirstChild("Floor")
+    body.CFrame = CFrame.new(2000, -20, 0)
+    SIM.run(0.05)
+    SIM.check("from below one comes up through it", floor.CanCollide == false)
+    body.CFrame = home
+    set("game.waterwalk", false)
+    SIM.check("off: the floor is gone", workspace:FindFirstChild("ToTWaterFloor") == nil)
+
+    local log = mk("Part", { Name = "Log", Position = Vector3.new(700, 5, 0), Size = Vector3.new(4, 4, 40), Anchored = true }, workspace)
+    recOf(log).p.AssemblyMass = 300
+    local dragger = mk("Part", { Name = "Dragger", Anchored = true })
+    local pull = mk("BodyPosition", { MaxForce = Vector3.new(17000, 17000, 17000), D = 800, P = 10000 }, dragger)
+    local gyro = mk("BodyGyro", { MaxTorque = Vector3.new(200, 200, 200), P = 1200, D = 140 }, dragger)
+    mk("Weld", { Part0 = dragger, Part1 = log }, dragger)
+    set("player.harddrag", true)
+    dragger.Parent = workspace
+    SIM.run(0.2)
+    SIM.check("hard dragger: the pull carries the weight", pull.MaxForce.X == math.huge and pull.P >= log.AssemblyMass * 700 and gyro.MaxTorque.X > 200)
+    dragger.Parent = nil
+    SIM.run(0.2)
+    SIM.check("let go: the game's own values", pull.MaxForce.X == 17000 and pull.P == 10000 and pull.D == 800 and gyro.P == 1200 and gyro.MaxTorque.X == 200)
+    set("player.harddrag", false)
+    log:Destroy()
+end
+
+-- the Property tab: a stand-in for the land shop, 1000 for a plot, 500 for each extension
 do
     local tab = hub.Window.TabsByName.Property
+    local lots = mk("Folder", { Name = "Properties" }, workspace)
+    local function lot(x)
+        local plot = mk("Model", { Name = "Property" }, lots)
+        mk("ObjectValue", { Name = "Owner" }, plot)
+        mk("Part", { Name = "OriginSquare", Position = Vector3.new(x, 0, 900), Size = Vector3.new(40, 0.2, 40), Anchored = true }, plot)
+        return plot
+    end
+    local taken, near, away = lot(100), lot(300), lot(900)
+    taken.Owner.Value = SIM.newInst("Player")
+    local shop = mk("Folder", { Name = "PropertyPurchasing" }, game:GetService("ReplicatedStorage"))
+    mk("RemoteFunction", { Name = "SetPropertyPurchasingValue" }, shop)
+    mk("RemoteEvent", { Name = "ClientPurchasedProperty" }, shop)
+    mk("RemoteEvent", { Name = "ClientExpandedProperty" }, shop)
+    local purse, open, wrong = 1000 + 5 * 500, false, 0
+    SIM.invoke.SetPropertyPurchasingValue = function(on)
+        open = on
+    end
+    SIM.invoke.ClientPurchasedProperty = function(plot, from)
+        task.delay(0.2, function()
+            if open and typeof(from) == "Vector3" and plot.Owner.Value == nil and purse >= 1000 then
+                purse -= 1000
+                plot.Owner.Value = SIM.player
+            else
+                wrong += 1
+            end
+        end)
+    end
+    SIM.invoke.ClientExpandedProperty = function(plot, frame)
+        task.delay(0.2, function()
+            local offset, beside = frame.Position - plot.OriginSquare.Position, false
+            for _, part in ipairs(plot:GetChildren()) do
+                if part:IsA("BasePart") then
+                    local apart = (part.Position - frame.Position).Magnitude
+                    beside = beside or math.abs(apart - 40) < 1
+                    wrong += apart < 1 and 1 or 0
+                end
+            end
+            if not open or not beside or math.abs(offset.X) > 81 or math.abs(offset.Z) > 81 then
+                wrong += 1
+            elseif purse >= 500 then
+                purse -= 500
+                mk("Part", { Name = "Square", Position = frame.Position, Size = Vector3.new(40, 0.2, 40), Anchored = true }, plot)
+            end
+        end)
+    end
+    local function find(text)
+        for _, object in ipairs(tab.Frame:GetDescendants()) do
+            if object:IsA("TextLabel") and object.Text == text then
+                return object:FindFirstAncestorWhichIsA("TextButton")
+            end
+        end
+    end
     tab:Select()
     SIM.run(0.5)
     if PICTURE then
         SIM.snap("property")
     end
-    local found = {}
-    for _, object in ipairs(tab.Frame:GetDescendants()) do
-        if object:GetAttribute("Missing") then
-            found[object:GetAttribute("Missing")] = object
-        end
-    end
-    SIM.check("Get Land and Max Land are marked as not there yet", found["Get Land"] ~= nil and found["Max Land"] ~= nil)
-    SIM.press(found["Get Land"], TOUCH)
+    local get, max = find("Get Land"), find("Max Land")
+    SIM.press(get, TOUCH)
+    SIM.run(1)
+    SIM.check("one press buys nothing", near.Owner.Value == nil and purse == 3500)
+    SIM.press(get, TOUCH)
+    SIM.run(2)
+    SIM.check("get land: the nearest free plot", near.Owner.Value == SIM.player and away.Owner.Value == nil and not open)
+    SIM.press(max, TOUCH)
     SIM.run(0.5)
+    SIM.press(max, TOUCH)
+    SIM.run(14)
+    SIM.check(("max land stops when the money is gone (%d left, %d squares)"):format(purse, #near:GetChildren() - 1), purse == 0 and #near:GetChildren() - 1 == 6 and not open)
+    purse = 1e6
+    SIM.run(1)
+    SIM.press(max, TOUCH)
+    SIM.run(0.5)
+    SIM.press(max, TOUCH)
+    SIM.run(25)
+    SIM.check("and buys the rest: 25 squares, no wrong order", #near:GetChildren() - 1 == 25 and wrong == 0 and not open)
+    lots:Destroy()
+    shop:Destroy()
     hub.Window.TabsByName.Home:Select() -- its numbers stand still while another tab is open
 end
 
@@ -257,7 +360,7 @@ do
     owner.Value = friend
     SIM.press(base, TOUCH)
     SIM.check("on the base", (body.Position - square.Position).Magnitude < 9)
-    SIM.check("both water switches are marked as not there yet", find("TextButton", "Walk On Water !") ~= nil and find("TextButton", "Remove Water !") ~= nil)
+SIM.check("nothing is on hold any more", find("TextButton", "Walk On Water !") == nil and find("TextButton", "Remove Water !") == nil)
     body.CFrame = home
     friend:Destroy()
     SIM.run(1)

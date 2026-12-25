@@ -2,7 +2,7 @@
     Tabs/Player.lua
     left   Movement: walk speed, jump power, infinite jump, noclip
     right  Fly: on a phone or tablet the switch for the small fly panel, on a PC the key that turns flying on and off;
-           Tools: BTools, Hard Dragger (on hold)
+           Tools: BTools, Hard Dragger
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -38,5 +38,5 @@ return function(window)
 
     local tools = tab:AddCard("Tools", true)
     tools:AddSwitch({ Text = "BTools", Flag = "player.btools", Tooltip = "Four tools in your hotbar: Delete, Copy, Move (click the part, then the spot) and Undo. Only you see the changes, and switching this off puts everything back" })
-    tools:AddMissing("Switch", "Hard Dragger") -- on hold: how the game drags has to be looked at live (CLAUDE.md, Lumber Tycoon 2)
+    tools:AddSwitch({ Text = "Hard Dragger", Flag = "player.harddrag", Tooltip = "What you drag follows at once, however heavy it is. What you may drag, and from how far, stays as the game has it" })
 end

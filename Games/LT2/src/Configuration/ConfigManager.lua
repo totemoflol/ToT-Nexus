@@ -24,6 +24,7 @@ local DEFAULTS = {
     ["player.noclip"] = false,
     ["player.infinitejump"] = false,
     ["player.btools"] = false,
+    ["player.harddrag"] = false,
     ["fly.enabled"] = false, -- never kept: a start in mid-air would surprise (App.lua)
     ["fly.speed"] = 60,
     ["fly.key"] = "None",
@@ -34,6 +35,8 @@ local DEFAULTS = {
     ["game.day"] = false,
     ["game.night"] = false,
     ["game.nofog"] = false,
+    ["game.waterwalk"] = false,
+    ["game.nowater"] = false,
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)
     ["opener.enabled"] = false, -- off at every start

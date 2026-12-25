@@ -1,6 +1,6 @@
 --[[
     Tabs/Game.lua
-    left   Sky (day, night, fog), Water (on hold)
+    left   Sky (day, night, fog), Water
     right  Teleport: a player, and that player's base
 ]]
 
@@ -28,10 +28,9 @@ return function(window)
         end
     end)
 
-    -- On hold until the game's water has been looked at live (CLAUDE.md, Lumber Tycoon 2)
     local water = tab:AddCard("Water")
-    water:AddMissing("Switch", "Walk On Water")
-    water:AddMissing("Switch", "Remove Water")
+    water:AddSwitch({ Text = "Walk On Water", Flag = "game.waterwalk", Tooltip = "The water carries you and what you drive. Get above it first: from below you still come up through it" })
+    water:AddSwitch({ Text = "Remove Water", Flag = "game.nowater", Tooltip = "Takes the water away for you: no floating and no drowning, you walk on the sea bed. Others still see it" })
 
     local travel = tab:AddCard("Teleport", true)
     local player = travel:AddDropdown({ Text = "Player", Options = Teleport.names, Wide = true })
