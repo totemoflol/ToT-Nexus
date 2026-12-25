@@ -16,11 +16,11 @@
     so every sprinkler of a multi-sprinkler set sits within 16 studs of the
     middle.
 
-    Each sprinkler: stand on the spot, jump, use "Sprinkler Builder"
+    Each sprinkler: stand still on the spot, jump, use "Sprinkler Builder"
     (PlayerActivesCommand), then check workspace.Gadgets for a model named
     after the sprinkler with a "Base" part near the spot (Atlas checks the
-    same Name + Base). The result is logged as [Sprinkler OK] / [Sprinkler
-    FAIL].
+    same Name + Base), or a new one where the character was. The result is
+    logged as [Sprinkler OK] / [Sprinkler FAIL].
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -31,6 +31,7 @@ local Pace = require("Core/Pace")
 local Fields = require("Game/Fields")
 local GameModules = require("Game/GameModules")
 local Movement = require("Game/Movement")
+local Player = require("Game/Player")
 local Remotes = require("Game/Remotes")
 local Input = require("Game/Input")
 
@@ -49,6 +50,8 @@ local REPLACE_AFTER = 20 * 60 -- re-place in the same field after 20 minutes
 local RETRY_AFTER = 60 -- ... or after a minute when none was seen to appear
 local PLACED_RADIUS = 8 -- studs: a gadget this close to the spot counts as placed
 local CONFIRM_SECONDS = 2 -- how long to wait for the gadget to appear
+local STILL = 4 -- studs a second: slower than this is standing
+local STILL_SECONDS = 1 -- how long to wait for that
 
 local lastField = nil
 local lastSprinkler = nil
@@ -91,30 +94,47 @@ function Sprinklers.layout(field, sprinkler)
     return points
 end
 
-local function gadgetNear(sprinkler, point)
-    local gadgets = workspace:FindFirstChild("Gadgets")
-    if not gadgets then
-        return false
-    end
-    for _, gadget in ipairs(gadgets:GetChildren()) do
-        if gadget.Name == sprinkler then
-            local base = gadget:FindFirstChild("Base")
-            if base and base:IsA("BasePart") then
-                local offset = base.Position - point
-                if Vector3.new(offset.X, 0, offset.Z).Magnitude <= PLACED_RADIUS then
-                    return true
-                end
-            end
+-- The sprinkler lands where the character is when the server hears of it. Coming from a token it still runs at full
+-- speed when it is near the spot, and at 70 studs a second the jump carried it 13 studs on (seen in the game): off the
+-- spot, not recognised, and done all over again every minute or two.
+local function standStill()
+    local deadline = Pace.clock() + STILL_SECONDS
+    while Pace.clock() < deadline do
+        local root = Player.root()
+        local velocity = root and root.AssemblyLinearVelocity
+        if not velocity or math.sqrt(velocity.X * velocity.X + velocity.Z * velocity.Z) < STILL then
+            return
         end
+        task.wait()
     end
-    return false
 end
 
-local function waitForGadget(sprinkler, point)
+-- The sprinklers of that kind that stand anywhere: gadget -> the position of its base.
+local function standing(sprinkler)
+    local found = {}
+    local gadgets = workspace:FindFirstChild("Gadgets")
+    for _, gadget in ipairs(gadgets and gadgets:GetChildren() or {}) do
+        local base = gadget.Name == sprinkler and gadget:FindFirstChild("Base")
+        if base and base:IsA("BasePart") then
+            found[gadget] = base.Position
+        end
+    end
+    return found
+end
+
+local function near(position, point)
+    return Vector3.new(position.X - point.X, 0, position.Z - point.Z).Magnitude <= PLACED_RADIUS
+end
+
+-- before: what stood there when the builder was used.
+local function waitForGadget(sprinkler, point, before)
     local deadline = Pace.clock() + CONFIRM_SECONDS
     repeat
-        if gadgetNear(sprinkler, point) then
-            return true
+        local here = Player.position()
+        for gadget, position in pairs(standing(sprinkler)) do
+            if near(position, point) or not before[gadget] and here and near(position, here) then
+                return true
+            end
         end
         task.wait(0.2)
     until Pace.clock() > deadline
@@ -151,6 +171,8 @@ function Sprinklers.place(field, shouldContinue)
             return false
         end
         Movement.to(point, { mode = "Walk", tolerance = 2, timeout = 5, fallbackTween = true, shouldContinue = shouldContinue })
+        standStill()
+        local before = standing(sprinkler)
         Input.jump()
         task.wait(0.35)
         local ok, err = Remotes.useItem("Sprinkler Builder")
@@ -158,7 +180,7 @@ function Sprinklers.place(field, shouldContinue)
             Logger.warn(("[Sprinkler FAIL] %s %d/%d in %s: %s"):format(sprinkler, index, #points, field, tostring(err)))
             return false
         end
-        if waitForGadget(sprinkler, point) then
+        if waitForGadget(sprinkler, point, before) then
             placed += 1
         end
         task.wait(0.4)

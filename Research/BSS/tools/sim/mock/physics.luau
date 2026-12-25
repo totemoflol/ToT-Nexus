@@ -592,7 +592,8 @@ local function stepCharacter(ch, dt)
     local floorY, floorPart = floorBelow(pos + V3(0, 0.5, 0), ch.model, 600)
     local grounded = floorY and pos.Y - floorY <= hip + 0.3 and ch.vy <= 0
     -- The run: towards the goal at full speed, until it is less than a stud away; the humanoid changes its velocity by
-    -- RUN_CHANGE studs/s a second at most, so it brakes behind the goal and takes turns wide (both measured in the game).
+    -- 750 studs/s a second at most, so it brakes behind the goal and takes turns wide (both measured in the game), and by
+    -- far less in the air (120 is a guess: a sprinkler landed 13 studs off after a jump at 70 studs a second).
     local move = V3(0, 0, 0)
     do
         local parts = 8 -- Roblox works in small steps, however long the frame is
@@ -615,7 +616,7 @@ local function stepCharacter(ch, dt)
                 end
             end
             local changeX, changeZ = wantX - runX, wantZ - runZ
-            local change, most = math.sqrt(changeX * changeX + changeZ * changeZ), (SIM.runChange or 750) * part
+            local change, most = math.sqrt(changeX * changeX + changeZ * changeZ), (grounded and (SIM.runChange or 750) or (SIM.airChange or 120)) * part
             local share = change > most and most / change or 1
             runX, runZ = runX + changeX * share, runZ + changeZ * share
             x, z = x + runX * part, z + runZ * part

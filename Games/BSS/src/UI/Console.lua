@@ -10,6 +10,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Anonymous = require("Features/Misc/Anonymous")
 local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
 local Drag = require("UI/Drag")
@@ -34,10 +35,10 @@ function Console.colors()
     return colors
 end
 
--- Puts `text` on the clipboard and says so.
+-- Puts the lines of a log on the clipboard and says so. In Anonymous Mode as they are shown, without names.
 function Console.copy(window, text)
     if Env.setclipboard then
-        Env.setclipboard(text)
+        Env.setclipboard(Anonymous.text(text))
         window:Notify("Console", "Copied to the clipboard")
     else
         window:Notify("Console", "Clipboard is not available in this executor")

@@ -362,7 +362,7 @@ return {
 
     misc = {
         antiafk = true,
-        anonymous = false, -- show the own username as X on the hive, the hive pad and the leaderboards
+        anonymous = false, -- the names of the player's accounts are not shown, neither in the game nor in the window
         disablepopups = false, -- PlayerSettingsEvent "PollenPopUps" off
         hideparticles = false,
         safetriggers = false, -- disable dangerous touch triggers (Atlas native helper)

@@ -3755,6 +3755,118 @@ function SCENES.flow()
     SIM.check("a full bag: off to the hive", Runner.status() == "Converting honey" or world.making)
 end
 
+-- Auto Rejoin: a teleport ends the script, so it waits for the device's network first; after a lost connection it
+-- goes on for as long as it takes, after a kick five times, and not at all when the account joined elsewhere
+function SCENES.rejoin()
+    local Codes, LOST = Enum.ConnectionError, "Lost connection to the game server, please reconnect"
+    local Info = SIM.require("Configuration/Info")
+    local config = SIM.settings("autofarm.enabled=false;misc.autorejoin=true")
+    local function case(code, message)
+        config.set("misc.autorejoin", false)
+        SIM.run(1)
+        table.clear(SIM.teleports)
+        table.clear(QUEUED)
+        SIM.errorCode, SIM.errorMessage = code, message
+        config.set("misc.autorejoin", true)
+    end
+    SIM.run(3)
+    SIM.offline = true
+    SIM.disconnectServer(LOST, Codes.DisconnectConnectionLost)
+    SIM.run(300, 1 / 5)
+    SIM.check(("no network: it waits (%d teleports in 5 minutes)"):format(#SIM.teleports), #SIM.teleports == 0 and SIM.logged("No network") ~= nil)
+    SIM.offline = false
+    SIM.run(20, 1 / 5)
+    SIM.check("the network is back: it joins", #SIM.teleports == 1 and SIM.teleports[1].place == game.PlaceId)
+    local record = FILESYS["AtlasX/session-" .. game:GetService("Players").LocalPlayer.Name .. ".json"]
+    SIM.check("the record says how far it got", record ~= nil and record:find("Joining again, try 1", 1, true) ~= nil and record:find("The network is back", 1, true) ~= nil)
+    SIM.run(1200, 1 / 5)
+    SIM.check(("a teleport that does not take is tried again and again (%d in 20 minutes)"):format(#SIM.teleports), #SIM.teleports >= 8 and #SIM.teleports <= 14)
+
+    -- what runs on the other side: also when the first downloads fail there
+    SIM.check("queued once", #QUEUED == 1)
+    local started, before = 0, SIM.http[Info.Address]
+    getgenv().SIM_STARTED = function()
+        started += 1
+    end
+    SIM.http[Info.Address] = "getgenv().SIM_STARTED()"
+    SIM.offline = true
+    task.spawn(loadstring(QUEUED[1]))
+    SIM.run(60, 1 / 5)
+    SIM.check("nothing to run yet", started == 0)
+    SIM.offline = false
+    SIM.run(60, 1 / 5)
+    SIM.check("then it starts, once", started == 1)
+    SIM.http[Info.Address] = before
+
+    case(Codes.DisconnectLuaKick, "Server error. Please rejoin.")
+    SIM.run(900, 1 / 5)
+    SIM.check(("a kick: five tries (%d)"):format(#SIM.teleports), #SIM.teleports == 5)
+    case(Codes.DisconnectEvicted, "Same account launched experience from different device. Reconnect if you prefer to use this device.")
+    SIM.run(300, 1 / 5)
+    SIM.check("joined from another device: it stays out", #SIM.teleports == 0 and SIM.logged("joined from another device") ~= nil)
+    SIM.offline = true
+    case(Codes.DisconnectConnectionLost, LOST)
+    SIM.run(60, 1 / 5)
+    config.set("misc.autorejoin", false)
+    SIM.offline = false
+    SIM.run(120, 1 / 5)
+    SIM.check("switched off while it waits: nothing", #SIM.teleports == 0)
+end
+
+-- The sprinkler, placed by somebody who comes running from a token at 70 studs a second (seen in the game: it landed 13
+-- studs off, was not recognised and placed again every minute or two)
+function SCENES.sprinkler()
+    local Sprinklers, Player = SIM.require("Features/Farming/Sprinklers"), SIM.require("Game/Player")
+    local FIELD, KIND = "Rose Field", "The Supreme Saturator"
+    local field = world.fields[FIELD]
+    world.noMonsters, world.noTokens = true, true
+    world.stats.EquippedSprinkler = KIND
+    -- one of these a player: a new one takes the place of the old one
+    local use, places, pushed = SIM.invoke.PlayerActivesCommand, {}, nil
+    SIM.invoke.PlayerActivesCommand = function(item)
+        if item.Name ~= "Sprinkler Builder" then
+            return use(item)
+        end
+        for _, gadget in ipairs(world.Gadgets:GetChildren()) do
+            gadget:Destroy()
+        end
+        local root = Player.root()
+        if pushed then
+            root.CFrame += pushed
+        end
+        local model = world.mk("Model", { Name = KIND }, world.Gadgets)
+        world.mk("Part", { Name = "Base", Size = Vector3.new(4, 1, 4), Position = root.Position, Anchored = true, CanCollide = false }, model)
+        table.insert(places, Vector3.new(root.Position.X - field[1], 0, root.Position.Z - field[3]).Magnitude)
+    end
+    SIM.settings("autofarm.enabled=false;combat.avoidmobs=false;vars.walkspeedenabled=true;vars.walkspeed=70")
+    local function place(x, z)
+        Player.root().CFrame = CFrame.new(field[1] + x, field[2] + 3, field[3] + z)
+        SIM.run(0.5)
+        local result = nil
+        Sprinklers.reset()
+        task.spawn(function()
+            result = Sprinklers.place(FIELD, function()
+                return true
+            end)
+        end)
+        SIM.runUntil(function()
+            return result ~= nil
+        end, 15, 1 / 25)
+        return result == true and not Sprinklers.needsPlacement(FIELD)
+    end
+    SIM.run(2)
+    local worst, known = 0, 0
+    for _, from in ipairs({ { 50, 0 }, { -50, 30 }, { 40, -35 }, { -20, -30 }, { 0, 35 }, { 3, 2 } }) do
+        known += place(from[1], from[2]) and 1 or 0
+        worst = math.max(worst, places[#places])
+    end
+    SIM.check(("on its spot, also when it comes running: %.1f studs off at worst"):format(worst), #places == 6 and worst < 6)
+    SIM.check(("and known to stand there: %d of 6"):format(known), known == 6 and SIM.logged("[Sprinkler FAIL]") == nil)
+    -- one that lands beside the spot all the same (a mob pushes) counts: it is not done over and over
+    pushed = Vector3.new(9, 0, 9)
+    SIM.check("beside the spot counts as well", place(30, 20) and places[#places] > 10 and #places == 7)
+end
+
 SCENES[SCENE]()
 SIM.printLogs(4, LOG_LINES or 40)
 SIM.report()
