@@ -2186,7 +2186,8 @@ owner's word). View Progress says why a cheaper item is passed over ("can't get 
   first, the character stands beside the bee and steps out of the red circles, flies off below 60% health, comes back at 90%, leaves a bee it gets nowhere with (60 s and longer). The owner's "stand still in fights" stays for field mobs.
 - Read live (level 6, Cactus Field, 21,000 health): the bee chases nobody and never leaves (NoTimeout; 45 minutes there); about 20 circles at a time all over the field on a grid of 4 studs (Particles "WarningDisk", 10 wide, 2.0 s), then
   the "Thorn" (up for about 1.5 s); AttackRadius 4.5 in `MonsterTypes["Vicious Bee"]`; a hit takes about 27. Hide Particles and Lite Mode let all effects through during this fight, else no circle would be seen.
-- Seen live with the switches on (BJDHC1): a Mantis down in 16 s without a scratch. Offline scene `thorns` (the same pattern of circles) at 5, 14 and 30 FPS: 0 or 1 hits, no death.
+- Seen live with the switches on (BJDHC1): a Mantis down in 16 s without a scratch; 7 Stingers in about 15 minutes (from which of them was not seen), so the goal became the Mondo Belt Bag by itself. NOT seen live: the new
+  fight (1.1.18 runs there, but no Vicious Bee was hunted since). Offline scene `thorns` (the same pattern of circles) at 5, 14 and 30 FPS: 0 or 1 hits, no death.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".
