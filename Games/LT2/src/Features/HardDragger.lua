@@ -13,6 +13,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local STIFF = 700 -- pull for each stud off, per unit of mass: gravity then sags it by 0.3 studs
+local QUICK = 4 -- times the game's own pull for light things: at its own they lag about 0.4 s behind (live)
 local DAMP = 0.8 -- 1 would be: no swinging at all
 local TURN_MASS = 8 -- the mass the game's own turning force is about right for
 
@@ -59,7 +60,7 @@ local function step()
     current, before, weight = dragger, {}, mass
     local own = remember(pull)
     pull.MaxForce = Vector3.one * math.huge
-    pull.P = math.max(own.P, mass * STIFF)
+    pull.P = math.max(own.P * QUICK, mass * STIFF)
     pull.D = math.max(own.D, 2 * DAMP * math.sqrt(pull.P * mass))
     local gyro = dragger:FindFirstChildOfClass("BodyGyro")
     if gyro then
