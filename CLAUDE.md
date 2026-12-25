@@ -175,6 +175,10 @@ stutter; along the corridors; slightly slower; faster beast checks):
   down, the SAME computer. Never another computer because of the beast, no time limit (owner).
 Live (BJDHC1, Delta): 18 studs up through the lobby ceiling and back; the farm waited through a head start and began when the round went live.
 NOT seen live: the corridor route flown, a real beast hide and coming out.
+FTF 1.0.12, 2026-12-25 (owner: "see what qol things u can improve"): Hide Range slider (`farm.hiderange`, 20-80, default 40; out at +10; in Blatant
+`pickComputer` leaves computers within range + 10 of the beast for later), Autofarm Key (`farm.key`, Settings > Window, flips `farm.enabled`, not while
+typing), the status while hiding says how far the beast is and where it comes out, Home > This Session (hacked, freed, escaped, hid). Compiled and
+linted only; NOT run in the game (the client was in Bee Swarm).
 
 ## Lumber Tycoon 2 (`Games/LT2/`, place 13822889), 2026-12-24
 

@@ -7,6 +7,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Alerts = require("Features/Alerts")
+local Autofarm = require("Features/Autofarm")
 local Facility = require("Game/Facility")
 local SkillCheck = require("Features/SkillCheck")
 local Util = require("Core/Util")
@@ -42,6 +43,8 @@ return function(window)
 
     local checks = tab:AddCard("Skill Check")
     local checkLine = checks:AddLabel({ Text = "Auto Skill Check is off", Sub = true })
+    local session = tab:AddCard("This Session")
+    local sessionLine = session:AddLabel({ Text = "Nothing yet", Sub = true })
 
     local people = tab:AddCard("Players", true)
     local lines = Widgets.lines(people, PLAYER_LINES, 110)
@@ -72,6 +75,8 @@ return function(window)
         lines:Set(list)
 
         if window.Visible then
+            sessionLine:Set(("Computers hacked %d, teammates freed %d, escaped %d, hid from the beast %d"):format(
+                Autofarm.hacked, Autofarm.freed, Autofarm.escaped, Autofarm.hidden))
             checkLine:Set(("Pressed %d, too late %d%s"):format(SkillCheck.pressed, SkillCheck.missed,
                 SkillCheck.last and ("   last: " .. SkillCheck.last) or ""))
         end

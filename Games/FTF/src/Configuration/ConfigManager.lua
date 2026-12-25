@@ -39,6 +39,8 @@ local DEFAULTS = {
     ["farm.avoid"] = true,
     ["farm.tweenspeed"] = 24, -- studs a second, Blatant (30 until 2026-12-25: "slightly slower", owner)
     ["farm.antislow"] = true,
+    ["farm.hiderange"] = 40, -- studs: Blatant hides when the beast is this close, comes out at 10 more
+    ["farm.key"] = "None", -- a key that switches the Autofarm on and off
     ["move.walkspeed"] = false,
     ["move.speed"] = 20,
 

@@ -29,6 +29,8 @@ local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local VersionWatch = require("Loading/VersionWatch")
 
+local UserInputService = game:GetService("UserInputService")
+
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
 local TABS = { "Home", "Visuals", "Survivor", "Settings" }
 
@@ -190,6 +192,18 @@ return function(launcher)
         window:SetToggleKey(key)
     end)
     Config.watch("ui.notifications", Notify.setEnabled)
+    -- Autofarm Key (`farm.key`, a KeyCode name or "None"): switches the Autofarm, not while typing in a chat or a box.
+    TaskManager:Add("farm.key", UserInputService.InputBegan:Connect(function(input, typing)
+        local name = Config.get("farm.key")
+        if typing or UserInputService:GetFocusedTextBox() or type(name) ~= "string" or name == "None" then
+            return
+        end
+        if input.KeyCode.Name == name then
+            local on = not Config.get("farm.enabled")
+            Config.set("farm.enabled", on)
+            window:Notify(Info.Name, on and "Autofarm on" or "Autofarm off", 2)
+        end
+    end))
     window.Pill.Detail = function()
         local distance = Alerts.beastDistance
         return distance and ("beast %d studs"):format(math.floor(distance)) or ""

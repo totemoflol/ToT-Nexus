@@ -30,14 +30,13 @@ local RunService = game:GetService("RunService")
 
 local BEAST_NEAR_COMPUTER = 50 -- studs: such a computer is left for later (Avoid Beast)
 local BEAST_TOO_CLOSE = 25 -- studs: stop and go elsewhere (Avoid Beast)
-local BEAST_TOO_CLOSE_BLATANT = 40 -- a tween gets away sooner, so it leaves sooner
 local SKIP_FOR = 20 -- s a computer left because of the beast is not chosen again
 local UNREACHABLE_FOR = 30 -- s a computer or exit that could not be reached or used is left alone
 local HACK_LIMIT = 120 -- s on one computer at most
 local OPEN_LIMIT = 30 -- s to open an exit
 local FREE_LIMIT = 20 -- s to free one teammate
 
-local Autofarm = { status = "Off", hacked = 0, freed = 0 }
+local Autofarm = { status = "Off", hacked = 0, freed = 0, escaped = 0, hidden = 0 } -- counts for this session
 local running = false
 local rescuing = false
 local skipped = {} -- computer model -> os.clock() until it may be chosen again
@@ -111,7 +110,7 @@ local function beastTooClose()
         return false
     end
     local beast, mine = beastAt(), myPosition()
-    local limit = Config.get("farm.mode") == "Blatant" and BEAST_TOO_CLOSE_BLATANT or BEAST_TOO_CLOSE
+    local limit = Config.get("farm.mode") == "Blatant" and Config.get("farm.hiderange") or BEAST_TOO_CLOSE
     return beast ~= nil and mine ~= nil and (beast - mine).Magnitude < limit
 end
 
@@ -199,9 +198,14 @@ end
 
 local function pickComputer()
     local mine, beast = myPosition(), beastAt()
+    -- a computer nearer the beast than this is left for later; in Blatant never one it would hide from at once
+    local near = BEAST_NEAR_COMPUTER
+    if Config.get("farm.mode") == "Blatant" then
+        near = math.max(near, Config.get("farm.hiderange") + 10)
+    end
     local open = {}
     for _, computer in ipairs(Facility.computers(Facility.map())) do
-        local safe = not (Config.get("farm.avoid") and beast and (computer.screen.Position - beast).Magnitude < BEAST_NEAR_COMPUTER)
+        local safe = not (Config.get("farm.avoid") and beast and (computer.screen.Position - beast).Magnitude < near)
         if computer.state == "unhacked" and (skipped[computer.model] or 0) < os.clock() and safe then
             table.insert(open, computer)
         end
@@ -244,12 +248,12 @@ end
     Blatant with Avoid Beast: when the beast comes within range (on the way along the corridors or at a computer, asked
     every frame), straight up into the ceiling, onto the roof over the character (or into the air where there is
     none, Travel.hideSpot), instead of a long flight across the map to another computer. It stays up there, however
-    long, until the beast is HIDE_SAFE studs (across the ground) from where it hid and from where it is going, for
+    long, until the beast is Hide Range + HIDE_MARGIN studs (across the ground) from where it hid and from where it is going, for
     HIDE_CALM s; then straight back down to where it hid from, and the caller goes on to the same computer: never to
     another one because of the beast (owner, 2026-12-25). True then; false only when stop() (round over, switched
     off, frozen ...) or there is no character.
 ]]
-local HIDE_SAFE = 50 -- studs across the ground: out of range (40) with a margin, so it does not hide again at once
+local HIDE_MARGIN = 10 -- studs past Hide Range (`farm.hiderange`, 40) before coming out, so it does not hide again at once
 local HIDE_CALM = 1 -- s the beast has to stay that far
 
 local function hidingWorks()
@@ -266,15 +270,22 @@ local function hide(target, stop)
     if not up or not down then
         return false
     end
-    say(kind == "roof" and "Beast close: in the ceiling" or "Beast close: up in the air")
+    local where = kind == "roof" and "in the ceiling" or "up in the air"
+    say("Beast close: " .. where)
     Logger.info(("Autofarm: beast close, hiding %d studs up (%s)"):format(math.floor(up.Y - down.Y), kind))
-    local calm = nil
+    Autofarm.hidden += 1
+    local calm, shown = nil, 0
     while not stop() do
         if not Travel.holding(up) and not Travel.hide(up, stop) then
             task.wait(0.1) -- the flight up broke off (the game moved the character): again from where it is
         else
             local beast = beastAt()
-            if not beast or (across(beast, down) >= HIDE_SAFE and across(beast, target) >= HIDE_SAFE) then
+            local safe = Config.get("farm.hiderange") + HIDE_MARGIN
+            if beast and os.clock() - shown > 0.25 then -- the status says how far it is, so you see when it comes out
+                shown = os.clock()
+                say(("Hiding %s: beast %d studs away (out at %d)"):format(where, math.floor(across(beast, down)), safe))
+            end
+            if not beast or (across(beast, down) >= safe and across(beast, target) >= safe) then
                 calm = calm or os.clock()
                 if os.clock() - calm >= HIDE_CALM then
                     say("Beast gone, going on")
@@ -396,6 +407,9 @@ local function escape(stop)
         end
         if Facility.stat(me(), "Escaped") ~= true then
             skipped[exit.model] = os.clock() + UNREACHABLE_FOR
+        else
+            Autofarm.escaped += 1
+            Logger.info("Autofarm: escaped")
         end
     end
 end
