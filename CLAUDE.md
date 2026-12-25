@@ -196,6 +196,10 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
   ON HOLD (owner, 2026-12-25: "features u cant make rn cus of sb being down just put them on hold ... maybe push a empty button"): Walk On Water, Remove Water and Hard Dragger (Player tab) are placeholders (`AddMissing`, " !"). Hard Dragger: read the BodyPosition / BodyGyro the game's Dragger makes (`PlayerGui.ItemDraggingGUI.Dragger`) and their forces, then raise them for own items.
   Property tab (owner, same day, to be held as well): Get Land and Max Land are placeholders. Read how the game claims a free plot and sells its extensions (remotes, prices, order), then build both with the player's own money only. To do as soon as Superbia is in
   Lumber Tycoon 2: look what the water is (parts, their names, sizes and CanCollide, or Terrain water; what hurts or slows in it), then build both and check the items marked "NOT checked live" in this section.
+- `Tabs/Gifts.lua` (owner, 2026-12-25: a temporary tab, "auto gift opener, like the previous one"): Gift Opener, the old Ball Opener (`Features/Opener.lua`, `OpenPace.lua`, `RangeView.lua`, `Game/Gifts.lua`). Off at every start except after an
+  update. Own gifts; with Friends' Gifts (`opener.shared`, off by default) also those of players who gave the Interact permission: the owner has such a permission and wants it. Only the game's own answer counts:
+  `require(ReplicatedStorage.Interaction.InteractionPermission):UserCanInteract(player, model, "Interact")` (its first answer comes a moment later). Test `giftopener`.
+  Read live 2026-12-25 (BJDHC1): the white, green and dice gifts of 2026 have their ButtonRemote_Main now. One 2026CGift_Dice of a player who gave permission, opened from 7 studs: box after 0.15 s, "D12" after 0.36 s, both that player's.
 - `Tabs/Settings.lua`: window, Anti AFK, updates.
 Offline: test `lumber` (also BLIND = true: no isnetworkowner): the numbers, 12 of 12 items stay on a stand-in server that does what is measured below. NOT run live: 2.0.x, this version of the item teleport.
 Not wanted from Claude here: dupes, save slots, other players' items or plots.

@@ -1,0 +1,398 @@
+-- The Lumber Tycoon 2 script (Games/LT2/Main.lua): the Gift Opener against a stand-in server, on a plot with a pile of teal gifts.
+-- The real server's code cannot be seen, so the stand-in can be told how it takes the presses:
+--   MODEL = "parallel"   every press is taken at once
+--         = "cooldown"   one open per GAP seconds, presses in between are dropped
+--         = "reset"      the same, but every dropped press starts the wait again (spam keeps it locked)
+--         = "queue"      every press waits in a line, an open takes GAP seconds, a press for a gift already gone DUP seconds
+--   GAP = 0.4            SHARED = true: gifts and boxes wait for each other (one limit for both)
+--   REACH = 9            the server takes presses only within that many studs of the head (nil: no check); CONSUME = true:
+--                        a press turned down for distance still uses up the turn
+--   GIFTS = 24 within the game's reach, FAR = 0 more 10 to 14 studs away, RANGE = the circle (opener.range)
+--   WHITE = 3            the gifts have no button at first; it comes after that many seconds (the 2026 white gifts)
+--   BUILD = "main"       or a commit of an older build, for comparison (run.py adds the older builds it knows)
+--   SMART = false        Smart Pacing off (everything pressed again every 0.15 s, as before 1.0.5)
+-- Says nothing about the real server: only how the opener behaves against each kind of server.
+MODEL = MODEL or "parallel"
+GAP = GAP or 0.4
+DUP = DUP or 0.02
+GIFTS = GIFTS or 24
+FAR = FAR or 0
+RANGE = RANGE or 9
+BUILD = BUILD or "main"
+LIMIT = LIMIT or 150
+local UP, DOWN, WORK = 0.05, 0.05, 0.05 -- s: to the server, back, and the server's own work on an open
+
+local mk = SIM.w.mk
+recOf(game).p.PlaceId = 13822889
+recOf(game:GetService("Players")).p.MaxPlayers = 6
+recOf(game:GetService("Lighting")).p.ClockTime = 14.5
+for _, name in ipairs({ "Map", "FlowerZones", "Flowers", "Honeycombs", "HivePlatforms", "Toys", "NPCs", "Gates", "MonsterSpawners", "Territories" }) do
+    local object = workspace:FindFirstChild(name)
+    if object then
+        object:Destroy()
+    end
+end
+
+-- the plot and the game's folders
+local properties = mk("Folder", { Name = "Properties" }, workspace)
+local property = mk("Model", { Name = "Property" }, properties)
+mk("ObjectValue", { Name = "Owner", Value = SIM.player }, property)
+mk("Part", { Name = "Square", Position = Vector3.new(0, -0.1, 0), Size = Vector3.new(200, 0.2, 200), Anchored = true }, property)
+local models = mk("Folder", { Name = "PlayerModels" }, workspace)
+local interaction = mk("Folder", { Name = "Interaction" }, game:GetService("ReplicatedStorage"))
+for _, name in ipairs({ "RemoteProxy", "ClientInteracted", "ClientIsDragging" }) do
+    mk("RemoteEvent", { Name = name }, interaction)
+end
+
+local function item(name, position, fields)
+    local model = mk("Model", { Name = name })
+    mk("Part", { Name = "Main", Position = position, Size = Vector3.new(1.5, 1.5, 1.5), Anchored = true }, model)
+    for key, value in pairs(fields) do
+        mk("StringValue", { Name = key, Value = value }, model)
+    end
+    local owner = mk("ObjectValue", { Name = "Owner", Value = SIM.player }, model)
+    mk("IntValue", { Name = "LastInteraction", Value = 0 }, owner)
+    return model
+end
+local function giveButton(gift)
+    local button = mk("BindableEvent", { Name = "ButtonRemote_Main" })
+    mk("StringValue", { Name = "ButtonPrompt", Value = "Open Gift" }, button)
+    button.Parent = gift
+end
+
+-- the pile: GIFTS on a 2.5-stud grid round the character within the game's reach, FAR more outside it
+local gifts, byModel = {}, {}
+local function addGift(position, near)
+    local model = item("2020CGift_Teal", position, { ItemName = "2020CGift_Teal", Type = "Gift" })
+    if not WHITE then
+        giveButton(model)
+    end
+    model.Parent = models
+    local entry = { model = model, near = near, presses = 0 }
+    table.insert(gifts, entry)
+    byModel[model] = entry
+end
+do
+    local spots = {}
+    for x = -7.5, 7.5, 2.5 do
+        for z = -7.5, 7.5, 2.5 do
+            local flat = Vector3.new(x, 0, z).Magnitude
+            if flat >= 2.5 and flat <= 7.6 then
+                table.insert(spots, Vector3.new(x, 0.75, z))
+            end
+        end
+    end
+    table.sort(spots, function(a, b)
+        return a.Magnitude < b.Magnitude
+    end)
+    assert(#spots >= GIFTS, "the grid holds " .. #spots .. " gifts")
+    for index = 1, GIFTS do
+        addGift(spots[index], true)
+    end
+    for index = 1, FAR do
+        local angle = index / math.max(FAR, 1) * math.pi * 2
+        local away = 10 + (index % 5)
+        addGift(Vector3.new(math.cos(angle) * away, 0.75, math.sin(angle) * away), false)
+    end
+end
+local another = item("2020CGift_Teal", Vector3.new(3, 0.75, -3), { ItemName = "2020CGift_Teal", Type = "Gift" }) -- someone else's
+giveButton(another)
+another.Owner.Value = nil
+another.Parent = models
+local shopBox = item("Box", Vector3.new(-3, 0.75, 3), { PurchasedBoxItemName = "BasicHatchet", Type = "Loose Item" }) -- bought in a shop
+shopBox.Parent = models
+
+-- the stand-in server
+local count = { presses = 0, boxPresses = 0, taken = 0, boxesTaken = 0, dropped = 0, far = 0, farPresses = 0, wrong = 0 }
+local limits = { gift = { last = -1e9, line = {}, busy = false }, box = { last = -1e9, line = {}, busy = false } }
+local opening = {}
+local function limitOf(kind)
+    return SHARED and limits.gift or limits[kind]
+end
+local function head()
+    local character = SIM.player.Character
+    return character and character:FindFirstChild("Head")
+end
+local function reachOf(part)
+    local at = head()
+    if not at then
+        return math.huge
+    end
+    local inside = part.CFrame:PointToObjectSpace(at.Position)
+    local half = part.Size / 2
+    local nearest = Vector3.new(math.clamp(inside.X, -half.X, half.X), math.clamp(inside.Y, -half.Y, half.Y), math.clamp(inside.Z, -half.Z, half.Z))
+    return (inside - nearest).Magnitude
+end
+local function open(kind, model)
+    opening[model] = true
+    task.delay(WORK + DOWN, function()
+        if not model.Parent then
+            return
+        end
+        local at = model.Main.Position
+        model:Destroy()
+        if kind == "gift" then
+            count.taken += 1
+            local entry = byModel[model]
+            local box = item("Box", at, { PurchasedBoxItemName = "TealBall", Type = "Loose Item" })
+            box.Parent = models
+            byModel[box] = entry
+            if entry then
+                entry.giftAt = os.clock()
+            end
+        else
+            count.boxesTaken += 1
+            local ball = item("TealBall", at, { ItemName = "TealBall", Type = "Loose Item" })
+            ball.Parent = models
+            local entry = byModel[model]
+            if entry then
+                entry.ballAt = os.clock()
+            end
+        end
+    end)
+end
+local function work(limit)
+    if limit.busy then
+        return
+    end
+    limit.busy = true
+    task.spawn(function()
+        while #limit.line > 0 do
+            local press = table.remove(limit.line, 1)
+            if press.model.Parent and not opening[press.model] then
+                open(press.kind, press.model)
+                task.wait(GAP)
+            else
+                task.wait(DUP)
+            end
+        end
+        limit.busy = false
+    end)
+end
+local function serve(kind, model)
+    if not model or not model.Parent or opening[model] then
+        return
+    end
+    local owner = model:FindFirstChild("Owner")
+    if not owner or owner.Value ~= SIM.player then
+        count.wrong += 1
+        return
+    end
+    local limit = limitOf(kind)
+    local now = os.clock()
+    if REACH and reachOf(model.Main) > REACH then
+        count.far += 1
+        if CONSUME then
+            limit.last = now
+        end
+        return
+    end
+    if MODEL == "parallel" then
+        open(kind, model)
+    elseif MODEL == "cooldown" or MODEL == "reset" then
+        if now - limit.last < GAP then
+            count.dropped += 1
+            if MODEL == "reset" then
+                limit.last = now
+            end
+            return
+        end
+        limit.last = now
+        open(kind, model)
+    else
+        table.insert(limit.line, { kind = kind, model = model })
+        work(limit)
+    end
+end
+SIM.invoke.RemoteProxy = function(button)
+    local gift = typeof(button) == "Instance" and button:IsA("BindableEvent") and button.Name:sub(1, 13) == "ButtonRemote_" and button.Parent
+    count.presses += 1
+    local entry = gift and byModel[gift]
+    if entry then
+        entry.presses += 1
+        entry.firstPress = entry.firstPress or os.clock()
+        if not entry.near then
+            count.farPresses += 1
+        end
+    elseif gift == another then
+        count.wrong += 1
+    end
+    task.delay(UP, serve, "gift", gift)
+end
+SIM.invoke.ClientInteracted = function(box, action)
+    count.boxPresses += 1
+    if box == shopBox then
+        count.wrong += 1
+        return
+    end
+    if action == "Open box" then
+        task.delay(UP, serve, "box", box)
+    end
+end
+
+-- the settings it starts with, and the script
+local http = game:GetService("HttpService")
+FILESYS["ToTHub/lumber-tycoon.json"] = http:JSONEncode({
+    ["opener.gifts"] = "Teal Gifts", ["opener.range"] = RANGE, ["opener.showrange"] = true, ["ui.autoupdate"] = false,
+    ["opener.smart"] = SMART ~= false,
+})
+SIM.run(1)
+local root = SIM.player.Character.HumanoidRootPart
+root.CFrame = CFrame.new(0, 3, 0)
+SIM.run(1)
+local source = SIM.http["https://raw.githubusercontent.com/totemoflol/ToT-Nexus/" .. BUILD .. "/Games/LT2/Main.lua"]
+assert(source, "no build " .. BUILD)
+local chunk = assert(loadstring(source, "=LT2"))
+task.spawn(chunk)
+SIM.runUntil(function()
+    return getgenv().ToTLumber ~= nil or #ERRORS > 0
+end, 30)
+local hub = getgenv().ToTLumber
+SIM.check("it starts", hub ~= nil)
+if not hub then
+    SIM.printLogs(1, 30)
+    SIM.report()
+    return
+end
+local name = ("%s %s gap %.2f%s%s%s"):format(BUILD == "main" and hub.Version or BUILD, MODEL, GAP, SHARED and " shared" or "",
+    REACH and (" reach " .. REACH .. (CONSUME and " (counts)" or "")) or "", WHITE and " white" or "")
+SIM.run(2)
+SIM.check("nothing is pressed while it is off", count.presses == 0 and count.boxPresses == 0)
+
+local function rings()
+    local folder = (gethui()):FindFirstChild("ToTLumberRange")
+    local found, marks = 0, 0
+    for _, child in ipairs(folder and folder:GetChildren() or {}) do
+        if child.ClassName == "CylinderHandleAdornment" then
+            found += 1
+        elseif child.ClassName == "BillboardGui" and child.Enabled then
+            marks += 1
+        end
+    end
+    return found, marks
+end
+if BUILD == "main" then
+    local circle, marks = rings()
+    SIM.check("the circle is drawn (6 parts)", circle == 6)
+    SIM.check("every gift in the circle has a marker", marks == GIFTS + (RANGE >= 14 and FAR or 0))
+end
+
+-- go
+local near = 0
+for _, entry in ipairs(gifts) do
+    near += entry.near and 1 or 0
+end
+local started = os.clock()
+hub.Config.set("opener.enabled", true)
+if WHITE then
+    SIM.run(WHITE, 1 / 60)
+    SIM.check("nothing is pressed before the button is there", count.presses == 0)
+    local came = os.clock()
+    for _, entry in ipairs(gifts) do
+        giveButton(entry.model)
+    end
+    started = came
+    SIM.run(0.05, 1 / 60)
+    local quick = 0
+    for _, entry in ipairs(gifts) do
+        if entry.near and entry.firstPress and entry.firstPress - came < 0.04 then
+            quick += 1
+        end
+    end
+    SIM.print(("%d of %d gifts pressed within the frame their button came"):format(quick, near))
+    if BUILD == "main" then
+        SIM.check("the gifts are pressed the moment the button comes", quick >= math.min(near, 100))
+    end
+end
+local function done()
+    local balls = 0
+    for _, entry in ipairs(gifts) do
+        if entry.near and entry.ballAt then
+            balls += 1
+        end
+    end
+    return balls
+end
+SIM.runUntil(function()
+    return done() >= near
+end, LIMIT, 1 / 60)
+local took = os.clock() - started
+local balls = done()
+local firstGift, lastBall = math.huge, 0
+for _, entry in ipairs(gifts) do
+    if entry.near and entry.giftAt then
+        firstGift = math.min(firstGift, entry.giftAt - started)
+    end
+    if entry.near and entry.ballAt then
+        lastBall = math.max(lastBall, entry.ballAt - started)
+    end
+end
+SIM.print(("RESULT %s: %d of %d balls in %.1f s (%.2f s a gift), presses %d gifts + %d boxes, the server took %d gifts and %d boxes, dropped %d, too far %d (presses on far gifts %d), wrong %d"):format(
+    name, balls, near, balls >= near and lastBall or took, (balls >= near and lastBall or took) / math.max(balls, 1), count.presses, count.boxPresses,
+    count.taken, count.boxesTaken, count.dropped, count.far, count.farPresses, count.wrong))
+for _, entry in ipairs(LOGS) do
+    if entry.text:find("Gift Opener", 1, true) and entry.t >= started then
+        SIM.print(("  %6.1f %s"):format(entry.t - started, entry.text:sub(1, 220)))
+    end
+end
+if BUILD == "main" then
+    SIM.check("every gift in reach became a ball", balls >= near)
+    SIM.check("no other player's gift and no shop box was pressed", count.wrong == 0)
+    if MODEL == "parallel" and not REACH then
+        SIM.check("all at once when the server takes all at once (under 2 s)", lastBall < 2)
+    end
+    if MODEL ~= "parallel" and SMART ~= false then
+        local each = GAP * (SHARED and 2 or 1)
+        SIM.check(("close to the server's pace (%.2f s a gift at most for %.2f)"):format(each * 1.8 + 0.3, each), lastBall / near <= each * 1.8 + 0.3)
+    end
+    if REACH and FAR > 0 and not CONSUME then
+        SIM.check("gifts out of reach do not hold up those in reach", lastBall / near <= GAP * (SHARED and 2 or 1) * 1.8 + 0.3)
+    end
+    local stats = hub.Opener.stats
+    SIM.check("the counts are right", stats.giftsOpened >= near and stats.boxesOpened >= near)
+    hub.Config.set("opener.enabled", false)
+    SIM.run(1)
+    local before = count.presses + count.boxPresses
+    SIM.run(3)
+    SIM.check("switching off stops the presses", count.presses + count.boxPresses == before)
+    -- a friend's gift: only with the switch, and only when the game says yes
+    local friend, record = SIM.newInst("Player")
+    record.p.Name = "Friend"
+    friend.Parent = game:GetService("Players")
+    another.Owner.Value = friend
+    byModel[another] = { model = another, near = true, presses = 0 }
+    local reply = false
+    SIM.module(interaction, "InteractionPermission", { UserCanInteract = function(_, player, model, kind)
+        task.wait(0.05)
+        return player == SIM.player and model.Owner.Value == friend and kind == "Interact" and reply
+    end })
+    local oldInvoke = SIM.invoke.RemoteProxy
+    local pressed = 0
+    SIM.invoke.RemoteProxy = function(button)
+        pressed += 1
+        if button.Parent == another then
+            another:Destroy()
+        else
+            oldInvoke(button)
+        end
+    end
+    hub.Config.set("opener.gifts", "All Gifts")
+    hub.Config.set("opener.enabled", true)
+    SIM.run(4)
+    local switchedOff = pressed
+    hub.Config.set("opener.shared", true)
+    SIM.run(4)
+    local refused = pressed
+    reply = true
+    SIM.run(5)
+    SIM.check(("a friend's gift: %d presses without the switch, %d without the permission, then opened"):format(switchedOff, refused), switchedOff == 0 and refused == 0 and another.Parent == nil)
+    hub.Config.set("opener.enabled", false)
+    hub.Stop()
+    SIM.run(1)
+    SIM.check("closing leaves no window and no circle", not SIM.guis():find("ToTLumber") and select(1, rings()) == 0)
+end
+if #ERRORS > 0 or SIM.logged("[Error]") then
+    SIM.printLogs(1, 40)
+end
+SIM.check("nothing was logged as an error", not SIM.logged("[Error]"))
+SIM.report()

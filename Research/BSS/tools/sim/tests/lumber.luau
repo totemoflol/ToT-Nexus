@@ -78,7 +78,14 @@ if not hub then
     return
 end
 local home = hub.Window.TabsByName.Home
-SIM.check("the tabs, nothing of the old script", home ~= nil and hub.Window.TabsByName.Settings ~= nil and hub.Window.TabsByName.Gifts == nil)
+SIM.check("the tabs", home ~= nil and hub.Window.TabsByName.Settings ~= nil and hub.Window.TabsByName.Gifts ~= nil)
+SIM.check("the Gift Opener is off, whatever was saved", not hub.Config.get("opener.enabled"))
+if PICTURE then
+    hub.Window.TabsByName.Gifts:Select()
+    SIM.run(0.5)
+    SIM.snap("gifts")
+end
+home:Select()
 local function tile(name)
     for _, object in ipairs(home.Frame:GetDescendants()) do
         if object.Name == name and object:FindFirstChild("Value") then

@@ -22,7 +22,9 @@ local Library = require("UI/Library")
 local Logger = require("Core/Logger")
 local Movement = require("Features/Movement")
 local Notify = require("UI/Notify")
+local Opener = require("Features/Opener")
 local Pacer = require("Loading/Pacer")
+local RangeView = require("Features/RangeView")
 local Stats = require("Features/Stats")
 local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
@@ -31,7 +33,7 @@ local VersionWatch = require("Loading/VersionWatch")
 local World = require("Features/World")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Player", "Game", "Property", "Settings" }
+local TABS = { "Home", "Player", "Game", "Property", "Gifts", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local State = {}
@@ -68,6 +70,9 @@ return function(launcher)
     local update = launcher.update or {}
     Config.load()
     Config.set("fly.enabled", false)
+    if not update.From then
+        Config.set("opener.enabled", false) -- opened gifts do not come back: only when the player asks for it
+    end
     Theme.apply(Config.get("ui.theme"))
     local width, height = Config.get("ui.width"), Config.get("ui.height")
     local window = Library.new({
@@ -116,6 +121,8 @@ return function(launcher)
         closed = true
         AntiAfk.setEnabled(false)
         Fly.setEnabled(false)
+        RangeView.setEnabled(false)
+        Opener.unload()
         Body.stop()
         Movement.setNoclip(false)
         Movement.setInfiniteJump(false)
@@ -140,6 +147,8 @@ return function(launcher)
     end
 
     Config.watch("misc.antiafk", AntiAfk.setEnabled)
+    Config.watch("opener.enabled", Opener.setEnabled)
+    Config.watch("opener.showrange", RangeView.setEnabled)
     Body.start()
     Config.watch("player.noclip", Movement.setNoclip)
     Config.watch("player.infinitejump", Movement.setInfiniteJump)
@@ -197,6 +206,7 @@ return function(launcher)
         BTools = BTools,
         Fly = Fly,
         Items = Items,
+        Opener = Opener,
         Stats = Stats,
         Stop = app.unload,
     }
