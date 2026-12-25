@@ -180,43 +180,21 @@ FTF 1.0.12, 2026-12-25 (owner: "see what qol things u can improve"): Hide Range 
 typing), the status while hiding says how far the beast is and where it comes out, Home > This Session (hacked, freed, escaped, hid). Compiled and
 linted only; NOT run in the game (the client was in Bee Swarm).
 
-## Lumber Tycoon 2 (`Games/LT2/`, place 13822889), 2026-12-24
+## Lumber Tycoon 2 (`Games/LT2/`, place 13822889), started again 2026-12-25
 
-Built like the obby: `Games/LT2/src` + the Bee Swarm window, `python3 Research/build.py LT2`; in the hub's catalog. Tabs Home, Gifts (Ball Opener, Anti AFK), Settings.
-Read live (BJDHC1, Delta; `Game/Gifts.lua` has the names): items are models in `workspace.PlayerModels` (ItemName, Type, Owner = ObjectValue, Main). Dragging
-(`PlayerGui.ItemDraggingGUI.Dragger`): `Interaction.ClientIsDragging:FireServer(item)` every 0.5 s gives the client the physics, a BodyPosition moves it; reach 11 studs.
-A gift opens with `Interaction.RemoteProxy:FireServer(gift.ButtonRemote_Main)` (prompt "Open Gift") and becomes a model "Box" at the same spot (PurchasedBoxItemName
-"TealBall", Type "Loose Item"); `Interaction.ClientInteracted:FireServer(box, "Open box")` gives the item (ItemName "TealBall"). Done once by hand on a 2020CGift_Teal.
-The owner's target, 2026CGift_White ("Gift of Pearlescence", hundreds on his plot), had NO ButtonRemote_Main on 2026-12-24: not openable yet. The Ball Opener watches
-every own gift in the domain for the button (ChildAdded) and presses it in that moment, then every 0.15 s until it is gone; the box it turns into is opened the moment it
-arrives (PlayerModels.ChildAdded); never-pressed gifts and boxes go before repeats; one budget for all sends (`opener.persecond`, default 250 a second, max 500, half a
-second of it at once; `opener.rate` before 1.0.3). Gifts and boxes are kept in an index (ChildAdded / ChildRemoved), looked over every 0.1 s. The domain (1.0.3, owner)
-is a flat circle round the character on what it stands on (distance across the ground, at most 12 studs above or below): fill, edge, turning arcs, a pulse
-(CylinderHandleAdornments on the terrain); every targeted gift has an outline and a diamond marker (green ready, white waiting, yellow box, bigger for 0.35 s after a press).
-OFFLINE TEST 2026-12-25 (owner: "I cant keep opening gifts, can u simulate it offline"): `Research/BSS/tools/sim/tests/lumber.luau` runs the script on a plot with
-24 teal gifts against a stand-in server: MODEL parallel / cooldown (one per GAP, presses meanwhile dropped) / reset (dropped presses restart the wait) / queue (every
-press waits in a line), SHARED (gifts and boxes one limit), REACH (+ CONSUME: a far press uses the turn), WHITE (button later), SMART = false, BUILD = an older commit
-(run.py adds 2193f7d = 1.0.3). 8 cases are in the round. The mock got CylinderHandleAdornment and SelectionBox (they were missing). Times for 24 gifts, GAP 0.4:
-1.0.3 / 1.0.7: parallel 0.3 / 0.3 s, cooldown 11.8 / 11.6, queue 9.5 / 9.5 (764 / 48 presses), shared queue 62 / 19.0, reset STUCK / 21.2, shared reset STUCK / 40.6,
-reach that counts STUCK / 11.6, shared cooldown 23.6 / 21.5. Found offline: 1.0.3-1.0.6 opened a box bought in a shop lying among the gifts (a box near an opened
-gift counted); now only a box that came after the gift beside it was pressed. 100 gifts (GIFTS = 100: a 1.6-stud grid in stacked layers like a real
-pile), 1.0.3 / 1.0.7: parallel 0.5 / 0.5 s, cooldown 52 / 43, queue 40 / 40 (8168 / 200 presses), shared queue not done in 400 s / 80, shared cooldown 81 / 83,
-reset STUCK / 83, shared reset STUCK / 161. The owner saw 1.0.3 open gifts one by one, so the real server is not "reset" (1.0.3 would
-have opened one): most likely cooldown or queue. NOT known which; 1.0.7 NOT run in the game.
-Smart Pacing since 1.0.7 (`Features/OpenPace.lua`, per kind, learned for the session): probe (each new item pressed once, no repeats) -> two taken within 0.06 s =
-parallel (all again every 0.15 s); three taken one by one = queue (no repeats while anything of any kind is taken; then after max(2 s, 4 x gap)); no second one within
-1.2 s while nothing of any kind is taken = stream (one press every 0.04 s to the item pressed longest ago); a stream with nothing taken for 2.5 s = spaced (one press per
-interval, 0.5 s at first, x0.92 per taken press, x1.5 per press not answered in 2.5 x the usual answer time; one interval and one clock for gifts and boxes together;
-the other kind follows into spaced). Only items within the game's reach are pressed while any is left. The 1.0.5 notes below describe the first version.
-Owner 2026-12-25 on 1.0.3: "it only opens one at a time". The client already sent every ready gift in one frame, so the server takes them one by one (its code is not
-visible; how it limits is not known). Smart Pacing (1.0.5, `opener.smart`, default on, `Features/OpenPace.lua`): accepts (gift or box gone) are noted with how many others
-waited; 5 gaps one at a time = the server's pace (median x 0.9), then ONE press of that kind per interval to the item pressed longest ago (5% shorter per taken press, 25%
-longer after two not taken within 1 s, an untaken item waits 3 s); two taken within 0.06 s = parallel, back to all at once. Repeating every gift every 0.15 s against a
-one-at-a-time server only queues behind it or restarts its wait. 1.0.6 (owner: "make it faster", no data yet: Superbia was not connected): the game's own reach
-(`Gifts.inReach`: 9 studs or the item's Range value, head to the nearest point of the part, as ObjectInteractionClient measures) goes first in every list and in paced
-picks, the rest of the circle only after (faint markers); pacing learns after 3 gaps (was 5); Home says "walk closer" when nothing openable is within reach. Home's tile "Gifts / s" and the status line show what the game really took; every 10 s a log line
-("Ball Opener: N presses in 10 s, the game took G gifts and B boxes ...") tells the pace. Each item also has Owner.LastInteraction (IntValue, 0 on a new gift, 357 on
-the box after the hand opening): maybe the server's per-item time; not read further.
+Owner: "remove everything lets redo, but remember the item teleportation function, first home tab, this tab should have general stats". 2.0.x is built like the obby
+(`Games/LT2/src` + the Bee Swarm window, `python3 Research/build.py LT2`; in the hub's catalog). The old script (Ball Opener, Smart Pacing, range circle) is in git: last build 1.0.7, commit ad28bf4.
+- `Tabs/Home.lua` on `Features/Stats.lua`: money (`leaderstats.Money`), earned, spent, per hour, chart per 5 min, time, players, ping, FPS, time in game, own items by `Type`. Money that
+  comes within 15 s of a change of `Player.CurrentSaveSlot` (only read) is a loaded slot, no income. Both names are from memory, NOT checked live.
+- `Game/Items.lua`: the item teleport (`Items.send(model, cframe)`, `Items.move(list, targetOf, continue, report)`), in no tab yet; `getgenv().ToTLumber.Items`. Own items only, never one joined to something
+  (a truck), not while sitting in a vehicle.
+- `Tabs/Settings.lua`: window, Anti AFK, updates.
+Offline: test `lumber` (also BLIND = true: no isnetworkowner): the numbers, 12 of 12 items stay on a stand-in server that does what is measured below. NOT run live: 2.0.x, this version of the item teleport.
+Not wanted from Claude here: dupes, save slots, other players' items or plots.
+
+What was read and measured in the game:
+Items are models in `workspace.PlayerModels` (ItemName, Type, Owner = ObjectValue, Main). A gift opens with `Interaction.RemoteProxy:FireServer(gift.ButtonRemote_Main)` and becomes a model "Box" at the same spot
+(PurchasedBoxItemName, Type "Loose Item"); `Interaction.ClientInteracted:FireServer(box, "Open box")` gives the item. The server takes gifts one by one (owner). 2026CGift_White had NO ButtonRemote_Main on 2026-12-24.
 Measured live 2026-12-25 (BJDHC1, by hand through Superbia, no script): the server gives the client the physics of ONE item at a time (a second ClientIsDragging takes the
 first back) and only within about 38 studs of the character (lost at 38.5). An item carried farther falls back to the server and flies on with its speed. The game's reach is 9 studs; a server check of
 the distance is not known. Never touch the save slot: `LoadSaveClient` kicks and logs "Exploit" when its value is changed.
@@ -231,9 +209,6 @@ item. Proof that they are real: from beside the new spot (106-108 studs from the
 at 110 (the server judges the hand-over by its own positions). An item welded to a truck (`Main:GetJoints()` not empty, AssemblyRootPart a truck part) is refused:
 leave it, a PivotTo there would move the whole truck. Gifts merely lying on a truck bed are loose (799 of the owner's 800). No game script kicks for idling, so the
 long-session disconnect is Roblox's 20 minutes (Anti AFK: Idled + a click every 4 min).
-Seen live 2026-12-25: 1.0.3 loads from main, the circle's six parts lie on the floor at the feet (y 0.18 on a floor at 0.1). The owner ran the opener himself on teal
-gifts (one at a time, his report). NOT run in the game: Smart Pacing (1.0.5, rebuilt in 1.0.7), reach first (1.0.6), the markers, the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
-loaded once in the game (2026-12-25, BJDHC1) with the opener off; three teal gifts were dragged by hand to a spot 12.8 studs from the rest for the owner's test.
 
 ## The badge (2026-12-23, owner)
 

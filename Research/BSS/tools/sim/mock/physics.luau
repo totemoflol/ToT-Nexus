@@ -120,6 +120,9 @@ M("GetBoundingBox", function(self)
     local c = (a + b) / 2
     return CF(c.X, c.Y, c.Z), b - a
 end)
+M("GetConnectedParts", function(self) -- nothing is welded here
+    return { self }
+end)
 M("GetTouchingParts", function()
     return {}
 end)

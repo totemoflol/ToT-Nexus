@@ -46,7 +46,7 @@ return {
     },
     {
         Name = "Lumber Tycoon 2",
-        About = "Ball Opener for the Christmas gifts",
+        About = "Money and session stats, more on the way",
         Path = "Games/LT2/Main.lua",
         PlaceIds = { 13822889 },
         Accent = Color3.fromRGB(120, 200, 90),
