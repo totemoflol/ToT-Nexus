@@ -144,56 +144,108 @@ local waitOutBeast -- set below: over the trigger out of the beast's reach until
 
 -- Stands in the trigger, presses E and waits for done(). Returns true, or false and why. The beast is waited out
 -- above the trigger (Blatant + Avoid Beast), the time up there does not count against `limit`.
+--[[
+    A freeze pod's trigger (read live 2026-12-25): an 8 x 3 x 8 part, not solid, round the pod, whose glass IS solid and
+    about 5.6 studs across; the trigger's middle is inside the glass and reaches only 2 studs above the floor. The game
+    takes a trigger by the TORSO touching it (LocalPlayerScript: Torso.Touched / TouchEnded). Flying to the middle got
+    the character pushed out of the glass and flown back, over and over: touched, not touched, so the press of E fell
+    into the gaps (seen live as the beast: OnTrigger true for 0.1 s, the carry ran out). So at a pod the character holds a
+    spot on a ring POD_RING studs out, the torso POD_UP over the trigger's middle (inside it, outside the glass), in
+    the air (any mode: the last few studs are a short flight). Measured live: a held torso inside a trigger keeps
+    OnTrigger true the whole time (18 of 18 samples).
+]]
+local POD_RING, POD_UP = 3.4, 1.8
+
+local function podSpot(trigger)
+    local root = Facility.root(me())
+    local from = root and root.Position or trigger.Position + Vector3.new(1, 0, 0)
+    local away = Vector3.new(from.X - trigger.Position.X, 0, from.Z - trigger.Position.Z)
+    away = away.Magnitude > 0.1 and away.Unit or Vector3.new(1, 0, 0)
+    return trigger.Position + away * POD_RING + Vector3.new(0, POD_UP, 0)
+end
+
 local function useTrigger(trigger, done, stop, limit)
-    if not Travel.to(trigger.Position, stop) then
+    local pod = trigger.Name == "PodTrigger"
+    local spot = pod and podSpot(trigger) or trigger.Position
+    if pod then
+        -- near it the usual way, then the short flight onto the ring spot, held there
+        if (Facility.root(me()).Position - spot).Magnitude > 12 and not Travel.to(spot, stop) then
+            return false, stop() and "stopped" or "could not get there"
+        end
+        if not Travel.hover(spot, stop) then
+            return false, stop() and "stopped" or "could not get onto the pod's ring"
+        end
+    elseif not Travel.to(trigger.Position, stop) then
         return false, stop() and "stopped" or "could not get there"
+    end
+    local function hold()
+        if pod then
+            if not Travel.flying() or not Travel.near(spot, 1.5) then
+                Travel.hover(spot, stop)
+            end
+        else
+            Travel.hold(trigger.Position)
+        end
+    end
+    local function finish(...)
+        if pod then
+            Travel.land()
+        end
+        return ...
     end
     local player = me()
     local started = os.clock()
     while Facility.stat(player, "OnTrigger") ~= true do
         if stop() then
-            return false, "stopped"
+            return finish(false, "stopped")
         end
         if waitOutBeast(trigger, stop) then
             started = os.clock()
         elseif os.clock() - started > 1.5 then
             -- standing in it already gives no new touch: out and in again
-            Travel.step(trigger.Position + Vector3.new(0, 0, 5))
-            Travel.step(trigger.Position)
+            if pod then
+                local out = Vector3.new(spot.X - trigger.Position.X, 0, spot.Z - trigger.Position.Z).Unit * 3
+                Travel.hover(spot + out, stop)
+                Travel.hover(spot, stop)
+            else
+                Travel.step(trigger.Position + Vector3.new(0, 0, 5))
+                Travel.step(trigger.Position)
+            end
             task.wait(0.3)
             if Facility.stat(player, "OnTrigger") ~= true then
-                return false, "the game did not take the trigger"
+                return finish(false, "the game did not take the trigger")
             end
             break
         end
-        Travel.hold(trigger.Position)
+        hold()
         RunService.Heartbeat:Wait()
     end
     Input.pressE()
     local lastPress, began = os.clock(), os.clock()
     while not done() do
         if stop() then
-            return false, "stopped"
+            return finish(false, "stopped")
         elseif os.clock() - began > limit then
-            return false, "took too long"
+            return finish(false, "took too long")
         end
         local up = os.clock()
         if waitOutBeast(trigger, stop) then
             began += os.clock() - up
             lastPress = 0 -- press again as soon as it stands in the trigger
         end
-        Travel.hold(trigger.Position)
+        hold()
         local timing = Facility.timing(player)
         local checking = timing and timing.circle.Visible
         -- not started (or pushed off and back): press again, never while the timing check is up
-        if not checking and Facility.stat(player, "CurrentAnimation") ~= "Typing" and os.clock() - lastPress > 1.5
+        local quick = pod and 0.6 or 1.5 -- a pod's action is one press: again soon when it did not take
+        if not checking and Facility.stat(player, "CurrentAnimation") ~= "Typing" and os.clock() - lastPress > quick
             and Facility.stat(player, "OnTrigger") == true then
             Input.pressE()
             lastPress = os.clock()
         end
         RunService.Heartbeat:Wait() -- every frame: the beast is noticed at once
     end
-    return true
+    return finish(true)
 end
 
 local function hackedState(model)

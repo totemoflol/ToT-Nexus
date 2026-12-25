@@ -418,6 +418,11 @@ function Travel.rise()
     task.spawn(fly, { spot }, nil, false)
 end
 
+-- Is a flight (or a hover) running?
+function Travel.flying()
+    return flight ~= nil
+end
+
 -- Is the character lifted over the beast (or about to be)?
 function Travel.lifted()
     local current = flight

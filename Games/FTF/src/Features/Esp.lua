@@ -183,12 +183,17 @@ local function gather(eye)
 
     local map = Facility.map()
     if Config.get("esp.computers") then
-        for _, computer in ipairs(Facility.computers(map)) do
+        local computers = Facility.computers(map)
+        local progress = Facility.computerProgress(computers)
+        for _, computer in ipairs(computers) do
             if computer.state ~= "hacked" or Config.get("esp.hacked") then
                 local color = computer.state == "unhacked" and COLORS.unhacked
                     or computer.state == "hacked" and COLORS.hacked
                     or computer.screen.Color
-                local state = computer.state == "hacked" and "done" or computer.state == "other" and "?" or nil
+                -- hacked: "done"; else how far it is, "[15%]" (owner, 2026-12-25), once anybody has typed at it
+                local done = progress[computer.model]
+                local state = computer.state == "hacked" and "done" or computer.state == "other" and "?"
+                    or (done and ("%d%%"):format(math.floor(done * 100))) or nil
                 add(computer.model, computer.model, computer.screen, color, "Computer", state, true, false)
             end
         end
