@@ -43,6 +43,7 @@ local KEEP_WHILE_PLANNING = 8 -- s it still counts while the next one is being s
 local REACH_UP = 13 -- studs from a floor to your feet it can still hit: its double jump (about 6.6) + body + hammer; a guess
 local DANGER_ETA, CLOSE_ETA = 3, 8 -- s by its route
 local TOUCHING = 8 -- studs: this close on the same level is danger, whatever the route says
+local CLOSE_ACROSS, CLOSE_LEVEL = 20, 8 -- studs across / up or down: for the lift that is close, whatever its route says
 
 local Alerts = { beastDistance = nil, beastName = nil, reading = nil }
 local warned = false
@@ -96,7 +97,14 @@ local function planRoute(beastRoot, mine, beast)
             local ok, steps, second, cost = pcall(NavGrid.plan, from, Vector3.new(at.X, floorY + 3, at.Z),
                 { group = "BEAST_BODY", noVents = true })
             if ok and steps then
-                walk, canReach = cost, true
+                -- its real length (the planner's cost counts a closed door as 24 studs more, a window 16: the beast
+                -- gets through them quickly, and the lift waited too long by the cost, seen live)
+                local length, last = 0, from
+                for _, step in ipairs(steps) do
+                    length += (step.position - last).Magnitude
+                    last = step.position
+                end
+                walk, canReach = math.min(length, cost or length), true
             elseif ok and second == "no way there" then
                 canReach = false -- searched every place it can walk to: yours is not one of them
             end -- "too far to plan" or an error: not known
@@ -209,8 +217,8 @@ function Alerts.threat()
     if not r then
         return math.huge
     end
-    if r.across < TOUCHING and math.abs(r.height) < 4 then
-        return r.across
+    if r.across < CLOSE_ACROSS and math.abs(r.height) < CLOSE_LEVEL then
+        return r.across -- a route can be wrong; this close on about your level is too close
     elseif r.canReach == false then
         return math.huge
     end
