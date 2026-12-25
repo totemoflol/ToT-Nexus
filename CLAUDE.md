@@ -2183,7 +2183,8 @@ Materials for tickets, 2026-12-25, 1.1.15 (owner: "its targeting blue port o hiv
 for tickets alone is bought right before the item, when its honey is there and nothing else is missing (`entry.tickets` in `AutoProgression.look`). Tickets are also what event bees cost (Tabby 500). View Progress says why a cheaper item is passed
 over ("can't get Stinger yet", `AutoProgression.outOfReach`). Offline scene `tickets`.
 Live (BJDHC1, 1.1.14, the purchase sent by hand through the running copy): 3 Stingers for 30 tickets from anywhere on the map (211 -> 181), the Belt Bag bought and worn by itself within 20 s. The rule of 1.1.14 was seen with a real Vicious Bee (Lvl 6,
-Cactus Field): left with 56 health and the bag. NOT seen live: the feature itself buying.
+Cactus Field): left with 56 health and the bag. 1.1.15 there: updated itself, the list names what is missing (Honeysuckle, Stinger); by then the Blue Port-O-Hive was bought too and the goal was the Beekeeper's Boots (15M and 75.75M of Royal
+Jelly), while the Mondo Belt Bag (12.4M) lacks only 10 Stingers = 100 tickets: whether to spend those is the owner's decision, the switch is off in "Blue Alt". NOT seen live: the feature itself buying.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".
