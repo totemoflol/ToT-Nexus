@@ -40,6 +40,8 @@ local Autofarm = { status = "Off", hacked = 0, freed = 0, escaped = 0, hidden = 
 local running = false
 local rescuing = false
 local skipped = {} -- computer model -> os.clock() until it may be chosen again
+local opened = setmetatable({}, { __mode = "k" }) -- exit model -> where it was opened from (the inside of its door)
+local ESCAPE_RUNUP = 8 -- studs back towards the inside before walking through an exit's area
 
 local function me()
     return Players.LocalPlayer
@@ -391,6 +393,7 @@ local function escape(stop)
             return
         end
         say("Opening the exit")
+        opened[exit.model] = trigger.Position
         local ok, why = useTrigger(trigger, function()
             return exitOpen(exit.model)
         end, stop, OPEN_LIMIT, beastInterrupt)
@@ -408,14 +411,35 @@ local function escape(stop)
     local area = Facility.exitArea(exit.model)
     if area then
         say("Escaping")
-        Travel.to(area.Position, stop)
-        local started = os.clock()
-        while Facility.stat(me(), "Escaped") ~= true and os.clock() - started < 4 and not stop() do
-            Travel.hold(area.Position)
-            task.wait(0.2)
+        local inside = opened[exit.model] or exit.part.Position -- where the exit was opened from, else its light
+        Travel.to(area.Position, function()
+            return stop() or beastInterrupt()
+        end)
+        if stop() or beastInterrupt() then
+            return -- the next pass hides first
+        end
+        -- The server counts an escape on a touch of ExitArea. Landed inside it after a flight and standing still, it
+        -- was not counted (live 2026-12-25, twice): so a few studs back towards the inside on foot, then through it.
+        local root, human = Facility.root(me()), me().Character and me().Character:FindFirstChildOfClass("Humanoid")
+        if root and human then
+            local away = Vector3.new(inside.X - area.Position.X, 0, inside.Z - area.Position.Z)
+            away = away.Magnitude > 0.5 and away.Unit or -area.CFrame.LookVector
+            local function walk(point, seconds)
+                local started = os.clock()
+                while os.clock() - started < seconds and Facility.stat(me(), "Escaped") ~= true and not stop() do
+                    human:MoveTo(Vector3.new(point.X, root.Position.Y, point.Z))
+                    if Vector3.new(point.X - root.Position.X, 0, point.Z - root.Position.Z).Magnitude < 1.5 then
+                        return
+                    end
+                    task.wait(0.1)
+                end
+            end
+            walk(area.Position + away * ESCAPE_RUNUP, 1.5)
+            walk(area.Position - away * 4, 3)
         end
         if Facility.stat(me(), "Escaped") ~= true then
             skipped[exit.model] = os.clock() + UNREACHABLE_FOR
+            Logger.info("Autofarm: walked through the exit, not escaped")
         else
             Autofarm.escaped += 1
             Logger.info("Autofarm: escaped")
@@ -469,6 +493,8 @@ local function farmLoop()
             Travel.land() -- a hover from hiding is not left on while the round is over, you are frozen ...
             say(why)
             task.wait(0.5)
+        elseif hidingWorks() and beastTooClose() then -- whatever it is doing: waiting, escaping, done
+            hide(myPosition(), stop)
         else
             local left = Facility.round().computersLeft
             if left and left > 0 then
