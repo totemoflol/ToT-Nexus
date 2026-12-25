@@ -46,7 +46,8 @@ local TOUCHING = 8 -- studs: this close on the same level is danger, whatever th
 
 local Alerts = { beastDistance = nil, beastName = nil, reading = nil }
 local warned = false
-local route = { at = 0, walk = nil, canReach = nil, floorY = nil, beast = nil, noWay = 0 }
+local route = { at = 0, walk = nil, canReach = nil, floorY = nil, beast = nil, noWay = 0, wayAt = 0 }
+local WAY_HOLDS = 5 -- s after a way was found in which "no way" is not believed (seen live: a no-way between two ways)
 local NO_WAY_TIMES = 2 -- searches in a row that find no way before it counts (seen live: one alone, then a way again)
 local planning = false
 local lastAcross, lastAt = nil, nil
@@ -100,11 +101,14 @@ local function planRoute(beastRoot, mine, beast)
                 canReach = false -- searched every place it can walk to: yours is not one of them
             end -- "too far to plan" or an error: not known
         end
-        local noWay = canReach == false and (route.beast == beast and route.noWay or 0) + 1 or 0
-        if canReach == false and noWay < NO_WAY_TIMES then
+        local same = route.beast == beast
+        local noWay = canReach == false and (same and route.noWay or 0) + 1 or 0
+        local wayAt = canReach and os.clock() or (same and route.wayAt or 0)
+        if canReach == false and (noWay < NO_WAY_TIMES or os.clock() - wayAt < WAY_HOLDS) then
             canReach = nil -- not sure yet: the straight distance counts meanwhile
         end
-        route = { at = os.clock(), walk = walk, canReach = canReach, floorY = floorY, beast = beast, noWay = noWay }
+        route = { at = os.clock(), walk = walk, canReach = canReach, floorY = floorY, beast = beast, noWay = noWay,
+            wayAt = wayAt }
         planning = false
     end)
 end
