@@ -455,7 +455,7 @@ MODULES["Configuration/Version"] = function(...)
     Games/FTF/Version.lua (written by Research/build.py)
     The number of Games/FTF/Main.lua. Copies that are running read this file on GitHub and restart into a new
     version (Games/BSS/src/Loading/VersionWatch.lua), so both go to the main branch together.
-    Build: 50e1b8525a18465d
+    Build: 4bca61e546ce576e
 ]]
 
 return "1.0.13"
@@ -1720,7 +1720,9 @@ local function watchBeast()
     local root = character and character:FindFirstChild("HumanoidRootPart")
     local mine = myPosition()
     local was = lifting
-    if not (running and hidingWorks() and root and mine) then
+    local ok, why = canPlay()
+    local movable = ok or why == "Round starting" -- frozen, down, escaped, the beast: nothing to lift
+    if not (running and hidingWorks() and root and mine and movable) then
         lifting, calmSince = false, nil
     else
         local range, away = Config.get("farm.hiderange"), across(root.Position, mine)

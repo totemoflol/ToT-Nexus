@@ -273,7 +273,9 @@ local function watchBeast()
     local root = character and character:FindFirstChild("HumanoidRootPart")
     local mine = myPosition()
     local was = lifting
-    if not (running and hidingWorks() and root and mine) then
+    local ok, why = canPlay()
+    local movable = ok or why == "Round starting" -- frozen, down, escaped, the beast: nothing to lift
+    if not (running and hidingWorks() and root and mine and movable) then
         lifting, calmSince = false, nil
     else
         local range, away = Config.get("farm.hiderange"), across(root.Position, mine)
