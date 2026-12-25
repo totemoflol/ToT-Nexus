@@ -359,8 +359,18 @@ if BUILD == "main" then
     end
     local stats = hub.Opener.stats
     SIM.check("Home's counts are right", stats.giftsOpened >= near and stats.boxesOpened >= near)
+    local hud = hub.Window.Hud
+    local card = hud and hud:FindFirstChild("OpenCounter")
+    SIM.run(0.5)
+    SIM.check("the floating counter shows while it runs", card ~= nil and card.Visible and card.Totals.Text == ("%d opened, %d balls"):format(stats.giftsOpened, stats.boxesOpened))
+    print(("COUNTER %s | %s"):format(card and card.Rate.Text or "-", card and card.Totals.Text or "-"))
+    hub.Config.set("opener.counter", false)
+    SIM.run(0.5)
+    SIM.check("the counter goes with its switch", card ~= nil and not card.Visible)
+    hub.Config.set("opener.counter", true)
     hub.Config.set("opener.enabled", false)
     SIM.run(1)
+    SIM.check("the counter goes when the opener stops", card ~= nil and not card.Visible)
     local before = count.presses + count.boxPresses
     SIM.run(3)
     SIM.check("switching off stops the presses", count.presses + count.boxPresses == before)

@@ -231,7 +231,9 @@ Bring Gifts (1.0.8, `Features/Bring.lua`, Gifts tab, `bring.enabled` / `bring.ke
 runs, keeps `bring.keep` openable gifts (button present, chosen kind, not welded) within the game's reach: the nearest other one is handed over (drag call,
 14 studs at most) and put on a free spot 3.5-5.5 studs round the character, then 0.12 s of waiting; with Fetch From Afar the character is set on a clear
 spot beside a farther gift (up to 200 studs, never within 4 studs of a vehicle's box) and back. Offline: the opener test still passes; Bring itself NOT
-run (offline nor live: the client stopped answering).
+run (offline nor live: the client stopped answering). Also in 1.0.8 (branch): Smart Pacing decides sooner (PROBE_WAIT 0.8, STALL 1.6; offline 24 gifts: cooldown
+11.6 -> 11.2 s, reset 21.2 -> 19.9, shared reset 40.6 -> 39.3, queue 9.5 the same), and a floating counter (`UI/OpenCounter.lua`, `opener.counter` default on,
+place in `ui.counterplace`) in the window's HUD: gifts a second the game took, gifts opened and balls since the start; offline checks in `lumber`.
 Seen live 2026-12-25: 1.0.3 loads from main, the circle's six parts lie on the floor at the feet (y 0.18 on a floor at 0.1). The owner ran the opener himself on teal
 gifts (one at a time, his report). NOT run in the game: Smart Pacing (1.0.5, rebuilt in 1.0.7), reach first (1.0.6), the markers, the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
 loaded once in the game (2026-12-25, BJDHC1) with the opener off; three teal gifts were dragged by hand to a spot 12.8 studs from the rest for the owner's test.

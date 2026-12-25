@@ -16,6 +16,7 @@ local Info = require("Configuration/Info")
 local Library = require("UI/Library")
 local Logger = require("Core/Logger")
 local Notify = require("UI/Notify")
+local OpenCounter = require("UI/OpenCounter")
 local Opener = require("Features/Opener")
 local Pacer = require("Loading/Pacer")
 local RangeView = require("Features/RangeView")
@@ -102,6 +103,8 @@ return function(launcher)
         Again = launcher.run,
     })
 
+    local counter = OpenCounter.new(window)
+
     local closed = false
     app.watch = watch
     function app.unload()
@@ -111,6 +114,7 @@ return function(launcher)
         closed = true
         RangeView.setEnabled(false)
         Bring.setEnabled(false)
+        counter:Destroy()
         Opener.unload()
         AntiAfk.setEnabled(false)
         TaskManager:CancelAll()

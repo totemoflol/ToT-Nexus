@@ -31,6 +31,7 @@ local Info = require("Configuration/Info")
 local Library = require("UI/Library")
 local Logger = require("Core/Logger")
 local Notify = require("UI/Notify")
+local OpenCounter = require("UI/OpenCounter")
 local Opener = require("Features/Opener")
 local Pacer = require("Loading/Pacer")
 local RangeView = require("Features/RangeView")
@@ -117,6 +118,8 @@ return function(launcher)
         Again = launcher.run,
     })
 
+    local counter = OpenCounter.new(window)
+
     local closed = false
     app.watch = watch
     function app.unload()
@@ -126,6 +129,7 @@ return function(launcher)
         closed = true
         RangeView.setEnabled(false)
         Bring.setEnabled(false)
+        counter:Destroy()
         Opener.unload()
         AntiAfk.setEnabled(false)
         TaskManager:CancelAll()
@@ -219,6 +223,7 @@ local DEFAULTS = {
     ["opener.boxes"] = true, -- also open the box a gift turns into (the ball comes out)
     ["opener.smart"] = true, -- Smart Pacing: one press at a time at the server's pace once it takes them one by one (Features/OpenPace.lua)
     ["opener.gifts"] = "White Gifts", -- or "All Gifts"
+    ["opener.counter"] = true, -- the floating card with gifts a second and the totals while the opener runs (UI/OpenCounter.lua)
     ["bring.enabled"] = false, -- Bring Gifts: keep openable gifts within the game's reach (Features/Bring.lua)
     ["bring.keep"] = 8, -- openable gifts kept within reach
     ["bring.far"] = false, -- also fetch gifts beyond the hand-over range: the character is set beside the gift and back
@@ -237,6 +242,7 @@ local DEFAULTS = {
     ["ui.folders"] = {},
     ["ui.windowplace"] = {},
     ["ui.buttonspot"] = {},
+    ["ui.counterplace"] = {}, -- where the floating counter was dragged to: { x scale, x offset, y scale, y offset }
     ["ui.width"] = 0,
     ["ui.height"] = 0,
 }
@@ -375,7 +381,7 @@ MODULES["Configuration/Version"] = function(...)
     Games/LT2/Version.lua (written by Research/build.py)
     The number of Games/LT2/Main.lua. Copies that are running read this file on GitHub and restart into a new
     version (Games/BSS/src/Loading/VersionWatch.lua), so both go to the main branch together.
-    Build: c229d23da1530984
+    Build: 330b548a0e778492
 ]]
 
 return "1.0.8"
@@ -3287,6 +3293,7 @@ return function(window)
         end,
         Settings = function(page)
             page:AddSlider({ Text = "Range", Flag = "opener.range", Min = 4, Max = 150, Step = 1, Suffix = " studs", Tooltip = ("The circle's size: gifts this far round you across the ground, up to %d studs above or below, are opened. The game's own reach is %d studs from your head: gifts within it always go first, the rest of the circle after (their markers are faint). Whether the game takes presses from farther is not known"):format(Gifts.HEIGHT, Gifts.REACH) })
+            page:AddSwitch({ Text = "Floating Counter", Flag = "opener.counter", Tooltip = "While the Ball Opener runs, a small card on the screen (also with the window hidden) shows how many gifts the game takes a second and how many were opened. Drag it anywhere" })
             page:AddSwitch({ Text = "Show Range", Flag = "opener.showrange", Tooltip = "A circle on the ground round you that moves with you, and an outline and a marker on every targeted gift: green = can be opened now, white = waiting, yellow = a box to open. A marker grows for a moment when it is pressed" })
             page:AddSlider({ Text = "Sends Per Second", Flag = "opener.persecond", Min = 10, Max = 500, Step = 10, Tooltip = "All presses together at most. Gifts never pressed go first, repeats after. Higher opens a big pile faster; very high can make your connection lag" })
             page:AddSwitch({ Text = "Smart Pacing", Flag = "opener.smart", Tooltip = "When the game takes your gifts one at a time although all were pressed, it learns that pace and sends one press at a time to it, instead of pressing every gift again and again: those repeats only queue up behind the game or restart its wait. Off = always press all at once" })
@@ -8932,6 +8939,141 @@ function Notify.show(title, text, duration)
 end
 
 return Notify
+end
+MODULES["UI/OpenCounter"] = function(...)
+--[[
+    UI/OpenCounter.lua
+    A small floating card while the Ball Opener runs: how many gifts the game takes a second (over the last few seconds) and
+    how many were opened and how many balls came out since the opener was switched on. It lives in the window's HUD
+    ScreenGui, so it stays on the screen when the window is hidden. Drag it anywhere; the place is kept in `ui.counterplace`.
+    Shown while `opener.enabled` and `opener.counter` are both on.
+
+        OpenCounter.new(window) -> counter     counter:Refresh()   counter:Destroy()
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Create = require("UI/Create")
+local Drag = require("UI/Drag")
+local Opener = require("Features/Opener")
+local TaskManager = require("Core/TaskManager")
+local Theme = require("UI/Theme")
+
+local OpenCounter = {}
+OpenCounter.__index = OpenCounter
+
+local WIDTH, HEIGHT = 176, 76
+local DEFAULT = UDim2.new(0.5, 0, 0, 64)
+
+local function placeFromConfig()
+    local saved = Config.get("ui.counterplace")
+    if type(saved) == "table" and tonumber(saved[1]) and tonumber(saved[2]) and tonumber(saved[3]) and tonumber(saved[4]) then
+        return UDim2.new(saved[1], saved[2], saved[3], saved[4])
+    end
+    return DEFAULT
+end
+
+function OpenCounter.new(window)
+    local self = setmetatable({}, OpenCounter)
+    local frame = Create("Frame", {
+        Name = "OpenCounter",
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = placeFromConfig(),
+        Size = UDim2.fromOffset(WIDTH, HEIGHT),
+        BackgroundColor3 = "@Window",
+        BackgroundTransparency = 0.08,
+        Active = true,
+        Visible = false,
+        ZIndex = 20,
+        Parent = window.Hud,
+    }, {
+        Create.corner(10),
+        Create("UIStroke", { Color = "@Stroke", Thickness = 1 }),
+        Create.padding(7, 10, 7, 10),
+    })
+    self.Frame = frame
+    Create("TextLabel", {
+        Name = "Title",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 14),
+        Font = Theme.Fonts.Bold,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextColor3 = "@Hint",
+        Text = "Ball Opener",
+        ZIndex = 21,
+        Parent = frame,
+    })
+    self.Rate = Create("TextLabel", {
+        Name = "Rate",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(0, 15),
+        Size = UDim2.new(1, 0, 0, 26),
+        Font = Theme.Fonts.Bold,
+        TextSize = 24,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextColor3 = "@Text",
+        Text = "0.0 / s",
+        ZIndex = 21,
+        Parent = frame,
+    })
+    self.Totals = Create("TextLabel", {
+        Name = "Totals",
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(0, 43),
+        Size = UDim2.new(1, 0, 0, 16),
+        Font = Theme.Fonts.Medium,
+        TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextColor3 = "@SubText",
+        Text = "0 opened",
+        ZIndex = 21,
+        Parent = frame,
+    })
+    self.StopDrag = Drag.move(frame, frame, {
+        Moved = function(position)
+            Config.set("ui.counterplace", { position.X.Scale, position.X.Offset, position.Y.Scale, position.Y.Offset })
+        end,
+    })
+    TaskManager:Loop("opener.counter", 0.25, function()
+        self:Refresh()
+    end)
+    return self
+end
+
+function OpenCounter:Refresh()
+    local frame = self.Frame
+    if not frame or not frame.Parent then
+        return
+    end
+    local show = Config.get("opener.enabled") and Config.get("opener.counter")
+    frame.Visible = show and true or false
+    if not show then
+        return
+    end
+    local stats = Opener.stats
+    self.Rate.Text = ("%.1f / s"):format(stats.giftRate or 0)
+    if Config.get("opener.boxes") then
+        self.Totals.Text = ("%d opened, %d balls"):format(stats.giftsOpened or 0, stats.boxesOpened or 0)
+    else
+        self.Totals.Text = ("%d opened"):format(stats.giftsOpened or 0)
+    end
+end
+
+function OpenCounter:Destroy()
+    TaskManager:Cancel("opener.counter")
+    if self.StopDrag then
+        pcall(self.StopDrag)
+        self.StopDrag = nil
+    end
+    if self.Frame then
+        self.Frame:Destroy()
+        self.Frame = nil
+    end
+end
+
+return OpenCounter
 end
 MODULES["UI/OptionList"] = function(...)
 --[[
