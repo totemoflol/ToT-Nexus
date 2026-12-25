@@ -1758,6 +1758,16 @@ function SCENES.nofights()
     world.honey.p.Value = 16.7e6
     world.stats.BlenderState = { Recipe = "Gumdrops", Count = 13, StartTime = world.stats.PlaytimeAtLoad or 0 } -- an order from before
     world.recipes.Gumdrops = world.recipes.Gumdrops or { Ingredients = { { Type = "Pineapple", Amount = 3 } }, Time = 300 }
+    local shop = SIM.invoke.ItemPackageEvent
+    SIM.invoke.ItemPackageEvent = function(action, package) -- (SHOP does not have it)
+        if action == "Purchase" and package.Type == "Brave Guard" then
+            eggs.Stinger -= 3
+            world.honey.p.Value -= 300000
+            table.insert(world.stats.Accessories, "Brave Guard")
+            return true
+        end
+        return shop(action, package)
+    end
     config.set("progression.route", { { Type = "Purchase", Data = { "Brave Guard", "Belt Bag", "Elite Blue Guard" }, Craft = true, Continue = true } })
     local function goal(seconds)
         SIM.run(seconds)
@@ -1781,7 +1791,7 @@ function SCENES.nofights()
     config.set("combat.killvicious", false)
     eggs.Stinger = 3
     SIM.run(12)
-    SIM.check("with three Stingers in the bag it is bought", SIM.logged("Purchasing Brave Guard") ~= nil)
+    SIM.check("with three Stingers in the bag it is bought", SIM.logged("Auto Progression: bought Brave Guard") ~= nil)
     world.stats.BlenderState = nil
     SIM.run(25)
     SIM.check("and the extract is made", SIM.logged("Crafting x1 BlueExtract") ~= nil)
@@ -1835,6 +1845,65 @@ function SCENES.arriving()
         onBees += place.egg == "Basic" and place.y <= 2 and 1 or 0
     end
     SIM.check(("then the empty cells: %d uses, %d eggs on a bee"):format(#places, onBees), #places >= 3 and onBees == 0 and Hive.beeCount() == 13)
+end
+
+-- One extract is missing: one is made. The order wanted while it was being made is not placed after it (seen in the
+-- game: ten Royal Jelly gone, and the guard they were for waited)
+function SCENES.oneorder()
+    local config = SIM.settings("ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.skipworse=false;progression.buyjelly=true;progression.jellylimit=1000000000;autofarm.enabled=false")
+    openShop()
+    table.clear(world.badges)
+    world.noMonsters = true
+    world.stats.Badges = { Old = 20 }
+    world.recipes.BlueExtract.Time = 25
+    world.slots["Elite Blue Guard"] = "Right Shoulder"
+    local eggs, honey = world.stats.Eggs, world.honey.p
+    for name in pairs(eggs) do
+        eggs[name] = 0
+    end
+    for name, amount in pairs({ BlueExtract = 2, Blueberry = 1000, RoyalJelly = 22, MoonCharm = 18 }) do
+        eggs[name] = amount
+    end
+    world.stats.Accessories = { "Pouch" }
+    honey.Value = 16.7e6
+    world.prices.Eggs.RoyalJelly = function(package)
+        return { Category = "Honey", Amount = 300000 * (package.Amount or 1) }
+    end
+    local shop, bought = SIM.invoke.ItemPackageEvent, 0
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        if action == "Purchase" and package.Type == "RoyalJelly" then
+            honey.Value -= 300000 * package.Amount
+            eggs.RoyalJelly += package.Amount
+            bought += package.Amount
+            return true
+        end
+        return shop(action, package)
+    end
+    local function orders()
+        local count = 0
+        for _, call in ipairs(world.calls) do
+            count += call[1] == "BlenderCommand" and call[2] == "PlaceOrder" and call[3].Recipe == "BlueExtract" and 1 or 0
+        end
+        return count
+    end
+    config.set("progression.route", { { Type = "Purchase", Data = { "Elite Blue Guard" }, Craft = true, Continue = true } })
+    SIM.settings("progression.enabled=true;progression.grind=true")
+    SIM.runUntil(function()
+        return SIM.logged("Purchasing Elite Blue Guard") ~= nil
+    end, 150)
+    SIM.run(10)
+    SIM.check(("%d extract made for the one that was missing"):format(orders()), orders() == 1)
+    SIM.check("the jelly left is enough: none bought", bought == 0)
+    SIM.check("and the guard is bought", SIM.logged("Auto Progression: bought Elite Blue Guard") ~= nil)
+    SIM.check("the stats know that it is worn", world.stats.EquippedAccessories["Right Shoulder"] == "Elite Blue Guard")
+    SIM.check("nothing is ordered for a route that is complete", SIM.require("Features/Progression/Blender").busy() == false)
+
+    -- the goal lacks only jelly: it does not wait for something else in the Blender
+    table.clear(world.stats.Accessories)
+    eggs.BlueExtract, eggs.RoyalJelly, eggs.MoonCharm, bought = 3, 2, 18, 0
+    world.stats.BlenderState = { Recipe = "Gumdrops", Count = 100, StartTime = world.stats.PlaytimeAtLoad + NOW - 90 }
+    SIM.run(20)
+    SIM.check("only jelly missing: bought while the Blender works", bought == 3 and table.find(world.stats.Accessories, "Elite Blue Guard") ~= nil)
 end
 
 -- Solid things in a field, with the places and sizes of the Cactus Field: the arch of the 15 Bee Gate is one box

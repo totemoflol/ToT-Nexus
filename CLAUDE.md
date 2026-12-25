@@ -2135,7 +2135,7 @@ Rejoin, sprinkler, names, 2026-12-25 (owner: "run tothub and continue farming"; 
   exported config (`follow.player`).
 Offline: scenes `rejoin`, `sprinkler` (both fail on 1.1.8), test `roster` (all tabs and mini windows searched for names).
 
-Progression tried on the weak alt, 2026-12-25 (owner: "run on this acc and test progression, keep combat stuff off since its still too weak"; "default config should not use instant converter"), 1.1.11:
+Progression tried on the weak alt, 2026-12-25 (owner: "run on this acc and test progression, keep combat stuff off since its still too weak"; "default config should not use instant converter"), 1.1.11 and 1.1.12:
 BJDHC1, 28 bees, config "Blue Alt", 16.7M honey; everything in Combat was off already except Fight Field Mobs (standing still when a mob comes), which stays on.
 - It sat on the Brave Guard for good: that takes 3 Stingers, and `Materials` counted "Vicious Bee, mobs" as within reach although every hunt was off. What only a fight drops (`FIGHTS`: Stinger, Coconut) can be got to only while that
   fight is on, or a dispenser gives it. With it the goal became the Elite Blue Guard at once (tried live in the running copy). That mobs drop Stingers was a guess. The game SELLS them: 10 tickets each (`workspace.Shops.StingerShop`), a
@@ -2149,6 +2149,12 @@ BJDHC1, 28 bees, config "Blue Alt", 16.7M honey; everything in Combat was off al
   read live, field by field. Offline scene `archway` (1.1.9 fetches 1 of 8 tokens under the arch, now 8).
 - Instant Converter is off in the shipped defaults, as it was; "Blue Alt" had it on (set by Claude on 2026-12-23) and is off now.
 Offline: scenes `nofights`, `arriving` (all fail on 1.1.9: 40 eggs used on a hive still arriving, 11 of them on bees).
+- 1.1.12 (owner: "its not buying the rj, fix this first"): (1) Royal Jelly was only bought while the Blender stood still, also when it was all the goal lacked. (2) An order asked for while the same thing was being crafted was placed right after
+  the claim: 10 Royal Jelly gone for an extract nobody needed (seen live). `Blender.askAgain` asks anew after a claim, a pass that needs nothing drops what an earlier one wanted (`Blender.forget`). (3) What a purchase puts on (accessory,
+  collector, sprinkler, glider) is not in `ClientStatCache`: `Remotes.noteWorn` writes it in, else a cheaper guard would count as an upgrade over the one worn. Offline scene `oneorder` (fails on 1.1.11).
+- Live there: 3 Royal Jelly bought at once for 900k, 6 s later the Elite Blue Guard for 5M (it is on the character). Next: Blue Port-O-Hive, 12.5M and 30 Royal Jelly, which cost 13M by then.
+- First update seen live: pushed at 13:42:33, noticed within 4 s, the trip to the Blender finished first, 1.1.11 started at 13:42:43 in 1.5 s and farmed on. After an update the old copy's modules still hang on the new handle
+  (`update.Previous`): whoever walks through `getgenv().AtlasX.Reload` finds those first; start from `AtlasX.Window` instead.
 Seen live for the first time: `Games/BSS/Loader.lua` picks the beta for that account and starts it in 3.2 s; a whole Memory Match by itself (3 pairs); the sprinkler of 1.1.9 stands at the first try, in two fields; the field trial there.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer

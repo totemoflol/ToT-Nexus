@@ -26,6 +26,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Env = require("Core/Env")
 local Services = require("Core/Services")
 local Logger = require("Core/Logger")
 
@@ -130,21 +131,25 @@ function Remotes.purchase(itemType, category, amount)
     })
 end
 
+-- Writes into the local stat cache what the server has put on, the way the game's own shop does
+-- (ItemPackages.Equip(package, stats)), so the stats ToT Hub reads agree with what is worn: a purchase through
+-- the remote is worn at once (accessory, collector, sprinkler, glider), but only its owner list is told.
+-- The local call may throw inside the game's gate-colour refresh; the cache is already changed by then.
+function Remotes.noteWorn(itemType, category)
+    local GameModules = require("Game/GameModules")
+    local module = GameModules.get("ItemPackages")
+    local stats = GameModules.stats()
+    if module and type(module.Equip) == "function" and stats then
+        Env.gameCall(module.Equip, { Type = itemType, Category = category }, stats)
+    end
+end
+
 -- Equips an accessory (mask) or collector.
--- Equips on the server, then updates the local stat cache the way the game's
--- own shop does (ItemPackages.Equip(package, stats)), so the stats ToT Hub
--- reads agree with what is worn. The local call may throw inside the game's
--- gate-colour refresh; the cache is already changed by then.
 function Remotes.equip(itemType, category)
-    local package = { Mute = true, Type = itemType, Category = category or "Accessory" }
-    local ok, result = Remotes.event("ItemPackageEvent", "Equip", package)
+    category = category or "Accessory"
+    local ok, result = Remotes.event("ItemPackageEvent", "Equip", { Mute = true, Type = itemType, Category = category })
     if ok and result then
-        local GameModules = require("Game/GameModules")
-        local module = GameModules.get("ItemPackages")
-        local stats = GameModules.stats()
-        if module and type(module.Equip) == "function" and stats then
-            pcall(module.Equip, { Type = itemType, Category = package.Category }, stats)
-        end
+        Remotes.noteWorn(itemType, category)
     end
     return ok, result
 end

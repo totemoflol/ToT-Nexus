@@ -240,6 +240,14 @@ function Blender.want(material, amount, keep)
     return true
 end
 
+-- Nothing is to be crafted any more: an order that is not placed yet is dropped.
+function Blender.forget()
+    wanted = nil
+end
+
+-- Set by Auto Progression: asks for what is to be crafted now.
+Blender.askAgain = nil
+
 function Blender.status()
     local state, left = Blender.order()
     if state then
@@ -346,9 +354,17 @@ local function run(job)
         if not ok then
             Logger.warn("Blender: StopOrder failed")
         end
+        -- What was wanted meanwhile was worked out without what has just been claimed: it would be made again.
+        Blender.forget()
+        if Blender.askAgain then
+            Blender.askAgain()
+        end
         return
     end
     local order = wanted
+    if not order then
+        return -- no longer needed when it got here
+    end
     wanted = nil
     local ok, result = call("BlenderCommand", "PlaceOrder", { Recipe = order.material, Count = order.amount })
     if ok and result then
