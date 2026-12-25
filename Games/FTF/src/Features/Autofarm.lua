@@ -767,6 +767,37 @@ local function canMove()
     return ok or why == "Round starting"
 end
 
+--[[
+    Wait before each computer (owner, 2026-12-25: "its getting to computers wayy too fast maybe get it to a safe spot
+    before having a delay wait time like 5-20s"): `farm.delay` s (+-25 %, so it is never the same) before the trip to
+    every computer, the first of the round too, standing where the beast is no danger by its way to you
+    (Features/Alerts); when it is Close or Danger, Normal first goes to the computer or exit farthest from it, Blatant
+    lets the lift deal with it. 0 = no wait. The wait is a few short loop steps, so the lift is never held up.
+]]
+local waitUntil = nil -- os.clock() when the next computer trip may start, nil = no wait running
+local function delayDone(stop)
+    local seconds = Config.get("farm.delay") or 0
+    if seconds <= 0 then
+        return true
+    end
+    if not waitUntil then
+        waitUntil = os.clock() + seconds * (0.75 + math.random() * 0.5)
+    end
+    local left = waitUntil - os.clock()
+    if left <= 0 then
+        return true
+    end
+    local reading = Alerts.reading
+    local danger = reading and (reading.danger == "Danger" or reading.danger == "Close")
+    if danger and not hidingWorks() then
+        flee(stop)
+    end
+    say(("Waiting %d s before the next computer%s"):format(math.ceil(left),
+        reading and (" (beast: " .. reading.short .. ")") or ""))
+    task.wait(0.25)
+    return false
+end
+
 local function farmLoop()
     local function stop()
         return not running or rescuing or not canPlay()
@@ -783,6 +814,7 @@ local function farmLoop()
         elseif lifting and canMove() then -- whatever it is doing between tasks: up out of reach until the beast is gone
             Travel.tween(myPosition(), moveStop)
         elseif not ok then
+            waitUntil = nil -- a new round, frozen, down: the wait starts over
             Travel.land() -- a hover from hiding is not left on while the round is over, you are frozen ...
             say(why)
             task.wait(0.5)
@@ -790,8 +822,11 @@ local function farmLoop()
             local left = Facility.round().computersLeft
             if left and left > 0 then
                 local computer = pickComputer()
-                if computer then
+                if computer and not delayDone(stop) then
+                    continue -- standing safe for a while first; back round the loop so the lift can act
+                elseif computer then
                     hack(computer, stop)
+                    waitUntil = nil -- the next computer waits again
                 elseif beastTooClose() and not hidingWorks() then
                     flee(stop)
                 else

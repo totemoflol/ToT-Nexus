@@ -13,7 +13,8 @@
         Alerts.reading -> nil or {
             name, distance, across, height (+ you are above it), closing (studs/s, + it comes closer), sees,
             walk (studs by its route, nil when not known), eta (s), canReach (true / false / nil unknown),
-            above (your feet out of its reach), danger ("Danger" / "Close" / "Safe" / "Can't reach"), text, short }
+            above (your feet out of its reach), danger ("Danger" / "Close" / "Safe" / "Can't reach" / "Checking": its
+            first route is being planned), text, short }
         Alerts.threat() -> studs the beast really is from the floor under you (its route; across the ground while that
             is not known; math.huge when it has no way there), for the Autofarm's lift
         Alerts.beastDistance -> straight studs or nil (older users)
@@ -103,7 +104,12 @@ local function describe(r)
     local seen = r.sees and ", sees you" or ""
     if r.danger == "Can't reach" then
         local why = r.above and "you are out of its reach" or "no way to you"
-        return ("Can't reach you: %s (%d studs,%s)"):format(why, math.floor(r.distance), where), "can't reach"
+        return ("Can't reach you: %s (%d studs%s)"):format(why, math.floor(r.distance), where ~= "" and "," .. where or ""),
+            "can't reach"
+    end
+    if r.danger == "Checking" then
+        return ("Checking its way to you (%d studs%s)"):format(math.floor(r.distance), where ~= "" and "," .. where or ""),
+            "checking"
     end
     local route = r.walk and ("%d s by its way (%d studs)"):format(math.ceil(r.eta), math.floor(r.walk))
         or ("%d studs across"):format(math.floor(r.across))
@@ -160,7 +166,10 @@ local function read()
         above = above,
     }
     local level = math.abs(reading.height) < 4
-    if (canReach == false or above) and not (across < TOUCHING and level) then
+    local touching = across < TOUCHING and level
+    if not fresh and planning and across <= PLAN_RANGE and not touching then
+        reading.danger = "Checking" -- its first route is being planned: the straight distance alone says nothing
+    elseif (canReach == false or above) and not touching then
         reading.danger = "Can't reach"
     elseif (across < TOUCHING and level) or reading.eta <= DANGER_ETA then
         reading.danger = "Danger"
@@ -195,6 +204,9 @@ local function step()
     if not reading or not Config.get("alert.beast") or Facility.stat(me, "Escaped") == true then
         warned = false
         return
+    end
+    if reading.danger == "Checking" then
+        return -- no alert on the straight distance alone
     end
     local range = Config.get("alert.range")
     local distance = Alerts.threat()
