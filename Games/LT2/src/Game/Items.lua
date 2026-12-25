@@ -23,6 +23,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local NEAR = 15 -- studs: from farther away the character goes to the item first
 local GRANT = 0.4 -- s to get the item (30 to 65 ms were measured)
 local BLIND = 0.12 -- s to wait for it when the executor cannot tell
+local ASK_AGAIN = 0.12 -- s
 local SETTLE = 0.1 -- s after the PivotTo before anything else is asked for
 local TRIES = 2
 local SLICE = 400 -- items looked at before a frame goes by
@@ -168,6 +169,43 @@ function Items.take(model)
     end
     drag:FireServer(model)
     return granted(part)
+end
+
+-- Like take, but asks again and again: right after a long jump the server does not know yet where the character is (3 asks, 0.43 s, live).
+function Items.grab(model, seconds)
+    local drag, part = remote(), Items.part(model)
+    if not (drag and part) then
+        return false
+    elseif type(isnetworkowner) ~= "function" then
+        task.wait(BLIND)
+        drag:FireServer(model)
+        return granted(part)
+    end
+    local deadline = os.clock() + seconds
+    repeat
+        drag:FireServer(model)
+        local again = os.clock() + ASK_AGAIN
+        repeat
+            task.wait()
+            if part.Parent and isnetworkowner(part) then
+                return true
+            end
+        until os.clock() > again
+    until os.clock() > deadline or not part.Parent
+    return false
+end
+
+-- Whether this client may still move it.
+function Items.held(model)
+    local part = Items.part(model)
+    return part ~= nil and part.Parent ~= nil and type(isnetworkowner) == "function" and isnetworkowner(part) == true
+end
+
+-- Puts a held item so that its part has that CFrame, at rest.
+function Items.place(model, frame)
+    local part = Items.part(model)
+    model:PivotTo(frame * part.CFrame:ToObjectSpace(model:GetPivot()))
+    part.AssemblyLinearVelocity, part.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
 end
 
 local busy = false

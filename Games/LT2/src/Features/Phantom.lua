@@ -1,0 +1,192 @@
+--[[
+    Features/Phantom.lua
+    While the real character is needed somewhere else, the player goes on with a phantom: a see-through double on this client only, with the camera
+    on it. It walks and jumps with the usual controls. Others see the real character.
+
+        local phantom = Phantom.start()      nil when there is no character, or it sits in a vehicle (and why)
+        phantom.Put(cframe)                  where the real character is held from now on
+        phantom.Alive() -> the real character is there and healthy
+        phantom.Stop()                       the real character comes to where the phantom is
+
+    LocalPlayer.Character stays the real one: the game's scripts hang on it. The controls move the real humanoid as always; what it is told
+    (MoveDirection, Jump) is handed on to the phantom, and the real body is held where it was put.
+]]
+
+local _require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local SEE_THROUGH = 0.45
+local ANIMATIONS = { idle = "idle", walk = "walk", fall = "fall" } -- the values in the character's Animate script
+
+local Phantom = {}
+
+local function double(character)
+    local before = character.Archivable
+    character.Archivable = true
+    local copy = character:Clone()
+    character.Archivable = before
+    if not copy then
+        return nil
+    end
+    copy.Name = "ToTPhantom"
+    for _, object in ipairs(copy:GetDescendants()) do
+        if object:IsA("LuaSourceContainer") or object:IsA("Tool") or object:IsA("BodyMover") or object:IsA("Sound") or object:IsA("ForceField") then
+            object:Destroy()
+        elseif object:IsA("BasePart") then
+            object.Anchored = false
+            if object.Transparency < 1 then
+                object.Transparency = math.max(object.Transparency, SEE_THROUGH)
+            end
+            object.CanTouch = false -- nothing in the game may take it for a player
+        end
+    end
+    local human = copy:FindFirstChildOfClass("Humanoid")
+    if human then
+        human.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+        human.BreakJointsOnDeath = false
+    end
+    return copy
+end
+
+local function animations(character, human)
+    local script = character:FindFirstChild("Animate")
+    local animator = human:FindFirstChildOfClass("Animator")
+    if not animator then
+        animator = Instance.new("Animator")
+        animator.Parent = human
+    end
+    local tracks = {}
+    for name, value in pairs(ANIMATIONS) do
+        local folder = script and script:FindFirstChild(value)
+        local animation = folder and folder:FindFirstChildOfClass("Animation")
+        local ok, track = pcall(function()
+            return animation and animator:LoadAnimation(animation)
+        end)
+        tracks[name] = ok and track or nil
+    end
+    return tracks
+end
+
+function Phantom.start()
+    local player = Players.LocalPlayer
+    local character = player.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local human = character and character:FindFirstChildOfClass("Humanoid")
+    if not (root and human) or human.Health <= 0 then
+        return nil, "You have no character right now"
+    elseif human.SeatPart then
+        return nil, "Get out of the vehicle first"
+    end
+    local self = {}
+    local held = root.CFrame
+    local solid = {} -- part of the real character -> it was solid
+    local camera = Workspace.CurrentCamera
+    local copy = double(character)
+    local body = copy and copy:FindFirstChildOfClass("Humanoid")
+    local copyRoot = copy and copy:FindFirstChild("HumanoidRootPart")
+    if copy and not (body and copyRoot) then
+        copy:Destroy()
+        copy = nil
+    end
+    local tracks, playing = {}, nil
+    if copy then
+        copy.Parent = Workspace
+        copyRoot.CFrame = root.CFrame
+        tracks = animations(character, body)
+        camera.CameraSubject = body
+    end
+
+    local function play(name)
+        if playing ~= name then
+            if playing and tracks[playing] then
+                tracks[playing]:Stop(0.15)
+            end
+            playing = name
+            if tracks[name] then
+                tracks[name]:Play(0.15)
+            end
+        end
+    end
+    local function hold()
+        root.CFrame = held
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+    end
+    local links = {
+        RunService.Stepped:Connect(function()
+            for _, part in ipairs(character:GetChildren()) do -- it must not push the goods off the shelves
+                if part:IsA("BasePart") and part.CanCollide then
+                    solid[part] = true
+                    part.CanCollide = false
+                end
+            end
+            hold()
+        end),
+        RunService.Heartbeat:Connect(hold),
+        RunService.RenderStepped:Connect(function()
+            if not copy or not copy.Parent then
+                return
+            end
+            body.WalkSpeed, body.JumpPower = human.WalkSpeed, human.JumpPower
+            body:Move(human.MoveDirection, false)
+            if human.Jump then
+                body.Jump = true
+            end
+            if camera.CameraSubject ~= body and camera.CameraType == Enum.CameraType.Custom then
+                camera.CameraSubject = body
+            end
+            local moving = human.MoveDirection.Magnitude > 0.1
+            play(body.FloorMaterial == Enum.Material.Air and "fall" or moving and "walk" or "idle")
+        end),
+        UserInputService.JumpRequest:Connect(function()
+            if copy then
+                body.Jump = true
+            end
+        end),
+    }
+
+    local function there()
+        return root.Parent ~= nil and human.Health > 0 and player.Character == character
+    end
+    function self.Put(cframe)
+        if not links then
+            return -- over: whoever still carries something does not move the player any more
+        end
+        held = cframe
+        hold()
+    end
+    function self.Alive()
+        return links ~= nil and there()
+    end
+    function self.Stop()
+        if not links then
+            return
+        end
+        for _, link in ipairs(links) do
+            link:Disconnect()
+        end
+        links = nil
+        local place = copy and copyRoot.Parent and copyRoot.Position.Y > Workspace.FallenPartsDestroyHeight + 50 and copyRoot.CFrame or self.Home
+        for part in pairs(solid) do
+            if part.Parent then
+                part.CanCollide = true
+            end
+        end
+        if there() then
+            root.CFrame = place
+            root.AssemblyLinearVelocity = Vector3.zero
+            camera.CameraSubject = human
+        end
+        if copy then
+            copy:Destroy()
+        end
+    end
+    self.Home = root.CFrame
+    return self
+end
+
+return Phantom

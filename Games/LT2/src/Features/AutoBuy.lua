@@ -1,0 +1,481 @@
+--[[
+    Features/AutoBuy.lua
+    Buys things in the shops and brings them to where the player pressed Purchase, with the player's own money.
+
+    One thing: the character goes to the shelf, is handed the box (as when dragging it), the box is put on the counter, the cashier is paid
+    (Game/Cashier.lua), the box goes to the player. The player walks on as a phantom meanwhile (Features/Phantom.lua).
+    `fast` is a pipeline: while one box is being paid the character already brings the next one (CAP). Offline it wins nothing: the cashier takes one box at a
+    time and about 0.6 s for it, and the plain way, where the box stays in this client's hands from the shelf to the player, is at 0.7 s. That
+    is also why a truck full of boxes would not be faster at the counter. On hold until it was measured in the game; the owner asked for it as "truck auto buy".
+
+        AutoBuy.start(items, amount, { fast, open }) -> true, or false and why     items: from Shop.list(); amount: of each (a blueprint: one)
+        AutoBuy.stop()          what is paid is still brought
+        AutoBuy.running()       AutoBuy.state -> { text, done, total, spent }
+        AutoBuy.OnEnd = function(state, why) end
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Cashier = require("Game/Cashier")
+local Items = require("Game/Items")
+local Logger = require("Core/Logger")
+local Phantom = require("Features/Phantom")
+local Shop = require("Game/Shop")
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local CAP = 2 -- Fast Buy: one box being paid, one waiting. More only grow stale there (offline: slower)
+local GRAB = 2 -- s to be handed a box
+local SETTLE = 0.1 -- s for a move to reach the server
+local HOP = 0.05 -- s after the character was put somewhere
+local NEAR = 13 -- studs: boxes that near are handed over without going there (granted at 17, refused at 30.6, live)
+local BATCH = 1 -- Fast Buy: paid boxes on the counter before they are fetched
+local KEEP = 2.5 -- s: the game forgets who put a box on the counter after some four seconds, so it is touched again
+local MEET = 6 -- s to get to know a cashier
+local SILENT = 10 -- s without a sale although something lies there
+local REFILL = 90 -- s to wait for a shelf
+local FAILS = 6 -- boxes in a row that could not be fetched
+local OPENS = { Tool = true, ["Loose Item"] = true } -- everything else is placed by hand when its box is opened
+local WIDE, DEEP, GAP = 16, 16, 0.4 -- studs: how the boxes are laid out before the player
+
+local AutoBuy = { state = { text = "", done = 0, total = 0, spent = 0 }, OnEnd = nil }
+local run = nil
+
+local function money()
+    local stats = Players.LocalPlayer:FindFirstChild("leaderstats")
+    local value = stats and stats:FindFirstChild("Money")
+    return value and tonumber(value.Value) or 0
+end
+
+local function finish(mine, why)
+    if mine.going then
+        mine.going, mine.why = false, why
+    end
+end
+
+local function paid(entry)
+    local model = entry.model
+    return model:FindFirstChild("PurchasedBoxItemName") ~= nil or model.Parent ~= nil and model.Parent.Name == "PlayerModels"
+end
+
+-- Carrying ---------------------------------------------------------------------------------------------------------------
+
+local function go(mine, position)
+    mine.body.Put(CFrame.new(position))
+    mine.at = position
+    task.wait(HOP)
+end
+
+-- The box in the hands of this client.
+local function hold(mine, model, part)
+    if mine.at and (mine.at - part.Position).Magnitude <= NEAR then
+        if Items.grab(model, GRAB / 4) then
+            return true
+        end
+    end
+    go(mine, part.Position + Vector3.new(0, 3, 0))
+    return Items.grab(model, GRAB)
+end
+
+-- A free stretch of the counter that is long enough, along its longer side.
+local function room(mine, counter, size)
+    local alongX = counter.Size.X >= counter.Size.Z
+    local length, need = alongX and counter.Size.X or counter.Size.Z, math.max(size.X, size.Z)
+    local taken = {}
+    for _, entry in ipairs(mine.queue) do
+        table.insert(taken, entry)
+    end
+    table.sort(taken, function(a, b)
+        return a.from < b.from
+    end)
+    if #taken == 0 and (not mine.fast or need >= length) then
+        return -need / 2, need / 2, alongX -- in the middle
+    end
+    local at = -length / 2
+    for _, entry in ipairs(taken) do
+        if entry.from - at >= need + GAP then
+            return at, at + need, alongX
+        end
+        at = math.max(at, entry.to + GAP)
+    end
+    if length / 2 - at >= need then
+        return at, at + need, alongX
+    end
+    return nil
+end
+
+local function counterFrame(counter, size, from, to, alongX)
+    local turn = (size.X >= size.Z) ~= alongX and CFrame.Angles(0, math.rad(90), 0) or CFrame.identity
+    local middle = (from + to) / 2
+    return counter.CFrame * CFrame.new(alongX and middle or 0, counter.Size.Y / 2 + size.Y / 2 + 0.05, alongX and 0 or middle) * turn
+end
+
+local function bring(mine, want, model, store)
+    local part = Shop.main(model)
+    local from, to, alongX = room(mine, store.counter, part.Size)
+    if not from then
+        return false
+    end
+    mine.state.text = "Fetching " .. want.item.name
+    if not hold(mine, model, part) then
+        mine.skip[model] = os.clock() + 10
+        mine.fails += 1
+        if mine.fails >= FAILS then
+            finish(mine, "The game does not hand over anything from the shelves")
+        end
+        return true
+    end
+    mine.fails = 0
+    local frame = counterFrame(store.counter, part.Size, from, to, alongX)
+    Items.place(model, frame)
+    table.insert(mine.queue, { model = model, part = part, want = want, store = store, from = from, to = to, frame = frame, touched = os.clock() })
+    want.left -= 1
+    mine.last = os.clock()
+    task.wait(SETTLE)
+    return true
+end
+
+-- Where the next box goes: rows before the player, layer on layer.
+local function nextSpot(mine, size)
+    local pack = mine.pack
+    if pack.x > 0 and pack.x + size.X > WIDE then
+        pack.x, pack.z, pack.row = 0, pack.z + pack.row + GAP, 0
+    end
+    if pack.z > 0 and pack.z + size.Z > DEEP then
+        pack.x, pack.z, pack.row, pack.y, pack.layer = 0, 0, 0, pack.y + pack.layer + 0.1, 0
+    end
+    local frame = mine.target * CFrame.new(pack.x + size.X / 2 - WIDE / 2, pack.y + size.Y / 2 + 0.1, -(pack.z + size.Z / 2) - 4)
+    pack.x += size.X + GAP
+    pack.row, pack.layer = math.max(pack.row, size.Z), math.max(pack.layer, size.Y)
+    return frame
+end
+
+local function deliver(mine, entry)
+    mine.state.text = "Bringing " .. entry.want.item.name
+    if Items.held(entry.model) or hold(mine, entry.model, entry.part) then
+        entry.spot = entry.spot or nextSpot(mine, entry.part.Size)
+        Items.place(entry.model, entry.spot)
+        table.insert(mine.brought, entry)
+        task.wait(SETTLE)
+        return true
+    end
+    entry.tries = (entry.tries or 0) + 1
+    if entry.tries >= 3 then
+        mine.lost += 1
+        return true
+    end
+    return false
+end
+
+local function openBoxes(mine)
+    local folder = ReplicatedStorage:FindFirstChild("Interaction")
+    local remote = folder and folder:FindFirstChild("ClientInteracted")
+    if not remote then
+        return
+    end
+    mine.state.text = "Opening the boxes"
+    mine.body.Put(mine.target * CFrame.new(0, 3, 0))
+    task.wait(0.4)
+    for _, entry in ipairs(mine.brought) do
+        if OPENS[entry.want.item.kind] and entry.model.Parent then
+            remote:FireServer(entry.model, "Open box")
+            task.wait(0.12)
+        end
+    end
+end
+
+-- Paying -------------------------------------------------------------------------------------------------------------------
+
+local function ours(mine, text)
+    for _, entry in ipairs(mine.queue) do
+        if not entry.sold and text:find(entry.want.item.name, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function markSold(mine)
+    local deadline = os.clock() + 1.5
+    repeat
+        for _, entry in ipairs(mine.queue) do
+            if not entry.sold and paid(entry) then
+                entry.sold = true
+                mine.state.done += 1
+                mine.state.spent += entry.want.item.price
+                mine.last = os.clock()
+                return
+            end
+        end
+        task.wait()
+    until os.clock() > deadline
+end
+
+local function closedHint(store)
+    local from, to, open = Shop.hours(store)
+    return from and not open and (" It is open from %s to %s"):format(from, to) or ""
+end
+
+local function payer(mine)
+    local strange = 0
+    while mine.going do
+        local store = nil
+        for _, entry in ipairs(mine.queue) do
+            if not entry.sold and entry.model.Parent then
+                store = entry.store
+                break
+            end
+        end
+        if store and Cashier.info(store) then
+            mine.talking = true
+            local result, text = Cashier.turn(store, function(prompt)
+                return ours(mine, prompt)
+            end)
+            if result == "sold" then
+                strange = 0
+                markSold(mine)
+            elseif result == "money" then
+                finish(mine, "Out of money")
+            elseif result == "broken" then
+                finish(mine, "The shop does not answer any more. Rejoin the game, then it does")
+            elseif result == "other" then
+                strange += 1
+                if strange >= 3 then
+                    finish(mine, "Something else lies on the counter. The cashier asks: " .. tostring(text))
+                end
+            end
+            mine.talking = false
+            if mine.going and os.clock() - mine.last > SILENT then
+                finish(mine, "The cashier does not sell it." .. closedHint(store))
+            end
+        end
+        task.wait(0.03)
+    end
+end
+
+-- The round ----------------------------------------------------------------------------------------------------------------
+
+-- The game tells a cashier's number when somebody stands before it.
+local function meet(mine, store)
+    if Cashier.info(store) then
+        return true
+    end
+    mine.state.text = "Going to the counter"
+    local place = store.counter.CFrame * CFrame.new(0, 3, 0)
+    for _, child in ipairs(store.model:GetChildren()) do
+        if child:IsA("Model") and child:FindFirstChildOfClass("Humanoid") then
+            place = child:GetPivot() * CFrame.new(0, 0, -5)
+        end
+    end
+    local deadline = os.clock() + MEET
+    mine.at = place.Position
+    mine.body.Put(CFrame.new(place.Position))
+    repeat
+        task.wait(0.1)
+    until Cashier.info(store) or not mine.going or os.clock() > deadline
+    if not Cashier.info(store) and mine.going then
+        finish(mine, "The cashier did not notice you." .. closedHint(store))
+        return false
+    end
+    mine.last = os.clock()
+    return mine.going
+end
+
+-- The next box for this store (nil: any store).
+local function pick(mine, store)
+    local now = os.clock()
+    local except = {}
+    for model, till in pairs(mine.skip) do
+        except[model] = till > now or nil
+    end
+    for _, entry in ipairs(mine.queue) do
+        except[entry.model] = true
+    end
+    for _, want in ipairs(mine.wants) do
+        if want.left > 0 then
+            local model, where = Shop.onShelf(want.item.id, except)
+            if model and (not store or where.model == store.model) then
+                return want, model, where
+            end
+        end
+    end
+    return nil
+end
+
+local function carrier(mine)
+    local store = nil
+    while mine.going do
+        if not mine.body.Alive() then
+            finish(mine, "Your character died")
+            break
+        end
+        local waiting, sold, soldEntry, oldest, owed = 0, 0, nil, nil, 0
+        for index = #mine.queue, 1, -1 do
+            local entry = mine.queue[index]
+            if not entry.model.Parent then
+                table.remove(mine.queue, index)
+                if not entry.sold then
+                    entry.want.left += 1 -- it vanished from the counter: another one
+                end
+            elseif entry.sold then
+                sold += 1
+                if not soldEntry or not Items.held(soldEntry.model) then
+                    soldEntry = entry
+                end
+            else
+                waiting += 1
+                owed += entry.want.item.price
+                if not oldest or entry.touched < oldest.touched then
+                    oldest = entry
+                end
+            end
+        end
+        if soldEntry and (not mine.fast or sold >= BATCH or waiting == 0 or mine.batch or Items.held(soldEntry.model)) then
+            mine.batch = sold > 1 -- all of them while the character is there
+            if deliver(mine, soldEntry) then
+                table.remove(mine.queue, table.find(mine.queue, soldEntry))
+            end
+        elseif oldest and os.clock() - oldest.touched > KEEP then
+            if hold(mine, oldest.model, oldest.part) and not paid(oldest) then
+                Items.place(oldest.model, oldest.frame)
+            end
+            oldest.touched = os.clock()
+        else
+            local want, model, where = nil, nil, nil
+            if waiting < (mine.fast and CAP or 1) then
+                want, model, where = pick(mine, waiting > 0 and store or nil)
+            end
+            local acted = false
+            mine.batch = sold > 0 and not want -- nothing to fetch: then those
+            if want and money() < owed + want.item.price then
+                if waiting == 0 then
+                    finish(mine, "Out of money")
+                end
+            elseif want then
+                store = where
+                mine.empty = nil
+                if meet(mine, store) then
+                    acted = bring(mine, want, model, store)
+                end
+            elseif waiting == 0 then
+                local left = 0
+                for _, each in ipairs(mine.wants) do
+                    left += each.left
+                end
+                if left == 0 then
+                    finish(mine, nil)
+                else
+                    mine.empty = mine.empty or os.clock()
+                    mine.state.text = "Waiting for the shelf to fill up"
+                    if os.clock() - mine.empty > REFILL then
+                        finish(mine, "The shelf stays empty")
+                    end
+                    task.wait(0.3)
+                end
+            end
+            if not acted then
+                if waiting > 0 then
+                    mine.state.text = "Paying"
+                end
+                task.wait(0.03)
+            end
+        end
+    end
+    -- what is paid is brought, whatever ended it
+    local deadline = os.clock() + 3
+    while mine.talking and os.clock() < deadline do
+        task.wait()
+    end
+    for _ = 1, 3 do
+        for index = #mine.queue, 1, -1 do
+            local entry = mine.queue[index]
+            if (entry.sold or paid(entry)) and mine.body.Alive() and entry.model.Parent and deliver(mine, entry) then
+                table.remove(mine.queue, index)
+            end
+        end
+    end
+    if mine.open and mine.body.Alive() and #mine.brought > 0 then
+        openBoxes(mine)
+    end
+end
+
+function AutoBuy.running()
+    return run ~= nil
+end
+
+function AutoBuy.start(items, amount, options)
+    if run then
+        return false, "Still buying"
+    elseif #items == 0 then
+        return false, "Choose something to buy first"
+    end
+    local wants, total = {}, 0
+    for _, item in ipairs(items) do
+        local count = item.kind == "Blueprint" and 1 or math.max(1, math.floor(amount))
+        table.insert(wants, { item = item, left = count })
+        total += count
+    end
+    local cheapest = math.huge
+    for _, want in ipairs(wants) do
+        cheapest = math.min(cheapest, want.item.price)
+    end
+    if money() < cheapest then
+        return false, "Not enough money"
+    end
+    local body, why = Phantom.start()
+    if not body then
+        return false, why
+    end
+    local look = body.Home.LookVector * Vector3.new(1, 0, 1)
+    look = look.Magnitude > 0.1 and look.Unit or Vector3.new(0, 0, -1)
+    local ground = body.Home.Position - Vector3.new(0, 3, 0)
+    local state = { text = "Starting", done = 0, total = total, spent = 0 }
+    local mine = {
+        going = true, wants = wants, queue = {}, brought = {}, skip = {}, fails = 0, lost = 0, state = state, body = body,
+        fast = options.fast == true, open = options.open == true, last = os.clock(),
+        target = CFrame.lookAt(ground, ground + look), pack = { x = 0, y = 0, z = 0, row = 0, layer = 0 },
+    }
+    run, AutoBuy.state = mine, state
+    task.spawn(function()
+        local ok, wrong = xpcall(payer, debug.traceback, mine)
+        if not ok then
+            mine.talking = false
+            Logger.error("Auto Buy: " .. tostring(wrong))
+            finish(mine, "Something went wrong, see the log")
+        end
+    end)
+    task.spawn(function()
+        local ok, wrong = xpcall(carrier, debug.traceback, mine)
+        if not ok then
+            Logger.error("Auto Buy: " .. tostring(wrong))
+            finish(mine, "Something went wrong, see the log")
+        end
+        body.Stop()
+        run = nil
+        state.text = mine.why or "Done"
+        Logger.info(("Auto Buy: %d of %d bought for $%s. %s"):format(state.done, state.total, Shop.commas(state.spent), state.text))
+        if AutoBuy.OnEnd then
+            AutoBuy.OnEnd(state, mine.why)
+        end
+    end)
+    return true
+end
+
+function AutoBuy.stop()
+    if run then
+        finish(run, "Stopped")
+        run.state.text = "Stopping"
+    end
+end
+
+-- At once, for closing the script: nothing more is brought.
+function AutoBuy.unload()
+    AutoBuy.OnEnd = nil
+    if run then
+        finish(run, "Stopped")
+        run.body.Stop()
+    end
+end
+
+return AutoBuy

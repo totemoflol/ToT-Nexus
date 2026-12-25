@@ -9,8 +9,10 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local AntiAfk = require("Features/AntiAfk")
+local AutoBuy = require("Features/AutoBuy")
 local BTools = require("Features/BTools")
 local Body = require("Features/Body")
+local Cashier = require("Game/Cashier")
 local Config = require("Configuration/ConfigManager")
 local Device = require("Core/Device")
 local DiceCleaner = require("Features/DiceCleaner")
@@ -37,7 +39,7 @@ local Water = require("Features/Water")
 local World = require("Features/World")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Player", "Game", "Property", "Gifts", "Settings" }
+local TABS = { "Home", "Player", "Game", "Property", "Buy", "Gifts", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local State = {}
@@ -111,7 +113,7 @@ return function(launcher)
             if app.updateNow then
                 return true
             end
-            return Config.get("ui.autoupdate") and not Config.get("fly.enabled") and not ExpandView.isOpen() -- off: Settings > Update Now starts it
+            return Config.get("ui.autoupdate") and not Config.get("fly.enabled") and not ExpandView.isOpen() and not AutoBuy.running() -- off: Settings > Update Now starts it
         end,
         Handover = function()
             return { Hidden = not window.Visible, Minimized = window.Minimized }
@@ -127,6 +129,8 @@ return function(launcher)
         end
         closed = true
         ExpandView.close()
+        AutoBuy.unload()
+        Cashier.stop()
         AntiAfk.setEnabled(false)
         Fly.setEnabled(false)
         RangeView.setEnabled(false)
@@ -147,6 +151,7 @@ return function(launcher)
     end
 
     Stats.start()
+    Cashier.start()
     for _, name in ipairs(TABS) do
         local ok, wrong = xpcall(require("Tabs/" .. name), debug.traceback, window, app)
         if not ok then
@@ -223,6 +228,7 @@ return function(launcher)
         Config = Config,
         Logger = Logger,
         Window = window,
+        AutoBuy = AutoBuy,
         BTools = BTools,
         DiceCleaner = DiceCleaner,
         ExpandView = ExpandView,

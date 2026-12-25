@@ -732,8 +732,8 @@ M("TakeDamage", function(self, n)
     local r = R(self, "TakeDamage")
     self.Health = mathmax(0, P(r, "Health") - n)
 end)
-M("LoadAnimation", function()
-    return newInst("Folder")
+M("LoadAnimation", function() -- a track that does nothing
+    return { Play = function() end, Stop = function() end, AdjustSpeed = function() end, Destroy = function() end }
 end)
 M("GetPlayingAnimationTracks", function(self)
     return R(self, "GetPlayingAnimationTracks").tracks or {}

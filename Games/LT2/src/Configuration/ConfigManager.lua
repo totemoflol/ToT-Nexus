@@ -37,6 +37,11 @@ local DEFAULTS = {
     ["game.nofog"] = false,
     ["game.waterwalk"] = false,
     ["game.nowater"] = false,
+    -- Auto Buy tab (Features/AutoBuy.lua)
+    ["buy.items"] = {}, -- { [label] = true }
+    ["buy.amount"] = 1,
+    ["buy.fast"] = false, -- no switch yet (Tabs/Buy.lua)
+    ["buy.open"] = false,
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)
