@@ -388,6 +388,16 @@ function Travel.fly(position, stop)
     return fly(points, stop, false)
 end
 
+-- Blatant: flies along the corridors to the spot (a root position, e.g. the middle of a vent) and stays there in the
+-- air, no landing, until another flight or Travel.land(). True when there.
+function Travel.hover(position, stop)
+    local points = route(position)
+    if stop and stop() then
+        return false
+    end
+    return fly(points, stop, true)
+end
+
 -- Is the character lifted over the beast (or about to be)?
 function Travel.lifted()
     local current = flight

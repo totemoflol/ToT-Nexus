@@ -22,6 +22,9 @@ local Config = require("Configuration/ConfigManager")
 local Facility = require("Game/Facility")
 local Input = require("Game/Input")
 local Alerts = require("Features/Alerts")
+local HideSpots = require("Game/HideSpots")
+local NavGrid = require("Game/NavGrid")
+local NavLinks = require("Game/NavLinks")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Travel = require("Features/Travel")
@@ -802,25 +805,110 @@ function Autofarm.unsafe()
     end
     return lifting or Facility.stat(me(), "Ragdoll") == true or dangerNow()
 end
-local function delayDone(stop)
+--[[
+    Hiding while it waits (owner, 2026-12-25: "when its waiting, make it hide somewhere safe bruh instead of just
+    standing there"): Game/HideSpots picks the place (far from the beast, out of its sight, walled in, by the next
+    computer; a vent in Blatant, where the beast cannot follow). Only a place a survivor can walk to counts (a route is
+    planned to it; a vent is flown into). It goes there by the farm's mode and waits; when the beast comes Close or in
+    Danger by its way to you, or can see you within SEEN studs, that place is left alone for AVOID_FOR s and another
+    is taken.
+]]
+local SEEN = 70 -- studs: seen from closer than this, the hiding place does not hide
+local AVOID_FOR = 25 -- s a place found unsafe is not taken again
+local TRIES = 4 -- places checked for a way there
+local hide = { spot = nil, since = 0, avoid = {} }
+
+local function beastRoot()
+    local beast = Facility.beast()
+    local root = beast and beast ~= me() and Facility.root(beast)
+    return root and root.Position or nil
+end
+
+local function exposed()
+    local reading = Alerts.reading
+    return reading ~= nil and (reading.danger == "Danger" or reading.danger == "Close"
+        or (reading.sees and reading.distance < SEEN))
+end
+
+-- The best hiding place you can get to, or nil.
+local function findHideSpot(near)
+    local root = Facility.root(me())
+    if not root then
+        return nil
+    end
+    local blatant = Config.get("farm.mode") == "Blatant"
+    local list = HideSpots.pick({ from = root.Position, beast = beastRoot(), near = near, vents = blatant, avoid = hide.avoid })
+    NavLinks.ensure(Facility.map())
+    local tried = 0
+    for _, spot in ipairs(list) do
+        if spot.vent then
+            return spot -- flown into; the beast cannot get in
+        end
+        tried += 1
+        local ok, steps = pcall(NavGrid.plan, root.Position, spot.position + Vector3.new(0, 3, 0), { beast = beastRoot() })
+        if ok and steps then
+            return spot
+        end
+        hide.avoid[spot.key] = os.clock() + 120 -- no way there
+        if tried >= TRIES then
+            break
+        end
+    end
+    return nil
+end
+
+local function delayDone(stop, computer)
     local seconds = Config.get("farm.delay") or 0
     if seconds <= 0 then
         return true
     end
     if not waitUntil then
         waitUntil = os.clock() + seconds * (0.75 + math.random() * 0.5)
+        hide.spot = nil -- a new place for every wait
     end
     local left = waitUntil - os.clock()
     if left <= 0 then
+        hide.spot = nil
         return true
     end
+    HideSpots.ensure(Facility.map())
     local reading = Alerts.reading
-    local danger = reading and (reading.danger == "Danger" or reading.danger == "Close")
-    if danger and not hidingWorks() then
-        flee(stop)
+    local beastText = reading and (" (beast: " .. reading.short .. ")") or ""
+    if hide.spot and exposed() and os.clock() - hide.since > 1.5 then
+        hide.avoid[hide.spot.key] = os.clock() + AVOID_FOR
+        Logger.info("Autofarm: hiding place found out, another one")
+        hide.spot = nil
     end
-    say(("Waiting %d s before the next computer%s"):format(math.ceil(left),
-        reading and (" (beast: " .. reading.short .. ")") or ""))
+    if not hide.spot then
+        local ready = HideSpots.ready()
+        if ready then
+            hide.spot = findHideSpot(computer and computer.screen.Position)
+            hide.since = os.clock()
+        end
+    end
+    local spot = hide.spot
+    if spot then
+        local function leave()
+            return stop() or os.clock() >= waitUntil or (exposed() and os.clock() - hide.since > 1.5)
+        end
+        if spot.vent then
+            if not Travel.near(spot.position, 2) then
+                say("Hiding: to a vent" .. beastText)
+                Travel.hover(spot.position, leave)
+            end
+        elseif not Travel.near(spot.position + Vector3.new(0, 3, 0), 3) then
+            say("Hiding: to a place " .. spot.why)
+            Travel.to(spot.position + Vector3.new(0, 3, 0), leave)
+        end
+        say(("Hiding%s, %d s before the next computer%s"):format(spot.vent and " in a vent" or "",
+            math.ceil(math.max(left, 0)), beastText))
+    else
+        if exposed() and not hidingWorks() then
+            flee(stop)
+        end
+        say(("Waiting %d s before the next computer%s"):format(math.ceil(left),
+            HideSpots.ready() and beastText or " (looking for hiding places)"))
+    end
     task.wait(0.25)
     return false
 end
@@ -833,6 +921,7 @@ local function farmLoop()
         return not running or rescuing or not canMove()
     end
     while running do
+        HideSpots.ensure(Facility.map()) -- the floors of a new map are surveyed while the round starts
         local ok, why = canPlay()
         if beastCanPlay() then
             beastStep()
@@ -858,7 +947,7 @@ local function farmLoop()
             local left = Facility.round().computersLeft
             if left and left > 0 then
                 local computer = pickComputer()
-                if computer and not delayDone(stop) then
+                if computer and not delayDone(stop, computer) then
                     continue -- standing safe for a while first; back round the loop so the lift can act
                 elseif computer then
                     hack(computer, stop)

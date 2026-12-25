@@ -135,6 +135,19 @@ function Facility.inMap(map, position)
     return inside(box)
 end
 
+-- The box round the map's parts (20 studs of margin): { low, high }, or nil.
+function Facility.box(map)
+    if not map then
+        return nil
+    end
+    local box = boxCache[map]
+    if not box then
+        box = measure(map)
+        boxCache[map] = box
+    end
+    return box
+end
+
 -- The character's root part while it is alive in the world, or nil.
 function Facility.root(player)
     local character = player.Character
