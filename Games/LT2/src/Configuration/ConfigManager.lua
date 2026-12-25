@@ -35,6 +35,18 @@ local DEFAULTS = {
     ["game.night"] = false,
     ["game.nofog"] = false,
 
+    -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)
+    ["opener.enabled"] = false, -- off at every start
+    ["opener.range"] = 9, -- studs round the character, across the ground
+    ["opener.everywhere"] = false, -- Ignore Range: every chosen gift on the map; off at every start
+    ["opener.showrange"] = true,
+    ["opener.persecond"] = 250, -- presses a second at most
+    ["opener.boxes"] = true, -- also the box a gift turns into
+    ["opener.smart"] = true, -- Features/OpenPace.lua
+    ["opener.shared"] = false, -- also gifts of players who gave this one the Interact permission
+    ["opener.gifts"] = "All Gifts",
+    ["dice.deleteplain"] = false, -- Features/DiceCleaner.lua; off at every start
+
     ["misc.antiafk"] = true,
 
     ["ui.autoupdate"] = true, -- start a new version from GitHub by itself (Loading/VersionWatch)

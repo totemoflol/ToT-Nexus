@@ -160,6 +160,16 @@ local function sendOne(model, target)
     return false, "the game did not hand it over"
 end
 
+-- Asks for one item within reach (its owner may be somebody who allows it: the caller has looked). True: this client moves it now.
+function Items.take(model)
+    local drag, part = remote(), Items.part(model)
+    if not (drag and part) then
+        return false
+    end
+    drag:FireServer(model)
+    return granted(part)
+end
+
 local busy = false
 
 function Items.move(list, targetOf, continue, report)
