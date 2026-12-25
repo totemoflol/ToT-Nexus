@@ -25,6 +25,7 @@ local Runner = require("Features/Runner")
 local Patterns = require("Features/Farming/Patterns")
 local Sprinklers = require("Features/Farming/Sprinklers")
 local Player = require("Game/Player")
+local Clearings = require("Game/Clearings")
 local Fields = require("Game/Fields")
 local Movement = require("Game/Movement")
 local Tokens = require("Game/Tokens")
@@ -266,6 +267,7 @@ end
 
 -- stopAt: an os.clock() after which no further target is started on (returns true).
 local function collectTargets(job, field, radiusOverride, origin, stopAt)
+    Clearings.clear(field) -- it walks straight at what it wants
     local kinds = targetKinds()
     local radius = radiusOverride or math.huge
     local own = radiusOverride == nil or origin ~= nil -- Autofarm's own farming

@@ -131,6 +131,7 @@ return function(launcher)
         Lighting.setEnabled(false)
         AntiAfk.setEnabled(false)
         TaskManager:CancelAll()
+        Travel.land() -- a flight or a hover of a cancelled thread
         NavLinks.clear()
         Config.shutdown()
         window:Destroy()

@@ -529,6 +529,19 @@ do
     }
     W.prices = PRICES
     W.recipes = {} -- more Blender recipes: name -> { Ingredients, Time }
+    W.slots = {
+        Helmet = "Hat",
+        ["Propeller Hat"] = "Hat",
+        ["Beekeeper's Mask"] = "Hat",
+        ["Demon Mask"] = "Hat",
+        ["Bubble Mask"] = "Hat",
+        ["Belt Pocket"] = "Belt",
+        ["Basic Boots"] = "Boots",
+        Pouch = "Bag",
+        Jar = "Bag",
+        Backpack = "Bag",
+        Canister = "Bag",
+    }
     module("ItemPackages", {
         Honey = { HoneyIcon = "rbxassetid://1472135114" },
         GetCost = function(p)
@@ -544,9 +557,11 @@ do
         end,
         Equip = function(p)
             if p.Category == "Accessory" then
-                stats.EquippedAccessories.Hat = p.Type
+                stats.EquippedAccessories[W.slots[p.Type] or "Hat"] = p.Type
             elseif p.Category == "Collector" then
                 stats.EquippedCollector = p.Type
+            elseif p.Category == "Sprinkler" then
+                stats.EquippedSprinkler = p.Type
             end
         end,
         Icon = function(p)
@@ -909,6 +924,10 @@ do
                 return stats.BlenderState
             end
             if name == "BlenderCommand" and a == "StopOrder" then
+                local made = stats.BlenderState
+                if type(made) == "table" and made.Recipe then
+                    stats.Eggs[made.Recipe] = (stats.Eggs[made.Recipe] or 0) + (made.Count or 1)
+                end
                 stats.BlenderState = nil
             end
             return true
@@ -928,7 +947,7 @@ do
     })
     module("BlenderRecipes", {
         Get = function(n)
-            if n == "BlueExtract" then
+            if n == "BlueExtract" and not W.recipes[n] then
                 return {
                     Ingredients = {
                         { Type = "Blueberry", Amount = 50, Category = "Eggs" },
@@ -942,19 +961,7 @@ do
     })
     module("Accessories", {
         Get = function(n)
-            local slot = ({
-                Helmet = "Hat",
-                ["Propeller Hat"] = "Hat",
-                ["Beekeeper's Mask"] = "Hat",
-                ["Demon Mask"] = "Hat",
-                ["Bubble Mask"] = "Hat",
-                ["Belt Pocket"] = "Belt",
-                ["Basic Boots"] = "Boots",
-                Pouch = "Bag",
-                Jar = "Bag",
-                Backpack = "Bag",
-                Canister = "Bag",
-            })[n]
+            local slot = W.slots[n]
             if not slot then
                 error("unknown accessory")
             end

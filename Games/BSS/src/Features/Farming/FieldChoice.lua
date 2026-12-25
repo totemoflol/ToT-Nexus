@@ -81,8 +81,8 @@ end
 -- The field, the line for the tab and the one for the log.
 local function pick(mode)
     local color = mode:match("^Best (%a+) Field$")
-    local bees = Hive.beeCount()
     local power, colors, hive = readHive()
+    local bees = math.max(Hive.beeCount(), hive and hive.bees or 0) -- the stats know them before the hive is claimed
     local ranked = {}
     for _, field in ipairs(power and Data.Fields or {}) do
         if open(field, bees) and (not color or Data.FieldInfo[field].color == color) then

@@ -340,6 +340,10 @@ local function ready()
     end
     if os.clock() - lastCheck >= CHECK_EVERY then
         lastCheck = os.clock()
+        if not Hive.ready() then
+            lastAction = nil
+            return false
+        end
         lastAction = HiveBuilder.nextAction()
         local why = lastAction.kind == "roll" and noJelly()
         if why then

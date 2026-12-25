@@ -1727,6 +1727,313 @@ function SCENES.goal()
     same("Blue Clay Planter", "Sunflower Field")
 end
 
+-- Everything in Combat off (a weak hive): what only a fight drops is no goal. The items and amounts are the ones
+-- of the alt that sat on the Brave Guard, 2026-12-25
+function SCENES.nofights()
+    local AP = SIM.require("Features/Progression/AutoProgression")
+    local Materials = SIM.require("Features/Progression/Materials")
+    local config = SIM.settings("ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.skipworse=false;combat.killvicious=false;combat.killcrab=false;planters.enabled=false")
+    openShop()
+    table.clear(world.badges)
+    world.noMonsters = true
+    world.stats.Badges = { Old = 20 } -- the Blender's gate is open
+    local function cost(honey, items)
+        local list = { { Category = "Honey", Amount = honey } }
+        for name, amount in pairs(items) do
+            table.insert(list, { Type = name, Category = "Eggs", Amount = amount })
+        end
+        return list
+    end
+    world.prices.Accessory["Brave Guard"] = cost(300000, { Stinger = 3 })
+    world.prices.Accessory["Belt Bag"] = cost(440000, { Pineapple = 50, SunflowerSeed = 50, Stinger = 3 })
+    world.prices.Accessory["Elite Blue Guard"] = cost(5e6, { BlueExtract = 3, Blueberry = 50, RoyalJelly = 5, MoonCharm = 15 })
+    local eggs = world.stats.Eggs
+    for name in pairs(eggs) do
+        eggs[name] = 0
+    end
+    for name, amount in pairs({ BlueExtract = 2, Blueberry = 1094, Pineapple = 645, SunflowerSeed = 600, RoyalJelly = 12, MoonCharm = 18 }) do
+        eggs[name] = amount
+    end
+    world.stats.Accessories = { "Pouch" }
+    world.honey.p.Value = 16.7e6
+    world.stats.BlenderState = { Recipe = "Gumdrops", Count = 13, StartTime = world.stats.PlaytimeAtLoad or 0 } -- an order from before
+    world.recipes.Gumdrops = world.recipes.Gumdrops or { Ingredients = { { Type = "Pineapple", Amount = 3 } }, Time = 300 }
+    local shop = SIM.invoke.ItemPackageEvent
+    SIM.invoke.ItemPackageEvent = function(action, package) -- (SHOP does not have it)
+        if action == "Purchase" and package.Type == "Brave Guard" then
+            eggs.Stinger -= 3
+            world.honey.p.Value -= 300000
+            table.insert(world.stats.Accessories, "Brave Guard")
+            return true
+        end
+        return shop(action, package)
+    end
+    config.set("progression.route", { { Type = "Purchase", Data = { "Brave Guard", "Belt Bag", "Elite Blue Guard" }, Craft = true, Continue = true } })
+    local function goal(seconds)
+        SIM.run(seconds)
+        local task = AP.task()
+        SIM.print(task and task.item, "/", (AP.doing()))
+        return task and task.item
+    end
+    local function stinger()
+        for _, row in ipairs(Materials.rows({ Stinger = 3 }, world.stats)) do
+            return row.where, row.reach
+        end
+    end
+    SIM.settings("progression.enabled=true;progression.grind=true")
+    SIM.check("the guard that can be got to is the goal", goal(15) == "Elite Blue Guard")
+    SIM.check("what the Blender does next is not called crafting", AP.doing():find("(BlueExtract is next at the Blender)", 1, true) ~= nil)
+    local where, reach = stinger()
+    SIM.check("where a Stinger comes from, and that it is off", where == "Vicious Bee (off)" and reach == false)
+    config.set("combat.killvicious", true)
+    where, reach = stinger()
+    SIM.check("with Kill Vicious Bee on the cheaper one is", goal(12) == "Brave Guard" and where == "Vicious Bee" and reach == true)
+    config.set("combat.killvicious", false)
+    eggs.Stinger = 3
+    SIM.run(12)
+    SIM.check("with three Stingers in the bag it is bought", SIM.logged("Auto Progression: bought Brave Guard") ~= nil)
+    world.stats.BlenderState = nil
+    SIM.run(25)
+    SIM.check("and the extract is made", SIM.logged("Crafting x1 BlueExtract") ~= nil)
+end
+
+-- A hive nobody owns has 50 open and empty cells, and the bees arrive some time after it was claimed. No egg
+-- before that: it would go onto a bee.
+function SCENES.arriving()
+    local AP = SIM.require("Features/Progression/AutoProgression")
+    local Hive = SIM.require("Game/Hive")
+    local config = SIM.settings("ui.animations=false;hive.autoclaim=false;progression.interval=5;progression.nobasic=true;progression.buildhive=true;hive.rjbudget=500")
+    world.noMonsters = true
+    table.clear(world.badges)
+    local own = workspace.Honeycombs.Hive3
+    local comb, places = {}, {}
+    for y = 1, 2 do
+        for x = 1, 5 do
+            comb["x" .. x] = comb["x" .. x] or {}
+            comb["x" .. x]["y" .. y] = { Type = "Rage", Lvl = 5 }
+        end
+    end
+    world.stats.Honeycomb = comb
+    for _, name in ipairs({ "Basic", "RoyalJelly" }) do
+        world.stats.Eggs[name] = 40
+    end
+    local use = SIM.invoke.ConstructHiveCellFromEgg
+    SIM.invoke.ConstructHiveCellFromEgg = function(x, y, egg, ...)
+        table.insert(places, { x = x, y = y, egg = egg })
+        return use(x, y, egg, ...)
+    end
+    local function cells(fill)
+        for _, cell in ipairs(own.Cells:GetChildren()) do
+            local n = (cell.CellY.Value - 1) * 5 + cell.CellX.Value
+            cell.CellType.Value = fill and n <= 10 and "RageBee" or "Empty"
+            cell.CellLocked.Value = fill and n > 13 or false
+        end
+    end
+    own.Owner.Value = nil
+    cells(false)
+    config.set("progression.route", { { Type = "Bees", Data = 50 }, { Type = "Hive", Data = "Blue - Starter", Bees = 1 } })
+    SIM.settings("progression.enabled=true;hive.hatch=true")
+    SIM.run(12)
+    SIM.check("no hive: nothing is hatched, and it says so", #places == 0 and (AP.status():find("Waiting for your hive", 1, true) ~= nil or OLD))
+    own.Owner.Value = SIM.require("Game/Player").get()
+    SIM.run(20)
+    SIM.check(("claimed, the bees are not there yet: %d open cells and %d eggs used"):format(#Hive.emptyCells(), #places), #Hive.emptyCells() == 50 and #places == 0)
+    cells(true)
+    SIM.run(25)
+    local onBees = 0
+    for _, place in ipairs(places) do
+        onBees += place.egg == "Basic" and place.y <= 2 and 1 or 0
+    end
+    SIM.check(("then the empty cells: %d uses, %d eggs on a bee"):format(#places, onBees), #places >= 3 and onBees == 0 and Hive.beeCount() == 13)
+end
+
+-- One extract is missing: one is made. The order wanted while it was being made is not placed after it (seen in the
+-- game: ten Royal Jelly gone, and the guard they were for waited)
+function SCENES.oneorder()
+    local config = SIM.settings("ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.skipworse=false;progression.buyjelly=true;progression.jellylimit=1000000000;autofarm.enabled=false")
+    openShop()
+    table.clear(world.badges)
+    world.noMonsters = true
+    world.stats.Badges = { Old = 20 }
+    world.recipes.BlueExtract.Time = 25
+    world.slots["Elite Blue Guard"] = "Right Shoulder"
+    local eggs, honey = world.stats.Eggs, world.honey.p
+    for name in pairs(eggs) do
+        eggs[name] = 0
+    end
+    for name, amount in pairs({ BlueExtract = 2, Blueberry = 1000, RoyalJelly = 22, MoonCharm = 18 }) do
+        eggs[name] = amount
+    end
+    world.stats.Accessories = { "Pouch" }
+    honey.Value = 16.7e6
+    world.prices.Eggs.RoyalJelly = function(package)
+        return { Category = "Honey", Amount = 300000 * (package.Amount or 1) }
+    end
+    local shop, bought = SIM.invoke.ItemPackageEvent, 0
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        if action == "Purchase" and package.Type == "RoyalJelly" then
+            honey.Value -= 300000 * package.Amount
+            eggs.RoyalJelly += package.Amount
+            bought += package.Amount
+            return true
+        end
+        return shop(action, package)
+    end
+    local function orders()
+        local count = 0
+        for _, call in ipairs(world.calls) do
+            count += call[1] == "BlenderCommand" and call[2] == "PlaceOrder" and call[3].Recipe == "BlueExtract" and 1 or 0
+        end
+        return count
+    end
+    config.set("progression.route", { { Type = "Purchase", Data = { "Elite Blue Guard" }, Craft = true, Continue = true } })
+    SIM.settings("progression.enabled=true;progression.grind=true")
+    SIM.runUntil(function()
+        return SIM.logged("Purchasing Elite Blue Guard") ~= nil
+    end, 150)
+    SIM.run(10)
+    SIM.check(("%d extract made for the one that was missing"):format(orders()), orders() == 1)
+    SIM.check("the jelly left is enough: none bought", bought == 0)
+    SIM.check("and the guard is bought", SIM.logged("Auto Progression: bought Elite Blue Guard") ~= nil)
+    SIM.check("the stats know that it is worn", world.stats.EquippedAccessories["Right Shoulder"] == "Elite Blue Guard")
+    SIM.check("nothing is ordered for a route that is complete", SIM.require("Features/Progression/Blender").busy() == false)
+
+    -- the goal lacks only jelly: it does not wait for something else in the Blender
+    table.clear(world.stats.Accessories)
+    eggs.BlueExtract, eggs.RoyalJelly, eggs.MoonCharm, bought = 3, 2, 18, 0
+    world.stats.BlenderState = { Recipe = "Gumdrops", Count = 100, StartTime = world.stats.PlaytimeAtLoad + NOW - 90 }
+    SIM.run(20)
+    SIM.check("only jelly missing: bought while the Blender works", bought == 3 and table.find(world.stats.Accessories, "Elite Blue Guard") ~= nil)
+end
+
+-- What is in the Blender counts for what is still to be got (seen in the game: the last Soft Wax was being made, no
+-- Honeysuckle was left for another one, and the goal was a pair of boots that takes 70 Royal Jelly for five minutes)
+function SCENES.making()
+    local AP, JellyShop = SIM.require("Features/Progression/AutoProgression"), SIM.require("Features/Progression/JellyShop")
+    local config = SIM.settings("ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.skipworse=false;progression.buyjelly=true;progression.jellylimit=1000000000;autofarm.enabled=false;planters.enabled=false")
+    openShop()
+    table.clear(world.badges)
+    world.noMonsters = true
+    world.stats.Badges = { Old = 20 }
+    local eggs, honey = world.stats.Eggs, world.honey.p
+    for name in pairs(eggs) do
+        eggs[name] = 0
+    end
+    for name, amount in pairs({ BlueExtract = 2, RedExtract = 2, SoftWax = 1, Honeysuckle = 2, Blueberry = 1000, Strawberry = 700, Pineapple = 600, SunflowerSeed = 550 }) do
+        eggs[name] = amount
+    end
+    world.stats.Accessories = { "Pouch" }
+    honey.Value = 7.4e6
+    world.prices.HiveSlot["Hive Slot"] = 24.05e6
+    world.prices.Accessory["Blue Port-O-Hive"] = { { Category = "Honey", Amount = 12.5e6 }, { Type = "BlueExtract", Category = "Eggs", Amount = 2 }, { Type = "SoftWax", Category = "Eggs", Amount = 2 } }
+    local bought = 0
+    world.prices.Eggs.RoyalJelly = function(package)
+        return { Category = "Honey", Amount = 700000 * (package.Amount or 1) }
+    end
+    local shop = SIM.invoke.ItemPackageEvent
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        if action == "Purchase" and package.Type == "RoyalJelly" then
+            honey.Value -= 700000 * package.Amount
+            eggs.RoyalJelly += package.Amount
+            bought += package.Amount
+            return true
+        elseif action == "Purchase" and package.Type == "Blue Port-O-Hive" then
+            honey.Value -= 12.5e6
+            eggs.BlueExtract -= 2
+            eggs.SoftWax -= 2
+            table.insert(world.stats.Accessories, package.Type)
+            return true
+        end
+        return shop(action, package)
+    end
+    world.recipes.SoftWax.Time = 40
+    world.stats.BlenderState = { Recipe = "SoftWax", Count = 1, StartTime = world.stats.PlaytimeAtLoad + NOW - 90 }
+    config.set("progression.route", { { Type = "Bees", Data = 50 }, { Type = "Purchase", Data = { "Blue Port-O-Hive", "Beekeeper's Boots" }, Craft = true, Continue = true } })
+    SIM.settings("progression.enabled=true;progression.grind=true")
+    SIM.run(15)
+    SIM.print((AP.doing()))
+    SIM.check("the item whose last ingredient is being made stays the goal", AP.task().item == "Blue Port-O-Hive" and AP.doing():find("Missing x1 SoftWax (crafting SoftWax)", 1, true) ~= nil)
+    SIM.runUntil(function()
+        return world.stats.BlenderState == nil
+    end, 60)
+    SIM.run(12)
+    SIM.print((AP.doing()))
+    SIM.check("claimed: it saves for it, no other wax and no jelly", eggs.SoftWax == 2 and AP.doing():find("Saving for Blue Port-O-Hive", 1, true) ~= nil and bought == 0)
+    honey.Value = 13e6
+    SIM.run(12)
+    SIM.check("and buys it", SIM.logged("Auto Progression: bought Blue Port-O-Hive") ~= nil)
+    honey.Value = 10e6
+    SIM.run(12)
+    SIM.print((AP.doing()), JellyShop.status())
+    SIM.check("a hive slot is cheaper than all the jelly for the boots: none bought, and it says why",
+        AP.task().item == "Beekeeper's Boots" and bought == 0 and JellyShop.status():find("the next hive slot or egg comes first: 24.05M honey", 1, true) ~= nil)
+    world.prices.HiveSlot["Hive Slot"] = 500e6
+    SIM.run(12)
+    SIM.check("a dear one is not: jelly for the next order", bought > 0)
+end
+
+-- Solid things in a field, with the places and sizes of the Cactus Field: the arch of the 15 Bee Gate is one box
+-- for the physics and takes a strip of 13 studs off it. What somebody stands on or is held by stays solid.
+function SCENES.archway()
+    local Runner, Player, Fields = SIM.require("Features/Runner"), SIM.require("Game/Player"), SIM.require("Game/Fields")
+    local FIELD = "Cactus Field"
+    local field = world.fields[FIELD]
+    local mk = world.mk
+    world.noMonsters, world.noTokens = true, true
+    world.capacity.p.Value = 1e12
+    table.clear(world.badges)
+    local function solid(parent, name, x, y, z, sx, sy, sz)
+        return (mk("Part", { Name = name, Position = Vector3.new(field[1] + x, field[2] + y, field[3] + z), Size = Vector3.new(sx, sy, sz), Anchored = true, CanCollide = true }, parent))
+    end
+    local function place(name, parent)
+        return parent:FindFirstChild(name) or (mk("Folder", { Name = name }, parent))
+    end
+    local gate = mk("Model", { Name = "15 Bee Gate" }, workspace.Gates)
+    local arch, door = solid(gate, "Frame", -50, 13, 31, 55, 32, 18), solid(gate, "Door", 40, 13, 33, 20, 30, 4)
+    local cactus = solid(place("Body", place("Cactus", place("FieldDecos", workspace))), "Part", -11, 13, 0, 6, 36, 6)
+    local flower = solid(place("Blue Flower 3", place("Misc", workspace.Decorations)), "Part", 20, 4, -10, 6, 5, 6)
+    local stump = solid(place("Stump", workspace.Decorations), "Stump", 62, 3, -30, 8, 20, 8)
+    local hill = solid(place("30BeeZone", workspace.Decorations), "Part", 62, 3, -10, 8, 20, 8)
+    local wall = solid(place("Walls", workspace.Toys["Ant Challenge"]), "Union", -62, 3, -30, 4, 20, 4)
+    local far = solid(gate, "Pole", 0, 13, 120, 5, 30, 5)
+    local config = SIM.settings(("autofarm.fieldchoice=The Field Above;autofarm.field1=%s;autofarm.enabled=true;autofarm.farmtokens=true;autofarm.autosprinkler=false;combat.avoidmobs=false;vars.walkspeedenabled=true;vars.walkspeed=70;autofarm.ignorehoneytokens=false"):format(FIELD))
+    SIM.runUntil(function()
+        return Fields.contains(FIELD, Player.position()) and Runner.status() == "Farming " .. FIELD
+    end, 60)
+    local tokens, behind = {}, 0
+    for i = 1, 8 do -- one after another inside the arch's box
+        local token = mk("Part", { Name = "C", Size = Vector3.new(4, 4, 0.4), Anchored = true, CanCollide = false, Position = Vector3.new(field[1] - 70 + i * 5, field[2] + 1.5, field[3] + 24 + i % 3 * 3) }, world.Collectibles)
+        mk("Decal", { Name = "FrontDecal", Texture = "rbxassetid://1629547638" }, token)
+        table.insert(tokens, token)
+    end
+    local reached = {}
+    SIM.runUntil(function()
+        for index, token in ipairs(tokens) do
+            local me = Player.position()
+            if not reached[index] and Vector3.new(me.X - token.Position.X, 0, me.Z - token.Position.Z).Magnitude < 4 then
+                reached[index] = true
+                behind += 1
+                token:Destroy()
+                tokens[index] = { Position = Vector3.new(1e6, 0, 0) }
+            end
+        end
+        return behind == 8
+    end, 25)
+    SIM.check(("what lies under the arch is fetched: %d of 8"):format(behind), behind == 8)
+    SIM.check("arch, cactus and flower are no obstacle", not arch.CanCollide and not cactus.CanCollide and not flower.CanCollide)
+    SIM.check("the door, the stump, the hill, the walls and what is far away stay", door.CanCollide and stump.CanCollide and hill.CanCollide and wall.CanCollide and far.CanCollide)
+    local other = solid(place("Pumpkin", workspace.FieldDecos), "Part", world.fields["Pumpkin Patch"][1] - field[1], world.fields["Pumpkin Patch"][2] - field[2] + 2, world.fields["Pumpkin Patch"][3] - field[3] + 20, 13, 13, 14)
+    config.set("autofarm.field1", "Pumpkin Patch")
+    SIM.runUntil(function()
+        return Runner.status() == "Farming Pumpkin Patch"
+    end, 60)
+    SIM.run(2)
+    SIM.check("the next field as well, the first one stays clear", not other.CanCollide and not arch.CanCollide)
+    getgenv().AtlasX.Unload()
+    SIM.run(1)
+    SIM.check("unloaded: all solid again", arch.CanCollide and cactus.CanCollide and flower.CanCollide and other.CanCollide)
+end
+
 -- Cheapest First, with the shop of the game: a blue alt that has it all up to the Golden Gushers
 function SCENES.cheapest()
     local AP = SIM.require("Features/Progression/AutoProgression")

@@ -164,7 +164,7 @@ local function ready()
     end
     if os.clock() - lastCheck >= CHECK_EVERY then
         lastCheck = os.clock()
-        pending = possible()
+        pending = Hive.ready() and possible() or nil
     end
     return pending ~= nil
 end

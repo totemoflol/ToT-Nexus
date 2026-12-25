@@ -23,6 +23,8 @@ local function role(player)
         return "Escaped", "Good"
     elseif Facility.stat(player, "Captured") == true then
         return "Frozen", "Caution"
+    elseif not Facility.inRound(player) then -- waits in the lobby while the round runs
+        return "Lobby", nil
     elseif Facility.stat(player, "Ragdoll") == true then
         return "Down", "Caution"
     elseif Facility.stat(player, "CurrentAnimation") == "Typing" then
