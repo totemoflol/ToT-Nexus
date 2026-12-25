@@ -73,6 +73,7 @@ return function(launcher)
     Config.set("fly.enabled", false)
     if not update.From then
         Config.set("dice.deleteplain", false)
+        Config.set("opener.everywhere", false)
         Config.set("opener.enabled", false) -- opened gifts do not come back: only when the player asks for it
     end
     Theme.apply(Config.get("ui.theme"))
@@ -152,6 +153,7 @@ return function(launcher)
     Config.watch("misc.antiafk", AntiAfk.setEnabled)
     Config.watch("opener.enabled", Opener.setEnabled)
     Config.watch("dice.deleteplain", DiceCleaner.setEnabled)
+    Opener.Hold = DiceCleaner.busyHere
     DiceCleaner.OnGolden = function(name)
         window:Notify("Golden " .. name, "It stays. " .. DiceCleaner.stats.golden .. " so far", 8)
     end

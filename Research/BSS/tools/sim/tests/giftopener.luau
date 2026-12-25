@@ -449,6 +449,91 @@ if BUILD == "main" then
     local after = die(SIM.player, at(5, 1), PLAIN)
     SIM.run(4)
     SIM.check("off again: dice stay", not thrown(after))
+
+    -- Ignore Range: two piles far away; with REACH the server takes nothing from afar and its delete button does nothing for dice
+    models:ClearAllChildren()
+    table.clear(granted)
+    local human = SIM.player.Character.HumanoidRootPart
+    local start = human.Position
+    local old = die(SIM.player, Vector3.new(90, 0.75, 0), PLAIN) -- lay there before
+    local other = item("2020CGift_Teal", Vector3.new(66, 0.75, 0), { ItemName = "2020CGift_Teal", Type = "Gift" })
+    giveButton(other)
+    other.Parent = models
+    local pile, made, goldens, far = {}, {}, 0, 0
+    for number = 1, 40 do
+        local base = number <= 20 and Vector3.new(60, 0.75, 0) or Vector3.new(-80, 0.75, 70)
+        local gift = item("2026CGift_Dice", base + Vector3.new(number % 5 * 2, 0, (number % 20) // 5 * 2), { ItemName = "2026CGift_Dice", Type = "Gift" })
+        giveButton(gift)
+        gift.Owner.Value = number % 2 == 0 and friend or SIM.player
+        gift.Parent = models
+        pile[number] = gift
+    end
+    local function takes(model)
+        if REACH and reachOf(model.Main) > REACH then
+            far += 1
+            return false
+        end
+        return true
+    end
+    SIM.invoke.RemoteProxy = function(press)
+        local gift = press.Parent
+        task.delay(0.1, function()
+            if gift.Parent and takes(gift) then
+                local box = item("Box", gift.Main.Position, { PurchasedBoxItemName = "D12", Type = "Loose Item" })
+                box.Owner.Value = gift.Owner.Value
+                gift:Destroy()
+                box.Parent = models
+            end
+        end)
+    end
+    SIM.invoke.ClientInteracted = function(box)
+        task.delay(0.1, function()
+            if box.Parent and takes(box) then
+                local place, who = box.Main.Position, box.Owner.Value
+                table.insert(made, die(who, place, #made % 10 == 0 and GOLD or PLAIN))
+                goldens += #made % 10 == 1 and 1 or 0
+                box:Destroy() -- after the die is there
+            end
+        end)
+    end
+    local buttons = 0
+    mk("RemoteEvent", { Name = "DestroyStructure" }, interaction)
+    SIM.invoke.DestroyStructure = function(model)
+        buttons += 1
+        if not REACH then
+            task.delay(0.1, model.Destroy, model)
+        end
+    end
+    hub.Config.set("opener.gifts", "Dice Gifts")
+    hub.Config.set("dice.deleteplain", true)
+    hub.Config.set("opener.enabled", true)
+    SIM.run(3)
+    SIM.check("far piles are left alone without Ignore Range", #made == 0)
+    hub.Config.set("opener.everywhere", true)
+    local began = os.clock()
+    local function finished()
+        local left = 0
+        for _, model in ipairs(made) do
+            left += model.Parent and model.Main.Position.Y > -100 and 1 or 0
+        end
+        return #made == 40 and left == goldens
+    end
+    local lowest = math.huge
+    SIM.runUntil(function()
+        lowest = math.min(lowest, human.Position.Y)
+        return finished()
+    end, 90)
+    SIM.print(("Ignore Range: %d dice, %d golden, %.0f s, %d presses too far, %d delete buttons"):format(#made, goldens, os.clock() - began, far, buttons))
+    SIM.check("every dice gift is opened and every plain die is gone, the golden ones stay", finished())
+    SIM.check("the die that lay there and the teal gift stay", old.Parent == models and old.Main.Position.Y > -10 and other.Parent == models)
+    SIM.run(5)
+    for _ = 1, 40 do
+        SIM.run(0.1)
+        lowest = math.min(lowest, human.Position.Y)
+    end
+    SIM.check(("the character never follows a die under the map (lowest %.0f)"):format(lowest), lowest > -5)
+    SIM.check(("back where it started (%.0f studs off)"):format((human.Position - start).Magnitude), (human.Position - start).Magnitude < 8)
+    hub.Config.set("opener.enabled", false)
     hub.Stop()
     SIM.run(1)
     SIM.check("closing leaves no window and no circle", not SIM.guis():find("ToTLumber") and select(1, rings()) == 0)

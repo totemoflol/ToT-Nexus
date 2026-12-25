@@ -2,7 +2,7 @@
     Games/LT2/Version.lua (written by Research/build.py)
     The number of Games/LT2/Main.lua. Copies that are running read this file on GitHub and restart into a new
     version (Games/BSS/src/Loading/VersionWatch.lua), so both go to the main branch together.
-    Build: 62805ef367068f60
+    Build: d03a6a0042023e34
 ]]
 
-return "2.0.9"
+return "2.0.11"

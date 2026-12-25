@@ -38,6 +38,7 @@ local DEFAULTS = {
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)
     ["opener.enabled"] = false, -- off at every start
     ["opener.range"] = 9, -- studs round the character, across the ground
+    ["opener.everywhere"] = false, -- Ignore Range: every chosen gift on the map; off at every start
     ["opener.showrange"] = true,
     ["opener.persecond"] = 250, -- presses a second at most
     ["opener.boxes"] = true, -- also the box a gift turns into

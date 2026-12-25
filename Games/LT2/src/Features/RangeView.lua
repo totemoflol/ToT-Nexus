@@ -119,6 +119,16 @@ local function draw()
         return
     end
     local range = Config.get("opener.range")
+    local shown = not (Config.get("opener.everywhere") and Config.get("opener.enabled")) -- no circle while the range does not count
+    if circle.shown ~= shown then
+        circle.shown = shown
+        for _, adornment in ipairs({ circle.fill, circle.edge or circle.fill, circle.pulse or circle.fill }) do
+            adornment.Visible = shown
+        end
+        for _, arc in pairs(circle.arcs) do
+            arc.Visible = shown
+        end
+    end
     local center = Vector3.new(root.Position.X, floorBelow(root, character) + 0.08, root.Position.Z)
     local now = os.clock()
     place(circle.fill, center, range)
