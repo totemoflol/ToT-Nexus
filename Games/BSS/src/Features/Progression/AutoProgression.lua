@@ -63,6 +63,7 @@ local Toys = require("Game/Toys")
 local Blender = require("Features/Progression/Blender")
 local JellyShop = require("Features/Progression/JellyShop")
 local Materials = require("Features/Progression/Materials")
+local TicketShop = require("Features/Progression/TicketShop")
 
 local AutoProgression = {}
 
@@ -683,8 +684,8 @@ end
         reach     the last step the route has come to (its Field, Bees and Codes steps count up to there)
         short     what lacks materials, up to the item saved for: with missing = { { Type, Amount } } and
                   materials = { Type = amount it costs }
-        buy       can be bought now
-        save      lacks only honey
+        buy       can be bought now; tickets: what it still lacks and the ticket shops sell, bought right before
+        save      lacks only honey (and such tickets)
         goal      what is worked on: an entry of `short`, or `save`
         near      true when all the goal's materials can be got to
 ]]
@@ -701,7 +702,8 @@ local function look(route, stats)
             break
         end
         local missing = missingMaterials(entry.price)
-        if #missing > 0 then
+        entry.tickets = #missing > 0 and TicketShop.price(missing) and missing or nil -- bought together with it
+        if #missing > 0 and not entry.tickets then
             entry.missing, entry.materials = missing, amounts(entry.price)
             table.insert(view.short, entry)
         elseif entry.price.honey <= math.max(honeyBudget(), 0) then
@@ -851,6 +853,22 @@ function AutoProgression.shortItems()
         end
     end
     return list
+end
+
+-- The material that keeps `item` out of reach now ("Stinger"), or nil: nothing that is switched on brings it.
+function AutoProgression.outOfReach(item)
+    local view = glance()
+    local stats = view and GameModules.stats()
+    for _, entry in ipairs(stats and view.list or {}) do
+        if entry.item == item and entry.missing then
+            for _, row in ipairs(Materials.rows(entry.materials, stats)) do
+                if not row.reach then
+                    return (string.gsub(row.material, "(%l)(%u)", "%1 %2"))
+                end
+            end
+        end
+    end
+    return nil
 end
 
 -- { [item] = its place } of the open items, in the order they are gone about.
@@ -1370,6 +1388,9 @@ function AutoProgression.cycle()
         setStatus(("Waiting for %d bees"):format(view.gate))
         return done(view.reach)
     elseif view.buy and entry.price.honey <= math.max(honeyBudget(), 0) then -- a hive slot may have come first
+        if entry.tickets and not TicketShop.supply(entry.tickets) then
+            return done(entry.step, entry.item) -- the next pass goes on without them
+        end
         purchase(entry.item, entry.name, entry.category)
         craft(view)
         return done(entry.step, entry.item)
@@ -1424,6 +1445,7 @@ function AutoProgression.init()
         end
     end
     JellyShop.init()
+    TicketShop.init()
     Runner.register({
         Name = "Event Bee",
         Priority = 81, -- a short trip, above the planters (80)

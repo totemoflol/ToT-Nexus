@@ -74,7 +74,7 @@ local WITHOUT = {
     "progression.bestfield", "progression.fieldcolor", "ui.showmissing",
     -- what the script or the window remembers, or a button does
     "autofarm.standspots", "misc.settingsbefore", "sprouts.left", "progression.route", "progression.openstep", "progression.saved",
-    "progression.jellyspent", "autoquest.treatspent", "hive.saved", "hive.savedname", "hive.planedits", "hive.plancells",
+    "progression.jellyspent", "progression.ticketspent", "autoquest.treatspent", "hive.saved", "hive.savedname", "hive.planedits", "hive.plancells",
     "hive.plancounts", "hive.planmode", "hive.rjused", "hive.hidefaces", "hive.autobuild", "ui.width", "ui.height", "ui.folders",
     "ui.windowplace", "ui.buttonspot",
     -- paused for everybody: Configuration/Paused.lua

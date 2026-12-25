@@ -1954,6 +1954,103 @@ function SCENES.oneorder()
     SIM.check("only jelly missing: bought while the Blender works", bought == 3 and table.find(world.stats.Accessories, "Elite Blue Guard") ~= nil)
 end
 
+-- A Belt Bag for 440k that lacks only three Stingers, no hunts: the ticket shop has them. Items, amounts and prices of
+-- the alt it was seen on, 2026-12-25
+function SCENES.tickets()
+    local AP, TicketShop = SIM.require("Features/Progression/AutoProgression"), SIM.require("Features/Progression/TicketShop")
+    local Timeline = SIM.require("Features/Progression/Timeline")
+    local config = SIM.settings("ui.animations=false;hive.rjbudget=0;progression.interval=5;progression.nobasic=false;progression.giftedbasic=false;progression.buildhive=false;progression.skipworse=false;autofarm.enabled=false;planters.enabled=false;combat.killvicious=false")
+    openShop()
+    table.clear(world.badges)
+    world.noMonsters = true
+    world.stats.Badges = { Old = 20 }
+    local eggs, honey = world.stats.Eggs, world.honey.p
+    for name in pairs(eggs) do
+        eggs[name] = 0
+    end
+    for name, amount in pairs({ Ticket = 211, BlueExtract = 2, SoftWax = 3, Pineapple = 682, SunflowerSeed = 645 }) do
+        eggs[name] = amount
+    end
+    world.stats.Accessories = { "Pouch" }
+    honey.Value = 9.2e6
+    local ITEMS = {
+        ["Belt Bag"] = { 440000, Pineapple = 50, SunflowerSeed = 50, Stinger = 3 },
+        ["Mondo Belt Bag"] = { 12.4e6, SoftWax = 1, Pineapple = 150, SunflowerSeed = 150, Stinger = 10 },
+        ["Blue Port-O-Hive"] = { 12.5e6, BlueExtract = 2, SoftWax = 2 },
+    }
+    for name, item in pairs(ITEMS) do
+        local list = { { Category = "Honey", Amount = item[1] } }
+        for material, amount in pairs(item) do
+            if material ~= 1 then
+                table.insert(list, { Type = material, Category = "Eggs", Amount = amount })
+            end
+        end
+        world.prices.Accessory[name] = list
+    end
+    world.prices.Eggs.Stinger = function(package)
+        return { Type = "Ticket", Category = "Eggs", Amount = 10 * (package.Amount or 1) }
+    end
+    local bought, asked, refuse = {}, 0, false
+    SIM.invoke.ItemPackageEvent = function(action, package)
+        local item = ITEMS[package.Type]
+        if action == "Purchase" and package.Type == "Stinger" then
+            asked += 1
+            if refuse then
+                return false
+            end
+            eggs.Ticket -= 10 * package.Amount
+            eggs.Stinger += package.Amount
+            table.insert(bought, "Stinger x" .. package.Amount)
+        elseif action == "Purchase" and item then
+            for material, amount in pairs(item) do
+                if material ~= 1 then
+                    if eggs[material] < amount then
+                        return false
+                    end
+                    eggs[material] -= amount
+                end
+            end
+            honey.Value -= item[1]
+            table.insert(world.stats.Accessories, package.Type)
+            table.insert(bought, package.Type)
+        end
+        return true
+    end
+    local function note(name)
+        for _, row in ipairs(Timeline.build().Rows) do
+            if row.Text == name then
+                return row.Note, row.State
+            end
+        end
+    end
+    config.set("progression.route", { { Type = "Purchase", Data = { "Belt Bag", "Mondo Belt Bag", "Blue Port-O-Hive" }, Craft = true, Continue = true } })
+    SIM.settings("progression.enabled=true")
+    SIM.run(15)
+    SIM.print((AP.doing()), "/", note("Belt Bag"))
+    SIM.check("off, as it comes: no ticket is spent, and the list says why the cheaper ones are passed over",
+        eggs.Ticket == 211 and AP.task().item == "Blue Port-O-Hive" and note("Belt Bag") == "can't get Stinger yet" and note("Mondo Belt Bag") == "can't get Stinger yet")
+
+    SIM.settings("progression.buytickets=true")
+    SIM.run(15)
+    SIM.print(table.concat(bought, ", "), TicketShop.share(), TicketShop.status())
+    SIM.check("on: three Stingers, then the bag", table.concat(bought, ", ") == "Stinger x3, Belt Bag" and eggs.Ticket == 181 and TicketShop.share() == "30 of 50")
+    SIM.check("the next ten are more than may be spent", AP.task().item == "Blue Port-O-Hive" and note("Mondo Belt Bag") == "can't get Stinger yet")
+
+    SIM.settings("progression.ticketlimit=150")
+    SIM.run(12)
+    SIM.print((AP.doing()), TicketShop.share())
+    SIM.check("a higher limit: it saves for the cheaper one, the tickets wait for the honey",
+        AP.task().item == "Mondo Belt Bag" and AP.doing():find("Saving for Mondo Belt Bag", 1, true) ~= nil and eggs.Ticket == 181 and TicketShop.share() == "0 of 150")
+    honey.Value = 12.45e6
+    refuse, asked = true, 0
+    SIM.run(40)
+    SIM.check(("the shop refuses: asked %d time, on with the next"):format(asked), asked == 1 and AP.task().item == "Blue Port-O-Hive")
+    refuse = false
+    SIM.run(45)
+    SIM.print(table.concat(bought, ", "))
+    SIM.check("a minute later again: bought", table.concat(bought, ", ") == "Stinger x3, Belt Bag, Stinger x10, Mondo Belt Bag" and eggs.Ticket == 81 and eggs.Stinger == 0)
+end
+
 -- What is in the Blender counts for what is still to be got (seen in the game: the last Soft Wax was being made, no
 -- Honeysuckle was left for another one, and the goal was a pair of boots that takes 70 Royal Jelly for five minutes)
 function SCENES.making()

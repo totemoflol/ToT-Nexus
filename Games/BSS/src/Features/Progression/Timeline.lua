@@ -139,6 +139,10 @@ function Timeline.build()
 
     -- switched off, or between two passes: the first one open is what comes now
     now = now or open[1] or beside[1]
+    for _, entry in ipairs(open) do -- cheaper than what is worked on, but passed over: why
+        local lacks = entry.Item and now.Place and entry.Place < now.Place and AutoProgression.outOfReach(entry.Item)
+        entry.Note = lacks and ("can't get %s yet"):format(lacks) or entry.Note
+    end
     local rows, finished = done, 0
     for _, row in ipairs(done) do
         finished += row.State == "done" and 1 or 0

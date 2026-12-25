@@ -2172,7 +2172,14 @@ Seen live for the first time: `Games/BSS/Loader.lua` picks the beta for that acc
 Vicious Bee in the field, 2026-12-25, 1.1.14: seen live on BJDHC1 (28 bees, hunts off, 1.1.13): a Vicious Bee (Lvl 8) on the Mountain Top killed the character twice within a minute, a bag of 640k with it (Target nil, so it is no field bug and
 Fight Field Mobs does not see it; a thorn takes 33 health every few seconds). Probably what killed it there on 2026-12-24 at 11:47 too. `Safety.avoided`: a field with a Vicious Bee that has HURT the character (under 70% health beside it) is left
 until that bee is gone, unless the player hunts it (level range, gifted only). It is about the bee that is there, not about dying: the owner's rule that deaths close no field stands. `Autofarm.collectTargets` asks for the field before every
-target now (it went on for up to 40 of them). Offline scene `vicious` (1.1.13 stays there). Live: the same idea patched into the running copy sent it to the Pumpkin Patch and back when the bee had gone; 1.1.14 itself NOT seen with one.
+target now (it went on for up to 40 of them). Offline scene `vicious` (1.1.13 stays there). Live: the same idea patched into the running copy sent it to the Pumpkin Patch and back when the bee had gone; 1.1.14 itself seen the same day (next paragraph).
+
+Materials for tickets, 2026-12-25, 1.1.15 (owner: "its targeting blue port o hive but the next item is belt bag which is 450k"): the Belt Bag lacked only 3 Stingers, which nothing brings with the hunts off. `Features/Progression/TicketShop.lua`
+(Progression > Next Goal > Buy With Tickets, `progression.buytickets`, off by default like Buy Royal Jelly; at most `progression.ticketlimit` = 50 tickets per account, `ticketspent` counts, OWN): what an item itself still lacks and the game sells
+for tickets alone is bought right before the item, when its honey is there and nothing else is missing (`entry.tickets` in `AutoProgression.look`). Tickets are also what event bees cost (Tabby 500). View Progress says why a cheaper item is passed
+over ("can't get Stinger yet", `AutoProgression.outOfReach`). Offline scene `tickets`.
+Live (BJDHC1, 1.1.14, the purchase sent by hand through the running copy): 3 Stingers for 30 tickets from anywhere on the map (211 -> 181), the Belt Bag bought and worn by itself within 20 s. The rule of 1.1.14 was seen with a real Vicious Bee (Lvl 6,
+Cactus Field): left with 56 health and the bag. NOT seen live: the feature itself buying.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".

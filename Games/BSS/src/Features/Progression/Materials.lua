@@ -25,6 +25,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Blender = require("Features/Progression/Blender")
 local JellyShop = require("Features/Progression/JellyShop")
+local TicketShop = require("Features/Progression/TicketShop")
 local Safety = require("Features/Farming/Safety")
 local Data = require("Game/Data")
 local GameModules = require("Game/GameModules")
@@ -103,11 +104,25 @@ end
 -- Reads game modules: only from loops, never while the tabs are built. What a field gives comes
 -- first, then what is missing most.
 function Materials.rows(materials, stats)
-    local rows = {}
-    for material, missing in pairs(Blender.shortages(materials, stats)) do
+    local rows, forTickets = {}, {}
+    local short, names = Blender.shortages(materials, stats), {}
+    for material in pairs(short) do
+        table.insert(names, material)
+    end
+    table.sort(names)
+    for _, material in ipairs(names) do
+        local missing = short[material]
         if not Blender.craftable(material) then
             local field = fieldFor(material)
             local source, brings = elsewhere(material)
+            if materials[material] and not field and TicketShop.on() then -- what the item itself takes, all of it together
+                table.insert(forTickets, { Type = material, Amount = missing })
+                if TicketShop.price(forTickets) then
+                    source, brings = "tickets", true
+                else
+                    table.remove(forTickets)
+                end
+            end
             local vial = string.find(material, "Vial$") ~= nil
             local have = GameModules.itemCount(material)
             table.insert(rows, {

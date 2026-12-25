@@ -43,7 +43,7 @@ if ANSWER == "start" then
     SIM.check("it farms the best field for the bees", config.get("autofarm.enabled") == true and config.get("autofarm.fieldchoice") == "Best For My Bees")
     SIM.check("the blue route", config.get("progression.enabled") == true and config.get("progression.preset") == "Blue - Tide Popper")
     SIM.check("no quests, as asked", config.get("autoquest.enabled") == false and config.get("autoquest.farm") == false)
-    SIM.check("nothing that rolls or deletes", config.get("hive.rjbudget") == 0 and config.get("hive.autobuild") == false and config.get("progression.buyjelly") == false)
+    SIM.check("nothing that rolls or deletes", config.get("hive.rjbudget") == 0 and config.get("hive.autobuild") == false and config.get("progression.buyjelly") == false and config.get("progression.buytickets") == false)
 elseif ANSWER == "myself" then
     press("I Do It Myself")
     SIM.check("nothing is switched on", config.get("autofarm.enabled") == false and config.get("progression.enabled") == false)

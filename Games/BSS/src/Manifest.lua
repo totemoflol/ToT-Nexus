@@ -87,6 +87,7 @@ return {
     "Features/Progression/JellyShop",
     "Features/Progression/Materials",
     "Features/Progression/Route",
+    "Features/Progression/TicketShop",
     "Features/Progression/Timeline",
     "Features/Quests/AntChallenge",
     "Features/Quests/AutoQuest",
