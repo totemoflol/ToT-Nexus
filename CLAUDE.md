@@ -199,7 +199,12 @@ picks, the rest of the circle only after (faint markers); pacing learns after 3 
 the box after the hand opening): maybe the server's per-item time; not read further.
 Measured live 2026-12-25 (BJDHC1, by hand through Superbia, no script): the server gives the client the physics of ONE item at a time (a second ClientIsDragging takes the
 first back) and only within about 38 studs of the character (lost at 38.5). An item carried farther falls back to the server and flies on with its speed. The game's reach is 9 studs; a server check of
-the distance is not known. Never touch the save slot: `LoadSaveClient` kicks and logs "Exploit" when its value is changed. No game script kicks for idling, so the
+the distance is not known. Never touch the save slot: `LoadSaveClient` kicks and logs "Exploit" when its value is changed.
+Item teleport, measured live 2026-12-25 (BJDHC1, one teal gift): `ClientIsDragging:FireServer(item)` gives the client the item in 30-65 ms when the item is
+near the character (granted at 4 and 17 studs, refused at 60; the limit is probably the 38 above) and the client keeps it about 1.75 s after the call. In that
+time `item:PivotTo(anywhere)` sticks on the server: 10, 60 and about 150 studs, the gift stayed after the server took it back. The server judges the distance
+at the call only, with its own positions. So "tp to the gift": set the character's root CFrame beside the item (no tween: it can fling trucks), drag call, PivotTo,
+root CFrame back; the whole round took about 0.15 s plus the wait, and the character's teleports were not sent back (one try each way, no kick). No game script kicks for idling, so the
 long-session disconnect is Roblox's 20 minutes (Anti AFK: Idled + a click every 4 min).
 Seen live 2026-12-25: 1.0.3 loads from main, the circle's six parts lie on the floor at the feet (y 0.18 on a floor at 0.1). The owner ran the opener himself on teal
 gifts (one at a time, his report). NOT run in the game: Smart Pacing (1.0.5, rebuilt in 1.0.7), reach first (1.0.6), the markers, the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
