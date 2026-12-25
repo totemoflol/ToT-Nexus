@@ -285,7 +285,10 @@ local function hide(target, stop)
             local safe = Config.get("farm.hiderange") + HIDE_MARGIN
             if beast and os.clock() - shown > 0.25 then -- the status says how far it is, so you see when it comes out
                 shown = os.clock()
-                say(("Hiding %s: beast %d studs away (out at %d)"):format(where, math.floor(across(beast, down)), safe))
+                local here, there = across(beast, down), across(beast, target)
+                say(there < here and there < safe
+                    and ("Hiding %s: beast %d studs from the computer (out at %d)"):format(where, math.floor(there), safe)
+                    or ("Hiding %s: beast %d studs away (out at %d)"):format(where, math.floor(here), safe))
             end
             if not beast or (across(beast, down) >= safe and across(beast, target) >= safe) then
                 calm = calm or os.clock()

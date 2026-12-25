@@ -109,7 +109,11 @@ end
 ]]
 local SENT_BACK = 30 -- studs off the flight's own spot after a physics step = the game put the character elsewhere
 local MAX_FRAME = 0.1 -- s of flight per frame at most
-local ROUND = 3 -- studs: corners of a route are rounded off over this much on each side
+local ROUND = 5 -- studs: corners of a route are rounded off over this much on each side
+local CURVE_POINTS = 8 -- pieces of each rounded corner
+local EASE_IN = 0.3 -- s from the slowest to full speed when a flight starts
+local EASE_OUT = 4 -- studs before the end where it slows down
+local SLOWEST = 0.3 -- of the speed, at the start and the very end
 local TURN = 10 -- how fast the facing follows the way it flies (per second, exponential)
 
 local flight = nil -- the flight while one runs or holds: see startFlight
@@ -160,8 +164,8 @@ local function rounded(points)
             table.insert(out, corner)
         else
             local p0, p2 = corner - into.Unit * r, corner + outOf.Unit * r
-            for k = 0, 4 do
-                local t = k / 4
+            for k = 0, CURVE_POINTS do
+                local t = k / CURVE_POINTS
                 table.insert(out, p0 * (1 - t) ^ 2 + corner * (2 * (1 - t) * t) + p2 * t ^ 2)
             end
         end
@@ -196,6 +200,11 @@ local function drive(current)
         return
     end
     local path, at = current.path, current.at
+    -- ease in and out (smoothstep), so it does not jump from standing to full speed or stop dead
+    local started = math.clamp((now - current.began) / EASE_IN, 0, 1)
+    local left = math.clamp((current.total - current.along) / EASE_OUT, 0, 1)
+    local ease = math.min(started * started * (3 - 2 * started), math.sqrt(left))
+    speed *= SLOWEST + (1 - SLOWEST) * ease
     current.along = math.min(current.total, current.along + speed * dt)
     local i = current.segment
     while i < #path - 1 and at[i + 1] <= current.along do
@@ -230,7 +239,7 @@ local function setPath(current, points)
         table.insert(at, 0)
     end
     current.path, current.at, current.total = path, at, at[#at]
-    current.along, current.segment, current.last = 0, 1, os.clock()
+    current.along, current.segment, current.last, current.began = 0, 1, os.clock(), os.clock()
 end
 
 local function startFlight(root, human)
