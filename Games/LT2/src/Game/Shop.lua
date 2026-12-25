@@ -11,7 +11,7 @@
 
         Shop.list() -> { { id, label, name, price, kind } } sorted by label; what was seen once stays in it while the shelf is empty
         Shop.byLabel(label)    Shop.onShelf(id) -> model, store: a free one, or nil
-        Shop.stores() -> { { model, counter, folder } }    Shop.hours(store) -> "07:00", "19:00", open now; or nil
+        Shop.stores() -> { { model, counter, folder } }    Shop.hours(store) -> "07:00", "19:00", open now; or nil    Shop.isOpen(store)    Shop.storeName(store)
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -168,6 +168,16 @@ function Shop.hours(store)
     end
     local now = World.clock() * 60
     return clock(from.Value), clock(to.Value), now >= from.Value and now < to.Value
+end
+
+function Shop.isOpen(store)
+    local _, _, open = Shop.hours(store)
+    return open ~= false
+end
+
+-- "FurnitureStore" -> "Furniture Store"
+function Shop.storeName(store)
+    return (store.model.Name:gsub("(%l)(%u)", "%1 %2"))
 end
 
 Shop.commas = commas

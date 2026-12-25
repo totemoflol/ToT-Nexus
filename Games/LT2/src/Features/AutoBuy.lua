@@ -297,7 +297,7 @@ local function meet(mine, store)
     return mine.going
 end
 
--- The next box for this store (nil: any store). Nothing: nil, and whether it is for the money.
+-- The next box for this store (nil: any store). Nothing: nil, and why: "money", "closed" and that store, or nothing (the shelf is empty).
 local function pick(mine, store, round, budget)
     local now = os.clock()
     local except = {}
@@ -307,18 +307,20 @@ local function pick(mine, store, round, budget)
     for _, entry in ipairs(round) do
         except[entry.model] = true
     end
-    local dear = false
+    local why, shut = nil, nil
     for _, want in ipairs(mine.wants) do
         if want.left > 0 and want.item.price > budget then
-            dear = true
+            why = why or "money"
         elseif want.left > 0 then
             local model, where = Shop.onShelf(want.item.id, except)
-            if model and (not store or where.model == store.model) then
+            if model and not Shop.isOpen(where) then -- its cashier does not notice anybody then (live)
+                why, shut = "closed", where
+            elseif model and (not store or where.model == store.model) then
                 return want, model, where
             end
         end
     end
-    return nil, dear
+    return nil, why, shut
 end
 
 -- Lays boxes on one store's counter. Returns the store, what lies there, and why there is no more.
@@ -327,7 +329,7 @@ local function fill(mine)
     while mine.going and mine.body.Alive() and #round < ROUND and not (began and os.clock() - began > FILL) do
         local want, model, where = pick(mine, store, round, money() - owed)
         if not want then
-            return store, round, model and "money" or "empty"
+            return store, round, model or "empty", where
         elseif not meet(mine, where) then
             break
         end
@@ -365,7 +367,7 @@ local function carrier(mine)
             finish(mine, "Your character died")
             break
         end
-        local store, round, why = fill(mine)
+        local store, round, why, shut = fill(mine)
         if #round > 0 then
             mine.empty = nil
             if mine.going then
@@ -388,6 +390,9 @@ local function carrier(mine)
             end
         elseif why == "money" then
             finish(mine, "Out of money")
+        elseif why == "closed" then
+            local from, to = Shop.hours(shut)
+            finish(mine, ("%s is closed, it is open from %s to %s"):format(Shop.storeName(shut), from, to))
         elseif why == "empty" then
             local left = 0
             for _, want in ipairs(mine.wants) do
