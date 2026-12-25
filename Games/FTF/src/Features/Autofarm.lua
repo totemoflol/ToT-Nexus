@@ -134,18 +134,12 @@ local function byDistance(list, position, at)
     return list
 end
 
--- Stands in the trigger, presses E and waits for done(). Returns true, or false and why. interrupt (optional) is
--- asked every frame on the way and while it works: true = break off now, why "beast".
-local function useTrigger(trigger, done, stop, limit, interrupt)
-    local function beast()
-        return interrupt ~= nil and interrupt()
-    end
-    if not Travel.to(trigger.Position, function()
-        return stop() or beast()
-    end) then
-        if beast() then
-            return false, "beast"
-        end
+local waitOutBeast -- set below: over the trigger out of the beast's reach until it is gone, then down onto it
+
+-- Stands in the trigger, presses E and waits for done(). Returns true, or false and why. The beast is waited out
+-- above the trigger (Blatant + Avoid Beast), the time up there does not count against `limit`.
+local function useTrigger(trigger, done, stop, limit)
+    if not Travel.to(trigger.Position, stop) then
         return false, stop() and "stopped" or "could not get there"
     end
     local player = me()
@@ -153,10 +147,10 @@ local function useTrigger(trigger, done, stop, limit, interrupt)
     while Facility.stat(player, "OnTrigger") ~= true do
         if stop() then
             return false, "stopped"
-        elseif beast() then
-            return false, "beast"
         end
-        if os.clock() - started > 1.5 then
+        if waitOutBeast(trigger, stop) then
+            started = os.clock()
+        elseif os.clock() - started > 1.5 then
             -- standing in it already gives no new touch: out and in again
             Travel.step(trigger.Position + Vector3.new(0, 0, 5))
             Travel.step(trigger.Position)
@@ -174,10 +168,13 @@ local function useTrigger(trigger, done, stop, limit, interrupt)
     while not done() do
         if stop() then
             return false, "stopped"
-        elseif beast() then
-            return false, "beast"
         elseif os.clock() - began > limit then
             return false, "took too long"
+        end
+        local up = os.clock()
+        if waitOutBeast(trigger, stop) then
+            began += os.clock() - up
+            lastPress = 0 -- press again as soon as it stands in the trigger
         end
         Travel.hold(trigger.Position)
         local timing = Facility.timing(player)
@@ -247,16 +244,20 @@ local function flee(stop)
 end
 
 --[[
-    Blatant with Avoid Beast: when the beast comes within range (on the way along the corridors or at a computer, asked
-    every frame), straight up into the ceiling, onto the roof over the character (or into the air where there is
-    none, Travel.hideSpot), instead of a long flight across the map to another computer. It stays up there, however
-    long, until the beast is Hide Range + HIDE_MARGIN studs (across the ground) from where it hid and from where it is going, for
-    HIDE_CALM s; then straight back down to where it hid from, and the caller goes on to the same computer: never to
-    another one because of the beast (owner, 2026-12-25). True then; false only when stop() (round over, switched
-    off, frozen ...) or there is no character.
+    Beast lift (Blatant with Avoid Beast; owner, 2026-12-25: "it tweens up and continues on the route and once it gets far
+    enough it goes back down, it doesnt have to tween so high, aslong as the beast cant reach u"). Watched every frame:
+    the beast within Hide Range (across the ground) starts it, HIDE_MARGIN studs further for HIDE_CALM s ends it. While
+    it lasts the root is kept above the beast's reach, measured from the beast itself every frame: the top of its body
+    + its jump (its own Humanoid) + REACH_MARGIN + 3 (the root to the feet). On a floor below it that is no lift at all,
+    on a crate it is more. Every flight rises that far and goes on along its route (Travel.liftFor), and comes down
+    when it ends; at a computer or an exit it goes straight up over the trigger, waits, comes down and goes on. It never
+    goes to another computer because of the beast (owner). The earlier version hid on the roof and waited there.
 ]]
-local HIDE_MARGIN = 10 -- studs past Hide Range (`farm.hiderange`, 40) before coming out, so it does not hide again at once
+local HIDE_MARGIN = 10 -- studs past Hide Range (`farm.hiderange`, 40) before coming down, so it does not go up again at once
 local HIDE_CALM = 1 -- s the beast has to stay that far
+local REACH_MARGIN = 7 -- studs over the beast's jump that its hammer is assumed to reach: NOT measured, a guess
+local FEET = 3 -- studs from the root down to the feet (R6)
+local lifting, calmSince, liftRootY, liftStatus, liftShown = false, nil, nil, nil, 0
 
 local function hidingWorks()
     return Config.get("farm.mode") == "Blatant" and Config.get("farm.avoid")
@@ -266,50 +267,63 @@ local function across(a, b)
     return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude
 end
 
-local function hide(target, stop)
-    local down = myPosition()
-    local up, kind = Travel.hideSpot()
-    if not up or not down then
-        return false
-    end
-    local where = kind == "roof" and "in the ceiling" or "up in the air"
-    say("Beast close: " .. where)
-    Logger.info(("Autofarm: beast close, hiding %d studs up (%s)"):format(math.floor(up.Y - down.Y), kind))
-    Autofarm.hidden += 1
-    local calm, shown = nil, 0
-    while not stop() do
-        if not Travel.holding(up) and not Travel.hide(up, stop) then
-            task.wait(0.1) -- the flight up broke off (the game moved the character): again from where it is
+local function watchBeast()
+    local beast = Facility.beast()
+    local character = beast and beast ~= me() and beast.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local mine = myPosition()
+    local was = lifting
+    if not (running and hidingWorks() and root and mine) then
+        lifting, calmSince = false, nil
+    else
+        local range, away = Config.get("farm.hiderange"), across(root.Position, mine)
+        if away < range then
+            lifting, calmSince = true, nil
+        elseif lifting and away >= range + HIDE_MARGIN then
+            calmSince = calmSince or os.clock()
+            if os.clock() - calmSince >= HIDE_CALM then
+                lifting, calmSince = false, nil
+            end
         else
-            local beast = beastAt()
-            local safe = Config.get("farm.hiderange") + HIDE_MARGIN
-            if beast and os.clock() - shown > 0.25 then -- the status says how far it is, so you see when it comes out
-                shown = os.clock()
-                local here, there = across(beast, down), across(beast, target)
-                say(there < here and there < safe
-                    and ("Hiding %s: beast %d studs from the computer (out at %d)"):format(where, math.floor(there), safe)
-                    or ("Hiding %s: beast %d studs away (out at %d)"):format(where, math.floor(here), safe))
+            calmSince = nil
+        end
+        if lifting then
+            local ok, box, size = pcall(character.GetBoundingBox, character)
+            local top = ok and box.Position.Y + size.Y / 2 or root.Position.Y + 3
+            local human = character:FindFirstChildOfClass("Humanoid")
+            local jump = 7.2
+            if human then
+                jump = human.UseJumpPower and human.JumpPower ^ 2 / (2 * workspace.Gravity) or human.JumpHeight
             end
-            if not beast or (across(beast, down) >= safe and across(beast, target) >= safe) then
-                calm = calm or os.clock()
-                if os.clock() - calm >= HIDE_CALM then
-                    say("Beast gone, going on")
-                    Travel.tween(down, stop) -- straight back down, then on along the corridors
-                    return not stop()
-                end
-            else
-                calm = nil
+            liftRootY = top + jump + REACH_MARGIN + FEET
+            if os.clock() - liftShown > 0.25 then
+                liftShown = os.clock()
+                say(("Above the beast: %d studs away (down at %d)"):format(math.floor(away), range + HIDE_MARGIN))
             end
-            RunService.Heartbeat:Wait() -- every frame
         end
     end
-    Travel.land() -- no hovering left behind
-    return false
+    if lifting and not was then
+        liftStatus = Autofarm.status
+        Autofarm.hidden += 1
+        Logger.info(("Autofarm: beast close, up out of its reach (root at y %d)"):format(math.floor(liftRootY or 0)))
+    elseif was and not lifting then
+        say(liftStatus or "Going on")
+    end
 end
 
--- Blatant with Avoid Beast: break off a trip or a hack the moment the beast is within range.
-local function beastInterrupt()
-    return hidingWorks() and beastTooClose()
+Travel.liftFor = function(spot)
+    if not lifting or not liftRootY then
+        return 0
+    end
+    return math.max(0, liftRootY - spot.Y)
+end
+
+waitOutBeast = function(trigger, stop)
+    if not lifting then
+        return false
+    end
+    Travel.tween(trigger.Position, stop) -- holds over the trigger, lifted, and lands on it when the beast is gone
+    return true
 end
 
 -- No computer is needed any more (ComputersLeft 0): seen live 2026-12-25, the farmer went on typing at a computer that
@@ -325,21 +339,10 @@ local function hack(computer, stop)
     end)
     for _, trigger in ipairs(triggers) do
         if not taken(trigger) then
-            local ok, why
-            local hidden
-            repeat
-                say("Hacking a computer")
-                ok, why = useTrigger(trigger, function()
-                    return hackedState(computer.model) or allDone() or (not hidingWorks() and beastTooClose())
-                end, stop, HACK_LIMIT, beastInterrupt)
-                hidden = false
-                if why == "beast" then
-                    hidden = hide(trigger.Position, stop) -- true: the beast went away, on to this computer
-                    if not hidden then
-                        return false -- stopped: not this computer's fault, it is not skipped
-                    end
-                end
-            until not hidden
+            say("Hacking a computer")
+            local ok, why = useTrigger(trigger, function()
+                return hackedState(computer.model) or allDone() or (not hidingWorks() and beastTooClose())
+            end, stop, HACK_LIMIT)
             if ok and hackedState(computer.model) then
                 Autofarm.hacked += 1
                 Logger.info("Autofarm: computer hacked")
@@ -370,56 +373,63 @@ local function exitOpen(model)
     return false
 end
 
-local function escape(stop)
+-- Opens an exit itself (owner, 2026-12-25: "so it doesnt rely on anyone for door opening") and, with `through`, escapes
+-- through it. An open exit is used as it is; otherwise the nearest one whose trigger is free, never waiting at an
+-- exit somebody else is opening (its trigger is gone meanwhile, its light yellow).
+local function escape(stop, through)
     local mine = myPosition()
-    local exits = {}
-    for _, exit in ipairs(Facility.exits(Facility.map())) do
-        if (skipped[exit.model] or 0) < os.clock() then
-            table.insert(exits, exit)
-        end
-    end
-    if #exits == 0 or not mine then
-        say("No exit found")
+    if not mine then
         return
     end
-    table.sort(exits, function(a, b) -- an open one first, then the nearest
-        if a.open ~= b.open then
-            return a.open
+    local open, closed = nil, nil
+    for _, exit in ipairs(Facility.exits(Facility.map())) do
+        if (skipped[exit.model] or 0) < os.clock() then
+            local distance = (exit.part.Position - mine).Magnitude
+            if exit.open then
+                if not open or distance < open.distance then
+                    open = { exit = exit, distance = distance }
+                end
+            else
+                local trigger = Facility.triggers(exit.model, "ExitDoorTrigger")[1]
+                if trigger and not taken(trigger) and (not closed or distance < closed.distance) then
+                    closed = { exit = exit, distance = distance, trigger = trigger }
+                end
+            end
         end
-        return (a.part.Position - mine).Magnitude < (b.part.Position - mine).Magnitude
-    end)
-    local exit = exits[1]
-    if not exit.open then
-        local trigger = Facility.triggers(exit.model, "ExitDoorTrigger")[1]
-        if not trigger then
-            say("Waiting for an exit")
-            return
-        end
+    end
+    if not open and not closed then
+        say("Waiting for an exit")
+        return
+    end
+    if not open then
+        local exit, trigger = closed.exit, closed.trigger
         say("Opening the exit")
         opened[exit.model] = trigger.Position
         local ok, why = useTrigger(trigger, function()
             return exitOpen(exit.model)
-        end, stop, OPEN_LIMIT, beastInterrupt)
-        if why == "beast" then
-            hide(trigger.Position, stop) -- then the next pass tries this exit again
-            return
-        elseif not ok then
+        end, stop, OPEN_LIMIT)
+        if not ok then
             Logger.info("Autofarm: exit not opened, " .. why)
             if why ~= "stopped" then
                 skipped[exit.model] = os.clock() + UNREACHABLE_FOR
             end
             return
         end
+        Logger.info("Autofarm: exit opened")
+        open = { exit = exit }
     end
+    if not through then
+        say("All computers done, an exit is open")
+        return
+    end
+    local exit = open.exit
     local area = Facility.exitArea(exit.model)
     if area then
         say("Escaping")
         local inside = opened[exit.model] or exit.part.Position -- where the exit was opened from, else its light
-        Travel.to(area.Position, function()
-            return stop() or beastInterrupt()
-        end)
-        if stop() or beastInterrupt() then
-            return -- the next pass hides first
+        Travel.to(area.Position, stop)
+        if stop() or lifting then
+            return -- the next pass waits the beast out first
         end
         -- The server counts an escape on a touch of ExitArea. Landed inside it after a flight and standing still, it
         -- was not counted (live 2026-12-25, twice): so a few studs back towards the inside on foot, then through it.
@@ -429,7 +439,8 @@ local function escape(stop)
             away = away.Magnitude > 0.5 and away.Unit or -area.CFrame.LookVector
             local function walk(point, seconds)
                 local started = os.clock()
-                while os.clock() - started < seconds and Facility.stat(me(), "Escaped") ~= true and not stop() do
+                while os.clock() - started < seconds and Facility.stat(me(), "Escaped") ~= true and not stop()
+                    and not lifting do
                     human:MoveTo(Vector3.new(point.X, root.Position.Y, point.Z))
                     if Vector3.new(point.X - root.Position.X, 0, point.Z - root.Position.Z).Magnitude < 1.5 then
                         return
@@ -496,30 +507,23 @@ local function farmLoop()
             Travel.land() -- a hover from hiding is not left on while the round is over, you are frozen ...
             say(why)
             task.wait(0.5)
-        elseif hidingWorks() and beastTooClose() then -- whatever it is doing: waiting, escaping, done
-            hide(myPosition(), stop)
+        elseif lifting then -- whatever it is doing between tasks: up out of reach until the beast is gone
+            Travel.tween(myPosition(), stop)
         else
             local left = Facility.round().computersLeft
             if left and left > 0 then
                 local computer = pickComputer()
                 if computer then
                     hack(computer, stop)
-                elseif beastTooClose() then
-                    if hidingWorks() then
-                        hide(myPosition(), stop)
-                    else
-                        flee(stop)
-                    end
+                elseif beastTooClose() and not hidingWorks() then
+                    flee(stop)
                 else
                     say(beastAt() and Config.get("farm.avoid") and "Waiting: the beast is by every computer left" or "No free computer")
                     task.wait(0.5)
                 end
-            elseif Config.get("farm.escape") then
-                escape(stop)
-                task.wait(0.3)
             else
-                say("All computers done")
-                task.wait(0.5)
+                escape(stop, Config.get("farm.escape")) -- an exit is opened either way, walked through only with the switch
+                task.wait(0.3)
             end
         end
     end
@@ -529,7 +533,10 @@ function Autofarm.setEnabled(on)
     running = on
     TaskManager:Cancel("autofarm")
     Travel.land() -- the cancelled thread may have been in the middle of a flight
+    lifting, calmSince = false, nil
+    TaskManager:Cancel("autofarm.beast")
     if on then
+        TaskManager:Add("autofarm.beast", RunService.Heartbeat:Connect(watchBeast))
         if not Input.available() then
             Logger.warn("Autofarm: VirtualInputManager is not there on this executor, E cannot be pressed")
         end

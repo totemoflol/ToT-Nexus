@@ -455,7 +455,7 @@ MODULES["Configuration/Version"] = function(...)
     Games/FTF/Version.lua (written by Research/build.py)
     The number of Games/FTF/Main.lua. Copies that are running read this file on GitHub and restart into a new
     version (Games/BSS/src/Loading/VersionWatch.lua), so both go to the main branch together.
-    Build: 6c81974c96b55c17
+    Build: 2b476fb4c26d2f1d
 ]]
 
 return "1.0.13"
@@ -1581,18 +1581,12 @@ local function byDistance(list, position, at)
     return list
 end
 
--- Stands in the trigger, presses E and waits for done(). Returns true, or false and why. interrupt (optional) is
--- asked every frame on the way and while it works: true = break off now, why "beast".
-local function useTrigger(trigger, done, stop, limit, interrupt)
-    local function beast()
-        return interrupt ~= nil and interrupt()
-    end
-    if not Travel.to(trigger.Position, function()
-        return stop() or beast()
-    end) then
-        if beast() then
-            return false, "beast"
-        end
+local waitOutBeast -- set below: over the trigger out of the beast's reach until it is gone, then down onto it
+
+-- Stands in the trigger, presses E and waits for done(). Returns true, or false and why. The beast is waited out
+-- above the trigger (Blatant + Avoid Beast), the time up there does not count against `limit`.
+local function useTrigger(trigger, done, stop, limit)
+    if not Travel.to(trigger.Position, stop) then
         return false, stop() and "stopped" or "could not get there"
     end
     local player = me()
@@ -1600,10 +1594,10 @@ local function useTrigger(trigger, done, stop, limit, interrupt)
     while Facility.stat(player, "OnTrigger") ~= true do
         if stop() then
             return false, "stopped"
-        elseif beast() then
-            return false, "beast"
         end
-        if os.clock() - started > 1.5 then
+        if waitOutBeast(trigger, stop) then
+            started = os.clock()
+        elseif os.clock() - started > 1.5 then
             -- standing in it already gives no new touch: out and in again
             Travel.step(trigger.Position + Vector3.new(0, 0, 5))
             Travel.step(trigger.Position)
@@ -1621,10 +1615,13 @@ local function useTrigger(trigger, done, stop, limit, interrupt)
     while not done() do
         if stop() then
             return false, "stopped"
-        elseif beast() then
-            return false, "beast"
         elseif os.clock() - began > limit then
             return false, "took too long"
+        end
+        local up = os.clock()
+        if waitOutBeast(trigger, stop) then
+            began += os.clock() - up
+            lastPress = 0 -- press again as soon as it stands in the trigger
         end
         Travel.hold(trigger.Position)
         local timing = Facility.timing(player)
@@ -1694,16 +1691,20 @@ local function flee(stop)
 end
 
 --[[
-    Blatant with Avoid Beast: when the beast comes within range (on the way along the corridors or at a computer, asked
-    every frame), straight up into the ceiling, onto the roof over the character (or into the air where there is
-    none, Travel.hideSpot), instead of a long flight across the map to another computer. It stays up there, however
-    long, until the beast is Hide Range + HIDE_MARGIN studs (across the ground) from where it hid and from where it is going, for
-    HIDE_CALM s; then straight back down to where it hid from, and the caller goes on to the same computer: never to
-    another one because of the beast (owner, 2026-12-25). True then; false only when stop() (round over, switched
-    off, frozen ...) or there is no character.
+    Beast lift (Blatant with Avoid Beast; owner, 2026-12-25: "it tweens up and continues on the route and once it gets far
+    enough it goes back down, it doesnt have to tween so high, aslong as the beast cant reach u"). Watched every frame:
+    the beast within Hide Range (across the ground) starts it, HIDE_MARGIN studs further for HIDE_CALM s ends it. While
+    it lasts the root is kept above the beast's reach, measured from the beast itself every frame: the top of its body
+    + its jump (its own Humanoid) + REACH_MARGIN + 3 (the root to the feet). On a floor below it that is no lift at all,
+    on a crate it is more. Every flight rises that far and goes on along its route (Travel.liftFor), and comes down
+    when it ends; at a computer or an exit it goes straight up over the trigger, waits, comes down and goes on. It never
+    goes to another computer because of the beast (owner). The earlier version hid on the roof and waited there.
 ]]
-local HIDE_MARGIN = 10 -- studs past Hide Range (`farm.hiderange`, 40) before coming out, so it does not hide again at once
+local HIDE_MARGIN = 10 -- studs past Hide Range (`farm.hiderange`, 40) before coming down, so it does not go up again at once
 local HIDE_CALM = 1 -- s the beast has to stay that far
+local REACH_MARGIN = 7 -- studs over the beast's jump that its hammer is assumed to reach: NOT measured, a guess
+local FEET = 3 -- studs from the root down to the feet (R6)
+local lifting, calmSince, liftRootY, liftStatus, liftShown = false, nil, nil, nil, 0
 
 local function hidingWorks()
     return Config.get("farm.mode") == "Blatant" and Config.get("farm.avoid")
@@ -1713,50 +1714,63 @@ local function across(a, b)
     return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude
 end
 
-local function hide(target, stop)
-    local down = myPosition()
-    local up, kind = Travel.hideSpot()
-    if not up or not down then
-        return false
-    end
-    local where = kind == "roof" and "in the ceiling" or "up in the air"
-    say("Beast close: " .. where)
-    Logger.info(("Autofarm: beast close, hiding %d studs up (%s)"):format(math.floor(up.Y - down.Y), kind))
-    Autofarm.hidden += 1
-    local calm, shown = nil, 0
-    while not stop() do
-        if not Travel.holding(up) and not Travel.hide(up, stop) then
-            task.wait(0.1) -- the flight up broke off (the game moved the character): again from where it is
+local function watchBeast()
+    local beast = Facility.beast()
+    local character = beast and beast ~= me() and beast.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local mine = myPosition()
+    local was = lifting
+    if not (running and hidingWorks() and root and mine) then
+        lifting, calmSince = false, nil
+    else
+        local range, away = Config.get("farm.hiderange"), across(root.Position, mine)
+        if away < range then
+            lifting, calmSince = true, nil
+        elseif lifting and away >= range + HIDE_MARGIN then
+            calmSince = calmSince or os.clock()
+            if os.clock() - calmSince >= HIDE_CALM then
+                lifting, calmSince = false, nil
+            end
         else
-            local beast = beastAt()
-            local safe = Config.get("farm.hiderange") + HIDE_MARGIN
-            if beast and os.clock() - shown > 0.25 then -- the status says how far it is, so you see when it comes out
-                shown = os.clock()
-                local here, there = across(beast, down), across(beast, target)
-                say(there < here and there < safe
-                    and ("Hiding %s: beast %d studs from the computer (out at %d)"):format(where, math.floor(there), safe)
-                    or ("Hiding %s: beast %d studs away (out at %d)"):format(where, math.floor(here), safe))
+            calmSince = nil
+        end
+        if lifting then
+            local ok, box, size = pcall(character.GetBoundingBox, character)
+            local top = ok and box.Position.Y + size.Y / 2 or root.Position.Y + 3
+            local human = character:FindFirstChildOfClass("Humanoid")
+            local jump = 7.2
+            if human then
+                jump = human.UseJumpPower and human.JumpPower ^ 2 / (2 * workspace.Gravity) or human.JumpHeight
             end
-            if not beast or (across(beast, down) >= safe and across(beast, target) >= safe) then
-                calm = calm or os.clock()
-                if os.clock() - calm >= HIDE_CALM then
-                    say("Beast gone, going on")
-                    Travel.tween(down, stop) -- straight back down, then on along the corridors
-                    return not stop()
-                end
-            else
-                calm = nil
+            liftRootY = top + jump + REACH_MARGIN + FEET
+            if os.clock() - liftShown > 0.25 then
+                liftShown = os.clock()
+                say(("Above the beast: %d studs away (down at %d)"):format(math.floor(away), range + HIDE_MARGIN))
             end
-            RunService.Heartbeat:Wait() -- every frame
         end
     end
-    Travel.land() -- no hovering left behind
-    return false
+    if lifting and not was then
+        liftStatus = Autofarm.status
+        Autofarm.hidden += 1
+        Logger.info(("Autofarm: beast close, up out of its reach (root at y %d)"):format(math.floor(liftRootY or 0)))
+    elseif was and not lifting then
+        say(liftStatus or "Going on")
+    end
 end
 
--- Blatant with Avoid Beast: break off a trip or a hack the moment the beast is within range.
-local function beastInterrupt()
-    return hidingWorks() and beastTooClose()
+Travel.liftFor = function(spot)
+    if not lifting or not liftRootY then
+        return 0
+    end
+    return math.max(0, liftRootY - spot.Y)
+end
+
+waitOutBeast = function(trigger, stop)
+    if not lifting then
+        return false
+    end
+    Travel.tween(trigger.Position, stop) -- holds over the trigger, lifted, and lands on it when the beast is gone
+    return true
 end
 
 -- No computer is needed any more (ComputersLeft 0): seen live 2026-12-25, the farmer went on typing at a computer that
@@ -1772,21 +1786,10 @@ local function hack(computer, stop)
     end)
     for _, trigger in ipairs(triggers) do
         if not taken(trigger) then
-            local ok, why
-            local hidden
-            repeat
-                say("Hacking a computer")
-                ok, why = useTrigger(trigger, function()
-                    return hackedState(computer.model) or allDone() or (not hidingWorks() and beastTooClose())
-                end, stop, HACK_LIMIT, beastInterrupt)
-                hidden = false
-                if why == "beast" then
-                    hidden = hide(trigger.Position, stop) -- true: the beast went away, on to this computer
-                    if not hidden then
-                        return false -- stopped: not this computer's fault, it is not skipped
-                    end
-                end
-            until not hidden
+            say("Hacking a computer")
+            local ok, why = useTrigger(trigger, function()
+                return hackedState(computer.model) or allDone() or (not hidingWorks() and beastTooClose())
+            end, stop, HACK_LIMIT)
             if ok and hackedState(computer.model) then
                 Autofarm.hacked += 1
                 Logger.info("Autofarm: computer hacked")
@@ -1817,56 +1820,63 @@ local function exitOpen(model)
     return false
 end
 
-local function escape(stop)
+-- Opens an exit itself (owner, 2026-12-25: "so it doesnt rely on anyone for door opening") and, with `through`, escapes
+-- through it. An open exit is used as it is; otherwise the nearest one whose trigger is free, never waiting at an
+-- exit somebody else is opening (its trigger is gone meanwhile, its light yellow).
+local function escape(stop, through)
     local mine = myPosition()
-    local exits = {}
-    for _, exit in ipairs(Facility.exits(Facility.map())) do
-        if (skipped[exit.model] or 0) < os.clock() then
-            table.insert(exits, exit)
-        end
-    end
-    if #exits == 0 or not mine then
-        say("No exit found")
+    if not mine then
         return
     end
-    table.sort(exits, function(a, b) -- an open one first, then the nearest
-        if a.open ~= b.open then
-            return a.open
+    local open, closed = nil, nil
+    for _, exit in ipairs(Facility.exits(Facility.map())) do
+        if (skipped[exit.model] or 0) < os.clock() then
+            local distance = (exit.part.Position - mine).Magnitude
+            if exit.open then
+                if not open or distance < open.distance then
+                    open = { exit = exit, distance = distance }
+                end
+            else
+                local trigger = Facility.triggers(exit.model, "ExitDoorTrigger")[1]
+                if trigger and not taken(trigger) and (not closed or distance < closed.distance) then
+                    closed = { exit = exit, distance = distance, trigger = trigger }
+                end
+            end
         end
-        return (a.part.Position - mine).Magnitude < (b.part.Position - mine).Magnitude
-    end)
-    local exit = exits[1]
-    if not exit.open then
-        local trigger = Facility.triggers(exit.model, "ExitDoorTrigger")[1]
-        if not trigger then
-            say("Waiting for an exit")
-            return
-        end
+    end
+    if not open and not closed then
+        say("Waiting for an exit")
+        return
+    end
+    if not open then
+        local exit, trigger = closed.exit, closed.trigger
         say("Opening the exit")
         opened[exit.model] = trigger.Position
         local ok, why = useTrigger(trigger, function()
             return exitOpen(exit.model)
-        end, stop, OPEN_LIMIT, beastInterrupt)
-        if why == "beast" then
-            hide(trigger.Position, stop) -- then the next pass tries this exit again
-            return
-        elseif not ok then
+        end, stop, OPEN_LIMIT)
+        if not ok then
             Logger.info("Autofarm: exit not opened, " .. why)
             if why ~= "stopped" then
                 skipped[exit.model] = os.clock() + UNREACHABLE_FOR
             end
             return
         end
+        Logger.info("Autofarm: exit opened")
+        open = { exit = exit }
     end
+    if not through then
+        say("All computers done, an exit is open")
+        return
+    end
+    local exit = open.exit
     local area = Facility.exitArea(exit.model)
     if area then
         say("Escaping")
         local inside = opened[exit.model] or exit.part.Position -- where the exit was opened from, else its light
-        Travel.to(area.Position, function()
-            return stop() or beastInterrupt()
-        end)
-        if stop() or beastInterrupt() then
-            return -- the next pass hides first
+        Travel.to(area.Position, stop)
+        if stop() or lifting then
+            return -- the next pass waits the beast out first
         end
         -- The server counts an escape on a touch of ExitArea. Landed inside it after a flight and standing still, it
         -- was not counted (live 2026-12-25, twice): so a few studs back towards the inside on foot, then through it.
@@ -1876,7 +1886,8 @@ local function escape(stop)
             away = away.Magnitude > 0.5 and away.Unit or -area.CFrame.LookVector
             local function walk(point, seconds)
                 local started = os.clock()
-                while os.clock() - started < seconds and Facility.stat(me(), "Escaped") ~= true and not stop() do
+                while os.clock() - started < seconds and Facility.stat(me(), "Escaped") ~= true and not stop()
+                    and not lifting do
                     human:MoveTo(Vector3.new(point.X, root.Position.Y, point.Z))
                     if Vector3.new(point.X - root.Position.X, 0, point.Z - root.Position.Z).Magnitude < 1.5 then
                         return
@@ -1943,30 +1954,23 @@ local function farmLoop()
             Travel.land() -- a hover from hiding is not left on while the round is over, you are frozen ...
             say(why)
             task.wait(0.5)
-        elseif hidingWorks() and beastTooClose() then -- whatever it is doing: waiting, escaping, done
-            hide(myPosition(), stop)
+        elseif lifting then -- whatever it is doing between tasks: up out of reach until the beast is gone
+            Travel.tween(myPosition(), stop)
         else
             local left = Facility.round().computersLeft
             if left and left > 0 then
                 local computer = pickComputer()
                 if computer then
                     hack(computer, stop)
-                elseif beastTooClose() then
-                    if hidingWorks() then
-                        hide(myPosition(), stop)
-                    else
-                        flee(stop)
-                    end
+                elseif beastTooClose() and not hidingWorks() then
+                    flee(stop)
                 else
                     say(beastAt() and Config.get("farm.avoid") and "Waiting: the beast is by every computer left" or "No free computer")
                     task.wait(0.5)
                 end
-            elseif Config.get("farm.escape") then
-                escape(stop)
-                task.wait(0.3)
             else
-                say("All computers done")
-                task.wait(0.5)
+                escape(stop, Config.get("farm.escape")) -- an exit is opened either way, walked through only with the switch
+                task.wait(0.3)
             end
         end
     end
@@ -1976,7 +1980,10 @@ function Autofarm.setEnabled(on)
     running = on
     TaskManager:Cancel("autofarm")
     Travel.land() -- the cancelled thread may have been in the middle of a flight
+    lifting, calmSince = false, nil
+    TaskManager:Cancel("autofarm.beast")
     if on then
+        TaskManager:Add("autofarm.beast", RunService.Heartbeat:Connect(watchBeast))
         if not Input.available() then
             Logger.warn("Autofarm: VirtualInputManager is not there on this executor, E cannot be pressed")
         end
@@ -2654,7 +2661,7 @@ MODULES["Features/Travel"] = function(...)
     Gets the character to a spot, by `farm.mode`:
       Blatant  flies the character there in a straight line through walls, floors and ceilings at `farm.tweenspeed`
                studs a second (see "Flights" below; a teleport got the owner kicked, 2026-12-24: never set the
-               character far in one frame). Travel.hide goes straight up onto the roof when the beast comes.
+               character far in one frame). With the beast close it flies on lifted out of its reach (Travel.liftFor).
       Normal   walks a path planned over the map's real geometry (Game/NavGrid): windows are double-jumped through,
                vents crawled through (the crawl key held), closed doors opened with E, and cells near the beast cost
                more. While the beast is within 60 studs the path is planned again every 2 s; a stuck leg is planned
@@ -2766,6 +2773,14 @@ local EASE_IN = 0.3 -- s from the slowest to full speed when a flight starts
 local EASE_OUT = 4 -- studs before the end where it slows down
 local SLOWEST = 0.3 -- of the speed, at the start and the very end
 local TURN = 10 -- how fast the facing follows the way it flies (per second, exponential)
+local LIFT_UP, LIFT_DOWN = 40, 20 -- studs a second the beast lift rises and comes down
+
+--[[
+    Beast lift: `Travel.liftFor(spot)` (set by the Autofarm, nil = none) says how many studs above the route the root
+    has to be right now so that the beast cannot reach it. Every flight rises to that while it goes on along its route
+    and comes down again when it is 0. A flight that has reached its end waits above it until the lift is 0, then lands.
+]]
+Travel.liftFor = nil
 
 local flight = nil -- the flight while one runs or holds: see startFlight
 local flightCount = 0 -- names the render step of each flight
@@ -2865,6 +2880,16 @@ local function drive(current)
     local span = at[i + 1] - at[i]
     local spot = span > 0 and path[i]:Lerp(path[i + 1], math.clamp((current.along - at[i]) / span, 0, 1)) or path[i + 1]
     local direction = span > 0 and (path[i + 1] - path[i]) / span or Vector3.zero
+    local wantLift = Travel.liftFor and Travel.liftFor(spot) or 0
+    current.liftTarget = wantLift
+    local before = current.lift
+    if wantLift > current.lift then
+        current.lift = math.min(wantLift, current.lift + LIFT_UP * dt)
+    else
+        current.lift = math.max(wantLift, current.lift - LIFT_DOWN * dt)
+    end
+    local climb = dt > 0 and (current.lift - before) / dt or 0
+    spot += Vector3.new(0, current.lift, 0)
     local moving = current.total - current.along > 0.05
     local wanted = moving and yaw(direction)
     if wanted then
@@ -2872,12 +2897,12 @@ local function drive(current)
     end
     current.spot = spot
     root.CFrame = CFrame.new(spot) * current.facing
-    root.AssemblyLinearVelocity = moving and direction * speed or Vector3.zero
+    root.AssemblyLinearVelocity = (moving and direction * speed or Vector3.zero) + Vector3.new(0, climb, 0)
     root.AssemblyAngularVelocity = Vector3.zero
 end
 
-local function setPath(current, points)
-    local path, at = { current.root.Position }, { 0 }
+local function setPath(current, points, start)
+    local path, at = { start or current.root.Position }, { 0 }
     for _, point in ipairs(points) do
         local length = (point - path[#path]).Magnitude
         if length > 0.05 then
@@ -2904,7 +2929,7 @@ local function startFlight(root, human)
             collide[part] = part.CanCollide
         end
     end
-    local current = { root = root, human = human, collide = collide, spot = root.Position,
+    local current = { root = root, human = human, collide = collide, spot = root.Position, lift = 0, liftTarget = 0,
         facing = yaw(root.CFrame.LookVector) or CFrame.identity }
     setPath(current, {})
     -- Placed on the line of the moment three times a frame. Measured live: with Stepped alone the drawn speed jumped
@@ -2944,7 +2969,10 @@ local function fly(points, stop, keep)
     end
     local goal = points[#points]
     local current = startFlight(root, human)
-    setPath(current, rounded({ root.Position, table.unpack(points) }))
+    local from = root.Position - Vector3.new(0, current.lift, 0) -- the route itself; the lift stays on top of it
+    local smooth = rounded({ from, table.unpack(points) })
+    table.remove(smooth, 1)
+    setPath(current, smooth, from)
     current.spot = root.Position
     local arrived = false
     while true do
@@ -2959,7 +2987,8 @@ local function fly(points, stop, keep)
             Logger.info(("Travel: the game moved the character %d studs, flight stopped"):format(math.floor(current.moved)))
             break
         end
-        if current.along >= current.total and (root.Position - goal).Magnitude <= 1 then
+        if current.along >= current.total and current.lift < 0.05 and current.liftTarget <= 0
+            and (root.Position - goal).Magnitude <= 1 then
             arrived = true
             break
         end
@@ -2980,11 +3009,15 @@ end
 local ROUTE_FROM = 12 -- studs: shorter trips go straight
 local function route(goal)
     local root = body()
-    if not root or (goal - root.Position).Magnitude < ROUTE_FROM then
+    if not root then
+        return { goal }
+    end
+    local start = root.Position - Vector3.new(0, flight and flight.root == root and flight.lift or 0, 0) -- under a lift
+    if (goal - start).Magnitude < ROUTE_FROM then
         return { goal }
     end
     NavLinks.ensure(Facility.map())
-    local ok, steps, why = pcall(NavGrid.plan, root.Position, goal, { beast = beastPosition(), yield = function()
+    local ok, steps, why = pcall(NavGrid.plan, start, goal, { beast = beastPosition(), yield = function()
         task.wait()
     end })
     if not ok or not steps then
@@ -3010,56 +3043,10 @@ function Travel.fly(position, stop)
     return fly(points, stop, false)
 end
 
---[[
-    Where to hide from the beast: straight above the character, on top of whatever roof is over it (the topmost
-    surface within HIDE_STACK studs over the first ceiling, root HEADROOM above it), or HOVER studs up in the air
-    where nothing is above within ROOF_LIMIT. A short vertical flight instead of a long one across the map.
-    Returns the root position and "roof" or "air", or nil without a character.
-]]
-local ROOF_LIMIT = 70 -- studs: a ceiling higher than this is not used
-local HIDE_STACK = 30 -- studs over the ceiling that still count as its roof
-local HEADROOM = 3.2 -- the root over the roof's top (a standing root is 3.0 above its floor)
-local HOVER = 22 -- studs up where there is no roof
-
-local function solidRay(from, direction)
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.RespectCanCollide = true
-    local characters = {}
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player.Character then
-            table.insert(characters, player.Character)
-        end
-    end
-    params.FilterDescendantsInstances = characters
-    return workspace:Raycast(from, direction, params)
-end
-
-function Travel.hideSpot()
-    local root = body()
-    if not root then
-        return nil
-    end
-    local from = root.Position
-    local ceiling = solidRay(from, Vector3.new(0, ROOF_LIMIT, 0))
-    if not ceiling then
-        return from + Vector3.new(0, HOVER, 0), "air"
-    end
-    local top = solidRay(Vector3.new(from.X, ceiling.Position.Y + HIDE_STACK, from.Z), Vector3.new(0, -HIDE_STACK, 0))
-    local surface = top and top.Position.Y or ceiling.Position.Y
-    return Vector3.new(from.X, surface + HEADROOM, from.Z), "roof"
-end
-
--- Flies to the spot and holds it there until the next flight or Travel.land().
-function Travel.hide(position, stop)
-    return fly({ position }, stop, true)
-end
-
--- Is a hover holding the character at that spot (within 2 studs)?
-function Travel.holding(position)
+-- Is the character lifted over the beast (or about to be)?
+function Travel.lifted()
     local current = flight
-    return current ~= nil and current.root.Parent ~= nil and current.along >= current.total
-        and (current.path[#current.path] - position).Magnitude < 2 and (current.root.Position - position).Magnitude < 4
+    return current ~= nil and (current.lift > 0.05 or current.liftTarget > 0)
 end
 
 local function beastDistance(root)
@@ -4589,9 +4576,9 @@ return function(window)
         Settings = function(page)
             page:AddChoice({ Text = "Mode", Options = { "Normal", "Blatant" }, Flag = "farm.mode", Tooltip = "Normal walks (pathfinding through windows, vents and doors). Blatant flies along the same corridors (through doors, windows and vents without stopping). Also used by the Free buttons" })
             page:AddSlider({ Text = "Tween Speed", Flag = "farm.tweenspeed", Min = 16, Max = 100, Step = 2, Suffix = " studs/s", Tooltip = "Blatant only. Your walk is 16, the default 24. Faster is more likely to be noticed by the game; where that starts is not known" })
-            page:AddSwitch({ Text = "Escape When Done", Flag = "farm.escape", Tooltip = "Once every computer is hacked: open the nearest exit and go through" })
-            page:AddSwitch({ Text = "Avoid Beast", Flag = "farm.avoid", Tooltip = "Leaves computers within 50 studs of the beast for later. Blatant: when it comes within Hide Range (on the way or at a computer), goes straight up into the ceiling (or into the air) and on to the same computer once it is 10 studs further away. Normal: stops at 25 studs and walks to another computer, or as far from it as it can" })
-            page:AddSlider({ Text = "Hide Range", Flag = "farm.hiderange", Min = 20, Max = 80, Step = 5, Suffix = " studs", Tooltip = "Blatant with Avoid Beast: hides in the ceiling when the beast comes this close, and comes out when it is 10 studs further away. Default 40" })
+            page:AddSwitch({ Text = "Escape When Done", Flag = "farm.escape", Tooltip = "Once every computer is hacked the Autofarm always opens an exit itself (it waits for nobody). With this on it also goes through" })
+            page:AddSwitch({ Text = "Avoid Beast", Flag = "farm.avoid", Tooltip = "Leaves computers near the beast for later. Blatant: when it comes within Hide Range it rises just out of the beast's reach (its height, its jump and a margin) and flies on along its way up there; at a computer it waits above it. It comes down 10 studs past the range. Normal: stops at 25 studs and walks to another computer, or as far from it as it can" })
+            page:AddSlider({ Text = "Hide Range", Flag = "farm.hiderange", Min = 20, Max = 80, Step = 5, Suffix = " studs", Tooltip = "Blatant with Avoid Beast: rises out of the beast's reach when it comes this close, and comes down when it is 10 studs further away. Default 40" })
             page:AddSwitch({ Text = "Anti Slow", Flag = "farm.antislow", Tooltip = "Never slower than your normal walk while the Autofarm runs, for example after a jump through a window. Crawling stays slow" })
         end,
     })
