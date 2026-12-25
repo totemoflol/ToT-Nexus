@@ -9,8 +9,8 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Stats = require("Features/Stats")
 local Util = require("Core/Util")
 local Widgets = require("UI/Widgets")
+local World = require("Features/World")
 
-local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local KINDS = 6 -- lines under My Items
 
@@ -26,7 +26,7 @@ local function ping()
 end
 
 local function clock()
-    local minutes = math.floor(Lighting.ClockTime * 60)
+    local minutes = math.floor(World.clock() * 60)
     return ("%02d:%02d"):format(minutes // 60 % 24, minutes % 60)
 end
 

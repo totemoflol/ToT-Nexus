@@ -21,11 +21,19 @@ local DEFAULTS = {
     ["player.walkspeed"] = 40, -- studs a second; the game's own is 16
     ["player.jump"] = false,
     ["player.jumppower"] = 80, -- the game's own is 50
+    ["player.noclip"] = false,
+    ["player.infinitejump"] = false,
+    ["player.btools"] = false,
     ["fly.enabled"] = false, -- never kept: a start in mid-air would surprise (App.lua)
     ["fly.speed"] = 60,
     ["fly.key"] = "None",
     ["fly.gui"] = false, -- the small panel for phones
     ["fly.guiplace"] = {},
+
+    -- Game tab (Features/World.lua)
+    ["game.day"] = false,
+    ["game.night"] = false,
+    ["game.nofog"] = false,
 
     ["misc.antiafk"] = true,
 

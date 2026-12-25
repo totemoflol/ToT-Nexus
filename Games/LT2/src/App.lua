@@ -9,6 +9,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local AntiAfk = require("Features/AntiAfk")
+local BTools = require("Features/BTools")
 local Body = require("Features/Body")
 local Config = require("Configuration/ConfigManager")
 local Device = require("Core/Device")
@@ -19,6 +20,7 @@ local Info = require("Configuration/Info")
 local Items = require("Game/Items")
 local Library = require("UI/Library")
 local Logger = require("Core/Logger")
+local Movement = require("Features/Movement")
 local Notify = require("UI/Notify")
 local Pacer = require("Loading/Pacer")
 local Stats = require("Features/Stats")
@@ -26,9 +28,10 @@ local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local Util = require("Core/Util")
 local VersionWatch = require("Loading/VersionWatch")
+local World = require("Features/World")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Player", "Settings" }
+local TABS = { "Home", "Player", "Game", "Property", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local State = {}
@@ -114,6 +117,10 @@ return function(launcher)
         AntiAfk.setEnabled(false)
         Fly.setEnabled(false)
         Body.stop()
+        Movement.setNoclip(false)
+        Movement.setInfiniteJump(false)
+        BTools.setEnabled(false)
+        World.stop()
         TaskManager:CancelAll()
         Config.shutdown()
         window:Destroy()
@@ -134,6 +141,10 @@ return function(launcher)
 
     Config.watch("misc.antiafk", AntiAfk.setEnabled)
     Body.start()
+    Config.watch("player.noclip", Movement.setNoclip)
+    Config.watch("player.infinitejump", Movement.setInfiniteJump)
+    Config.watch("player.btools", BTools.setEnabled)
+    World.start()
     Config.watch("fly.enabled", Fly.setEnabled)
     window.Maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input, taken)
         local key = Config.get("fly.key")
@@ -183,6 +194,7 @@ return function(launcher)
         Config = Config,
         Logger = Logger,
         Window = window,
+        BTools = BTools,
         Fly = Fly,
         Items = Items,
         Stats = Stats,
