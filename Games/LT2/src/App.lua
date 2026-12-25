@@ -12,18 +12,19 @@ local AntiAfk = require("Features/AntiAfk")
 local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Info = require("Configuration/Info")
+local Items = require("Game/Items")
 local Library = require("UI/Library")
 local Logger = require("Core/Logger")
 local Notify = require("UI/Notify")
-local Opener = require("Features/Opener")
 local Pacer = require("Loading/Pacer")
-local RangeView = require("Features/RangeView")
+local Stats = require("Features/Stats")
 local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
+local Util = require("Core/Util")
 local VersionWatch = require("Loading/VersionWatch")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Gifts", "Settings" }
+local TABS = { "Home", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local State = {}
@@ -52,11 +53,8 @@ function State.set(kind, key, value)
 end
 
 local function status()
-    if not Config.get("opener.enabled") then
-        return "Ball Opener is off", "idle"
-    end
-    local stats = Opener.stats
-    return ("Opening: %d ready, %d waiting, %.1f gifts / s"):format(stats.ready, stats.waiting, stats.giftRate), "run"
+    local money = Stats.money()
+    return money and "$" .. Util.formatNumber(money) or "Ready", "idle"
 end
 
 return function(launcher)
@@ -108,8 +106,6 @@ return function(launcher)
             return
         end
         closed = true
-        RangeView.setEnabled(false)
-        Opener.unload()
         AntiAfk.setEnabled(false)
         TaskManager:CancelAll()
         Config.shutdown()
@@ -117,6 +113,7 @@ return function(launcher)
         Env.removeGuis()
     end
 
+    Stats.start()
     for _, name in ipairs(TABS) do
         local ok, wrong = xpcall(require("Tabs/" .. name), debug.traceback, window, app)
         if not ok then
@@ -128,8 +125,6 @@ return function(launcher)
         last:Select()
     end
 
-    Config.watch("opener.enabled", Opener.setEnabled)
-    Config.watch("opener.showrange", RangeView.setEnabled)
     Config.watch("misc.antiafk", AntiAfk.setEnabled)
 
     Config.watch("ui.theme", Theme.apply)
@@ -147,7 +142,7 @@ return function(launcher)
     end)
     Config.watch("ui.notifications", Notify.setEnabled)
     window.Pill.Detail = function()
-        return Config.get("opener.enabled") and ("%d opened"):format(Opener.stats.giftsOpened) or ""
+        return ("$%s / h"):format(Util.formatNumber(Stats.perHour()))
     end
     Config.watch("ui.ministatus", function(on)
         window.Pill:SetEnabled(on)
@@ -169,7 +164,8 @@ return function(launcher)
         Config = Config,
         Logger = Logger,
         Window = window,
-        Opener = Opener,
+        Items = Items,
+        Stats = Stats,
         Stop = app.unload,
     }
 end

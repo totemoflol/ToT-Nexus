@@ -7,7 +7,7 @@
     run.py start --pre 'BETA = true'      the test build
     run.py --all                          the whole round, four at a time, ok or FAIL per test
     run.py look --pictures DIR            also writes the screens as JSON for draw.js
-    run.py lumber --pre 'MODEL = "queue"' the Lumber Tycoon Ball Opener against one kind of server (tests/lumber.luau)
+    run.py lumber                           the Lumber Tycoon script (tests/lumber.luau)
 
 Needs the Luau command line (github.com/luau-lang/luau, releases): $LUAU, or `luau` on the PATH.
 What passes here still has to be looked at in the game: map, server and looks are stand-ins.
@@ -22,7 +22,6 @@ import build as other_games  # noqa: E402  (Research/build.py)
 SOURCE = os.path.normpath(os.path.join(HERE, *['..'] * 4, 'Games', 'BSS'))
 RAW = 'https://raw.githubusercontent.com/totemoflol/ToT-Nexus/'
 MOCK = ['classes', 'fonts', 'values', 'engine', 'physics', 'services']
-LT2_BUILDS = ('2193f7d',)  # 1.0.3: everything pressed at once and again every 0.15 s
 
 
 def read(path):
@@ -89,11 +88,6 @@ def run(test, pre='', dist=False, source=SOURCE, pictures=None):
     if test == 'broken':
         url, text = previous_build()
         files[url] = text
-    if test == 'lumber':  # older builds of the Lumber Tycoon script, to compare with (BUILD = "<commit>")
-        for commit in LT2_BUILDS:
-            done = subprocess.run(['git', 'show', commit + ':Games/LT2/Main.lua'], cwd=HERE, capture_output=True, text=True)
-            if done.returncode == 0:
-                files[RAW + commit + '/Games/LT2/Main.lua'] = done.stdout
     if test == 'upgrade':
         files.update({'new:' + path: text for path, text in candidates().items()})
         files.update({RAW + 'main/Games/BSS/' + path: text for path, text in published().items()})
@@ -177,9 +171,7 @@ def whole_round():
         'broken" BREAKS = "compile', 'older', 'off', 'shared', 'gone', 'offline', 'refused', 'nobuild',
         'other', 'other" BETA = "yes')]
     jobs += [('cloneobby', 'UPDATE = true', False), ('idlepotato', '', False)]
-    jobs += [('lumber', case, False) for case in (  # the Ball Opener against each kind of server it may meet
-        'MODEL = "parallel"', 'MODEL = "cooldown"', 'MODEL = "reset"', 'MODEL = "queue"', 'MODEL = "queue" SHARED = true',
-        'MODEL = "reset" SHARED = true', 'MODEL = "cooldown" REACH = 9 CONSUME = true FAR = 16 RANGE = 15', 'MODEL = "cooldown" WHITE = 3')]
+    jobs += [('lumber', '', False), ('lumber', 'BLIND = true', False)]
     jobs += [('upgrade', '', True), ('upgrade', 'BETA = true', True)]
     old = atlasx_build.stale(SOURCE, ('src/Manifest.lua',) + atlasx_build.TEST_FILES)
     good = not old
