@@ -186,6 +186,11 @@ local function write(clean, message)
     end
 end
 
+-- Writes the record now: what is about to happen may end this script (Auto Rejoin).
+function SessionLog.save()
+    write(false, kickMessage)
+end
+
 -- Report on the previous session if it did not end cleanly.
 local function reportPrevious()
     local ok, content = FileSystem.read(path())

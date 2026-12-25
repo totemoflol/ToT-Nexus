@@ -10,6 +10,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Anonymous = require("Features/Misc/Anonymous")
 local Binder = require("Features/Binder")
 local Config = require("Configuration/ConfigManager")
 local GameMenu = require("Game/GameMenu")
@@ -86,6 +87,9 @@ function Preferences.attach(window)
         Config.set("ui.width", math.floor(size.X))
         Config.set("ui.height", math.floor(size.Y))
     end
+
+    Anonymous.cover(window.Gui)
+    Anonymous.cover(window.Hud)
 
     Binder.watch("ui.theme", Theme.apply)
     local function updateBackground()

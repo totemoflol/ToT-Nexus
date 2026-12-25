@@ -2076,6 +2076,18 @@ Offline scene `flow` (drops, flames, triangles and petals as on the main): 48 ->
 are stricter than before.
 Two sessions can share Superbia: it shows whichever client connected last, so read the player's name before every step.
 
+Rejoin, sprinkler, names, 2026-12-25 (owner: "run tothub and continue farming"; "if anonymous mode is on, the users in accounts tab also get changed to prevent user leaks"), 1.1.9:
+- Auto Rejoin ended a night: DisconnectConnectionLost at 06:48:48 after 6.9 h (stalls and a last server message at 06:47:41: the device's network was gone). The record is written every 15 s after such a loss and stopped there: the
+  teleport went out 5 s later, it ends the script, and the new server was never reached. Now it waits for the network first (`Env.httpGet` of a small file, any HTTP answer counts), however long. A lost connection is tried for as
+  long as it takes (30 s, later up to 5 min apart), a kick five times as before, `DisconnectEvicted` (joined from another device) not at all. What is queued for the other side tries its download for 10 minutes.
+  `SessionLog.save()` writes the record right before each teleport, so the next `last-kick-<player>.txt` shows how far it got. That Delta runs what is queued after a rejoin is NOT known; the owner's `superbia/autoexec.lua` is empty.
+- Sprinkler: at walk speed 70 the character was still running when it jumped and used the builder; the Supreme Saturator landed 12.8 studs off (8 count as placed) and was placed again every 1 to 2 minutes, 7 tries in 9 minutes.
+  Now it stands still first, and a new sprinkler where the character stood counts wherever that is.
+- Anonymous Mode: also the other accounts of this device (reports, autoload files) and the player followed. In the game "X", in ToT Hub's window "Account 1" (this one), "Account 2" ... in every text, whatever writes it:
+  `Anonymous.cover(gui)` watches all labels of the window and the messages, so a new control needs nothing. Copying the log leaves them out as well. Not covered: the name tags over other characters, the executor's console, an
+  exported config (`follow.player`).
+Offline: scenes `rejoin`, `sprinkler` (both fail on 1.1.8), test `roster` (all tabs and mini windows searched for names).
+
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".
 

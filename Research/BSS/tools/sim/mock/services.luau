@@ -44,6 +44,9 @@ do
         if SIM.httpDelay ~= 0 then
             task.wait(SIM.httpDelay or 0.05)
         end
+        if SIM.offline then
+            error("HttpError: ConnectFail", 0)
+        end
         local body = SIM.http[url]
         if body == nil and SIM.httpHandler then
             body = SIM.httpHandler(url)
@@ -293,8 +296,8 @@ do
     end)
     local replicator = newInst("ClientReplicator")
     replicator.Parent = service("NetworkClient")
-    function SIM.disconnectServer(message)
-        SIM.errorMessage, SIM.errorCode = message, Enum.ConnectionError.DisconnectLuaKick
+    function SIM.disconnectServer(message, code)
+        SIM.errorMessage, SIM.errorCode = message, code or Enum.ConnectionError.DisconnectLuaKick
         destroyRec(recOf(replicator))
         fireEvent(recOf(service("GuiService")), "ErrorMessageChanged", message)
     end
