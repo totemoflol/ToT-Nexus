@@ -23,7 +23,7 @@ StatusPill.__index = StatusPill
 
 local HEIGHT, GAP = 36, 8
 local LEFT, RIGHT = 15, 15 -- px around the text
-local MIN_TEXT, MAX_TEXT = 70, 210
+local MIN_TEXT, MAX_TEXT = 70, 250
 local REFRESH = 2 -- s
 
 function StatusPill.build(window, anchor)

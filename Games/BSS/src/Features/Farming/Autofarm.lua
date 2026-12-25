@@ -85,6 +85,43 @@ function Autofarm.currentField()
     return Autofarm.chosenField(nil)
 end
 
+local REASONS = { -- FarmState override source -> what the player reads
+    quest = "Quest",
+    badges = "Badge",
+    sprouts = "Sprout",
+    boost = "Boosted",
+    crab = "Crab Is Up",
+    guidingstar = "Guiding Star",
+    grind = "Materials",
+    accounts = "Accounts Tab",
+}
+
+-- Why `field` (the current one) is farmed: "Quest", "Materials", "Best Field" ...
+function Autofarm.reason(field)
+    local wanted, source = FarmState.override()
+    if not (wanted and Fields.farmable(wanted)) then
+        wanted, source = FieldChoice.field(), nil
+    end
+    if wanted ~= field then
+        return wanted and Safety.avoided(wanted) and "Safer Field" or "Other Is Locked"
+    end
+    return source and (REASONS[source] or source) or FieldChoice.reason()
+end
+
+-- Runner.status() for the player: "Farming Cactus Field (Quest)". Features compare the plain one.
+function Autofarm.statusText()
+    local text = Runner.status()
+    for _, start in ipairs({ "Farming ", "Travelling to ", "Placing sprinklers in " }) do
+        if string.sub(text, 1, #start) == start then
+            local field = string.sub(text, #start + 1)
+            if field == Autofarm.currentField() then
+                return ("%s (%s)"):format(text, Autofarm.reason(field))
+            end
+        end
+    end
+    return text
+end
+
 -- Target kinds switched on under Field Targets (Game/Tokens.lua SettingKeys).
 -- Read at most every KINDS_TTL seconds: the loops below ask every frame, and
 -- each answer was a new table plus ~20 settings reads.

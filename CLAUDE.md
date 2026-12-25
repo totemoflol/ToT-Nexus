@@ -2178,13 +2178,19 @@ Fight Field Mobs does not see it; a thorn takes 33 health every few seconds). Pr
 until that bee is gone, unless the player hunts it (level range, gifted only). It is about the bee that is there, not about dying: the owner's rule that deaths close no field stands. `Autofarm.collectTargets` asks for the field before every
 target now (it went on for up to 40 of them). Offline scene `vicious` (1.1.13 stays there). Live: the same idea patched into the running copy sent it to the Pumpkin Patch and back when the bee had gone; 1.1.14 itself seen the same day (next paragraph).
 
-Materials for tickets, 2026-12-25, 1.1.15 (owner: "its targeting blue port o hive but the next item is belt bag which is 450k"): the Belt Bag lacked only 3 Stingers, which nothing brings with the hunts off. `Features/Progression/TicketShop.lua`
-(Progression > Next Goal > Buy With Tickets, `progression.buytickets`, off by default like Buy Royal Jelly; at most `progression.ticketlimit` = 50 tickets per account, `ticketspent` counts, OWN): what an item itself still lacks and the game sells
-for tickets alone is bought right before the item, when its honey is there and nothing else is missing (`entry.tickets` in `AutoProgression.look`). Tickets are also what event bees cost (Tabby 500). View Progress says why a cheaper item is passed
-over ("can't get Stinger yet", `AutoProgression.outOfReach`). Offline scene `tickets`.
-Live (BJDHC1, 1.1.14, the purchase sent by hand through the running copy): 3 Stingers for 30 tickets from anywhere on the map (211 -> 181), the Belt Bag bought and worn by itself within 20 s. The rule of 1.1.14 was seen with a real Vicious Bee (Lvl 6,
-Cactus Field): left with 56 health and the bag. 1.1.15 there: updated itself, the list names what is missing (Honeysuckle, Stinger); by then the Blue Port-O-Hive was bought too and the goal was the Beekeeper's Boots (15M and 75.75M of Royal
-Jelly), while the Mondo Belt Bag (12.4M) lacks only 10 Stingers = 100 tickets: whether to spend those is the owner's decision, the switch is off in "Blue Alt". NOT seen live: the feature itself buying.
+Stingers and the Vicious Bee, 2026-12-25 (owner: "its targeting blue port o hive but the next item is belt bag which is 450k", then "dont make it buy stingers, its a huge waste, just on kill vicious bee and on kill spider mantis,
+scorpions and werewolves"): the Belt Bag lacked only 3 Stingers and nothing brought any with the hunts off. The game sells them for 10 tickets; Claude bought 3 by hand and 1.1.15 had a switch for it. The owner does not want that: the
+switch is gone again since 1.1.18. NEVER spend tickets on Stingers. Instead `Materials.FIGHTS` counts a Stinger as within reach while the Vicious Bee, Spider, Mantis, Scorpion or Werewolf is hunted (that those four drop them is the
+owner's word). View Progress says why a cheaper item is passed over ("can't get Stinger yet", `AutoProgression.outOfReach`). Offline scene `stingers`.
+- The old fight (walking round the bee in legs of 9 studs) at 5 FPS: stuck all the time, dead with a bag of 712k, about 60 health a second off the bee. Now `Features/Combat/ThornFight.lua` + `Hunter.huntBee`: a bag of 20% or more is converted
+  first, the character stands beside the bee and steps out of the red circles, flies off below 60% health, comes back at 90%, leaves a bee it gets nowhere with (60 s and longer). The owner's "stand still in fights" stays for field mobs.
+- Read live (level 6, Cactus Field, 21,000 health): the bee chases nobody and never leaves (NoTimeout; 45 minutes there); about 20 circles at a time all over the field on a grid of 4 studs (Particles "WarningDisk", 10 wide, 2.0 s), then
+  the "Thorn" (up for about 1.5 s); AttackRadius 4.5 in `MonsterTypes["Vicious Bee"]`; a hit takes about 27. Hide Particles and Lite Mode let all effects through during this fight, else no circle would be seen.
+- Seen live with the switches on (BJDHC1): a Mantis down in 16 s without a scratch; 7 Stingers in about 15 minutes (from which of them was not seen), so the goal became the Mondo Belt Bag by itself. NOT seen live: the new
+  fight (1.1.18 runs there, but no Vicious Bee was hunted since). Offline scene `thorns` (the same pattern of circles) at 5, 14 and 30 FPS: 0 or 1 hits, no death.
+
+Why this field, 2026-12-25 (owner: "i want it to show a reason like Farming Cactus Field (Quest) or (Materials)"): title bar, Mini Status, Home and Accounts show `Autofarm.statusText()`: Quest, Materials, Badge, Sprout, Boosted, Guiding Star,
+Crab Is Up, Accounts Tab, Route, Best Field / Best Blue ..., Testing (field trial), Safer Field, Other Is Locked, Your Pick. `Runner.status()` stays plain: features compare it. A new `FarmState.setOverride` source needs a word in `REASONS` (Autofarm.lua). Offline scene `reason`.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".

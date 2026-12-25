@@ -34,7 +34,6 @@ local HivePlans = require("Features/Hive/HivePlans")
 local Badges = require("Features/Farming/Badges")
 local AutoProgression = require("Features/Progression/AutoProgression")
 local JellyShop = require("Features/Progression/JellyShop")
-local TicketShop = require("Features/Progression/TicketShop")
 local Route = require("Features/Progression/Route")
 local Timeline = require("Features/Progression/Timeline")
 
@@ -799,32 +798,6 @@ return function(window)
                 Text = "Start Counting Again",
                 Tooltip = "Sets what this account has spent back to 0",
                 Callback = JellyShop.reset,
-            })
-        end,
-    })
-
-    goalCard:AddFeature({
-        Text = "Buy With Tickets",
-        Flag = "progression.buytickets",
-        Tooltip = "Buys what an item still lacks and the game sells for tickets, right before the item: a Stinger is 10 tickets, a Magic Bean 20. Without it such items wait for a hunt or a quest. Event bees cost tickets too",
-        Detail = TicketShop.share,
-        Settings = function(page)
-            page:AddTextbox({
-                Text = "Tickets At Most",
-                Flag = "progression.ticketlimit",
-                Numeric = true,
-                Short = true,
-                Min = 0,
-                Tooltip = "Tickets each account may spend on it, counted from when you set this",
-            })
-            local status = page:AddLabel({ Text = "-", Sub = true })
-            page:Loop("ui.progression.tickets", 2, function()
-                status:Set(("Spent %s\nLast: %s"):format(TicketShop.share(), TicketShop.status()))
-            end)
-            page:AddButton({
-                Text = "Start Counting Again",
-                Tooltip = "Sets what this account has spent back to 0",
-                Callback = TicketShop.reset,
             })
         end,
     })

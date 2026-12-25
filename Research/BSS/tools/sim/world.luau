@@ -383,6 +383,8 @@ do
             home = pos,
             lastHit = 0,
             still = opts.still,
+            thorns = opts.thorns, -- s between two of a Vicious Bee's thorns
+            coming = {},
         }
         table.insert(W.monsters, e)
         return e
@@ -1322,6 +1324,57 @@ do
                 rawSetProp(m.target, "Value", ch.model.i)
             elseif not near and m.target.p.Value then
                 rawSetProp(m.target, "Value", nil)
+            end
+            if m.thorns then -- a Vicious Bee's: circles on a grid of 4 studs for 2 s, then the thorns, up for 1.5 s
+                if near and NOW - m.lastHit > m.thorns then
+                    m.lastHit = NOW
+                    for k = 1, 9 do
+                        local wide = k <= 3 and 8 or 44 -- three of them close to the player
+                        local mx, mz = k <= 3 and p.X or mp.X, k <= 3 and p.Z or mp.Z
+                        local x, z = mathfloor((mx + (math.random() * 2 - 1) * wide) / 4) * 4, mathfloor((mz + (math.random() * 2 - 1) * wide) / 4) * 4
+                        local folder = W.noCircles and W.hidden or W.Particles
+                        local ground = mp.Y - 13
+                        local _, disk = box("WarningDisk", x, ground, z, 10, 0.4, 10, folder, { CanCollide = false })
+                        local _, thorn = box("Thorn", x, ground - 11, z, 2.4, 22.3, 2.4, folder, { CanCollide = false, Transparency = 1 })
+                        table.insert(m.coming, { disk = disk, thorn = thorn, x = x, z = z, y = ground + 11, at = NOW + 2 })
+                    end
+                end
+                for k = #m.coming, 1, -1 do
+                    local thorn = m.coming[k]
+                    if NOW >= thorn.at + 1.5 then
+                        table.remove(m.coming, k)
+                        destroyRec(thorn.thorn)
+                    elseif NOW >= thorn.at then
+                        if thorn.disk then
+                            destroyRec(thorn.disk)
+                            thorn.disk = nil
+                            thorn.thorn.i.CFrame = CF(thorn.x, thorn.y, thorn.z)
+                            thorn.thorn.i.Transparency = 0
+                        end
+                        if not thorn.hit and V3(p.X - thorn.x, 0, p.Z - thorn.z).Magnitude < 4.5 and P(ch.hum, "Health") > 0 then
+                            thorn.hit = true
+                            W.stings = (W.stings or 0) + 1
+                            local h = P(ch.hum, "Health") - 30
+                            if h <= 0 then
+                                W.die()
+                            else
+                                rawSetProp(ch.hum, "Health", h)
+                            end
+                        end
+                    end
+                end
+                if d.Magnitude < 30 then
+                    local hp = P(m.hum, "Health") - (m.dps or 80) * dt
+                    rawSetProp(m.hum, "Health", mathmax(0, hp))
+                    if hp <= 0 then
+                        for k = 1, 3 do
+                            W.token(mp.X + k * 3, p.Y - 1, mp.Z + 2)
+                        end
+                        destroyRec(m.model)
+                        table.remove(W.monsters, i)
+                        W.kills = (W.kills or 0) + 1
+                    end
+                end
             end
             if near and not m.still then
                 if d.Magnitude > 3 then
