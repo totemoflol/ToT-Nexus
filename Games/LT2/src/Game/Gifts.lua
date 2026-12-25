@@ -25,6 +25,16 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Gifts = {}
 
 Gifts.WHITE = "2026CGift_White"
+Gifts.TEAL = "2020CGift_Teal" -- opened by hand on 2026-12-24: button, then box, then "TealBall"
+
+-- The gift names each choice of `opener.gifts` opens; nil = every gift.
+Gifts.CHOICES = {
+    ["White Gifts"] = { [Gifts.WHITE] = true },
+    ["Teal Gifts"] = { [Gifts.TEAL] = true },
+    ["White And Teal"] = { [Gifts.WHITE] = true, [Gifts.TEAL] = true },
+    ["All Gifts"] = false,
+}
+Gifts.CHOICE_ORDER = { "White Gifts", "Teal Gifts", "White And Teal", "All Gifts" }
 
 function Gifts.models()
     return workspace:FindFirstChild("PlayerModels")

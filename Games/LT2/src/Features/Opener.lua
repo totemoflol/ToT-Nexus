@@ -42,10 +42,11 @@ local tokens = 0
 local sentWindow = {} -- send times of the last second
 
 local function wantedNames()
-    if Config.get("opener.gifts") == "All Gifts" then
-        return nil
+    local names = Gifts.CHOICES[Config.get("opener.gifts")]
+    if names == false then
+        return nil -- All Gifts
     end
-    return { [Gifts.WHITE] = true }
+    return names or Gifts.CHOICES["White Gifts"]
 end
 
 local function root()

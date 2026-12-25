@@ -17,7 +17,7 @@ return function(window)
     local tiles = Widgets.tiles(status, { { "In Range", "Openable", "Boxes" }, { "Gifts Opened", "Boxes Opened", "Sends / s" } })
 
     local quick = tab:AddCard("Quick", true)
-    quick:AddSwitch({ Text = "Ball Opener", Flag = "opener.enabled", Tooltip = "Opens your white gifts within the range, then the box each turns into. Settings in Gifts" })
+    quick:AddSwitch({ Text = "Ball Opener", Flag = "opener.enabled", Tooltip = "Opens your gifts within the range (which ones: Gifts tab), then the box each turns into" })
     quick:AddSwitch({ Text = "Show Range", Flag = "opener.showrange" })
     quick:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
 
