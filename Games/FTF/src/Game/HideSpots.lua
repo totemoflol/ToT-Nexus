@@ -126,7 +126,7 @@ local function vents()
         if item.kind == "Vent" then
             local a, b = item.ends[1], item.ends[2]
             local middle = (a + b) / 2
-            table.insert(list, { position = middle, key = "vent " .. key(middle), vent = true })
+            table.insert(list, { position = middle, key = "vent " .. key(middle), vent = true, entries = { a, b } })
         end
     end
     return list
@@ -177,7 +177,8 @@ function HideSpots.pick(options)
         local score = item.base - enclosed * 6 - (roofed and 10 or 0) - (hidden and 40 or 0)
         local why = spot.vent and "in a vent" or ("%s%s, %d studs from the beast"):format(hidden and "out of its sight" or "in the open",
             enclosed >= 4 and ", walled in" or "", math.floor(item.away))
-        table.insert(picked, { position = spot.position, key = spot.key, vent = spot.vent, score = score, why = why })
+        table.insert(picked, { position = spot.position, key = spot.key, vent = spot.vent, entries = spot.entries,
+            score = score, why = why })
     end
     table.sort(picked, function(a, b)
         return a.score < b.score

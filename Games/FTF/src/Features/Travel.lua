@@ -319,13 +319,15 @@ local function fly(points, stop, keep)
     table.remove(smooth, 1)
     setPath(current, smooth, from)
     current.spot = root.Position
+    local token = {} -- another fly() on the same flight (it is reused) takes it over: this one then ends, no landing
+    current.owner = token
     local arrived = false
     while true do
         if stop and stop() then -- asked every frame, before the first one too
             break
         end
         RunService.Heartbeat:Wait()
-        if flight ~= current or not root.Parent or human.Health <= 0 then
+        if flight ~= current or current.owner ~= token or not root.Parent or human.Health <= 0 then
             break
         end
         if current.moved then
@@ -338,7 +340,7 @@ local function fly(points, stop, keep)
             break
         end
     end
-    if flight == current and keep ~= "go on" and not (keep and arrived) then
+    if flight == current and current.owner == token and keep ~= "go on" and not (keep and arrived) then
         Travel.land()
     end
     return arrived
@@ -390,12 +392,30 @@ end
 
 -- Blatant: flies along the corridors to the spot (a root position, e.g. the middle of a vent) and stays there in the
 -- air, no landing, until another flight or Travel.land(). True when there.
-function Travel.hover(position, stop)
-    local points = route(position)
+-- via: a place the route goes to first (a vent's opening: the middle of a vent is no place to stand, so a route search
+-- to it runs to its limit, seen live 2026-12-25: 15 s of searching), then straight on to the spot.
+function Travel.hover(position, stop, via)
+    local points = route(via or position)
+    if via then
+        table.insert(points, position)
+    end
     if stop and stop() then
         return false
     end
     return fly(points, stop, true)
+end
+
+-- The beast lift when nothing flies: a flight that holds the spot it starts from, rises as far as Travel.liftFor asks
+-- and lands when that is 0 again. Started by the beast watcher every frame it is needed (nothing happens while a
+-- flight runs: that one is lifted already). Seen live 2026-12-25, four times: the danger was seen 1.5 to 2 s before
+-- the hit, but the farm was busy (searching a route, at a trigger) and no flight ran, so nothing rose.
+function Travel.rise()
+    local root = body()
+    if flight or not root then
+        return
+    end
+    local spot = standPoint(root.Position)
+    task.spawn(fly, { spot }, nil, false)
 end
 
 -- Is the character lifted over the beast (or about to be)?

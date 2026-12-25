@@ -302,6 +302,7 @@ local function watchBeast()
             calmSince = nil
         end
         if lifting then
+            Travel.rise() -- whatever the farm is busy with: up now (nothing happens while a flight runs)
             local measured, box, size = pcall(character.GetBoundingBox, character)
             local top = measured and box.Position.Y + size.Y / 2 or root.Position.Y + 3
             local human = character:FindFirstChildOfClass("Humanoid")
@@ -902,7 +903,13 @@ local function delayDone(stop, computer)
         if spot.vent then
             if not Travel.near(spot.position, 2) then
                 say("Hiding: to a vent" .. beastText)
-                Travel.hover(spot.position, leave)
+                -- in by the nearer opening (a place to stand, so the route search ends), then straight into the middle
+                local root = Facility.root(me())
+                local via = spot.entries and root and spot.entries[1]
+                if via and (spot.entries[2] - root.Position).Magnitude < (via - root.Position).Magnitude then
+                    via = spot.entries[2]
+                end
+                Travel.hover(spot.position + Vector3.new(0, 1.5, 0), leave, via and via + Vector3.new(0, 3, 0))
             end
         elseif not Travel.near(spot.position + Vector3.new(0, 3, 0), 3) then
             say("Hiding: to a place " .. spot.why)
