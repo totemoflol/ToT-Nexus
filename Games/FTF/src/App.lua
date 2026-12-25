@@ -203,8 +203,8 @@ return function(launcher)
         end
     end))
     window.Pill.Detail = function()
-        local distance = Alerts.beastDistance
-        return distance and ("beast %d studs"):format(math.floor(distance)) or ""
+        local reading = Alerts.reading
+        return reading and ("beast " .. reading.short) or ""
     end
     Config.watch("ui.ministatus", function(on)
         window.Pill:SetEnabled(on)

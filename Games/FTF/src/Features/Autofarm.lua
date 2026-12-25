@@ -21,6 +21,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Facility = require("Game/Facility")
 local Input = require("Game/Input")
+local Alerts = require("Features/Alerts")
 local Logger = require("Core/Logger")
 local TaskManager = require("Core/TaskManager")
 local Travel = require("Features/Travel")
@@ -278,7 +279,9 @@ local function watchBeast()
     if not (running and hidingWorks() and root and mine and movable) then
         lifting, calmSince = false, nil
     else
-        local range, away = Config.get("farm.hiderange"), across(root.Position, mine)
+        -- by the beast's own way to the floor under you (Features/Alerts): a beast that is near in a straight line but
+        -- has no way up to you, or a long way round, is no reason to go up (owner, 2026-12-25)
+        local range, away = Config.get("farm.hiderange"), Alerts.threat()
         if away < range then
             lifting, calmSince = true, nil
         elseif lifting and away >= range + HIDE_MARGIN then
@@ -300,7 +303,9 @@ local function watchBeast()
             liftRootY = top + jump + REACH_MARGIN + FEET
             if os.clock() - liftShown > 0.25 then
                 liftShown = os.clock()
-                say(("Above the beast: %d studs away (down at %d)"):format(math.floor(away), range + HIDE_MARGIN))
+                local reading = Alerts.reading
+                say(("Above the beast: %s (down at %d)"):format(reading and reading.short or
+                    ("%d studs"):format(math.floor(across(root.Position, mine))), range + HIDE_MARGIN))
             end
         end
     end

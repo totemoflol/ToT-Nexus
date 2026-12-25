@@ -40,6 +40,7 @@ return function(window)
     local status = tab:AddCard("Round")
     local now = Widgets.headline(status)
     local tiles = Widgets.tiles(status, { { "You", "Beast", "Power" }, { "Computers", "Time", "Beast Distance" } })
+    local beastLine = status:AddLabel({ Text = "", Sub = true }) -- the beast reading in words (Features/Alerts)
 
     local checks = tab:AddCard("Skill Check")
     local checkLine = checks:AddLabel({ Text = "Auto Skill Check is off", Sub = true })
@@ -60,8 +61,9 @@ return function(window)
         tiles:Set("Power", round.powerActive and power .. " (on)" or power)
         tiles:Set("Computers", round.computersLeft and tostring(round.computersLeft) .. " left" or "-")
         tiles:Set("Time", round.timer and round.timer > 0 and Util.formatDuration(round.timer) or "-")
-        local distance = Alerts.beastDistance
-        tiles:Set("Beast Distance", distance and ("%d studs"):format(math.floor(distance)) or "-")
+        local reading = Alerts.reading
+        tiles:Set("Beast Distance", reading and reading.short or "-")
+        beastLine:Set(reading and reading.text or "")
 
         local list = {}
         for _, player in ipairs(Players:GetPlayers()) do
