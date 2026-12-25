@@ -14,7 +14,7 @@ return function(window)
 
     local status = tab:AddCard("Ball Opener")
     local now = Widgets.headline(status)
-    local tiles = Widgets.tiles(status, { { "In Range", "Openable", "Boxes" }, { "Gifts Opened", "Boxes Opened", "Sends / s" } })
+    local tiles = Widgets.tiles(status, { { "Targeted", "Openable", "Boxes" }, { "Gifts Opened", "Boxes Opened", "Sends / s" } })
 
     local quick = tab:AddCard("Quick", true)
     quick:AddSwitch({ Text = "Ball Opener", Flag = "opener.enabled", Tooltip = "Opens your gifts within the range (which ones: Gifts tab), then the box each turns into" })
@@ -29,11 +29,11 @@ return function(window)
         elseif stats.ready > 0 then
             now:Set(("Opening %d gifts"):format(stats.ready), "Good")
         elseif gifts > 0 then
-            now:Set(("%d gifts in range, waiting until they can be opened"):format(gifts), "Caution")
+            now:Set(("%d gifts targeted, waiting until they can be opened"):format(gifts), "Caution")
         else
-            now:Set("No gifts of yours in range", "Caution")
+            now:Set("No gifts of yours in the circle", "Caution")
         end
-        tiles:Set("In Range", tostring(gifts))
+        tiles:Set("Targeted", tostring(gifts))
         tiles:Set("Openable", tostring(stats.ready))
         tiles:Set("Boxes", tostring(stats.boxes))
         tiles:Set("Gifts Opened", tostring(stats.giftsOpened))

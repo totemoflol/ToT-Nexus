@@ -168,11 +168,15 @@ Read live (BJDHC1, Delta; `Game/Gifts.lua` has the names): items are models in `
 A gift opens with `Interaction.RemoteProxy:FireServer(gift.ButtonRemote_Main)` (prompt "Open Gift") and becomes a model "Box" at the same spot (PurchasedBoxItemName
 "TealBall", Type "Loose Item"); `Interaction.ClientInteracted:FireServer(box, "Open box")` gives the item (ItemName "TealBall"). Done once by hand on a 2020CGift_Teal.
 The owner's target, 2026CGift_White ("Gift of Pearlescence", hundreds on his plot), had NO ButtonRemote_Main on 2026-12-24: not openable yet. The Ball Opener watches
-every own gift in range for the button (ChildAdded) and presses it in that moment, then every 0.2 s until it is gone, then opens the box; one budget for all sends
-(`opener.rate`, default 150 a second, half a second of it at once). Range drawn as a sphere, outlines on the gifts. The game's reach is 9 studs; a server check of
+every own gift in the domain for the button (ChildAdded) and presses it in that moment, then every 0.15 s until it is gone; the box it turns into is opened the moment it
+arrives (PlayerModels.ChildAdded); never-pressed gifts and boxes go before repeats; one budget for all sends (`opener.persecond`, default 250 a second, max 500, half a
+second of it at once; `opener.rate` before 1.0.3). Gifts and boxes are kept in an index (ChildAdded / ChildRemoved), looked over every 0.1 s. The domain (1.0.3, owner)
+is a flat circle round the character on what it stands on (distance across the ground, at most 12 studs above or below): fill, edge, turning arcs, a pulse
+(CylinderHandleAdornments on the terrain); every targeted gift has an outline and a diamond marker (green ready, white waiting, yellow box, bigger for 0.35 s after a press). The game's reach is 9 studs; a server check of
 the distance is not known. Never touch the save slot: `LoadSaveClient` kicks and logs "Exploit" when its value is changed. No game script kicks for idling, so the
 long-session disconnect is Roblox's 20 minutes (Anti AFK: Idled + a click every 4 min).
-NOT run in the game at all (owner: no test): the whole script, the opener, the range view, the box opening on white gifts (assumed to work like the teal one).
+NOT run in the game at all (owner: no test): the opener, the circle and markers (1.0.3), the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
+loaded once in the game (2026-12-25, BJDHC1) with the opener off; three teal gifts were dragged by hand to a spot 12.8 studs from the rest for the owner's test.
 
 ## The badge (2026-12-23, owner)
 

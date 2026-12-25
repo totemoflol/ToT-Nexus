@@ -108,8 +108,8 @@ return function(launcher)
             return
         end
         closed = true
-        Opener.setEnabled(false)
         RangeView.setEnabled(false)
+        Opener.unload()
         AntiAfk.setEnabled(false)
         TaskManager:CancelAll()
         Config.shutdown()

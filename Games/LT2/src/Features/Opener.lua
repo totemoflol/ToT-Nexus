@@ -1,14 +1,22 @@
 --[[
     Features/Opener.lua
-    Ball Opener: opens the local player's gifts within `opener.range` studs, as fast as the game takes it, and then the box each
-    one turns into, so the ball (the gift's contents) comes out. How the game opens them: Game/Gifts.lua.
+    Ball Opener: opens the local player's gifts inside the domain (a circle of `opener.range` studs round the character, see
+    Game/Gifts.lua near), as fast as the game takes it, and then the box each one turns into, so the ball (the gift's contents)
+    comes out. How the game opens them: Game/Gifts.lua.
 
-    A gift can only be pressed once the game has given it its button (ButtonRemote_*): the 2026 white gifts had none on
-    2026-12-24. Every gift in range is watched for that button (ChildAdded) and pressed in the moment it arrives on this client
-    (not a frame later), then again every PER_TARGET seconds until it is gone. All sends share one budget of `opener.rate` a second, spent frame by frame, so a burst
-    of hundreds of gifts never floods the connection.
+    Speed:
+    - The gifts and boxes of workspace.PlayerModels are kept in an index (ChildAdded / ChildRemoved), so a look round the
+      character every SCAN_EVERY seconds only goes over those, not over every item of the server.
+    - A gift can only be pressed once the game has given it its button (ButtonRemote_*): the 2026 white gifts had none on
+      2026-12-24. Every gift in the domain is watched for that button and pressed in the moment it arrives on this client.
+    - The box a gift turns into is opened in the moment it arrives (PlayerModels.ChildAdded), not at the next look.
+    - First presses go before repeats: a gift or box that was never pressed is sent first, then the ones still there after
+      REPEAT_AFTER seconds are sent again.
+    All sends share one budget of `opener.persecond` a second, spent frame by frame, so a pile of hundreds never floods the
+    connection.
 
-        Opener.setEnabled(on)    Opener.stats    Opener.inRange -> { gifts, boxes }
+        Opener.setEnabled(on)    Opener.unload()    Opener.preview()
+        Opener.stats    Opener.inRange -> { gifts, boxes }    Opener.pressedAt[model] -> os.clock() of the last send
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -21,25 +29,29 @@ local TaskManager = require("Core/TaskManager")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
-local SCAN_EVERY = 0.25 -- s between looks for gifts in range
-local PER_TARGET = 0.2 -- s between two presses of the same gift
-local BOX_EVERY = 0.25 -- s between two opens of the same box
+local SCAN_EVERY = 0.1 -- s between looks round the character
+local REPEAT_AFTER = 0.15 -- s before a gift or box that is still there is pressed again
 local BOX_NEAR = 3 -- studs: a box this near a gift that was opened came out of it
 local REMEMBER = 60 -- s an opened gift's spot is kept for its box
 local BURST = 0.5 -- s of the budget that may go out at once (when many gifts open together)
+local LATE = { 0.03, 0.1, 0.3, 1 } -- s: looks again at a new model whose values or parts had not arrived yet
 
 local Opener = {
     stats = { sent = 0, giftsOpened = 0, boxesOpened = 0, ready = 0, waiting = 0, boxes = 0, perSecond = 0 },
     inRange = { gifts = {}, boxes = {} },
+    pressedAt = setmetatable({}, { __mode = "k" }),
 }
 
 local running = false
 local sender = nil
+local index = {} -- model -> part: every gift and loose box in PlayerModels (any owner)
+local indexConnections = nil
 local watched = {} -- gift -> { connection, gone, lastTry, pressed }
 local boxTries = {} -- box -> last open time
 local openedSpots = {} -- { position, at }
 local tokens = 0
 local sentWindow = {} -- send times of the last second
+local lookedAt = setmetatable({}, { __mode = "k" }) -- gift -> { button, at } for gifts not watched (opener off)
 
 local function wantedNames()
     local names = Gifts.CHOICES[Config.get("opener.gifts")]
@@ -54,15 +66,158 @@ local function root()
     return character and character:FindFirstChild("HumanoidRootPart")
 end
 
-local function send(remote, ...)
+local function send(remote, model, ...)
     local ok = pcall(remote.FireServer, remote, ...)
     if ok then
         tokens -= 1
         Opener.stats.sent += 1
+        Opener.pressedAt[model] = os.clock()
         table.insert(sentWindow, os.clock())
     end
     return ok
 end
+
+local function inDomain(part)
+    local here = root()
+    if not here then
+        return false
+    end
+    local distance = Gifts.flatDistance(here.Position, part.Position)
+    return distance ~= nil and distance <= Config.get("opener.range")
+end
+
+-- Boxes ------------------------------------------------------------------------------------------------------------------
+
+local function nearOpened(part)
+    for _, spot in ipairs(openedSpots) do
+        if (spot.position - part.Position).Magnitude <= BOX_NEAR then
+            return true
+        end
+    end
+    return false
+end
+
+-- Only boxes from gifts are opened, never a box bought in a shop: its contents are a ball, or it lies where a gift was opened.
+local function fromOpenedGift(box, part)
+    local name = box:FindFirstChild("PurchasedBoxItemName")
+    if name and tostring(name.Value):find("Ball$") then
+        return true
+    end
+    return nearOpened(part)
+end
+
+local function openBox(interacted, box, now)
+    if boxTries[box] == nil then
+        box.AncestryChanged:Connect(function(_, parent)
+            if parent == nil and boxTries[box] then
+                Opener.stats.boxesOpened += 1
+                boxTries[box] = nil
+            end
+        end)
+    end
+    boxTries[box] = now
+    send(interacted, box, box, "Open box")
+end
+
+-- A box that just came into PlayerModels: opened at once when it is one of ours from a gift and inside the domain (or where a
+-- gift was opened). Owner can come a moment after the model: looked at again for a few frames.
+local function boxArrived(box, part)
+    if not running or not Config.get("opener.boxes") then
+        return
+    end
+    task.spawn(function()
+        for _ = 1, 10 do
+            if not running or not box.Parent then
+                return
+            end
+            if Gifts.mine(box) then
+                break
+            end
+            task.wait()
+        end
+        if not running or not box.Parent or boxTries[box] or not Gifts.mine(box) then
+            return
+        end
+        if not fromOpenedGift(box, part) or not (inDomain(part) or nearOpened(part)) then
+            return
+        end
+        local interacted = Gifts.remote("ClientInteracted")
+        if interacted and tokens >= 1 then
+            openBox(interacted, box, os.clock())
+        end
+    end)
+end
+
+-- The index ----------------------------------------------------------------------------------------------------------------
+
+local function classify(model)
+    if index[model] or not model.Parent or not model:IsA("Model") then
+        return false
+    end
+    local gift, box = Gifts.isGift(model), Gifts.isLooseBox(model)
+    if not gift and not box then
+        return false
+    end
+    local part = Gifts.partOf(model)
+    if not part then
+        return false
+    end
+    index[model] = part
+    if box then
+        boxArrived(model, part)
+    end
+    return true
+end
+
+local function added(model)
+    if classify(model) then
+        return
+    end
+    task.spawn(function()
+        for _, delay in ipairs(LATE) do
+            task.wait(delay)
+            if not indexConnections or not model.Parent or index[model] then
+                return
+            end
+            if classify(model) then
+                return
+            end
+        end
+    end)
+end
+
+local function startIndex()
+    if indexConnections then
+        return true
+    end
+    local folder = Gifts.models()
+    if not folder then
+        return false
+    end
+    table.clear(index)
+    indexConnections = {
+        folder.ChildAdded:Connect(added),
+        folder.ChildRemoved:Connect(function(model)
+            index[model] = nil
+        end),
+    }
+    for _, model in ipairs(folder:GetChildren()) do
+        classify(model)
+    end
+    return true
+end
+
+local function stopIndex()
+    if indexConnections then
+        for _, connection in ipairs(indexConnections) do
+            connection:Disconnect()
+        end
+        indexConnections = nil
+    end
+    table.clear(index)
+end
+
+-- Gifts ------------------------------------------------------------------------------------------------------------------
 
 local function forget(gift)
     local entry = watched[gift]
@@ -77,18 +232,20 @@ local function watch(gift, part)
     if watched[gift] then
         return
     end
-    local entry = { lastTry = 0, pressed = false, part = part }
+    local entry = { lastTry = 0, pressed = false, part = part, button = Gifts.button(gift) }
     -- the button arriving: pressed in the same moment, before the next frame (with budget left), else by the sender
     entry.connection = gift.ChildAdded:Connect(function(child)
         if child.Name:sub(1, 13) ~= "ButtonRemote_" or not child:IsA("BindableEvent") then
             return
         end
+        entry.button = child
         entry.lastTry = 0
+        entry.pressed = false
         local proxy = running and tokens >= 1 and Gifts.remote("RemoteProxy")
         if proxy then
             entry.lastTry = os.clock()
             entry.pressed = true
-            send(proxy, child)
+            send(proxy, gift, child)
         end
     end)
     entry.gone = gift.AncestryChanged:Connect(function(_, parent)
@@ -103,59 +260,84 @@ local function watch(gift, part)
     watched[gift] = entry
 end
 
-local function fromOpenedGift(box, part)
-    local name = box:FindFirstChild("PurchasedBoxItemName")
-    if name and tostring(name.Value):find("Ball$") then
-        return true -- the balls of the gifts
-    end
-    for _, spot in ipairs(openedSpots) do
-        if (spot.position - part.Position).Magnitude <= BOX_NEAR then
-            return true
+-- A gift's button: kept up to date by its watch while the opener runs, else looked for at most every half second.
+local function buttonOf(gift, now)
+    local entry = watched[gift]
+    if entry then
+        if entry.button and entry.button.Parent ~= gift then
+            entry.button = Gifts.button(gift)
         end
+        return entry.button
     end
-    return false
+    local seen = lookedAt[gift]
+    if not seen or now - seen.at > 0.5 or (seen.button and seen.button.Parent ~= gift) then
+        seen = { button = Gifts.button(gift), at = now }
+        lookedAt[gift] = seen
+    end
+    return seen.button
 end
+
+-- The look round the character ------------------------------------------------------------------------------------------
 
 local function scan()
     local here = root()
-    if not here then
+    if not here or not startIndex() then
         Opener.inRange = { gifts = {}, boxes = {} }
+        Opener.stats.ready, Opener.stats.waiting, Opener.stats.boxes = 0, 0, 0
         return
     end
-    local gifts, boxes = Gifts.near(here.Position, Config.get("opener.range"), wantedNames())
+    local position, range, wanted = here.Position, Config.get("opener.range"), wantedNames()
     local now = os.clock()
-    for index = #openedSpots, 1, -1 do
-        if now - openedSpots[index].at > REMEMBER then
-            table.remove(openedSpots, index)
+    for at = #openedSpots, 1, -1 do
+        if now - openedSpots[at].at > REMEMBER then
+            table.remove(openedSpots, at)
         end
     end
-    local keep, ready = {}, 0
-    for _, item in ipairs(gifts) do
-        keep[item.model] = true
-        watch(item.model, item.part)
-        item.ready = Gifts.button(item.model) ~= nil
-        if item.ready then
-            ready += 1
+    local gifts, boxes, keep, ready = {}, {}, {}, 0
+    for model, part in pairs(index) do
+        if not model.Parent or not part.Parent then
+            index[model] = nil
+        else
+            local distance = Gifts.flatDistance(position, part.Position)
+            if distance and distance <= range and Gifts.mine(model) then
+                if Gifts.isGift(model) then
+                    local item = model:FindFirstChild("ItemName")
+                    if not wanted or (item and wanted[item.Value]) then
+                        keep[model] = true
+                        if running then
+                            watch(model, part)
+                        end
+                        local entry = { model = model, part = part, distance = distance, ready = buttonOf(model, now) ~= nil }
+                        table.insert(gifts, entry)
+                        if entry.ready then
+                            ready += 1
+                        end
+                    end
+                elseif Gifts.isLooseBox(model) and fromOpenedGift(model, part) then
+                    table.insert(boxes, { model = model, part = part, distance = distance })
+                end
+            end
         end
     end
     for gift in pairs(watched) do
         if not keep[gift] then
-            forget(gift) -- out of range
+            forget(gift) -- out of the domain
         end
     end
-    local openable = {}
-    for _, item in ipairs(boxes) do
-        item.ours = fromOpenedGift(item.model, item.part)
-        if item.ours then
-            table.insert(openable, item)
-        end
-    end
-    Opener.inRange = { gifts = gifts, boxes = openable }
-    Opener.stats.ready, Opener.stats.waiting, Opener.stats.boxes = ready, #gifts - ready, #openable
+    table.sort(gifts, function(a, b)
+        return a.distance < b.distance
+    end)
+    table.sort(boxes, function(a, b)
+        return a.distance < b.distance
+    end)
+    Opener.inRange = { gifts = gifts, boxes = boxes }
+    Opener.stats.ready, Opener.stats.waiting, Opener.stats.boxes = ready, #gifts - ready, #boxes
 end
 
+-- The sender: first presses, then repeats, as long as the budget lasts -------------------------------------------------
+
 local function step(dt)
-    local rate = math.max(Config.get("opener.rate"), 1)
+    local rate = math.max(Config.get("opener.persecond"), 1)
     tokens = math.min(tokens + rate * dt, math.max(rate * BURST, 1))
     local now = os.clock()
     while sentWindow[1] and now - sentWindow[1] > 1 do
@@ -166,38 +348,35 @@ local function step(dt)
         return
     end
     local proxy = Gifts.remote("RemoteProxy")
-    if proxy then
-        for _, item in ipairs(Opener.inRange.gifts) do
-            if tokens < 1 then
-                return
-            end
-            local entry = watched[item.model]
-            local button = entry and item.model.Parent and Gifts.button(item.model)
-            if button and now - entry.lastTry >= PER_TARGET then
-                entry.lastTry = now
-                entry.pressed = true
-                send(proxy, button)
+    local interacted = Config.get("opener.boxes") and Gifts.remote("ClientInteracted")
+    local gifts, boxes = Opener.inRange.gifts, Opener.inRange.boxes
+    for _, repeats in ipairs({ false, true }) do
+        if proxy then
+            for _, item in ipairs(gifts) do
+                if tokens < 1 then
+                    return
+                end
+                local entry = watched[item.model]
+                local button = entry and entry.button
+                if button and entry.pressed == repeats and now - entry.lastTry >= REPEAT_AFTER then
+                    if button.Parent == item.model then
+                        entry.lastTry = now
+                        entry.pressed = true
+                        send(proxy, item.model, button)
+                    end
+                end
             end
         end
-    end
-    local interacted = Config.get("opener.boxes") and Gifts.remote("ClientInteracted")
-    if interacted then
-        for _, item in ipairs(Opener.inRange.boxes) do
-            if tokens < 1 then
-                return
-            end
-            local box = item.model
-            if box.Parent and now - (boxTries[box] or 0) >= BOX_EVERY then
-                if boxTries[box] == nil then
-                    box.AncestryChanged:Connect(function(_, parent)
-                        if parent == nil then
-                            Opener.stats.boxesOpened += 1
-                            boxTries[box] = nil
-                        end
-                    end)
+        if interacted then
+            for _, item in ipairs(boxes) do
+                if tokens < 1 then
+                    return
                 end
-                boxTries[box] = now
-                send(interacted, box, "Open box")
+                local box = item.model
+                local last = boxTries[box]
+                if box.Parent and (last ~= nil) == repeats and now - (last or 0) >= REPEAT_AFTER then
+                    openBox(interacted, box, now)
+                end
             end
         end
     end
@@ -220,7 +399,8 @@ function Opener.setEnabled(on)
     if not Gifts.remote("RemoteProxy") then
         Logger.warn("Ball Opener: ReplicatedStorage.Interaction.RemoteProxy is not there")
     end
-    tokens = math.max(Config.get("opener.rate") * BURST, 1) -- ready for a burst at once
+    tokens = math.max(Config.get("opener.persecond") * BURST, 1) -- ready for a burst at once
+    scan()
     TaskManager:Loop("opener.scan", SCAN_EVERY, scan)
     sender = RunService.Heartbeat:Connect(function(dt)
         if not running then
@@ -233,11 +413,18 @@ function Opener.setEnabled(on)
     end)
 end
 
--- Gifts and boxes in range while the opener is off (for the range view).
+-- Gifts and boxes in the domain while the opener is off (for the range view).
 function Opener.preview()
     if not running then
         scan()
     end
+end
+
+function Opener.unload()
+    Opener.setEnabled(false)
+    stopIndex()
+    table.clear(boxTries)
+    table.clear(openedSpots)
 end
 
 return Opener

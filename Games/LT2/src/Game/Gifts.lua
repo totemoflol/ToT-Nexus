@@ -16,7 +16,7 @@
 
         Gifts.mine(model)          the model is the local player's
         Gifts.button(gift)         its ButtonRemote_* or nil
-        Gifts.near(position, range, wanted) -> gifts, boxes (each list of { model, part, distance })
+        Gifts.near(position, range, wanted) -> gifts, boxes (each list of { model, part, distance }), distance across the ground
 ]]
 
 local Players = game:GetService("Players")
@@ -75,7 +75,18 @@ local function partOf(model)
 end
 Gifts.partOf = partOf
 
--- Own gifts (only `wanted` names, or all gifts when wanted is nil) and own loose boxes within `range` of the position.
+Gifts.HEIGHT = 12 -- studs above or below the character that still count (the domain is a circle on the ground)
+
+-- Distance across the ground, or nil when the spot is more than HEIGHT above or below.
+function Gifts.flatDistance(from, to)
+    if math.abs(to.Y - from.Y) > Gifts.HEIGHT then
+        return nil
+    end
+    return Vector3.new(to.X - from.X, 0, to.Z - from.Z).Magnitude
+end
+
+-- Own gifts (only `wanted` names, or all gifts when wanted is nil) and own loose boxes within `range` of the position, measured across
+-- the ground (the domain is a circle round the character).
 function Gifts.near(position, range, wanted)
     local gifts, boxes = {}, {}
     local folder = Gifts.models()
@@ -86,8 +97,8 @@ function Gifts.near(position, range, wanted)
         if model:IsA("Model") then
             local part = partOf(model)
             if part then
-                local distance = (part.Position - position).Magnitude
-                if distance <= range and Gifts.mine(model) then
+                local distance = Gifts.flatDistance(position, part.Position)
+                if distance and distance <= range and Gifts.mine(model) then
                     if Gifts.isGift(model) then
                         local item = model:FindFirstChild("ItemName")
                         if not wanted or (item and wanted[item.Value]) then
