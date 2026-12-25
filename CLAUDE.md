@@ -227,6 +227,11 @@ item. Proof that they are real: from beside the new spot (106-108 studs from the
 at 110 (the server judges the hand-over by its own positions). An item welded to a truck (`Main:GetJoints()` not empty, AssemblyRootPart a truck part) is refused:
 leave it, a PivotTo there would move the whole truck. Gifts merely lying on a truck bed are loose (799 of the owner's 800). No game script kicks for idling, so the
 long-session disconnect is Roblox's 20 minutes (Anti AFK: Idled + a click every 4 min).
+Bring Gifts (1.0.8, `Features/Bring.lua`, Gifts tab, `bring.enabled` / `bring.keep` 8 / `bring.far` off; ON THE BRANCH ONLY, not on main): while the Ball Opener
+runs, keeps `bring.keep` openable gifts (button present, chosen kind, not welded) within the game's reach: the nearest other one is handed over (drag call,
+14 studs at most) and put on a free spot 3.5-5.5 studs round the character, then 0.12 s of waiting; with Fetch From Afar the character is set on a clear
+spot beside a farther gift (up to 200 studs, never within 4 studs of a vehicle's box) and back. Offline: the opener test still passes; Bring itself NOT
+run (offline nor live: the client stopped answering).
 Seen live 2026-12-25: 1.0.3 loads from main, the circle's six parts lie on the floor at the feet (y 0.18 on a floor at 0.1). The owner ran the opener himself on teal
 gifts (one at a time, his report). NOT run in the game: Smart Pacing (1.0.5, rebuilt in 1.0.7), reach first (1.0.6), the markers, the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
 loaded once in the game (2026-12-25, BJDHC1) with the opener off; three teal gifts were dragged by hand to a spot 12.8 studs from the rest for the owner's test.
