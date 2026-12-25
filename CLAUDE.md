@@ -220,7 +220,12 @@ Item teleport, measured live 2026-12-25 (BJDHC1, one teal gift): `ClientIsDraggi
 near the character (granted at 4 and 17 studs, refused at 60; the limit is probably the 38 above) and the client keeps it about 1.75 s after the call. In that
 time `item:PivotTo(anywhere)` sticks on the server: 10, 60 and about 150 studs, the gift stayed after the server took it back. The server judges the distance
 at the call only, with its own positions. So "tp to the gift": set the character's root CFrame beside the item (no tween: it can fling trucks), drag call, PivotTo,
-root CFrame back; the whole round took about 0.15 s plus the wait, and the character's teleports were not sent back (one try each way, no kick). No game script kicks for idling, so the
+root CFrame back; the whole round took about 0.15 s plus the wait, and the character's teleports were not sent back (one try each way, no kick).
+10 gifts the same day: the hand-over is refused at 30.6 studs and granted at 9-17. WAIT about 0.1 s after the PivotTo before the next drag call: asking for the next
+item at once hands the last one back before its move reached the server, and it jumps back (8 of 10 did; ghosts). With the wait: 10 of 10 stayed, about 165 ms an
+item. Proof that they are real: from beside the new spot (106-108 studs from the old one) the server handed over all 10 again, a gift left in the pile was refused
+at 110 (the server judges the hand-over by its own positions). An item welded to a truck (`Main:GetJoints()` not empty, AssemblyRootPart a truck part) is refused:
+leave it, a PivotTo there would move the whole truck. Gifts merely lying on a truck bed are loose (799 of the owner's 800). No game script kicks for idling, so the
 long-session disconnect is Roblox's 20 minutes (Anti AFK: Idled + a click every 4 min).
 Seen live 2026-12-25: 1.0.3 loads from main, the circle's six parts lie on the floor at the feet (y 0.18 on a floor at 0.1). The owner ran the opener himself on teal
 gifts (one at a time, his report). NOT run in the game: Smart Pacing (1.0.5, rebuilt in 1.0.7), reach first (1.0.6), the markers, the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
