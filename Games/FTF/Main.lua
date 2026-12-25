@@ -439,7 +439,7 @@ MODULES["Configuration/Version"] = function(...)
     Games/FTF/Version.lua (written by Research/build.py)
     The number of Games/FTF/Main.lua. Copies that are running read this file on GitHub and restart into a new
     version (Games/BSS/src/Loading/VersionWatch.lua), so both go to the main branch together.
-    Build: 7aa2380e885a7630
+    Build: 70585095980dba09
 ]]
 
 return "1.0.11"
@@ -825,55 +825,6 @@ end
 Maid.Destroy = Maid.Clean
 
 return Maid
-end
-MODULES["Core/Pace"] = function(...)
---[[
-    Core/Pace.lua
-    Time as a slow client gets it. Roblox simulates at most 1/15 s of physics per frame, however long
-    the frame takes. Measured with a character that was to move at 80 studs a second: 80 at 15 frames a
-    second, 43 at 8, 27 at 5. A limit in real seconds is unfair to such a client, so whatever waits for
-    the character, the server or the game's screen measures it with this clock: like the real one at
-    15 frames a second or more, a third of it at 5, and a freeze counts as one frame.
-
-        local from = Pace.clock()
-        if Pace.clock() - from > 4 then ... end     -- 4 s; 12 s at 5 frames a second
-        Pace.frame()                                -- s a frame takes at the moment
-        Pace.slowness()                             -- 1, or how many times too slow the physics runs
-]]
-
-local require = ... -- module loader passed in by Main.lua (see Main.lua)
-
-local Services = require("Core/Services")
-local TaskManager = require("Core/TaskManager")
-local Util = require("Core/Util")
-
-local Pace = {}
-
-local STEP = 1 / 15 -- s of physics in one frame at most
-local MOST = 5 -- slowness is not told above this
-
-local now, frame = os.clock(), 1 / 60
-
-TaskManager:Add("core.pace", Services.RunService.Heartbeat:Connect(function(dt)
-    now += math.min(dt, STEP)
-    frame += (math.min(dt, STEP * MOST) - frame) * 0.25
-end))
-
-function Pace.clock()
-    return now
-end
-
-Util.clock = Pace.clock
-
-function Pace.frame()
-    return frame
-end
-
-function Pace.slowness()
-    return math.clamp(frame / STEP, 1, MOST)
-end
-
-return Pace
 end
 MODULES["Core/Services"] = function(...)
 --[[
@@ -1708,12 +1659,12 @@ end
 --[[
     Blatant with Avoid Beast: when the beast comes, straight up onto the roof over the character (or into the air
     where there is none, Travel.hideSpot) instead of a long flight across the map to another computer. It stays up
-    there until the beast is HIDE_SAFE studs away from `spot` (across the ground) for HIDE_CALM s, then the caller
-    flies back down to the same spot. False when it could not hide, the beast stayed HIDE_LIMIT s, or stop().
+    there, however long, until the beast is HIDE_SAFE studs away from `spot` (across the ground) for HIDE_CALM s,
+    then the caller flies back down to the same computer: never to another one because of the beast (owner,
+    2026-12-25). True then; false only when stop() (round over, switched off, frozen ...) or there is no character.
 ]]
 local HIDE_SAFE = 55 -- studs across the ground between the beast and the spot to come back to
 local HIDE_CALM = 2 -- s the beast has to stay that far
-local HIDE_LIMIT = 45 -- s up there at most, then the computer is left for later
 
 local function hidingWorks()
     return Config.get("farm.mode") == "Blatant" and Config.get("farm.avoid")
@@ -1726,28 +1677,25 @@ local function hide(spot, stop)
     end
     say(kind == "roof" and "Beast close: on the roof" or "Beast close: up in the air")
     Logger.info(("Autofarm: beast close, hiding %d studs up (%s)"):format(math.floor(up.Y - (myPosition() or up).Y), kind))
-    if not Travel.hide(up, stop) then
-        return false
-    end
-    local started, calm = os.clock(), nil
+    local calm = nil
     while not stop() do
-        local beast = beastAt()
-        local away = not beast or Vector3.new(beast.X - spot.X, 0, beast.Z - spot.Z).Magnitude >= HIDE_SAFE
-        if away then
-            calm = calm or os.clock()
-            if os.clock() - calm >= HIDE_CALM then
-                return true
-            end
+        if not Travel.holding(up) and not Travel.hide(up, stop) then
+            task.wait(0.2) -- the flight up broke off (the game moved the character): again from where it is
         else
-            calm = nil
+            local beast = beastAt()
+            local away = not beast or Vector3.new(beast.X - spot.X, 0, beast.Z - spot.Z).Magnitude >= HIDE_SAFE
+            if away then
+                calm = calm or os.clock()
+                if os.clock() - calm >= HIDE_CALM then
+                    return true
+                end
+            else
+                calm = nil
+            end
+            task.wait(0.2)
         end
-        if os.clock() - started > HIDE_LIMIT then
-            Logger.info("Autofarm: the beast stayed below, trying another computer")
-            return false -- the movers stay on: the next flight starts from up here
-        end
-        task.wait(0.2)
     end
-    Travel.land() -- stopped (round over, switched off, frozen ...): no hovering left behind
+    Travel.land() -- no hovering left behind
     return false
 end
 
@@ -1758,23 +1706,25 @@ local function hack(computer, stop)
     for _, trigger in ipairs(triggers) do
         if not taken(trigger) then
             local ok, why
-            local hides = 0
+            local hidden
             repeat
                 say("Hacking a computer")
                 ok, why = useTrigger(trigger, function()
                     return hackedState(computer.model) or beastTooClose()
                 end, stop, HACK_LIMIT)
-                local hidden = false
-                if ok and not hackedState(computer.model) and hidingWorks() and hides < 3 and not stop() then
-                    hides += 1
+                hidden = false
+                if ok and not hackedState(computer.model) and hidingWorks() and not stop() then
                     hidden = hide(trigger.Position, stop) -- true: the beast went away, back down to this computer
+                    if not hidden then
+                        return false -- stopped: not this computer's fault, it is not skipped
+                    end
                 end
             until not hidden
             if ok and hackedState(computer.model) then
                 Autofarm.hacked += 1
                 Logger.info("Autofarm: computer hacked")
                 return true
-            elseif ok then -- the beast came (and stayed, or hiding did not work)
+            elseif ok then -- the beast came (Normal mode)
                 skipped[computer.model] = os.clock() + SKIP_FOR
                 say("Beast close, going to another computer")
                 return false
@@ -2603,8 +2553,8 @@ MODULES["Features/Travel"] = function(...)
 --[[
     Features/Travel.lua
     Gets the character to a spot, by `farm.mode`:
-      Blatant  flies the character there in a straight line through walls at `farm.tweenspeed` studs a second,
-               physics-driven (see "Flights" below; a teleport got the owner kicked, 2026-12-24: never set the
+      Blatant  flies the character there in a straight line through walls, floors and ceilings at `farm.tweenspeed`
+               studs a second (see "Flights" below; a teleport got the owner kicked, 2026-12-24: never set the
                character far in one frame). Travel.hide goes straight up onto the roof when the beast comes.
       Normal   walks a path planned over the map's real geometry (Game/NavGrid): windows are double-jumped through,
                vents crawled through (the crawl key held), closed doors opened with E, and cells near the beast cost
@@ -2623,7 +2573,6 @@ local Input = require("Game/Input")
 local NavGrid = require("Game/NavGrid")
 local NavLinks = require("Game/NavLinks")
 local Logger = require("Core/Logger")
-local Pace = require("Core/Pace")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -2679,88 +2628,99 @@ local function standPoint(position)
 end
 
 --[[
-    Flights (Blatant). The old tween set the root's CFrame every Heartbeat with the velocity at zero: the physics step
-    in between pulled at it every frame (stutter) and the body moved with no speed of its own. Now physics moves it,
-    the way the Bee Swarm script flies (Games/BSS/src/Game/Movement.lua, smooth in live tests there): an AlignPosition
-    on the root's attachment (unlimited force, MaxVelocity = `farm.tweenspeed`), a rigid AlignOrientation facing the
-    way it flies, the Humanoid in the Physics state (no walking or standing up meanwhile) and collisions off. It
-    speeds up and settles by itself, and consecutive flights (a hover, then down to a computer) keep the same movers,
-    so there is no drop in between. `Core/Pace`: MaxVelocity is raised on a slow client, where Roblox runs less
-    physics than real time, so the speed in real seconds stays the setting.
+    Flights (Blatant), forced: nothing stops them, ceilings and floors included. Before every physics step (Stepped)
+    the root is put on the next point of the straight line (`farm.tweenspeed` studs a second, at most 0.1 s of it per
+    frame, so a freeze is no jump) and its velocity is set to the flight's own: the physics step then carries it on
+    to about where the next frame puts it, so nothing is pulled back and forth. The old tween set the CFrame after
+    the physics step with the velocity at zero, and the Humanoid (Running / Freefall, standing up) fought it every
+    frame: the stutter. Now the Humanoid is in the Physics state (it does nothing by itself) and every part of the
+    character is non-colliding while flying. A physics-driven version (AlignPosition, 2026-12-25) was smooth but got
+    held back by ceilings in the game, so it is not used. Consecutive flights (a hover, then down to a computer)
+    keep the same flight, no drop in between; a hover holds the spot every frame until the next flight or land().
 ]]
-local ARRIVE = 0.75 -- studs from the goal: arrived
-local GIVE_UP = 3 -- s (Core/Pace) without getting a stud nearer
-local SENT_BACK = 30 -- studs in one frame on top of the flight = the game put the character somewhere else
+local SENT_BACK = 30 -- studs off the flight's own spot after a physics step = the game put the character elsewhere
+local MAX_FRAME = 0.1 -- s of flight per frame at most
 
-local flight = nil -- { root, human, align, orientation, noclip, solid } while movers are on the character
+local flight = nil -- the flight while one runs or holds: see startFlight
 
--- Takes the movers off and lets the Humanoid fall and stand up by itself. Safe to call at any time.
+-- Ends the flight (or hover): collisions back, no velocity, the Humanoid falls and stands up by itself.
+-- Safe to call at any time.
 function Travel.land()
     local current = flight
     if not current then
         return
     end
     flight = nil
-    current.noclip:Disconnect()
-    pcall(current.align.Destroy, current.align)
-    pcall(current.orientation.Destroy, current.orientation)
-    for part in pairs(current.solid) do
+    current.drive:Disconnect()
+    for part, collide in pairs(current.collide) do
         if part.Parent then
-            part.CanCollide = true
+            part.CanCollide = collide
         end
     end
-    local human = current.human
+    local root, human = current.root, current.human
+    if root.Parent then
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+    end
     if human.Parent and human.Health > 0 then
         pcall(human.ChangeState, human, Enum.HumanoidStateType.Freefall)
     end
 end
 
+-- Facing on the ground plane only (no tilt).
+local function yaw(look)
+    local flat = Vector3.new(look.X, 0, look.Z)
+    return flat.Magnitude > 0.01 and CFrame.lookAt(Vector3.zero, flat) or CFrame.identity
+end
+
+-- One frame of the flight, before physics.
+local function drive(current)
+    local now = os.clock()
+    local dt = math.min(now - current.last, MAX_FRAME)
+    current.last = now
+    for part in pairs(current.collide) do
+        if part.Parent then
+            part.CanCollide = false
+        end
+    end
+    local root = current.root
+    if not root.Parent then
+        return
+    end
+    local speed = math.max(Config.get("farm.tweenspeed"), 1)
+    current.along = math.min(current.length, current.along + speed * dt)
+    local at = current.from + current.direction * current.along
+    local moving = current.length - current.along > 0.05
+    current.spot = at
+    root.CFrame = CFrame.new(at) * current.facing
+    root.AssemblyLinearVelocity = moving and current.direction * speed or Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+end
+
 local function startFlight(root, human)
-    if flight and flight.root == root and flight.align.Parent and flight.orientation.Parent then
+    if flight and flight.root == root and root.Parent then
         return flight
     end
     Travel.land()
-    local attachment = root:FindFirstChild("RootAttachment")
-    if not attachment or not attachment:IsA("Attachment") then
-        attachment = Instance.new("Attachment")
-        attachment.Name = "RootAttachment"
-        attachment.Parent = root
-    end
-    local solid = {}
+    local collide = {} -- every part of the character and whether it collided before
     for _, part in ipairs(root.Parent:GetDescendants()) do
-        if part:IsA("BasePart") and part.CanCollide then
-            solid[part] = true
+        if part:IsA("BasePart") then
+            collide[part] = part.CanCollide
         end
     end
-    local align = Instance.new("AlignPosition")
-    align.Name = "ToTMove"
-    align.Mode = Enum.PositionAlignmentMode.OneAttachment
-    align.Attachment0 = attachment
-    align.MaxForce = math.huge
-    align.Responsiveness = 200
-    align.MaxVelocity = math.max(Config.get("farm.tweenspeed"), 1)
-    align.Position = root.Position
-    local orientation = Instance.new("AlignOrientation")
-    orientation.Name = "ToTFacing"
-    orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
-    orientation.Attachment0 = attachment
-    orientation.RigidityEnabled = true
-    orientation.CFrame = root.CFrame.Rotation
-    local noclip = RunService.Stepped:Connect(function()
-        for part in pairs(solid) do
-            if part.Parent then
-                part.CanCollide = false
-            end
-        end
+    local current = {
+        root = root, human = human, collide = collide, facing = yaw(root.CFrame.LookVector),
+        from = root.Position, direction = Vector3.zero, length = 0, along = 0, last = os.clock(), spot = root.Position,
+    }
+    current.drive = RunService.Stepped:Connect(function()
+        drive(current)
     end)
-    align.Parent = root
-    orientation.Parent = root
     pcall(human.ChangeState, human, Enum.HumanoidStateType.Physics)
-    flight = { root = root, human = human, align = align, orientation = orientation, noclip = noclip, solid = solid }
-    return flight
+    flight = current
+    return current
 end
 
--- Flies the root to `goal` (a root position). keep: the movers stay on after arriving (a hover). True when there.
+-- Flies the root to `goal` (a root position). keep: it holds the spot after arriving (a hover). True when there.
 local function fly(goal, stop, keep)
     local root, human = body()
     if not root then
@@ -2768,34 +2728,25 @@ local function fly(goal, stop, keep)
     end
     local current = startFlight(root, human)
     local offset = goal - root.Position
-    local across = Vector3.new(offset.X, 0, offset.Z)
-    if across.Magnitude > 1 then -- face the way it flies; straight up or down keeps the facing
-        current.orientation.CFrame = CFrame.lookAt(Vector3.zero, across)
+    current.from, current.length, current.along, current.last = root.Position, offset.Magnitude, 0, os.clock()
+    current.direction = offset.Magnitude > 0.01 and offset.Unit or Vector3.zero
+    if Vector3.new(offset.X, 0, offset.Z).Magnitude > 1 then -- face the way it flies; straight up or down keeps it
+        current.facing = yaw(offset)
     end
-    current.align.Position = goal
-    local best, since = offset.Magnitude, Pace.clock()
-    local last, arrived = root.Position, false
+    current.spot = root.Position
+    local arrived = false
     while true do
-        local speed = math.max(Config.get("farm.tweenspeed"), 1) * Pace.slowness()
-        current.align.MaxVelocity = speed
-        local dt = RunService.Heartbeat:Wait()
+        RunService.Heartbeat:Wait()
         if flight ~= current or not root.Parent or human.Health <= 0 or (stop and stop()) then
             break
         end
-        local position = root.Position
-        if (position - last).Magnitude > SENT_BACK + speed * dt then
-            Logger.info(("Travel: the game moved the character %d studs in one frame, flight stopped"):format(
-                math.floor((position - last).Magnitude)))
+        local off = (root.Position - current.spot).Magnitude
+        if off > SENT_BACK then
+            Logger.info(("Travel: the game moved the character %d studs, flight stopped"):format(math.floor(off)))
             break
         end
-        last = position
-        local remaining = (goal - position).Magnitude
-        if remaining <= ARRIVE then
+        if current.along >= current.length and (root.Position - goal).Magnitude <= 1 then
             arrived = true
-            break
-        elseif remaining < best - 1 then
-            best, since = remaining, Pace.clock()
-        elseif Pace.clock() - since > GIVE_UP then
             break
         end
     end
@@ -2850,9 +2801,17 @@ function Travel.hideSpot()
     return Vector3.new(from.X, surface + HEADROOM, from.Z), "roof"
 end
 
--- Flies to the spot and stays there (the movers keep holding it) until the next flight or Travel.land().
+-- Flies to the spot and holds it there until the next flight or Travel.land().
 function Travel.hide(position, stop)
     return fly(position, stop, true)
+end
+
+-- Is a hover holding the character at that spot (within 2 studs)?
+function Travel.holding(position)
+    local current = flight
+    return current ~= nil and current.root.Parent ~= nil and current.along >= current.length
+        and (current.from + current.direction * current.length - position).Magnitude < 2
+        and (current.root.Position - position).Magnitude < 4
 end
 
 local function beastDistance(root)

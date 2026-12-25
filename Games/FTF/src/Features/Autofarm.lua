@@ -228,12 +228,12 @@ end
 --[[
     Blatant with Avoid Beast: when the beast comes, straight up onto the roof over the character (or into the air
     where there is none, Travel.hideSpot) instead of a long flight across the map to another computer. It stays up
-    there until the beast is HIDE_SAFE studs away from `spot` (across the ground) for HIDE_CALM s, then the caller
-    flies back down to the same spot. False when it could not hide, the beast stayed HIDE_LIMIT s, or stop().
+    there, however long, until the beast is HIDE_SAFE studs away from `spot` (across the ground) for HIDE_CALM s,
+    then the caller flies back down to the same computer: never to another one because of the beast (owner,
+    2026-12-25). True then; false only when stop() (round over, switched off, frozen ...) or there is no character.
 ]]
 local HIDE_SAFE = 55 -- studs across the ground between the beast and the spot to come back to
 local HIDE_CALM = 2 -- s the beast has to stay that far
-local HIDE_LIMIT = 45 -- s up there at most, then the computer is left for later
 
 local function hidingWorks()
     return Config.get("farm.mode") == "Blatant" and Config.get("farm.avoid")
@@ -246,28 +246,25 @@ local function hide(spot, stop)
     end
     say(kind == "roof" and "Beast close: on the roof" or "Beast close: up in the air")
     Logger.info(("Autofarm: beast close, hiding %d studs up (%s)"):format(math.floor(up.Y - (myPosition() or up).Y), kind))
-    if not Travel.hide(up, stop) then
-        return false
-    end
-    local started, calm = os.clock(), nil
+    local calm = nil
     while not stop() do
-        local beast = beastAt()
-        local away = not beast or Vector3.new(beast.X - spot.X, 0, beast.Z - spot.Z).Magnitude >= HIDE_SAFE
-        if away then
-            calm = calm or os.clock()
-            if os.clock() - calm >= HIDE_CALM then
-                return true
-            end
+        if not Travel.holding(up) and not Travel.hide(up, stop) then
+            task.wait(0.2) -- the flight up broke off (the game moved the character): again from where it is
         else
-            calm = nil
+            local beast = beastAt()
+            local away = not beast or Vector3.new(beast.X - spot.X, 0, beast.Z - spot.Z).Magnitude >= HIDE_SAFE
+            if away then
+                calm = calm or os.clock()
+                if os.clock() - calm >= HIDE_CALM then
+                    return true
+                end
+            else
+                calm = nil
+            end
+            task.wait(0.2)
         end
-        if os.clock() - started > HIDE_LIMIT then
-            Logger.info("Autofarm: the beast stayed below, trying another computer")
-            return false -- the movers stay on: the next flight starts from up here
-        end
-        task.wait(0.2)
     end
-    Travel.land() -- stopped (round over, switched off, frozen ...): no hovering left behind
+    Travel.land() -- no hovering left behind
     return false
 end
 
@@ -278,23 +275,25 @@ local function hack(computer, stop)
     for _, trigger in ipairs(triggers) do
         if not taken(trigger) then
             local ok, why
-            local hides = 0
+            local hidden
             repeat
                 say("Hacking a computer")
                 ok, why = useTrigger(trigger, function()
                     return hackedState(computer.model) or beastTooClose()
                 end, stop, HACK_LIMIT)
-                local hidden = false
-                if ok and not hackedState(computer.model) and hidingWorks() and hides < 3 and not stop() then
-                    hides += 1
+                hidden = false
+                if ok and not hackedState(computer.model) and hidingWorks() and not stop() then
                     hidden = hide(trigger.Position, stop) -- true: the beast went away, back down to this computer
+                    if not hidden then
+                        return false -- stopped: not this computer's fault, it is not skipped
+                    end
                 end
             until not hidden
             if ok and hackedState(computer.model) then
                 Autofarm.hacked += 1
                 Logger.info("Autofarm: computer hacked")
                 return true
-            elseif ok then -- the beast came (and stayed, or hiding did not work)
+            elseif ok then -- the beast came (Normal mode)
                 skipped[computer.model] = os.clock() + SKIP_FOR
                 say("Beast close, going to another computer")
                 return false
