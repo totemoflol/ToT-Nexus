@@ -46,7 +46,8 @@ local PUT = 0.15 -- s a piece is held there: until the server knows
 local BURNS = 1.7 -- s; what is still there is put in anew
 local BRANCHY = 3 -- pieces in one log: more are held in the middle
 local TRIES = 6 -- for one piece
-local TWIG = 0.4 -- cubic studs: less is not worth a trip
+local TWIG, TWIGS = 1.5, 40 -- cubic studs: a few dollars, so nothing waits for these until so many lie there
+local OVERHEAD = 35 -- studs over the entrance, when somebody's wood lies there
 local NEAR = 60 -- studs round the furnace that belong to it
 local STAY = 0.8 -- s over one heap while others wait
 local GRAB = 1.2 -- s to get hold of a tree
@@ -254,16 +255,20 @@ end
 -- One frame at the furnace: whatever is this client's goes in. Returns those that have to be got hold of, and how many are left at all.
 local function feed(mine)
     adopt(mine)
-    local open, left, now = {}, 0, os.clock()
+    local open, left, twigs, now = {}, 0, 0, os.clock()
     for model, info in pairs(mine.logs) do
         local part = model.Parent and heart(model, info)
         if not part then
             mine.logs[model] = nil
-        elseif model ~= mine.felled and info.tries < TRIES and (info.wood > TWIG or info.tries == 0) then
+        elseif model ~= mine.felled and info.tries < TRIES then
             local at = part.Position - mine.furnace
             local there = math.abs(at.X) < INSIDE.X and math.abs(at.Y) < INSIDE.Y and math.abs(at.Z) < INSIDE.Z
             local branchy = info.pieces > BRANCHY
-            left += 1
+            if info.wood > TWIG then
+                left += 1
+            else
+                twigs += 1
+            end
             if at.Magnitude < NEAR and owned(part) then
                 if not info.at or not there and now - info.at > PUT * 2 or now - info.at > BURNS then
                     mine.slot = mine.slot % (#LANES * #LAYERS) + 1
@@ -280,7 +285,13 @@ local function feed(mine)
         end
     end
     mine.state.logs = left
-    return open, left
+    if twigs > (mine.clean and 0 or TWIGS) then
+        left += twigs
+        mine.clean = true
+    else
+        mine.clean = nil
+    end
+    return open, left, twigs
 end
 
 -- One frame, wherever the truck is: the tree that it carries stays with it.
@@ -348,7 +359,12 @@ local function bring(mine)
         return false
     end
     mine.lifted = true
-    local ok = mine.pilot.Over(mine.furnace + ENTRANCE)
+    local ok, what = mine.pilot.Over(mine.furnace + ENTRANCE)
+    if not ok then -- it keeps hold of the tree for a moment, so from higher up as well
+        mine.state.blocked = what and what:GetFullName()
+        mine.pilot.To(Truck.above(mine.truck, mine.furnace + ENTRANCE + Vector3.new(0, OVERHEAD, 0)))
+        ok = true
+    end
     local info = mine.logs[model]
     local over, middle = os.clock() + PUT, ok and info and heart(model, info)
     while middle and middle.Parent and os.clock() < over do -- from right over it into it
@@ -376,15 +392,16 @@ local function tend(mine, till)
         end
         local far = nil
         for _, one in ipairs(open) do
-            far = far or one.far and one or nil
+            far = far or one.far and one.info.wood > TWIG and one or nil
         end
-        if #open > 0 and os.clock() - mine.moved > STAY and not hover(mine, open) and far then -- lost on the way, or fell after the truck had left: fetched
-            mine.moved = os.clock()
+        if far then -- lost on the way, or fell after the truck had left: fetched first, it is worth the most
             far.info.tries += 2
             if mine.pilot.Over(far.position) then
                 mine.felled = far.model
                 bring(mine)
             end
+        elseif #open > 0 and os.clock() - mine.moved > STAY then
+            hover(mine, open)
         end
         beat(mine)
     end
@@ -441,11 +458,14 @@ local function withTruck(mine)
             mine.going, mine.why = false, "It hurts there, so I came back"
             break
         end
-        local _, left = feed(mine)
+        local _, left, twigs = feed(mine)
         if job and job.swings > 0 and fallen(mine, job) then -- a moment after the truck had left
             job = nil
         end
         job = job or pick(mine)
+        if not job and left == 0 and twigs > 0 then -- nothing better to do
+            mine.clean, left = true, twigs
+        end
         local untouched, time = not job or job.swings == 0, Trees.ready - os.clock()
         if left > 0 and (untouched and (not job or job.quick or left > ENOUGH) or time > (mine.at and TRIP or BACK + 0.1)) then
             mine.at = nil

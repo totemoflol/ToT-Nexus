@@ -142,17 +142,17 @@ local function clearIn(frame, size, ignore, mine)
         if not part.Anchored then
             if logs and part:IsDescendantOf(logs) then
                 if not (mine and mine[part.Parent]) then
-                    return false
+                    return false, part
                 end
             elseif items and part:IsDescendantOf(items) then
                 local model = Things.fromPart(part)
                 if not (model and mine and mine[model]) then
-                    return false
+                    return false, part
                 end
             else
                 local body = part:FindFirstAncestorOfClass("Model")
                 if body and Players:GetPlayerFromCharacter(body) then
-                    return false
+                    return false, part
                 end
             end
         end
@@ -228,7 +228,7 @@ end
     (live). So: straight up, across high above everything, straight down; low only when nothing of anybody's is between. wait(seconds) is called at every corner.
 
         local pilot = Truck.pilot(body, truck, { Mine = { [model] = true }, Wait = fn })
-        pilot.Over(position) -> true        upside down right over that position; false: something of somebody's is in the way there, and it stays where it is
+        pilot.Over(position) -> true        upside down right over that position; false and the part: something of somebody's is in the way there, and it stays where it is
         pilot.To(pivot)                     to any pivot, high
         pilot.Home()
         pilot.Frame()                       the pivot it was put to last
@@ -265,8 +265,9 @@ function Truck.pilot(body, truck, options)
             return true
         end
         local lift = Vector3.new(0, 0.3, 0)
-        if not clear(position - room + lift, position + room + Vector3.new(0, HIGH, 0), ignore, options.Mine) then
-            return false
+        local free, what = clear(position - room + lift, position + room + Vector3.new(0, HIGH, 0), ignore, options.Mine)
+        if not free then
+            return false, what
         end
         if at and (at - position).Magnitude < LOW and clear(at:Min(position) - room + lift, at:Max(position) + room + Vector3.new(0, half.Y * 2 + 2, 0), ignore, options.Mine) then
             put(pivot)
