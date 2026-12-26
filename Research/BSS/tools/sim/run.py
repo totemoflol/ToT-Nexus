@@ -174,7 +174,7 @@ def whole_round():
     jobs += [('giftopener', case, False) for case in (  # Lumber Tycoon's Gift Opener against each kind of server it may meet
         'MODEL = "parallel"', 'MODEL = "cooldown"', 'MODEL = "reset"', 'MODEL = "queue"', 'MODEL = "queue" SHARED = true',
         'MODEL = "reset" SHARED = true', 'MODEL = "cooldown" REACH = 9 CONSUME = true FAR = 16 RANGE = 15', 'MODEL = "cooldown" WHITE = 3', 'MODEL = "parallel" REACH = 9', 'MODEL = "parallel" REACH = 9 BUTTON = "near"')]
-    jobs += [('shopping', case, False) for case in ('', 'OPEN = true', 'MANY = true', 'PACE = 0.4',
+    jobs += [('shopping', case, False) for case in ('', 'OPEN = true', 'MANY = true', 'PACE = 0.4', 'TRUCK = true',
                                                  'TOUCH, VIEWX, VIEWY = true, 844, 390')]
     jobs += [('lumber', '', False), ('lumber', 'BLIND = true', False),
              ('lumber', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False)]

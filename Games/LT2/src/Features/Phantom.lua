@@ -5,8 +5,10 @@
 
         local phantom = Phantom.start()      nil when there is no character, or it sits in a vehicle (and why)
         phantom.Put(cframe)                  where the real character is held from now on
+        Phantom.start(truck, beside)         the character stays in that truck (Game/Truck.lua) and Put moves the truck; the phantom starts at `beside`
+        phantom.PutBody(cframe)              so that the character is there, also in the truck
         phantom.Alive() -> the real character is there and healthy
-        phantom.Stop()                       the real character comes to where the phantom is
+        phantom.Stop()                       the real character comes to where the phantom is; a truck goes back to where it stood
 
     LocalPlayer.Character stays the real one: the game's scripts hang on it. The controls move the real humanoid as always; what it is told
     (MoveDirection, Jump) is handed on to the phantom, and the real body is held where it was put.
@@ -71,18 +73,20 @@ local function animations(character, human)
     return tracks
 end
 
-function Phantom.start()
+function Phantom.start(truck, beside)
     local player = Players.LocalPlayer
     local character = player.Character
     local root = character and character:FindFirstChild("HumanoidRootPart")
     local human = character and character:FindFirstChildOfClass("Humanoid")
     if not (root and human) or human.Health <= 0 then
         return nil, "You have no character right now"
-    elseif human.SeatPart then
-        return nil, "Get out of the vehicle first"
+    elseif human.SeatPart and not truck then
+        return nil, "Get out of the vehicle first, or switch Truck Buy on"
     end
     local self = {}
-    local held = root.CFrame
+    local held = truck and truck.home or root.CFrame
+    local seated = truck and truck.home:ToObjectSpace(root.CFrame) -- the character in the truck
+    local jumping = human:GetStateEnabled(Enum.HumanoidStateType.Jumping)
     local solid = {} -- part of the real character -> it was solid
     local camera = Workspace.CurrentCamera
     local copy = double(character)
@@ -95,7 +99,8 @@ function Phantom.start()
     local tracks, playing = {}, nil
     if copy then
         copy.Parent = Workspace
-        copyRoot.CFrame = root.CFrame
+        body.Sit = false
+        copyRoot.CFrame = truck and beside or root.CFrame
         tracks = animations(character, body)
         camera.CameraSubject = body
     end
@@ -111,7 +116,19 @@ function Phantom.start()
             end
         end
     end
+    local mover = truck and truck.model.Main.AssemblyRootPart
+    if truck then
+        human:SetStateEnabled(Enum.HumanoidStateType.Jumping, false) -- a jump of the phantom would throw the real one out of its seat
+    end
     local function hold()
+        if truck then
+            if human.SeatPart == truck.seat then
+                truck.model:PivotTo(held)
+                mover.AssemblyLinearVelocity = Vector3.zero
+                mover.AssemblyAngularVelocity = Vector3.zero
+            end
+            return
+        end
         root.CFrame = held
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
@@ -150,7 +167,7 @@ function Phantom.start()
     }
 
     local function there()
-        return root.Parent ~= nil and human.Health > 0 and player.Character == character
+        return (not truck or human.SeatPart == truck.seat) and root.Parent ~= nil and human.Health > 0 and player.Character == character
     end
     function self.Put(cframe)
         if not links then
@@ -158,6 +175,9 @@ function Phantom.start()
         end
         held = cframe
         hold()
+    end
+    function self.PutBody(cframe)
+        self.Put(truck and cframe * seated:Inverse() or cframe)
     end
     function self.Alive()
         return links ~= nil and there()
@@ -176,7 +196,15 @@ function Phantom.start()
                 part.CanCollide = true
             end
         end
-        if there() then
+        if truck then
+            human:SetStateEnabled(Enum.HumanoidStateType.Jumping, jumping)
+            if there() then
+                truck.model:PivotTo(truck.home)
+                mover.AssemblyLinearVelocity = Vector3.zero
+                mover.AssemblyAngularVelocity = Vector3.zero
+            end
+            camera.CameraSubject = human
+        elseif there() then
             root.CFrame = place
             root.AssemblyLinearVelocity = Vector3.zero
             camera.CameraSubject = human

@@ -5,6 +5,7 @@
 --   a call without the cashier's ID breaks the shops for that player for good
 --   OPEN = true     Open Boxes       TOUCH, VIEWX, VIEWY   a phone
 --   Seen since: a box takes 2 s to open and no other is taken meanwhile; now and then a paid box jumps back to the shop when the next one is asked for
+--   TRUCK = true    only Truck Buy, with a truck
 --   MANY = true     full shelves
 --   Says nothing about the real server beyond that.
 local mk = SIM.w.mk
@@ -142,7 +143,7 @@ local function on(each)
     for _, shelf in ipairs(shelves) do
         for _, box in ipairs(shelf:GetChildren()) do
             local away = (box.Main.Position - each.counter.Position)
-            if math.abs(away.X) < 4.5 and math.abs(away.Z) < 2.5 and math.abs(away.Y) < 7 and touched[box] and os.clock() - touched[box] < 4 and os.clock() - touched[box] > NOTICE
+            if math.abs(away.X) < 4.5 and math.abs(away.Z) < 2.5 and math.abs(away.Y) < 7 and touched[box] and (TRUCKING or os.clock() - touched[box] < 4) and os.clock() - touched[box] > NOTICE
                 and not (goodOf[box][4] == "Blueprint" and blueprints:FindFirstChild(goodOf[box][1])) then
                 table.insert(list, box)
                 cost += goodOf[box][3]
@@ -268,6 +269,104 @@ end
 SIM.press(button("Items"), TOUCH)
 SIM.run(0.6)
 
+if TRUCK then -- Truck Buy: the driver's client gets everything loose near the truck, all at once (GRAB s later), until the truck has been away for a second
+    local function trucking()
+        local human = SIM.player.Character:FindFirstChildOfClass("Humanoid")
+        local truck = mk("Model", { Name = "Pickup1_Vehicle" }, models)
+        local main = mk("Part", { Name = "Main", Position = Vector3.new(0, 2, 0), Size = Vector3.new(8, 1, 5) }, truck)
+        mk("Part", { Name = "Bed", Position = Vector3.new(0, 2, 11), Size = Vector3.new(9, 1, 18), CanCollide = false }, truck)
+        mk("Part", { Name = "Roof", Position = Vector3.new(0, 7.8, 0), Size = Vector3.new(8, 0.2, 5), CanCollide = false }, truck)
+        local seat = mk("VehicleSeat", { Name = "DriveSeat", Position = Vector3.new(-2, 3, 0), Size = Vector3.new(2, 1, 2), CanCollide = false }, truck)
+        mk("ObjectValue", { Name = "Owner", Value = SIM.player }, truck)
+        truck.PrimaryPart = main
+        recOf(main).p.AssemblyRootPart = main
+        set("buy.truck", true)
+        set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]  $80"] = true, ["Hauler  $90,000"] = true })
+        set("buy.amount", 2)
+        SIM.run(0.4)
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.5)
+        SIM.check("not in a truck: nothing happens", not hub.AutoBuy.running() and count.sold == 0)
+        recOf(human).p.SeatPart = seat
+        local cargo = mk("Model", { Name = "Log" }, models)
+        mk("Part", { Name = "WoodSection", Position = Vector3.new(0, 4, 10), Size = Vector3.new(1, 1, 4) }, cargo)
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.5)
+        SIM.check("a loaded truck: nothing happens", not hub.AutoBuy.running())
+        cargo:Destroy()
+        local since, last = {}, {}
+        game:GetService("RunService").Heartbeat:Connect(function()
+            root.CFrame = seat.CFrame * CFrame.new(0, 2, 0)
+            local middle = truck:GetPivot() * Vector3.new(0, 0, 8)
+            for _, folder in ipairs({ shelves[1], shelves[2], models }) do
+                for _, box in ipairs(folder:GetChildren()) do
+                    local part = box ~= truck and box:FindFirstChild("Main")
+                    if part then
+                        local away = part.Position - middle
+                        if (away * Vector3.new(1, 0, 1)).Magnitude < 12 and math.abs(away.Y) < 10 then
+                            since[box] = since[box] or os.clock()
+                            last[box] = os.clock()
+                        elseif last[box] and os.clock() - last[box] > 1 then
+                            since[box] = nil
+                        end
+                    end
+                end
+            end
+        end)
+        isnetworkowner = function(part)
+            return part == main or since[part.Parent] ~= nil and os.clock() - since[part.Parent] > 0.5
+        end
+        getgenv().isnetworkowner = isnetworkowner
+        for _, folder in ipairs(shelves) do -- the cashier does not ask who put it there
+            for _, box in ipairs(folder:GetChildren()) do
+                touched[box] = 0
+            end
+        end
+        TRUCKING = true
+        local before, began = money.Value, os.clock()
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.3)
+        local phantom = workspace:FindFirstChild("ToTPhantom")
+        SIM.check("the phantom stands beside the truck", phantom ~= nil and math.abs(phantom.HumanoidRootPart.Position.X) + math.abs(phantom.HumanoidRootPart.Position.Z) > 5)
+        SIM.runUntil(function()
+            return not hub.AutoBuy.running()
+        end, 40)
+        local state, here, under = hub.AutoBuy.state, 0, 0
+        for _, box in ipairs(models:GetChildren()) do
+            if box ~= truck then
+                local at = box.Main.Position
+                here += (at * Vector3.new(1, 0, 1)).Magnitude < 45 and 1 or 0
+                under += math.abs(at.X) < 4.5 and at.Z > -3 and at.Z < 20 and 1 or 0
+            end
+        end
+        SIM.print(("RESULT truck: %d of %d in %.1f s, %d payments, spent %d: %s"):format(state.done, state.total, os.clock() - began, count.rounds, before - money.Value, state.text))
+        SIM.check("out of money for the second car, the rest is paid", state.done == 5 and before - money.Value == 24 + 160 + 90000 and count.rounds == 2)
+        SIM.check(("all beside the truck (%d here, %d under it)"):format(here, under), here == 5 and under == 0)
+        SIM.run(0.5)
+        SIM.check("the truck is back where it stood", (main.Position - Vector3.new(0, 2, 0)).Magnitude < 1 and main.CFrame.UpVector.Y > 0.99 and workspace.CurrentCamera.CameraSubject == human)
+        -- the player gets thrown out in the middle of it
+        money.Value = 1000
+        set("buy.items", { ["Basic Hatchet  $12"] = true })
+        SIM.run(6)
+        for _, box in ipairs(shelves[1]:GetChildren()) do
+            touched[box] = 0
+        end
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.4)
+        recOf(human).p.SeatPart = nil
+        SIM.runUntil(function()
+            return not hub.AutoBuy.running()
+        end, 20)
+        SIM.check("out of the truck: " .. hub.AutoBuy.state.text, hub.AutoBuy.state.text == "You are not in the truck any more" and workspace:FindFirstChild("ToTPhantom") == nil)
+        SIM.check("nothing was logged as an error", not SIM.logged("[Error]"))
+    end
+    trucking()
+    if #ERRORS > 0 or SIM.logged("[Error]") then
+        SIM.printLogs(1, 40)
+    end
+    SIM.report()
+    return
+end
 SIM.press(button("Purchase"), TOUCH)
 SIM.run(1)
 SIM.check("nothing chosen: nothing happens", not hub.AutoBuy.running())

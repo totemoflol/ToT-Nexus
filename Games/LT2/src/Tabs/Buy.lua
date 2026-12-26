@@ -1,7 +1,7 @@
 --[[
     Tabs/Buy.lua
     left   Auto Buy: what (several), Unselect All, how many of each (slider and box, the same number), Purchase / Stop Purchasing, a progress bar
-    right  Options: Open Boxes, Truck Buy (on hold)
+    right  Options: Open Boxes, Truck Buy
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -68,7 +68,7 @@ return function(window)
                 return
             end
             Config.set("fly.enabled", false)
-            local ok, why = AutoBuy.start(chosen(), Config.get("buy.amount"), { open = Config.get("buy.open") })
+            local ok, why = AutoBuy.start(chosen(), Config.get("buy.amount"), { open = Config.get("buy.open"), truck = Config.get("buy.truck") })
             if not ok then
                 window:Notify("Auto Buy", why, 4)
             end
@@ -85,7 +85,11 @@ return function(window)
         Flag = "buy.open",
         Tooltip = "Opens the boxes of axes and loose items once they are here, about 2 seconds each. Machines, furniture, vehicles and wires stay in their box: opening those means placing them",
     })
-    options:AddMissing("Switch", "Truck Buy") -- on hold
+    options:AddSwitch({
+        Text = "Truck Buy",
+        Flag = "buy.truck",
+        Tooltip = "Sit in the driver's seat of your own empty truck, then press Purchase. The truck empties the whole shelf at once instead of box after box and comes back to where it stood. The boxes land beside it",
+    })
 
     local function refresh()
         local running, state = AutoBuy.running(), AutoBuy.state

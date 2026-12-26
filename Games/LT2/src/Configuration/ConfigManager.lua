@@ -41,6 +41,7 @@ local DEFAULTS = {
     ["buy.items"] = {}, -- { [label] = true }
     ["buy.amount"] = 1,
     ["buy.open"] = false,
+    ["buy.truck"] = false,
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)
