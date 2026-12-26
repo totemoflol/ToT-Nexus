@@ -6,7 +6,7 @@
 --   OPEN = true     Open Boxes       TOUCH, VIEWX, VIEWY   a phone
 --   Seen since: a box takes 2 s to open and no other is taken meanwhile; now and then a paid box jumps back to the shop when the next one is asked for
 --   TRUCK = true    only Truck Buy, with a truck
---   MANY = true     full shelves       HUNDREDS = 300   only one big order of that many hatchets (BIG = true: in boxes of 3.4 studs, which take several heaps), REFILL s until a shelf is full again
+--   MANY = true     full shelves       HUNDREDS = 300   only one big order of that many hatchets (BIG = true: in boxes 7 studs high, which take several heaps), REFILL s until a shelf is full again
 --   PLACE = true    only Purchase And Place and Use All My Money (also with TOUCH, OPEN)
 --   UNBOX = true    gifts, which unbox themselves when they are paid (live 2026-12-26), a pile left behind by an earlier run; with TRUCK by truck
 --   MENDS = true    only what goes wrong: things an earlier run left on the counter, a shop that hands over nothing for a while
@@ -44,7 +44,7 @@ local blueprints = mk("Folder", { Name = "PlayerBlueprints" }, SIM.player)
 mk("Folder", { Name = "Wall" }, blueprints)
 
 local GOODS = { -- id, name, price, type, size, shelf spots, seconds to refill
-    { "Hatchet", "Basic Hatchet", 12, "Tool", BIG and Vector3.new(3.4, 3.4, 3.4) or Vector3.new(3, 1, 1), MANY and 8 or 3, REFILL or 4 },
+    { "Hatchet", "Basic Hatchet", 12, "Tool", BIG and Vector3.new(3.4, 7, 3.4) or Vector3.new(3, 1, 1), MANY and 8 or 3, REFILL or 4 },
     { "Conveyor", "Straight Conveyor", 80, "Structure", Vector3.new(2, 2, 3), MANY and 6 or 2, 4 },
     { "ConveyorB", "Straight Conveyor", 95, "Structure", Vector3.new(2, 2, 3), 1, 4 },
     { "Wall", "Corrugated Wall", 60, "Blueprint", Vector3.new(2, 1, 2), 1, 4 },
@@ -853,7 +853,7 @@ if HUNDREDS then -- a big order: HUNDREDS of the cheapest, the shelves full agai
     local state = hub.AutoBuy.state
     SIM.print(("RESULT %d of %d in %.0f s, %d boxes here, highest %.1f, farthest %.0f studs, %d jumped back: %s"):format(state.done, state.total, os.clock() - before, boxes, high, far, count.jumped, state.text))
     SIM.check("all bought and here", state.done == HUNDREDS and boxes == HUNDREDS and state.spent == HUNDREDS * 12 and money.Value == 1000000 - HUNDREDS * 12)
-    SIM.check("in heaps, not in one tower", high < 9 and far < 160)
+    SIM.check("in heaps, not in one tower", high < 17 and far < 160)
     if BIG then
         local heaps = {}
         for _, box in ipairs(models:GetChildren()) do
