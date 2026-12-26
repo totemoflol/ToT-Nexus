@@ -112,6 +112,7 @@ end
 local holder, asked, refused = nil, 0, 0
 SIM.invoke.ClientIsDragging = function(model)
     asked += 1
+    local deaf = LOSE and asked % LOSE == 0 -- the move of this one never arrives: it jumps back
     local wait, from = 0.04, nil
     if LAG then -- a slow server: answers after LAG on average, in order, one of twelve never; it knows the character from LAG x 1.8 ago (0.64 s live)
         local now = os.clock()
@@ -134,7 +135,7 @@ SIM.invoke.ClientIsDragging = function(model)
             while mine and holder == mine do
                 local at = mine.Main.CFrame
                 task.delay(0.05, function()
-                    if holder == mine then
+                    if holder == mine and not deaf then
                         real[mine] = at
                     end
                 end)
@@ -168,17 +169,42 @@ SIM.check("selecting is off at the start", not get("items.select"))
 if LAG then -- only this: a heap of loose things to an empty place, on a slow server
     hub.Window:SetVisible(false)
     local plan, began = organiser.plan(whites), os.clock()
+    local was, seen, masked = {}, {}, 0
+    for _, model in ipairs(whites) do
+        was[model] = model.Main.Position
+    end
+    local link = game:GetService("RunService").Heartbeat:Connect(function() -- seen at the old place again after it had been at the new one
+        task.defer(function()
+            for _, model in ipairs(whites) do
+                local home = (model.Main.Position - was[model]).Magnitude < 1
+                if home and seen[model] and model.Main.LocalTransparencyModifier < 1 then
+                    seen[model] += 1
+                elseif not home then
+                    seen[model] = seen[model] or 0
+                end
+                masked += model.Main.LocalTransparencyModifier >= 1 and 1 or 0
+            end
+        end)
+    end)
     SIM.check("it goes", organiser.place(plan, CFrame.new(0, 0, 160)))
     SIM.runUntil(function()
         return not organiser.running()
     end, 90)
     local took, there = os.clock() - began, 0
+    link:Disconnect()
+    local back, clear = 0, workspace:FindFirstChild("ToTCarried") == nil
+    for _, model in ipairs(whites) do
+        back += seen[model] or 0
+        clear = clear and model.Main.LocalTransparencyModifier == 0
+    end
+    SIM.check(("seen back at the old place in %d frames, hidden there in %d"):format(back, masked), back < 60 and (not LOSE or masked > 0))
+    SIM.check("no stand-in is left, everything is drawn", clear)
     SIM.run(1)
     for _, model in ipairs(whites) do
         there += (real[model].Position - Vector3.new(0, 0, 160)).Magnitude < 15 and (real[model].Position - model.Main.Position).Magnitude < 0.1 and 1 or 0
     end
     SIM.print("RESULT", ("%d of %d in %.1f s, %.2f s each, %d asks, %d refused"):format(there, #whites, took, took / #whites, asked, refused))
-    SIM.check("all there, quickly", there == #whites and took / #whites < 0.45)
+    SIM.check("all there, quickly", there == #whites and took / #whites < (LOSE and 0.6 or 0.45))
     SIM.report()
     return
 end

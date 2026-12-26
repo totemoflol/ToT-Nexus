@@ -18,6 +18,9 @@
     did not arrive is shown at its place for 0.29 s more and only then jumps back. Judged after 0.2 s, whole piles were built on things that were not there.
     So it is judged after 0.33 s, and what counts as there is looked at again all the time.
 
+    Some always jump back (live: 3 of 100 at a ping of 50 ms, 10 of 50 at 120). Those are seen at their new places all the same (Features/CarryMask.lua) and
+    are fetched when the others are through: hopping back for each at once stuttered (owner).
+
     A slow server (live the same day: an answer took 80 to 600 ms, 350 on average) made that 0.9 s a thing, all of it waiting. Asked for every 0.15 s without
     waiting for the answer it still hands over nine of ten, each for 0.1 to 0.4 s. So when answers take longer than SLOW several are on their way at once.
     There the server also needs up to 1.2 s to know of a long jump of the character, and refuses all until then: so the character hovers in one place
@@ -26,6 +29,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local CarryMask = require("Features/CarryMask")
 local Items = require("Game/Items")
 
 local Players = game:GetService("Players")
@@ -41,9 +45,9 @@ local GRAB_FIRST = 2.5 -- s for the first thing in a new place
 local STEP_UP, REACHED = 8, 60 -- on a slow server: studs of way that half a stud of height is worth, and what is in reach already
 local REACHED_QUICK = 2500 -- the same on a quick one: a bit over a stud of height
 local SURE = 0.1 -- s for a move to arrive for certain
-local HOLD, HOLD_MOST = 0.08, 0.22 -- s a thing is kept before the next one is asked for
-local QUICK, SHARE = 0.06, 0.8 -- an answer after so many s is a quick one; that share of what it takes longer it is kept longer
-local WORSE, BETTER = 0.02, 0.002 -- s more for each one that jumped back, less for each that did not
+local HOLD, HOLD_MOST = 0.08, 0.18 -- s a thing is kept before the next one is asked for
+local QUICK, SHARE = 0.06, 0.4 -- an answer after so many s is a quick one; that share of what it takes longer it is kept longer
+local WORSE, BETTER, WORST = 0.01, 0.002, 0.04 -- s more for each one that jumped back, less for each that did not, at most
 local EARLY = 0.006 -- a frame that ends so little too soon counts, else a whole one more goes by
 local KNOWN, KNOWN_PINGS, ENDLESS = 0.32, 2, 1.5 -- s until one that did not arrive has jumped back, so many pings more; still gliding
 local STILL = 0.03 -- studs from one look to the next
@@ -122,7 +126,7 @@ local function supports(slots)
     return under
 end
 
-function Carry.run(body, slots, pool, watch)
+local function run(mask, body, slots, pool, watch)
     local extra, at, since = 0, nil, 0 -- extra: s on top because things jumped back
     local sure = nil -- where the character was when something was handed over: the server knows that it is there
     local open = {} -- not in place yet
@@ -134,6 +138,7 @@ function Carry.run(body, slots, pool, watch)
     local filled, inPlace = {}, 0 -- slot -> entry
     local lies, under = {}, supports(slots) -- slot -> true: it is known to be there
     local tries = {}
+    local sent, bound = {}, {} -- on their way: { slot, entry, from, at }; entry -> slot: jumped back from there
     local slow, flying, asked, no = 0, {}, 0, {} -- s an answer takes; asked for: { slot, entry, was, from, at, got }; when the last ask went out; entry -> refusals
 
     -- With 40 ms to the server nothing jumps back after 0.08 s, with 80 to 120 ms 7 to 10 of 50 did (live).
@@ -168,6 +173,27 @@ function Carry.run(body, slots, pool, watch)
         sure = got and at or sure
         return got
     end
+    mask.watch(function() -- in the frame in which it jumps back, not when that is certain
+        for _, one in ipairs(sent) do
+            local entry = one.entry
+            if entry.part.Parent and not Items.held(entry.model) then
+                if away(entry, one.slot) > limit(entry) then
+                    mask.hide(entry, one.slot.frame())
+                else
+                    mask.show(entry)
+                end
+            end
+        end
+    end)
+    local function giveUp(entry)
+        no[entry] = (no[entry] or 0) + 1
+        if no[entry] < AGAIN then
+            table.insert(open, entry)
+        else
+            bound[entry] = nil
+            mask.show(entry)
+        end
+    end
     local function drop(entry)
         local index = table.find(open, entry)
         if index then
@@ -192,6 +218,8 @@ function Carry.run(body, slots, pool, watch)
             if not entry.part.Parent then
                 table.remove(open, index)
                 continue
+            elseif bound[entry] and bound[entry] ~= slot then
+                continue
             end
             local position = middle(entry).Position
             local away = frame:PointToObjectSpace(position)
@@ -204,6 +232,9 @@ function Carry.run(body, slots, pool, watch)
                 local value = math.floor(entry.part.Position.Y * 2) * (slow > SLOW and STEP_UP or 1000) - (at and (at - entry.part.Position).Magnitude or 0)
                 if reaches(entry) then
                     value += slow > SLOW and REACHED or REACHED_QUICK
+                end
+                if bound[entry] then
+                    value += 1e9
                 end
                 if blocks then
                     value += 1e7 - away.Magnitude * 1e4
@@ -218,6 +249,12 @@ function Carry.run(body, slots, pool, watch)
 
     local given = {} -- slots that nothing can be got for: what would stand on them does not wait
     local function nextOf(queue)
+        for entry, slot in pairs(bound) do -- jumped back and still in reach: now, without a way for it
+            local index = reaches(entry) and table.find(queue, slot)
+            if index then
+                return table.remove(queue, index)
+            end
+        end
         for index, slot in ipairs(queue) do
             local free = true
             for _, below in ipairs(under[slot]) do
@@ -234,7 +271,6 @@ function Carry.run(body, slots, pool, watch)
     end
 
     local function work(queue)
-        local sent = {} -- on their way: { slot, entry, from, at }
         -- Those that were asked for ahead: drawn at their places, and let go once the game had handed them over for long enough.
         local function fly()
             for index = #flying, 1, -1 do
@@ -243,6 +279,8 @@ function Carry.run(body, slots, pool, watch)
                 local mine = entry.part.Parent and Items.held(entry.model)
                 if mine and not one.got then
                     one.got = os.clock()
+                    placeAt(entry, one.slot.frame())
+                    mask.show(entry)
                     slow = slow * 0.8 + (one.got - one.at) * 0.2
                     sure = one.over
                 end
@@ -256,10 +294,7 @@ function Carry.run(body, slots, pool, watch)
                 elseif not one.got and os.clock() - one.at > GRAB then
                     table.remove(flying, index)
                     entry.model:PivotTo(one.was)
-                    no[entry] = (no[entry] or 0) + 1
-                    if no[entry] < AGAIN then
-                        table.insert(open, entry)
-                    end
+                    giveUp(entry)
                     table.insert(queue, 1, one.slot)
                 else
                     placeAt(entry, one.slot.frame())
@@ -275,19 +310,25 @@ function Carry.run(body, slots, pool, watch)
                 if there ~= nil then
                     local lost = not there
                     table.remove(sent, index)
-                    extra = lost and math.min(extra + WORSE, HOLD_MOST - HOLD) or math.max(extra - BETTER, 0)
+                    extra = lost and math.min(extra + WORSE, WORST) or math.max(extra - BETTER, 0)
                     if not lost then
+                        bound[one.entry] = nil
+                        mask.show(one.entry)
                         lies[one.slot] = true
                         inPlace += 1
                         watch.done(inPlace)
                     else
                         filled[one.slot] = nil
                         table.insert(open, one.entry)
+                        bound[one.entry] = one.slot
+                        mask.hide(one.entry, one.slot.frame())
                         tries[one.slot] = (tries[one.slot] or 0) + 1
                         if tries[one.slot] < TRIES then
                             table.insert(queue, one.slot) -- after the others: going back for each at once is what stutters
                         else
                             given[one.slot] = true
+                            bound[one.entry] = nil
+                            mask.show(one.entry)
                         end
                     end
                 end
@@ -298,6 +339,8 @@ function Carry.run(body, slots, pool, watch)
                     filled[slot], lies[slot] = nil, nil
                     inPlace -= 1
                     table.insert(open, entry)
+                    bound[entry] = slot
+                    mask.hide(entry, slot.frame())
                     tries[slot] = (tries[slot] or 0) + 1
                     if tries[slot] < TRIES then
                         table.insert(queue, slot)
@@ -366,6 +409,7 @@ function Carry.run(body, slots, pool, watch)
                 drop(entry)
                 if got then
                     placeAt(entry, slot.frame())
+                    mask.show(entry)
                     filled[slot] = entry
                     local ahead = queue[1] and choose(queue[1], queue[1].frame())
                     if ahead and slow <= SLOW then
@@ -376,10 +420,7 @@ function Carry.run(body, slots, pool, watch)
                     break
                 elseif entry.model.Parent then -- the game does not hand it over: another one takes its place
                     entry.model:PivotTo(was)
-                    no[entry] = (no[entry] or 0) + 1
-                    if no[entry] < AGAIN then
-                        table.insert(open, entry)
-                    end
+                    giveUp(entry)
                 end
             end
         end
@@ -439,6 +480,16 @@ function Carry.run(body, slots, pool, watch)
         at = nil
     end
     return inPlace
+end
+
+function Carry.run(...)
+    local mask = CarryMask.new()
+    local ok, result = xpcall(run, debug.traceback, mask, ...)
+    mask.clear()
+    if not ok then
+        error(result, 0)
+    end
+    return result
 end
 
 return Carry
