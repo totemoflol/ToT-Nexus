@@ -122,7 +122,7 @@ local function hold(mine, part)
     local goal, since = CFrame.new(mine.furnace) * LENGTHWISE, os.clock()
     local there = (part.Position - mine.furnace).Magnitude < 40 or mine.carry.Fly(part, goal, HOLD)
     while there and mine.going and os.clock() - since < BURN do
-        there = mine.carry.Keep(part, goal, HOLD) and not rescue(mine)
+        there = mine.carry.Keep(part, goal, HOLD) -- not broken off for what falls: that lost less wood, but took twice as long (live)
     end
 end
 
