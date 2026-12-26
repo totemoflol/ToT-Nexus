@@ -37,7 +37,7 @@ local THERE = 0.12 -- studs: it lies there already
 local LOST = 1 -- studs from its place: once more
 local TRIES = 14 -- for one place
 local ROUNDS = 3
-local REST = 0.3 -- s until everything lies still
+local REST = 0.15 -- s until everything lies still
 
 local Carry = {}
 
@@ -100,7 +100,10 @@ function Carry.run(body, slots, pool, watch)
     end
     local function take(entry, meanwhile)
         go(entry)
-        task.wait(math.max(0, since + HOP - os.clock()))
+        local left = since + HOP - os.clock()
+        if left > 0 then -- waiting for nothing would still take a frame, for every thing
+            task.wait(left)
+        end
         return Items.loose(entry.model) and Items.grab(entry.model, GRAB, meanwhile)
     end
     local function drop(entry)
