@@ -72,6 +72,8 @@ local function choosing()
         return "Loading a truck", "Press the truck to fill"
     elseif ArrangeView.mode == "grid" then
         return ("Placing %d x %d"):format(info.wide, info.long), info.free and "Press where, then Done" or "No room there"
+    elseif ArrangeView.mode == "buy" then
+        return ("Placing %d %s"):format(info.count, info.count == 1 and "box" or "boxes"), info.tall and "Too high, make it wider" or info.free and "Press where, then Buy" or "No room there"
     elseif ArrangeView.mode == "teleport" then
         return "Placing " .. info.count .. (info.count == 1 and " item" or " items"), info.free and "Press where, then Done" or "No room there"
     end
