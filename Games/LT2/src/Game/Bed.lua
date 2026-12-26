@@ -16,7 +16,7 @@
 local _require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local CELL = 0.5 -- studs, to find the floor
-local STEP = 0.05 -- studs, to find its edges
+local COARSE, STEP = 0.6, 0.05 -- studs, to find its edges
 local SAMPLE = 0.4
 local EVEN = 0.12 -- studs up or down that are still the same floor
 local MOSTLY = 0.6 -- share of a strip that has to be blocked to be the end
@@ -49,9 +49,14 @@ end
 local function findFloor(boxes, least, most)
     local wide, long = math.ceil((most.X - least.X) / CELL), math.ceil((most.Z - least.Z) / CELL)
     local tops, seen = {}, {}
-    for i = 0, wide - 1 do
-        for j = 0, long - 1 do
-            tops[i * long + j] = height(boxes, least.X + (i + 0.5) * CELL, least.Z + (j + 0.5) * CELL)
+    for cell = 0, wide * long - 1 do
+        tops[cell] = -math.huge
+    end
+    for _, box in ipairs(boxes) do -- the cells whose middle it covers
+        for i = math.max(math.ceil((box.least.X - least.X) / CELL - 0.5), 0), math.min(math.floor((box.most.X - least.X) / CELL - 0.5), wide - 1) do
+            for j = math.max(math.ceil((box.least.Z - least.Z) / CELL - 0.5), 0), math.min(math.floor((box.most.Z - least.Z) / CELL - 0.5), long - 1) do
+                tops[i * long + j] = math.max(tops[i * long + j], box.most.Y)
+            end
         end
     end
     local best = nil
@@ -114,14 +119,16 @@ local function make(vehicle)
         return count == 0 or blocked / count >= MOSTLY
     end
     local function edge(across, at, step, from, to)
-        while not ends(across, at + step, from, to) do
-            at += step
+        for _, stride in ipairs({ COARSE, STEP }) do
+            while not ends(across, at + step * stride, from, to) do
+                at += step * stride
+            end
         end
         return at
     end
     local midX, midZ = (x0 + x1) / 2, (z0 + z1) / 2
-    local left, right = edge(true, midX, -STEP, z0, z1), edge(true, midX, STEP, z0, z1)
-    local front, back = edge(false, midZ, -STEP, left + 0.1, right - 0.1), edge(false, midZ, STEP, left + 0.1, right - 0.1)
+    local left, right = edge(true, midX, -1, z0, z1), edge(true, midX, 1, z0, z1)
+    local front, back = edge(false, midZ, -1, left + 0.1, right - 0.1), edge(false, midZ, 1, left + 0.1, right - 0.1)
     if right - left < 1 or back - front < 1 then
         return nil
     end
