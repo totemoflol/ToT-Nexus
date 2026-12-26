@@ -90,6 +90,8 @@ function Phantom.start(truck, beside)
     local seated = truck and truck.home:ToObjectSpace(root.CFrame) -- the character in the truck
     local jumping = human:GetStateEnabled(Enum.HumanoidStateType.Jumping)
     local solid = {} -- part of the real character -> it was solid
+    local touching = {} -- ... -> it could touch
+    local sitting = human:GetStateEnabled(Enum.HumanoidStateType.Seated)
     local camera = Workspace.CurrentCamera
     local copy = double(character)
     local body = copy and copy:FindFirstChildOfClass("Humanoid")
@@ -119,6 +121,9 @@ function Phantom.start(truck, beside)
         end
     end
     local mover = truck and truck.model.Main.AssemblyRootPart
+    if not truck then -- over a truck's load it brushed a seat, sat down, and its weight rolled the truck half a stud (live)
+        human:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+    end
     if truck then
         human:SetStateEnabled(Enum.HumanoidStateType.Jumping, false) -- a jump of the phantom would throw the real one out of its seat
     end
@@ -145,6 +150,10 @@ function Phantom.start(truck, beside)
                 if part:IsA("BasePart") and part.CanCollide then
                     solid[part] = true
                     part.CanCollide = false
+                end
+                if part:IsA("BasePart") and part.CanTouch and not truck then
+                    touching[part] = true
+                    part.CanTouch = false
                 end
             end
             hold()
@@ -197,10 +206,21 @@ function Phantom.start(truck, beside)
         end
         links = nil
         local place = copy and copyRoot.Parent and copyRoot.Position.Y > Workspace.FallenPartsDestroyHeight + 50 and copyRoot.CFrame or self.Home
+        if there() and not truck then
+            root.CFrame = place -- away from any seat before it can touch again
+        end
         for part in pairs(solid) do
             if part.Parent then
                 part.CanCollide = true
             end
+        end
+        for part in pairs(touching) do
+            if part.Parent then
+                part.CanTouch = true
+            end
+        end
+        if not truck then
+            human:SetStateEnabled(Enum.HumanoidStateType.Seated, sitting)
         end
         if truck then
             human:SetStateEnabled(Enum.HumanoidStateType.Jumping, jumping)

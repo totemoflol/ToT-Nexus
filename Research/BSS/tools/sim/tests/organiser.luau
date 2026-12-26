@@ -377,12 +377,16 @@ SIM.check("Load Truck asks for the truck: " .. panel.Title.Text, view.mode == "t
 look(Vector3.new(90, 50, 7), Vector3.new(90, 0, 6))
 press((C.Main.CFrame * CFrame.new(0, 1, 10)).Position)
 SIM.check("it is being loaded", organiser.running())
+SIM.run(0.3)
+local touchedOnce = SIM.player.Character.HumanoidRootPart.CanTouch or SIM.player.Character:FindFirstChildOfClass("Humanoid"):GetStateEnabled(Enum.HumanoidStateType.Seated)
 began = os.clock()
 SIM.runUntil(function()
     return not organiser.running()
 end, 60)
 took = os.clock() - began
 SIM.run(1)
+SIM.check("while it carries the character cannot touch a seat, afterwards it can", touchedOnce == false and SIM.player.Character.HumanoidRootPart.CanTouch
+    and SIM.player.Character:FindFirstChildOfClass("Humanoid"):GetStateEnabled(Enum.HumanoidStateType.Seated))
 local bed = C.Main.CFrame
 local function boxesApart(list)
     local worst = 9
