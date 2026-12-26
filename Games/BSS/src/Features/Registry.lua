@@ -63,6 +63,7 @@ return {
     "Features/Misc/Lite",
     "Features/Misc/FpsLimit",
     "Features/Misc/Anonymous",
+    "Features/Misc/AccountCheck", -- experimental: test build only (Configuration/Beta)
     "Features/Misc/SafeTriggers",
     "Features/Misc/AutoRejoin",
     "Features/Misc/SessionLog",

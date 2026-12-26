@@ -28,7 +28,8 @@
       Re-enter When A Mob Is Stuck (combat.unstickmobs): when the mob is there but has not died after UNSTICK_AFTER and lost no
         health for NO_HITS (so it is not a weak hive's slow kill) and did not come within NEAR of the player for as long
         (one that comes at the player is not stuck), the character flies out of the field and back
-        (MobAvoidance.reenter), at most UNSTICK_TRIES times; if it still takes no hits after that the spawner waits RETRY_AFTER.
+        (MobAvoidance.reenter), at most UNSTICK_TRIES times; if it still takes no hits after that the spawner waits STUCK_RETRY
+        (seen live on 2026-12-26: a Mantis in Pine Tree Forest stayed out of the bees' reach, and with 90 s it took half the time).
       Stay For Drops (combat.staydrops): after every kill, whatever Collect Drops says, it stays until the drops are picked up
         (Features/Combat/Loot, Loot.STAY).
 ]]
@@ -66,6 +67,7 @@ local LOOT_APPEAR = 1.5 -- the drops take a moment to show
 local UNSTICK_AFTER = 20 -- s of a fight with the mob there and not dead...
 local NO_HITS = 6 -- ...and this long without it losing health: stuck, out of the field and back in
 local UNSTICK_TRIES = 2
+local STUCK_RETRY = 600 -- s a spawner waits whose mob stayed out of reach after both trips
 local NEAR = 22 -- studs (flat): a mob this close to the player is coming at it, not stuck
 local retryAt = {} -- spawner name -> os.clock()
 local tooStrong = {} -- spawner name -> bees the hive had when its mob won
@@ -382,8 +384,8 @@ local function hunt(job)
             end
         end
     elseif stuck then
-        Logger.info(("Monsters: %s still took no hits after %d tries; trying again in %d s"):format(typeName, UNSTICK_TRIES, RETRY_AFTER))
-        retryAt[spawner.Name] = os.clock() + RETRY_AFTER
+        Logger.info(("Monsters: %s still took no hits after %d tries; left alone for %d minutes"):format(typeName, UNSTICK_TRIES, STUCK_RETRY // 60))
+        retryAt[spawner.Name] = os.clock() + STUCK_RETRY
     elseif noShow then
         Logger.info(("Monsters: no %s came out at %s; trying again in %d s"):format(typeName, spawner.Name, RETRY_AFTER))
         retryAt[spawner.Name] = os.clock() + RETRY_AFTER

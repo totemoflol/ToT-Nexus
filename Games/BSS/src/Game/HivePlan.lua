@@ -633,6 +633,32 @@ function HivePlan.cellView(cell, status, planned, edited)
     return "missing", nil
 end
 
+--[[
+    The Hive Designer's colours (UI/HiveDesigner; owner, 2026-12-26: red for a slot that is not unlocked, blue for
+    a bee planned on one, "pending"). From a state of cellView, its bee and whether the slot is unlocked (cellView calls a
+    change of the player's own "changed", also on a slot that is not unlocked):
+        "done"      planned and there
+        "build"     planned, not there yet
+        "pending"   planned on a slot that is not unlocked: Auto Build builds it as soon as the slot is
+        "locked"    not unlocked, nothing planned
+        "bee"       a bee the plan does not mention
+        "empty"     an empty cell, nothing planned
+]]
+function HivePlan.look(state, beeType, locked)
+    if locked then
+        return beeType and "pending" or "locked"
+    elseif state == "done" then
+        return "done"
+    elseif state == "changed" or (state == "missing" and beeType) then
+        return "build"
+    elseif state == "locked" then
+        return beeType and "pending" or "locked"
+    elseif state == "bee" then
+        return "bee"
+    end
+    return "empty"
+end
+
 -- Short label for a cell: "PreciseBee" -> "Precis".
 function HivePlan.shortName(beeType, length)
     if HivePlan.isEmptyType(beeType) then

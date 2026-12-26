@@ -29,6 +29,8 @@ Beta.LABEL = " (EXP)"
 Beta.ONLY = {
     ["Re-enter When A Mob Is Stuck"] = { "combat.unstickmobs" }, -- 2026-12-26, Features/Combat/MobAvoidance + BugRun
     ["Stay For Drops"] = { "combat.staydrops" }, -- 2026-12-26, Features/Combat/Loot
+    ["Hive Designer"] = {}, -- 2026-12-26, UI/HiveDesigner (the normal build keeps UI/HiveEditor)
+    ["Account Check"] = {}, -- 2026-12-26, Features/Misc/AccountCheck
 }
 
 local flags = nil -- setting -> feature name, built from Beta.ONLY on first use
@@ -51,6 +53,16 @@ end
 function Beta.reset()
     flags = nil
 end
+
+-- What an experimental control gives back in the normal build, where it is not built: anything read from it is itself, anything
+-- called on it does nothing, anything set on it is dropped.
+Beta.Skipped = setmetatable({}, {
+    __index = function(self)
+        return self
+    end,
+    __newindex = function() end,
+    __call = function() end,
+})
 
 function Beta.isBeta()
     return Info.Beta == true

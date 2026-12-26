@@ -5,7 +5,9 @@
     left   Hive      "Start Building" switches Auto Build on (the same button stops it). Under it the hive
                      as it stands in the game (row 1 at the bottom). Press a cell to choose its bee: a
                      change shows in yellow until the hive has it. Red = missing, green = as planned.
-                     "Edit On My Hive" does the same on the real hive (UI/HiveEditor).
+                     "Edit On My Hive" does the same on the real hive (UI/HiveEditor). The test build has "Design My Hive"
+                     (UI/HiveDesigner, experimental) instead: a drawn hive, red = not unlocked, blue = a bee waiting for its
+                     slot, and the grid here takes the same colours.
     right  Plan      Comps: ready-made hives (Game/HiveComps); choosing one only LOADS it into the grid,
                      nothing is built. My Hives: plans saved under a name. Auto Build: the Royal Jelly
                      budget and its rules (Features/Hive/HiveBuilder). Share: the plan as text
@@ -15,6 +17,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Beta = require("Configuration/Beta")
 local Config = require("Configuration/ConfigManager")
 local Env = require("Core/Env")
 local Util = require("Core/Util")
@@ -26,6 +29,7 @@ local BeePicker = require("UI/BeePicker")
 local HiveGrid = require("UI/HiveGrid")
 local CompList = require("UI/CompList")
 local HiveBuilder = require("Features/Hive/HiveBuilder")
+local HiveDesigner = require("UI/HiveDesigner")
 local HiveEditor = require("UI/HiveEditor")
 local HivePlans = require("Features/Hive/HivePlans")
 local Beequips = require("Features/Hive/Beequips")
@@ -80,17 +84,29 @@ return function(window)
             window:Notify("Hive", HivePlans.build(not HivePlans.building()), 5)
         end,
     })
+    local designer = Beta.has("Hive Designer")
+    if not designer then
+        main:AddButton({
+            Text = "Edit On My Hive",
+            Tooltip = "Shows the plan on your real hive: tap a cell there, then a bee from the list. Farming stops and your character waits at the hive until you press Done",
+            Callback = function()
+                local ok, why = HiveEditor.open(window)
+                if not ok then
+                    window:Notify("Hive", why, 3)
+                end
+            end,
+        })
+    end
     main:AddButton({
-        Text = "Edit On My Hive",
-        Tooltip = "Shows the plan on your real hive: tap a cell there, then a bee from the list. Farming stops and your character waits at the hive until you press Done",
+        Text = "Design My Hive",
+        Experimental = "Hive Designer",
+        Tooltip = "Your hive drawn with all 50 slots: red ones are not unlocked yet. Tap a cell, then a bee. A bee on a red slot turns blue and is built by Auto Build as soon as the slot is unlocked. Farming goes on meanwhile",
         Callback = function()
-            local ok, why = HiveEditor.open(window)
-            if not ok then
-                window:Notify("Hive", why, 3)
-            end
+            HiveDesigner.open(window)
         end,
     })
     local grid = HiveGrid.new(hive, {
+        Scheme = designer and "designer" or nil,
         OnSelect = function(x, y)
             local key = HivePlan.key(x, y)
             local current = "locked"
@@ -109,7 +125,11 @@ return function(window)
             })
         end,
     })
-    hive:AddLabel({ Text = "Tap a cell. Yellow: changed. Red: missing. Green: done", Sub = true })
+    hive:AddLabel({
+        Text = designer and "Tap a cell. Yellow: to build. Blue: waits for its slot. Red: not unlocked. Green: done"
+            or "Tap a cell. Yellow: changed. Red: missing. Green: done",
+        Sub = true,
+    })
     local actions = hive:AddRow()
     actions:AddButton({
         Text = "Copy My Hive",

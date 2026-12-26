@@ -18,6 +18,7 @@ local Paused = require("Configuration/Paused")
 local Env = require("Core/Env")
 local Util = require("Core/Util")
 local Binder = require("Features/Binder")
+local AccountCheck = require("Features/Misc/AccountCheck")
 local Codes = require("Features/Misc/Codes")
 local FpsLimit = require("Features/Misc/FpsLimit")
 local Player = require("Game/Player")
@@ -26,6 +27,7 @@ local Updater = require("Loading/Updater")
 local Console = require("UI/Console")
 local ConsolePage = require("UI/ConsolePage")
 local ConvertDialog = require("UI/ConvertDialog")
+local Dialog = require("UI/Dialog")
 local Logo = require("UI/Logo")
 local Theme = require("UI/Theme")
 local Notes = require("Tabs/Notes")
@@ -264,6 +266,72 @@ return function(window, app)
             end,
         })
     end
+    -- Check My Account (experimental): reads the hive, measures the best fields, then offers a whole config for it
+    local function checked(result, why)
+        if not result then
+            window:Notify("Check My Account", "Stopped: " .. tostring(why), 5)
+            return
+        end
+        local function keep(use)
+            local ok, name, loaded = AccountCheck.save(result, use)
+            if ok then
+                select(name)
+            end
+            done(ok, loaded and ("You are on %s now"):format(name) or ("Saved as %s. Press Load to use it"):format(tostring(name)), name)
+        end
+        Dialog.open(window, {
+            Title = "A config for this account",
+            Text = ('It becomes a new config, "%s". The one you use now is not changed.'):format(result.Name),
+            Groups = result.Groups,
+            Buttons = {
+                { Text = "Save And Use", Kind = "primary", Callback = function()
+                    keep(true)
+                end },
+                { Text = "Only Save", Callback = function()
+                    keep(false)
+                end },
+                { Text = "Cancel" },
+            },
+        })
+    end
+    profiles:AddFeature({
+        Text = "Check My Account",
+        Experimental = "Account Check",
+        Tooltip = "Reads your hive (bees, colours, levels), counts your frames and measures the best fields for it, then writes a whole config for this account. Takes about two minutes; your character goes to the fields meanwhile",
+        Detail = function()
+            local now = AccountCheck.state()
+            return now.running and ("%d of %d"):format(math.min(now.step, now.steps), now.steps) or ""
+        end,
+        Settings = function(page)
+            page:AddLabel({
+                Text = "Reads your hive and gear, counts the frames a second and stands in the three best fields for your bees for half a minute each. Then it shows a whole config for this account, and you choose whether to save or use it. Window, speeds, keys and your hive plan stay as they are.",
+                Sub = true,
+            })
+            local progress = page:AddLabel({ Text = " " })
+            local start
+            start = page:AddButton({
+                Text = "Start The Check",
+                Kind = "primary",
+                Callback = function()
+                    if AccountCheck.state().running then
+                        AccountCheck.stop()
+                        return
+                    end
+                    local ok, why = AccountCheck.start(function(result, problem)
+                        checked(result, problem)
+                    end)
+                    if not ok then
+                        window:Notify("Check My Account", tostring(why), 3)
+                    end
+                end,
+            })
+            page:Loop("ui.accountcheck", 0.5, function()
+                local now = AccountCheck.state()
+                start:SetText(now.running and "Stop The Check" or "Start The Check")
+                progress:Set(now.text ~= "" and (now.running and ("Step %d of %d: %s"):format(math.min(now.step, now.steps), now.steps, now.text) or now.text) or "Not run yet")
+            end)
+        end,
+    })
     profiles:AddFeature({
         Text = "Create And Rename",
         Tooltip = "A change reaches every account on this device that uses the same config within seconds",

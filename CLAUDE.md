@@ -2362,12 +2362,34 @@ two experimental features (test build 1.1.21, "(EXP)"; off in the normal build):
 hive's slow kill: "is it getting hit" is the test, not a guess from the bee levels) and none came within 22 studs of the player for as long (a mob
 that comes at the player is not stuck) flies out of the field, 45 studs past its edge on the far side from the
 mob, waits 3 s and flies back to the middle (`MobAvoidance.reenter`), twice in all for that mob (not twice a fight); then the old rules (Fight Field Mobs: left alone for 10 min;
-Hunt: the spawner waits 90 s). After a kill (Fight Field Mobs: only when a mob was hit at all) `Features/Combat/Loot.lua` picks up the tokens round where the
+Hunt: the spawner waits 10 min; it was 90 s, and on 1.1.21 live (BJDHC1) a Mantis in Pine Tree Forest that stayed out of the bees' reach then took about half
+of 12 minutes: two trips, 90 s, again). After a kill (Fight Field Mobs: only when a mob was hit at all) `Features/Combat/Loot.lua` picks up the tokens round where the
 mobs were: it waits up to 3 s for them, keeps on until none is left for 1 s, 15 s at most (Hunt picks them up whatever Collect Drops says). Found on the way:
 resetting the "last in reach" clock after a trip made the lost-fight rule fly off to another field; it is left alone now. Offline scene `stuckmob` (both
 builds): a still Werewolf at the edge gets two trips and is then left alone, a Ladybug that takes 50 s to kill is never sent out, its drops are picked
 up; normal build unchanged. A kill that takes over 60 s still ends with the old "a chaser alive 60 s is winning" flight, before this rule could matter.
 NOT seen in the game.
+
+Hive Designer and Check My Account, 2026-12-26 (owner: "make a fake hive with cool background, the hive has all slots, and the red highlighted ones are the
+ones that user hasnt unlocked ... by default, the original hive should be loaded ... if they put a bee on the ones they havent unlocked maybe turn it blue ...
+pending, so if the slot gets unlocked, the thing will automatically farm for that slot aswell"; "add a diagnostic test, it tests for their hive level and bees then it
+writes a full config for them"), both experimental (test build 1.1.22):
+- `UI/HiveDesigner.lua` ("Design My Hive (EXP)" in the Hive tab, instead of Edit On My Hive, which the normal build keeps): a full-screen drawn hive of 50
+  honeycomb cells (three turned frames each, like UI/Logo) on the Honey scene of UI/Backdrop, the bee list on the right. A cell shows the planned bee, else the
+  real one, so at first it is the hive as it is. `HivePlan.look(state, bee, locked)`: red = not unlocked, blue = a bee planned on such a slot ("waits for slot"),
+  yellow = to build, green = done. The lock decides first: `cellView` calls a player's own change "changed" even on a locked slot. Clear empties the drawing
+  and the plan (designer-local "blank"), Undo brings both back, My Hive makes the bees there the plan. Nothing moves and the camera stays: farming goes on.
+  The tab's grid takes the same colours in the test build (`HiveGrid` Scheme "designer"). A pending bee is built by Auto Build once the slot is unlocked
+  (HivePlan.nextAction already waited for locked planned cells); slots are bought by Buy Hive Slots or Auto Progression.
+- `Features/Misc/AccountCheck.lua` (Settings > Configs > "Check My Account (EXP)", mini window with Start / Stop and the step): reads the hive (bees, colours,
+  levels, gifted), honey, planters, open fields; counts frames for 5 s; measures the three best fields by FieldScore for 35 s each as a Runner job (95, below
+  Convert: a bag over 40% is made into honey first; a field with a mob is left out); then `AccountCheck.advise(facts, values)` changes a copy of the loaded
+  config: Best For My Bees (field1 = the measured best), dig / sprinkler / tokens, boosters of the hive's colour, mobs and bosses by bees and average level
+  (our guesses, table MOBS / BOSSES), the colour's route, quests (their fields farmed under 35 bees), Memory Match, planters when owned, puffshrooms from 35
+  bees, Anti AFK, Auto Rejoin, Lite Mode under 25 FPS. Speeds, window, keys, the hive plan and everything that spends Royal Jelly on bees, tickets or rolls
+  stay as they are. A dialog lists it all: Save And Use / Only Save / Cancel; saved as "Checked <day> <time>". About 90 s offline.
+- `Beta.Skipped` is the null object for a left-out control (Section and now Row buttons follow the experimental rule; UI/Search records like Section).
+Offline: scenes `hivedesigner` and `accountcheck` (both builds; the normal build has neither). NOT seen in the game: the bridge answered 502 at the time.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".

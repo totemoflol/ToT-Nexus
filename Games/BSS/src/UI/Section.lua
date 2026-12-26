@@ -336,15 +336,7 @@ function Section:_register(frame, text, tooltip)
     Search.add(self.Window, self, frame, text, tooltip)
 end
 
--- What an experimental control (Configuration/Beta) gives back in the normal build, where it is not built: anything read from it
--- is itself, anything called on it does nothing, anything set on it is dropped.
-local Skipped = setmetatable({}, {
-    __index = function(self)
-        return self
-    end,
-    __newindex = function() end,
-    __call = function() end,
-})
+local Skipped = Beta.Skipped -- what an experimental control gives back in the normal build
 Section.Skipped = Skipped
 
 -- One method per control. Each counts as one step of the paced start-up (Loading/Pacer). A control with `Experimental` is

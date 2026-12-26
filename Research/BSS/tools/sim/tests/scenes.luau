@@ -313,16 +313,8 @@ function SCENES.stuckmob()
     wolf.root.p.CFrame = CFrame.new(5000, 5, 5000)
     play(5)
     local kills = world.kills or 0
-    local bug = world.monster("Ladybug (Lvl 1)", middle + Vector3.new(-12, 0, 6), { hp = 1200, speed = 6, hit = 2 }) -- about 50 s: under the 60 s after which a chaser counts as winning
-    for _ = 1, 9 do
-        play(10)
-        if DEBUG_SCENE then
-            local at = world.charPos()
-            local hp = bug.hum.p.Health
-            local mp = bug.root.p.CFrame and bug.root.p.CFrame.Position
-            SIM.print(("DBG t=%.0f hp=%.0f char=%s bug=%s status=%s"):format(NOW, hp or -1, tostring(at), tostring(mp), SIM.require("Features/Runner").status()))
-        end
-    end
+    world.monster("Ladybug (Lvl 1)", middle + Vector3.new(-12, 0, 6), { hp = 1200, speed = 6, hit = 2 }) -- about 50 s: under the 60 s after which a chaser counts as winning
+    play(90)
     SIM.check("the slow kill is done", (world.kills or 0) > kills)
     local again = false
     for _, entry in ipairs(LOGS) do
@@ -338,6 +330,201 @@ function SCENES.stuckmob()
         SIM.check("the normal build does not stay for them", picked == nil)
     end
     SIM.check("no death", (world.deaths or 0) == 0)
+end
+
+-- Experimental (owner 2026-12-26): the hive drawn by ToT Hub. Red = a slot that is not unlocked, blue = a bee planned on one
+-- (built when the slot is), yellow = a planned bee not there yet. Farming goes on. The normal build keeps the old editor.
+function SCENES.hivedesigner()
+    local beta = SIM.require("Configuration/Beta").isBeta()
+    local HivePlans = SIM.require("Features/Hive/HivePlans")
+    local Designer = SIM.require("UI/HiveDesigner")
+    local Runner = SIM.require("Features/Runner")
+    SIM.settings("ui.animations=false;ui.theme=ToT")
+    local window = SIM.window()
+    SIM.layoutEvery = 1
+    SIM.run(8)
+    window.TabsByName.Hive:Select()
+    SIM.run(1)
+    local function label(root, text)
+        return SIM.find(root, function(object)
+            return object.Name == "Label" and object.Text == text
+        end)
+    end
+    local tab = window.TabsByName.Hive.Frame
+    if not beta then
+        SIM.check("the normal build has no designer", label(tab, "Design My Hive (EXP)") == nil and label(tab, "Design My Hive") == nil)
+        SIM.check("and keeps the editor on the real hive", label(tab, "Edit On My Hive") ~= nil)
+        return
+    end
+    SIM.check("the test build has no editor on the real hive", label(tab, "Edit On My Hive") == nil)
+    local open = label(tab, "Design My Hive (EXP)")
+    SIM.check("the button is marked (EXP)", open ~= nil)
+    SIM.press(open.Parent)
+    SIM.run(2)
+    local gui
+    for _, child in ipairs(gethui():GetChildren()) do
+        gui = child.Name == "AtlasXHiveDesigner" and child or gui
+    end
+    SIM.check("open, the window is away", Designer.isOpen() and gui ~= nil and not window.Visible)
+    local cells = 0
+    for _, object in ipairs(gui:GetDescendants()) do
+        cells += object.Name:match("^Cell_%d,%d+$") and 1 or 0
+    end
+    SIM.check(("all 50 slots (%d)"):format(cells), cells == 50)
+    local function cell(key)
+        return SIM.named(gui, "Cell_" .. key)
+    end
+    local function rim(key)
+        local color = cell(key).Rim:FindFirstChild("Part").BackgroundColor3
+        return math.floor(color.R * 255 + 0.5), math.floor(color.G * 255 + 0.5), math.floor(color.B * 255 + 0.5)
+    end
+    local function is(key, r, g, b)
+        local cr, cg, cb = rim(key)
+        return cr == r and cg == g and cb == b
+    end
+    local panel, hive = SIM.named(gui, "Panel"), SIM.named(gui, "Hive")
+    local screen = gui.AbsoluteSize
+    SIM.check("hive and panel do not overlap", hive.AbsolutePosition.X + hive.AbsoluteSize.X <= panel.AbsolutePosition.X)
+    SIM.check("all on the screen", hive.AbsolutePosition.X >= 0 and hive.AbsolutePosition.Y >= -40 and hive.AbsolutePosition.Y + hive.AbsoluteSize.Y <= screen.Y)
+    -- slots 36 to 50 are not unlocked (SIM.slots 35), 30 bees
+    SIM.check("a slot that is not unlocked is red", is("1,8", 220, 38, 38) and is("5,10", 220, 38, 38))
+    SIM.check("the hive as it is: its bees are there, no colour", cell("1,1").Bee.Text ~= "" and is("1,1", 120, 78, 20))
+    SIM.check("it says how many are unlocked", SIM.named(hive, "Foot").Text:find("35 of 50", 1, true) ~= nil)
+    local function bee(name)
+        return SIM.find(panel, function(object)
+            return object.Name == "Label" and object.Text == name and object.Parent.Name == "Choice"
+        end).Parent
+    end
+    local function tap(object)
+        SIM.press(object, TOUCH)
+        SIM.run(0.3)
+    end
+    tap(cell("1,8"))
+    tap(bee("Hasty"))
+    tap(cell("1,7")) -- an empty cell that is unlocked
+    tap(bee("Rad"))
+    tap(cell("1,1")) -- the chosen cell has a white edge: choose another
+    local plan = HivePlans.current()
+    SIM.check("both are in the plan", plan["1,8"] == "HastyBee" and plan["1,7"] == "RadBee")
+    SIM.check("a bee on a slot that is not unlocked is blue: it waits", is("1,8", 59, 130, 246) and cell("1,8").Bee.Text:find("Hasty", 1, true) ~= nil)
+    SIM.check("a planned bee that is not there yet is yellow", is("1,7", 250, 204, 21))
+    SIM.check("the waiting one is counted", SIM.named(hive, "Foot").Text:find("1 bees wait", 1, true) ~= nil)
+    SIM.check("farming went on meanwhile", Runner.current() ~= nil and Runner.current().Name ~= "Hive Editor")
+    tap(label(panel, "Clear").Parent)
+    SIM.check("Clear: an empty hive and an empty plan", next((HivePlans.current())) == nil and cell("1,1").Bee.Text == "" and is("1,8", 220, 38, 38))
+    tap(label(panel, "Undo").Parent)
+    plan = HivePlans.current()
+    SIM.check("Undo: all back", plan["1,8"] == "HastyBee" and cell("1,1").Bee.Text ~= "" and is("1,8", 59, 130, 246))
+    -- the slot is unlocked meanwhile: the planned bee is to be built now
+    workspace.Honeycombs.Hive3.Cells["C1,8"].CellLocked.Value = false
+    SIM.run(2.5)
+    SIM.check("unlocked: the waiting bee is to be built (yellow)", is("1,8", 250, 204, 21))
+    if SNAP then SIM.snap("designer") end
+    tap(label(panel, "Done").Parent)
+    SIM.check("Done: closed, the window is back", not Designer.isOpen() and window.Visible)
+    SIM.check("nothing of it is left", gui.Parent == nil)
+end
+
+-- Experimental (owner 2026-12-26): reads the hive, measures the best fields and writes a whole config.
+function SCENES.accountcheck()
+    local beta = SIM.require("Configuration/Beta").isBeta()
+    local AccountCheck = SIM.require("Features/Misc/AccountCheck")
+    local Config = SIM.require("Configuration/ConfigManager")
+    -- the rules alone
+    local function advice(bees, level, colors, measured)
+        local values = Config.snapshot()
+        local groups = AccountCheck.advise({ bees = bees, level = level, top = level, gifted = 0, colors = colors, open = { "Sunflower Field" },
+            fps = 40, planters = 0, measured = measured or {} }, values)
+        return values, groups
+    end
+    local weak = advice(12, 3, { Blue = 4, Red = 4, White = 0 })
+    SIM.check("a weak hive hunts nothing", not weak.combat.bugtypes.Ladybug and not weak.combat.killvicious and not weak.combat.killcrab)
+    SIM.check("it farms and does quests", weak.autofarm.enabled and weak.autoquest.enabled and weak.autoquest.farm and weak.progression.enabled)
+    local middle = advice(28, 7, { Blue = 8, Red = 9, White = 0 })
+    SIM.check("28 bees at level 7: up to Mantis, no Werewolf", middle.combat.bugtypes.Mantis and not middle.combat.bugtypes.Werewolf and middle.progression.preset == "Balanced")
+    local strong, groups = advice(50, 15, { Blue = 2, Red = 40, White = 0 }, { { field = "Rose Field", rate = 5000 }, { field = "Pepper Patch", rate = 4000 }, { field = "Clover Field", why = "a mob was there" } })
+    SIM.check("50 red bees at 15: every mob, the Vicious Bee, bosses", strong.combat.bugtypes.Werewolf and strong.combat.killvicious and strong.combat.killcrab and strong.combat.crabmethod == "Tween")
+    SIM.check("the red route, its boosters", strong.progression.preset:find("^Red") ~= nil and strong.toys.usebooster and strong.toys.boosters["Red Field Booster"])
+    SIM.check("the best measured field is the one above, the choice keeps testing", strong.autofarm.field1 == "Rose Field" and strong.autofarm.fieldchoice == "Best For My Bees")
+    SIM.check("nothing that spends Royal Jelly on bees, tickets or rolls", strong.hive.autobuild ~= true and strong.hive.roller ~= true and not strong.amulet.moon and not strong.ant.antpass)
+    local said = {}
+    for _, group in ipairs(groups) do
+        for _, item in ipairs(group.Items) do
+            table.insert(said, item)
+        end
+    end
+    SIM.check("it says why a field was not measured", table.concat(said, "\n"):find("Clover Field was not measured", 1, true) ~= nil)
+    local white = advice(30, 8, { Blue = 2, Red = 2, White = 20 })
+    SIM.check("a white hive gets the white booster only", white.toys.usebooster and white.toys.boosters["Field Booster"] and not white.toys.boosters["White Field Booster"])
+
+    if not beta then
+        local window = SIM.window()
+        SIM.run(4)
+        local row = SIM.find(window.TabsByName.Config.Frame, function(object)
+            return object:IsA("TextLabel") and object.Text:find("Check My Account", 1, true) ~= nil
+        end)
+        SIM.check("the normal build has no account check", row == nil)
+        return
+    end
+
+    -- the whole run through its mini window, on a hive of 30 bees
+    local types = SIM.require("Game/GameModules").get("BeeTypes").GetTypes()
+    local comb, index = {}, 0
+    for _, name in ipairs({ "Basic", "Bomber", "Rage", "Precise", "Tadpole" }) do
+        for _ = 1, 6 do
+            local x, y = "x" .. index % 5 + 1, "y" .. index // 5 + 1
+            comb[x] = comb[x] or {}
+            comb[x][y] = { Type = name, Lvl = 5, Traits = {} }
+            index += 1
+        end
+    end
+    world.stats.Honeycomb = comb
+    SIM.check("the world knows the bees", types.Basic ~= nil)
+    local window = SIM.window()
+    SIM.layoutEvery = 1
+    SIM.run(10)
+    local panel
+    for _, each in ipairs(SIM.panels("Config")) do
+        panel = each.Title:find("Check My Account", 1, true) and each or panel
+    end
+    SIM.check("the row is in Settings, marked (EXP)", panel ~= nil and panel.Title:find("(EXP)", 1, true) ~= nil)
+    SIM.panel("Config", panel.Title)
+    local start = SIM.find(panel.Frame, function(object)
+        return object.Name == "Label" and object.Text == "Start The Check"
+    end)
+    SIM.press(start.Parent)
+    local stop = NOW + 400
+    local dialog = nil
+    local fields = {}
+    while NOW < stop and not dialog do
+        SIM.run(1)
+        local now = AccountCheck.state()
+        if now.step == 3 then
+            fields[SIM.require("Features/Runner").status()] = true
+        end
+        dialog = SIM.find(window.Gui or gethui(), function(object)
+            return object:IsA("TextLabel") and object.Text == "A config for this account"
+        end)
+    end
+    local took = 400 - (stop - NOW)
+    SIM.check(("a result after %.0f s"):format(took), dialog ~= nil and took < 300)
+    local measured = 0
+    for status in pairs(fields) do
+        measured += status:find("^Account check: ") and 1 or 0
+    end
+    SIM.check(("fields were measured (%d steps seen)"):format(measured), measured >= 2)
+    local before = Config.currentName()
+    local save = SIM.find(dialog.Parent.Parent, function(object)
+        return object.Name == "Label" and object.Text == "Save And Use"
+    end) or SIM.find(gethui(), function(object)
+        return object.Name == "Label" and object.Text == "Save And Use"
+    end)
+    SIM.press(save.Parent)
+    SIM.run(2)
+    SIM.check(("a new config is in use (%s, was %s)"):format(Config.currentName(), before), Config.currentName() ~= before and Config.currentName():find("^Checked") ~= nil)
+    SIM.check("it farms the best field for the bees", Config.get("autofarm.enabled") == true and Config.get("autofarm.fieldchoice") == "Best For My Bees")
+    SIM.check("30 bees at level 5: Ladybug, no Mantis", Config.get("combat.bugtypes.Ladybug") == true and Config.get("combat.bugtypes.Mantis") == false)
+    SIM.check("no death meanwhile", (world.deaths or 0) == 0)
 end
 
 -- The features that stood in the tabs as " !" until 2026-12-23. The game's side of each is a

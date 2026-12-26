@@ -11,6 +11,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Beta = require("Configuration/Beta")
 local Theme = require("UI/Theme")
 local Create = require("UI/Create")
 local Button = require("UI/Controls/Button")
@@ -60,6 +61,12 @@ return function(section)
     end)
 
     function row:AddButton(options)
+        if type(options) == "table" and options.Experimental then -- as Section's controls: marked, or left out (Configuration/Beta)
+            options = Beta.control(options)
+            if not options then
+                return Beta.Skipped
+            end
+        end
         local control = Button(section, options, row)
         table.insert(row.Buttons, control)
         arrange()
