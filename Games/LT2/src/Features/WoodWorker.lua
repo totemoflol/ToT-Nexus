@@ -34,6 +34,7 @@ local OVER = 7 -- studs over the joint
 local ARRIVE = 0.12 -- s until the server knows that the character is there
 local DRAW = 0.25 -- s until a drawn axe cuts
 local SETTLE = 0.1 -- s until the cut off piece is there
+local LATE = 0.3 -- s for the last cut to arrive
 local LONGEST = 40 -- s for one joint
 local AROUND = 60 -- studs round a cut where its pieces lie
 local BEFORE, BEHIND, STRIDE = -2, 2.6, 0.35 -- studs of the front end round the blade
@@ -147,12 +148,12 @@ local function chop(mine, model, part, height)
             mine.drawn = true
             task.wait(DRAW)
         end
-        task.wait(math.max(ARRIVE, mine.swung - os.clock()))
+        task.wait(math.max(ARRIVE, Trees.ready - os.clock()))
         if not going(mine) or not part.Parent then
             return
         end
         Trees.cut({ model = model, section = part }, axe, height)
-        mine.swung = os.clock() + axe.cooldown
+        mine.foot = foot
         repeat
             RunService.Heartbeat:Wait()
             if not part.Parent or part.Parent ~= model or part.Size.Y < long - 0.1 then
@@ -164,7 +165,7 @@ local function chop(mine, model, part, height)
                 mine.going, mine.why = false, "It hurts there, so I came back"
                 return
             end
-        until os.clock() >= mine.swung or not going(mine)
+        until os.clock() >= Trees.ready or not going(mine)
     end
     mine.stuck[model] = true
 end
@@ -402,7 +403,7 @@ function WoodWorker.start(models, mode, mills)
     local state = { text = TITLES[mode], doing = "Getting ready", done = 0, total = 0, mode = mode }
     local mine = {
         going = true, body = body, mode = mode, mills = mills, state = state, family = list, known = {}, stuck = {}, skipped = {},
-        cuts = 0, sawn = 0, swung = 0, tries = {}, missed = 0, planks = {},
+        cuts = 0, sawn = 0, tries = {}, missed = 0, planks = {},
     }
     for _, model in ipairs(Trees.mine()) do
         mine.known[model] = true
@@ -444,6 +445,10 @@ function WoodWorker.start(models, mode, mills)
             mine.carry.Travel(body.Home)
         end
         body.Stop()
+        if mine.foot then -- stopped while a cut was on its way: what it took off belongs to it as well
+            task.wait(LATE)
+            adopt(mine, mine.foot)
+        end
         run = nil
         local left = {}
         for _, model in ipairs(mine.family) do

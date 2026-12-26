@@ -8,6 +8,7 @@
         Trees.box(model, section) -> size, middle       the box round all of its wood, in the frame of that piece
         Trees.axe(name) -> { tool, damage, cooldown, title } or nil     the player's axe that cuts this kind fastest
         Trees.cut(tree, axe, height)    one swing, as the game's own axe sends it; without a height as low as the game allows
+        Trees.ready                     os.clock() from which the axe may swing again, whichever feature swung it last
         Trees.logs() -> the folder where cut wood lies
         Trees.mine() -> the player's own logs in it      Trees.isMine(model)     Trees.nameOf(model) -> "Oak"
 
@@ -38,7 +39,7 @@ local CLASSES = {
     { "Gold", "GoldSwampy" }, { "Lava", "Volcano" }, { "Cave Crawler", "CaveCrawler" }, { "Spook", "Spooky" }, { "Sinister", "SpookyNeon" },
 }
 
-local Trees = { NAMES = {} }
+local Trees = { NAMES = {}, ready = 0 }
 local classOf, nameOf = {}, {}
 for _, entry in ipairs(CLASSES) do
     table.insert(Trees.NAMES, entry[1])
@@ -180,6 +181,7 @@ function Trees.cutHeight()
 end
 
 function Trees.cut(tree, axe, height)
+    Trees.ready = os.clock() + axe.cooldown
     local ping = 0.05
     pcall(function()
         ping = Players.LocalPlayer:GetNetworkPing()

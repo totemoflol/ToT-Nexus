@@ -140,13 +140,12 @@ local function chop(mine, tree)
         if not tree.model.Parent or not tree.model:FindFirstChild("CutEvent") then
             return nil
         end
-        pause(mine, (mine.swung or 0) - os.clock()) -- also from one tree to the next: never faster than the axe
+        pause(mine, Trees.ready - os.clock()) -- also from one tree to the next: never faster than the axe
         if not going(mine) then
             return nil
         end
         Trees.cut(tree, axe)
         local over = os.clock() + axe.cooldown
-        mine.swung = over
         repeat
             RunService.Heartbeat:Wait()
             local model = newLog(mine, tree)

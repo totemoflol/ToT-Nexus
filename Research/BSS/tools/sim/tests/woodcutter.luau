@@ -405,6 +405,7 @@ local function lumber()
             return
         end
         joints += 1
+        count.cutAt = os.clock()
         task.delay(0.05, function()
             local long, frame = hit.Size.Y, hit.CFrame
             local upper = section(model, hit.ID.Value, hit.ParentID.Value, Vector3.new(hit.Size.X, long - cut.height, hit.Size.Z), frame * CFrame.new(0, cut.height / 2, 0))
@@ -556,10 +557,22 @@ local function lumber()
     SIM.press(panel.Choose.Dismember, TOUCH)
     SIM.run(1)
     SIM.check("dismembering, with a Stop: " .. panel.Title.Text, panel.Selling.Visible and hub.WoodWorker.running())
+    SIM.runUntil(function() -- stopped the moment a cut goes out
+        return count.cutAt and os.clock() - count.cutAt < 0.03
+    end, 9)
+    hub.WoodWorker.stop()
+    wait()
+    local loose = 0
+    for _, model in ipairs(logs:GetChildren()) do
+        loose += model.Owner.Value == SIM.player and 1 or 0
+    end
+    SIM.check(("stopped during a cut: all %d logs are selected (%d)"):format(loose, hub.TreeSelect.count()), loose > 1 and loose == hub.TreeSelect.count())
+    SIM.press(panel.Choose.Dismember, TOUCH)
+    SIM.run(1)
     local took = wait()
     local real, most, long = own()
     SIM.check(("dismembered in %.1f s: %d cuts, %d pieces, %d together at most, %.1f long at most; %s"):format(took, joints, real, most, long, hub.WoodWorker.state.text),
-        joints == 5 and real == 6 and most == 1 and long == 14 and hub.WoodWorker.state.text == "Done" and hub.WoodWorker.state.done == 5)
+        joints == 5 and real == 6 and most == 1 and long == 14 and hub.WoodWorker.state.text == "Done" and hub.WoodWorker.state.done < 5)
     SIM.check("its pieces are selected (" .. hub.TreeSelect.count() .. ")", hub.TreeSelect.count() == 6)
     SIM.press(panel.Choose.Saw, TOUCH)
     SIM.run(0.5)
