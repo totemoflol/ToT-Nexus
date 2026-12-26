@@ -9,6 +9,7 @@
         Trees.axe(name) -> { tool, damage, cooldown, title } or nil     the player's axe that cuts this kind fastest
         Trees.cut(tree, axe)            one swing, as the game's own axe sends it
         Trees.logs() -> the folder where cut wood lies
+        Trees.mine() -> the player's own logs in it      Trees.isMine(model)     Trees.nameOf(model) -> "Oak"
 
     Read live 2026-12-26: a tree is a model in workspace.TreeRegion (sixteen of that name) with TreeClass, Owner, CutEvent and WoodSection parts (ID,
     ParentID); the lowest has ID 1. The axe's client sends Interaction.RemoteProxy(tree.CutEvent, { sectionId, faceVector, height, hitPoints, cooldown,
@@ -38,14 +39,35 @@ local CLASSES = {
 }
 
 local Trees = { NAMES = {} }
-local classOf = {}
+local classOf, nameOf = {}, {}
 for _, entry in ipairs(CLASSES) do
     table.insert(Trees.NAMES, entry[1])
-    classOf[entry[1]] = entry[2]
+    classOf[entry[1]], nameOf[entry[2]] = entry[2], entry[1]
 end
 
 function Trees.logs()
     return Workspace:FindFirstChild("LogModels")
+end
+
+function Trees.isMine(model)
+    local owner = model:FindFirstChild("Owner")
+    return model:IsA("Model") and model.Parent ~= nil and model.Parent == Trees.logs() and owner ~= nil and owner.Value == Players.LocalPlayer
+        and model:FindFirstChild("TreeClass") ~= nil and model:FindFirstChild("WoodSection") ~= nil
+end
+
+function Trees.mine()
+    local list, folder = {}, Trees.logs()
+    for _, model in ipairs(folder and folder:GetChildren() or {}) do
+        if Trees.isMine(model) then
+            table.insert(list, model)
+        end
+    end
+    return list
+end
+
+function Trees.nameOf(model)
+    local class = model:FindFirstChild("TreeClass")
+    return class and nameOf[class.Value] or class and class.Value or "wood"
 end
 
 function Trees.sections(model)

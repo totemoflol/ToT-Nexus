@@ -62,6 +62,9 @@ local DEFAULTS = {
     -- Wood tab (Features/Woodcutter.lua)
     ["wood.tree"] = "Oak",
     ["wood.amount"] = 1,
+    ["wood.select"] = false, -- choosing trees to sell; off at every start
+    ["wood.mode"] = "Single", -- Single, Group
+    ["wood.panelplace"] = {},
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)

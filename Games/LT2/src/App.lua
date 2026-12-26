@@ -37,11 +37,15 @@ local Organiser = require("Features/Organiser")
 local Pacer = require("Loading/Pacer")
 local RangeView = require("Features/RangeView")
 local Selection = require("Features/Selection")
+local Shop = require("Game/Shop")
 local Stats = require("Features/Stats")
 local TaskManager = require("Core/TaskManager")
+local TreeSelect = require("Features/TreeSelect")
 local Theme = require("UI/Theme")
 local VersionWatch = require("Loading/VersionWatch")
 local Water = require("Features/Water")
+local WoodPanel = require("UI/WoodPanel")
+local WoodSeller = require("Features/WoodSeller")
 local Woodcutter = require("Features/Woodcutter")
 local World = require("Features/World")
 
@@ -81,6 +85,7 @@ return function(launcher)
     Config.set("fly.enabled", false)
     Config.set("land.expand", false)
     Config.set("items.select", false)
+    Config.set("wood.select", false)
     if not update.From then
         Config.set("dice.deleteplain", false)
         Config.set("opener.everywhere", false)
@@ -123,7 +128,9 @@ return function(launcher)
             return "your items are moved"
         elseif Woodcutter.running() then
             return "your trees are here"
-        elseif Config.get("items.select") and (Selection.count() > 0 or ArrangeView.mode) and os.clock() - touched < SELECTED then
+        elseif WoodSeller.running() then
+            return "your trees are sold"
+        elseif (Config.get("items.select") and (Selection.count() > 0 or ArrangeView.mode) or Config.get("wood.select") and TreeSelect.count() > 0) and os.clock() - touched < SELECTED then
             return "you are done with the items you selected"
         end
         return nil
@@ -163,6 +170,8 @@ return function(launcher)
         ArrangeView.cancel()
         Organiser.unload()
         Woodcutter.unload()
+        WoodSeller.unload()
+        TreeSelect.unload()
         Selection.unload()
         Cashier.stop()
         AntiAfk.setEnabled(false)
@@ -189,6 +198,8 @@ return function(launcher)
     Selection.build(window)
     Selection.onChanged(chosen)
     ArrangeView.onChanged(chosen)
+    TreeSelect.build(window)
+    TreeSelect.onChanged(chosen)
     ArrangeView.build(window)
     for _, name in ipairs(TABS) do
         local ok, wrong = xpcall(require("Tabs/" .. name), debug.traceback, window, app)
@@ -273,12 +284,24 @@ return function(launcher)
     MoveStick.build(window)
     Config.watch("items.select", function(on)
         if on then
+            Config.set("wood.select", false)
             window:SetVisible(false) -- the things are behind it
         else
             ArrangeView.cancel()
         end
         Selection.setEnabled(on)
     end)
+    WoodPanel.build(window)
+    Config.watch("wood.select", function(on)
+        if on then
+            Config.set("items.select", false)
+            window:SetVisible(false)
+        end
+        TreeSelect.setEnabled(on)
+    end)
+    WoodSeller.OnEnd = function(state, text)
+        window:Notify("Wood", ("%d of %d sold for $%s%s"):format(state.done, state.total, Shop.commas(state.spent), text ~= "Done" and ". " .. text or ""), 7)
+    end
     Organiser.OnEnd = function(state, text)
         window:Notify("Items", text == "Done" and state.done .. " in place" or text, 5)
     end
@@ -327,6 +350,8 @@ return function(launcher)
         ArrangeView = ArrangeView,
         Selection = Selection,
         Woodcutter = Woodcutter,
+        WoodSeller = WoodSeller,
+        TreeSelect = TreeSelect,
         Opener = Opener,
         Stats = Stats,
         Busy = busy, -- what an update waits for

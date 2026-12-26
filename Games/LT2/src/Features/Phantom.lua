@@ -25,6 +25,7 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local SEE_THROUGH = 0.45
+local LEAP = 25 -- studs in one frame that nobody walks
 local ANIMATIONS = { idle = "idle", walk = "walk", fall = "fall" } -- the values in the character's Animate script
 
 local Phantom = {}
@@ -51,7 +52,7 @@ local function double(character)
         elseif object:IsA("JointInstance") then
             -- the grip of a tool that was put away a moment ago still names that tool's handle: with it the phantom hung on the real one's hand (live)
             local one, other = object.Part0, object.Part1
-            if one and not one:IsDescendantOf(copy) or other and not other:IsDescendantOf(copy) then
+            if object.Name == "RightGrip" or one and not one:IsDescendantOf(copy) or other and not other:IsDescendantOf(copy) then
                 object:Destroy()
             end
         end
@@ -135,6 +136,24 @@ function Phantom.start(truck, beside)
             end
         end
     end
+    -- Never where the real one is: a joint to something outside would drag it along, whoever makes it.
+    local last = copyRoot and copyRoot.CFrame
+    local function free()
+        if (copyRoot.Position - last.Position).Magnitude > LEAP then
+            for _, part in ipairs(copy:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    for _, joint in ipairs(part:GetJoints()) do
+                        if not joint:IsDescendantOf(copy) or joint.Name == "RightGrip" then
+                            joint:Destroy()
+                        end
+                    end
+                end
+            end
+            copyRoot.CFrame = last
+            copyRoot.AssemblyLinearVelocity = Vector3.zero
+        end
+        last = copyRoot.CFrame
+    end
     local mover = truck and truck.model.Main.AssemblyRootPart
     if not truck then -- over a truck's load it brushed a seat, sat down, and its weight rolled the truck half a stud (live)
         human:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
@@ -182,6 +201,7 @@ function Phantom.start(truck, beside)
             if not copy or not copy.Parent then
                 return
             end
+            free()
             body.WalkSpeed, body.JumpPower = human.WalkSpeed, human.JumpPower
             body:Move(human.MoveDirection, false)
             if human.Jump then
@@ -256,6 +276,15 @@ function Phantom.start(truck, beside)
         end
         if copy then
             copy:Destroy()
+        end
+        -- every tool drawn meanwhile left its grip on the arm
+        local arm = character:FindFirstChild("Right Arm") or character:FindFirstChild("RightHand")
+        if arm and not character:FindFirstChildOfClass("Tool") then
+            for _, joint in ipairs(arm:GetChildren()) do
+                if joint:IsA("JointInstance") and joint.Name == "RightGrip" then
+                    joint:Destroy()
+                end
+            end
         end
     end
     self.Home, self.Copy = root.CFrame, copy

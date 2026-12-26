@@ -4,6 +4,7 @@
 --   TOUCH = true, VIEWX, VIEWY     a phone
 --   PICTURE = true                 snapshots
 local mk = SIM.w.mk
+SIM.lens = true
 recOf(game).p.PlaceId = 13822889
 recOf(game:GetService("Lighting")).p.ClockTime = 14.5
 for _, object in ipairs(workspace:GetChildren()) do
@@ -137,6 +138,32 @@ getgenv().isnetworkowner = function(part)
     return holder ~= nil and part:IsDescendantOf(holder)
 end
 
+-- the wood dropoff: about once a second it burns what lies in the furnace and pays 1 for each piece
+local stats = SIM.player:FindFirstChild("leaderstats") or mk("Folder", { Name = "leaderstats" }, SIM.player)
+local money = mk("IntValue", { Name = "Money", Value = 100 }, stats)
+local store = mk("Model", { Name = "WoodRUs" }, mk("Folder", { Name = "Stores" }, workspace))
+local furnace = mk("Model", { Name = "Furnace" }, store)
+mk("Part", { Name = "BoundsA", Size = Vector3.one, Position = Vector3.new(-505, 4.7, 88), Anchored = true }, furnace)
+mk("Part", { Name = "BoundsB", Size = Vector3.one, Position = Vector3.new(-495, -4.3, 79), Anchored = true }, furnace)
+local burnt = {}
+task.spawn(function()
+    while true do
+        task.wait(0.8)
+        for _, log in ipairs(logs:GetChildren()) do
+            for _, part in ipairs(log:GetChildren()) do
+                if part:IsA("BasePart") and math.abs(part.Position.X + 500) < 6 and math.abs(part.Position.Z - 83.5) < 6 and part.Position.Y < 8 then
+                    burnt[log.Name] = (burnt[log.Name] or 0) + 1
+                    money.Value += 1
+                    part:Destroy()
+                end
+            end
+            if not log:FindFirstChild("WoodSection") then
+                log:Destroy()
+            end
+        end
+    end
+end)
+
 FILESYS["ToTHub/lumber-tycoon.json"] = game:GetService("HttpService"):JSONEncode({ ["ui.autoupdate"] = false, ["wood.amount"] = 2 })
 SIM.run(1)
 root.CFrame = CFrame.new(0, 3, 0)
@@ -177,8 +204,8 @@ SIM.check("a model of the tree is shown", view and view.CurrentCamera and view:F
 local before = view.CurrentCamera.CFrame
 SIM.run(0.5)
 SIM.check("and turns", view.CurrentCamera.CFrame ~= before)
-SIM.check("stumps and other people's trees do not count: " .. tostring(label("in the game")), label("3 in the game right now") ~= nil)
-SIM.check("no axe: " .. tostring(label("axe")), label("You have no axe with you") ~= nil)
+SIM.check("stumps and other people's trees do not count: " .. tostring(label("in the game,")), label("3 in the game,") ~= nil)
+SIM.check("no axe: " .. tostring(label("axe")), label("but you have no axe with you") ~= nil)
 SIM.press(button("Get Trees"), TOUCH)
 SIM.run(0.5)
 SIM.check("nothing starts without one", not cutter.running())
@@ -186,7 +213,7 @@ axe("Hatchet")
 local many = axe("Many")
 axe("Swamp")
 SIM.run(5)
-SIM.check("the axe is named: " .. tostring(label("Cuts with")), label("Cuts with your Many Axe") ~= nil)
+SIM.check("the axe is named: " .. tostring(label("cut with")), label("cut with your Many Axe") ~= nil)
 if PICTURE then
     SIM.snap("wood")
 end
@@ -246,6 +273,66 @@ SIM.check("not in each other", apart)
 SIM.check(("far trips go over things (%.0f studs up)"):format(highest), highest > 80)
 SIM.check("the character is back, hands empty, no phantom", (root.Position - Vector3.new(0, 3, 0)).Magnitude < 4 and many.Parent == backpack and not workspace:FindFirstChild("ToTPhantom"))
 watching:Disconnect()
+
+-- selling
+local function trade()
+    local somebodys = logs:GetChildren()[1]:Clone()
+    somebodys.Owner.Value = theirs.Owner.Value
+    somebodys:PivotTo(CFrame.new(60, 10, 60))
+    somebodys.Parent = logs
+    local camera, select = workspace.CurrentCamera, hub.TreeSelect
+    camera.CameraType = Enum.CameraType.Scriptable
+    local function press(model)
+        local part = model.WoodSection
+        camera.CFrame = CFrame.lookAt(part.Position + Vector3.new(0, 60, 1), part.Position)
+        SIM.run(0.1)
+        local at = camera:WorldToScreenPoint(part.Position)
+        SIM.click(at.X, at.Y, TOUCH)
+        SIM.run(0.4)
+    end
+    set("wood.select", true)
+    SIM.run(0.4)
+    local panel = hub.Window.Hud:FindFirstChild("WoodPanel", true)
+    SIM.check("Select Trees closes the window and shows the panel: " .. panel.Title.Text, panel.Visible and not hub.Window.Visible and SIM.player:GetMouse().TargetFilter == logs)
+    press(a)
+    SIM.check("one pressed: " .. panel.Title.Text, select.count() == 1 and select.list()[1] == a)
+    if PICTURE then
+        SIM.snap("selltrees")
+    end
+    press(a)
+    SIM.check("pressed again: not any more", select.count() == 0)
+    press(somebodys)
+    SIM.check("nobody else's", select.count() == 0)
+    SIM.press(panel.Choose.Group, TOUCH)
+    SIM.run(0.2)
+    press(b)
+    SIM.check("Group: all of that kind that are the player's (" .. select.count() .. ")", select.count() == 2)
+    SIM.press(panel.Choose.Deselect, TOUCH)
+    SIM.run(0.2)
+    SIM.check("Deselect All", select.count() == 0)
+    press(b)
+    local before, pieces = money.Value, #a:GetChildren() + #b:GetChildren() - 4
+    SIM.press(panel.Choose.Sell, TOUCH)
+    SIM.run(0.5)
+    SIM.check("selling, with a Stop: " .. panel.Title.Text, hub.WoodSeller.running() and panel.Selling.Visible and workspace:FindFirstChild("ToTPhantom") ~= nil)
+    local began = os.clock()
+    SIM.runUntil(function()
+        return not hub.WoodSeller.running()
+    end, 90)
+    local state = hub.WoodSeller.state
+    SIM.check(("sold %d of %d in %.1f s for $%d: %s"):format(state.done, state.total, os.clock() - began, state.spent, state.text),
+        state.done == 2 and state.text == "Done" and state.spent == money.Value - before and state.spent == pieces and not a.Parent and not b.Parent)
+    SIM.check("nobody else's wood was sold", somebodys.Parent == logs)
+    SIM.check("nothing is selected any more, the character is back", select.count() == 0 and (root.Position - Vector3.new(0, 3, 0)).Magnitude < 4)
+    set("wood.select", false)
+    SIM.run(0.3)
+    SIM.check("off: no panel, no filter", not panel.Visible and SIM.player:GetMouse().TargetFilter == nil)
+    hub.Window:SetVisible(true)
+    tab:Select()
+    camera.CameraType = Enum.CameraType.Custom
+    SIM.run(1)
+end
+trade()
 
 -- stopping, and too little room
 set("wood.tree", "Gold")

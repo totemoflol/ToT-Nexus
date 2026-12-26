@@ -19,22 +19,18 @@ local Logger = require("Core/Logger")
 local Organiser = require("Features/Organiser")
 local Phantom = require("Features/Phantom")
 local Trees = require("Game/Trees")
+local WoodCarry = require("Features/WoodCarry")
 
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local BESIDE, OVER = 3.6, 2 -- studs: where the character stands, from the cut
 local SIDES = 8
-local HIGH = 90 -- studs over both ends of a trip
-local FAR = 60 -- studs that need no such trip
-local LEG = 0.1 -- s for one leg to arrive at the server
 local ARRIVE = 0.35
 local LONGEST = 240 -- s at one tree
 local HURT = 45 -- health
-local ABOVE = 9 -- studs over the wood while it is asked for
-local ASK, ASKS = 0.35, 8 -- s, tries
+local BRINGS = 4 -- tries
 local HOLD = 0.2 -- s the wood is kept at its place
 local LIES = 0.5 -- s until it is seen whether it stayed
 local OFF = 25 -- studs it may roll or tip and still count
@@ -72,19 +68,6 @@ local function pause(mine, seconds)
     repeat
         RunService.Heartbeat:Wait()
     until os.clock() >= over or not going(mine)
-end
-
-local function travel(mine, to)
-    local from = mine.at
-    if (to.Position - from).Magnitude > FAR then
-        local top = math.max(from.Y, to.Position.Y) + HIGH
-        mine.body.Put(CFrame.new(from.X, top, from.Z))
-        task.wait(LEG)
-        mine.body.Put(CFrame.new(to.Position.X, top, to.Position.Z))
-        task.wait(LEG)
-    end
-    mine.body.Put(to)
-    mine.at = to.Position
 end
 
 -- Free ground for a tree lying down, the nearest to the player: the frame its lowest piece has to get, or nil.
@@ -185,7 +168,7 @@ local function newLog(mine, tree)
 end
 
 local function chop(mine, tree)
-    travel(mine, stand(tree))
+    mine.carry.Travel(stand(tree))
     pause(mine, ARRIVE)
     local began, health = os.clock(), nil
     local human = Players.LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
@@ -225,54 +208,16 @@ local function chop(mine, tree)
     return nil
 end
 
-local function still(model)
-    for _, part in ipairs(Trees.sections(model)) do
-        part.AssemblyLinearVelocity, part.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
-    end
-end
-
 local function bring(mine, model, goal)
-    local drag = ReplicatedStorage.Interaction:FindFirstChild("ClientIsDragging")
-    if not drag then
-        return false
-    end
-    local function held(part)
-        local root = part.AssemblyRootPart or part -- the game tells it of that one only
-        return type(isnetworkowner) ~= "function" or isnetworkowner(root) == true
-    end
-    for _ = 1, ASKS do
-        local part = Trees.lowest(model)
-        if not (going(mine) and model.Parent and part) then
+    for _ = 1, BRINGS do
+        local part = mine.carry.Take(model)
+        if not part then
             return false
         end
-        travel(mine, CFrame.new(part.Position + Vector3.new(0, ABOVE, 0)))
-        task.wait(LEG)
-        drag:FireServer(model)
-        local over = os.clock() + ASK
-        repeat
-            RunService.Heartbeat:Wait()
-        until not part.Parent or held(part) or os.clock() > over
-        if part.Parent and held(part) then
-            local from = part.CFrame
-            local top = math.max(from.Position.Y, goal.Position.Y) + HIGH
-            local function keep(frame, seconds)
-                local ends = os.clock() + seconds
-                repeat
-                    if not part.Parent then
-                        return
-                    end
-                    model:PivotTo(frame * part.CFrame:ToObjectSpace(model:GetPivot()))
-                    still(model)
-                    RunService.Heartbeat:Wait()
-                until os.clock() >= ends
-            end
-            keep(goal.Rotation + Vector3.new(from.Position.X, top, from.Position.Z), LEG)
-            keep(goal.Rotation + Vector3.new(goal.Position.X, top, goal.Position.Z), LEG)
-            keep(goal, HOLD)
-            task.wait(LIES)
-            if part.Parent and (part.Position - goal.Position).Magnitude < OFF then
-                return true
-            end
+        mine.carry.Fly(part, goal, HOLD)
+        task.wait(LIES)
+        if part.Parent and (part.Position - goal.Position).Magnitude < OFF then
+            return true
         end
     end
     return false
@@ -327,7 +272,10 @@ function Woodcutter.start(name, amount)
         return false, why == "Get out of the vehicle first, or switch Truck Buy on" and "Get out of the vehicle first" or why
     end
     local state = { text = "Getting " .. name, doing = "Getting ready", done = 0, total = math.max(1, math.floor(amount)) }
-    local mine = { going = true, name = name, body = body, home = body.Home, at = body.Home.Position, state = state, skip = {}, fresh = {}, lost = 0 }
+    local mine = { going = true, name = name, body = body, home = body.Home, state = state, skip = {}, fresh = {}, lost = 0 }
+    mine.carry = WoodCarry.new(body, function()
+        return going(mine)
+    end)
     run, Woodcutter.state = mine, state
     local folder = Trees.logs()
     local link = folder and folder.ChildAdded:Connect(function(model)
@@ -345,7 +293,7 @@ function Woodcutter.start(name, amount)
         end
         local alive = body.Alive()
         if alive then
-            travel(mine, mine.home)
+            mine.carry.Travel(mine.home)
             local human = character:FindFirstChildOfClass("Humanoid")
             human:UnequipTools()
             if inHand and inHand.Parent == Players.LocalPlayer:FindFirstChildOfClass("Backpack") then
