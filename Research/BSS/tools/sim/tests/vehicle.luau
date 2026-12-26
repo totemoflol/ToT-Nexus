@@ -217,13 +217,14 @@ local function flipping()
     hub.Window:SetVisible(false)
     mine:PivotTo(CFrame.new(20, 2.5, 6) * CFrame.Angles(0, 0.7, math.pi))
     SIM.run(2.5)
-    local panel = gui:FindFirstChild("FlipPanel", true)
-    SIM.check("a Flip button comes by itself", panel and panel.Visible)
-    fits(panel, "flip")
-    SIM.press(find(panel, "Flip"), TOUCH)
+    local shown = gui:FindFirstChild("FlipPanel", true) ~= nil
+    for _, label in ipairs(gui:GetDescendants()) do
+        shown = shown or label:IsA("TextLabel") and label.Text:find("tipped over") ~= nil and label.Visible
+    end
+    SIM.check("tipped over: nothing comes on the screen by itself", not shown)
+    SIM.check("Flip works", hub.Driving.flip())
     SIM.run(1)
     SIM.check("on its wheels, facing as before", mine:GetPivot().UpVector.Y > 0.99 and math.abs(mine:GetPivot().Position.X - 20) < 0.5)
-    SIM.check("and the button goes", not panel.Visible)
     if not TOUCH then
         mine:PivotTo(CFrame.new(20, 2.5, 6) * CFrame.Angles(0, 0.7, math.pi))
         SIM.run(0.3)

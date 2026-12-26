@@ -1,7 +1,7 @@
 --[[
     UI/VehiclePanel.lua
-    Two small panels on the screen (Vehicle tab): one while spawn pads are chosen or rolled (every empty one, Deselect, Start / Stop), and one with a Flip button
-    that comes by itself when a vehicle of the player's has tipped over, driven or close by.
+    A small panel on the screen while spawn pads are chosen or rolled (every empty one, Deselect, Start / Stop). Flip has no panel: one that came by itself when a
+    vehicle had tipped over was annoying (owner, 2026-12-26), it also came for the truck that flies upside down for Auto Buy.
 
         VehiclePanel.build(window)        VehiclePanel.roll(window)        VehiclePanel.flip(window)
 ]]
@@ -14,8 +14,6 @@ local PadSelect = require("Features/PadSelect")
 local Repainter = require("Features/Repainter")
 local ScreenPanel = require("UI/ScreenPanel")
 local TaskManager = require("Core/TaskManager")
-
-local LYING = 1.2 -- s that it lies there before the button comes
 
 local VehiclePanel = {}
 
@@ -77,26 +75,6 @@ function VehiclePanel.build(window)
     end)
     PadSelect.onChanged(refresh)
     TaskManager:Loop("vehicle.panel", 0.15, refresh)
-
-    local tipped, since, closed = nil, 0, nil
-    local help = ScreenPanel.new(window, { Name = "FlipPanel", Place = "vehicle.flipplace", Close = function()
-        closed = tipped
-    end })
-    help.Row(help.Page("Flip"), { { name = "Flip", text = "Flip", kind = "primary", tapped = function()
-        VehiclePanel.flip(window)
-    end } })
-    help.Title.Text = "Your vehicle tipped over"
-    help.Show("Flip")
-    TaskManager:Loop("vehicle.tipped", 0.4, function()
-        local model = Driving.tipped()
-        if model ~= tipped then
-            tipped, since = model, os.clock()
-        end
-        if not model then
-            closed = nil
-        end
-        help.Frame.Visible = model ~= nil and model ~= closed and os.clock() - since > LYING and not window.Visible
-    end)
     return panel.Frame
 end
 

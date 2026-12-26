@@ -15,7 +15,9 @@ local RunService = game:GetService("RunService")
 
 local DAY, NIGHT = 13, 0
 local FAR = 1e6 -- studs
-local BRIGHT = { Ambient = Color3.fromRGB(178, 178, 178), OutdoorAmbient = Color3.fromRGB(178, 178, 178), Brightness = 1, GlobalShadows = false } -- caves and nights too, the time of day stays
+-- Full Bright as Infinite Yield's loopfullbright has it (owner, 2026-12-26: the softer one before did not do). Every frame, as the game writes its light twice a second.
+local BRIGHT = { Brightness = 2, GlobalShadows = false, OutdoorAmbient = Color3.fromRGB(128, 128, 128) }
+local BRIGHT_CLOCK, BRIGHT_FOG = 14, 100000
 
 local World = {}
 local connection = nil
@@ -58,19 +60,6 @@ local function hold(object, property, value)
     entry.ours = object[property] -- as the engine rounds it
 end
 
--- The brighter of the two: outside by day the game is brighter than ours already (live).
-local function brighter(property, value)
-    local entry = held[Lighting] and held[Lighting][property]
-    local now = Lighting[property]
-    local theirs = entry and same(now, entry.ours) and entry.game or now
-    if type(value) == "number" then
-        return math.max(value, theirs)
-    elseif typeof(value) == "Color3" then
-        return Color3.new(math.max(value.R, theirs.R), math.max(value.G, theirs.G), math.max(value.B, theirs.B))
-    end
-    return value
-end
-
 local function choose(object, property, value)
     if value ~= nil then
         hold(object, property, value)
@@ -80,14 +69,13 @@ local function choose(object, property, value)
 end
 
 local function step()
-    choose(Lighting, "ClockTime", Config.get("game.day") and DAY or Config.get("game.night") and NIGHT or nil)
-    local clear = Config.get("game.nofog")
+    local clear, bright = Config.get("game.nofog"), Config.get("game.fullbright")
+    choose(Lighting, "ClockTime", bright and BRIGHT_CLOCK or Config.get("game.day") and DAY or Config.get("game.night") and NIGHT or nil)
     choose(Lighting, "FogStart", clear and FAR or nil)
-    choose(Lighting, "FogEnd", clear and FAR or nil)
-    local bright = Config.get("game.fullbright")
+    choose(Lighting, "FogEnd", clear and FAR or bright and BRIGHT_FOG or nil)
     for property, value in pairs(BRIGHT) do
         if bright then
-            hold(Lighting, property, brighter(property, value))
+            hold(Lighting, property, value)
         else
             release(Lighting, property)
         end

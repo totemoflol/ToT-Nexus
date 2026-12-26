@@ -30,7 +30,7 @@ return function(window)
     drive:AddButton({
         Text = "Flip Vehicle",
         Kind = "primary",
-        Tooltip = "Puts the vehicle you sit in back on its wheels, or one of yours close by that has tipped over. A button for it also comes on the screen when one tips over",
+        Tooltip = "Puts the vehicle you sit in back on its wheels, or one of yours close by that has tipped over",
         Callback = function()
             VehiclePanel.flip(window)
         end,

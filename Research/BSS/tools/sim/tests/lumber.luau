@@ -393,19 +393,21 @@ do
     Lighting.OutdoorAmbient = Color3.fromRGB(60, 60, 90)
     set("game.fullbright", true)
     SIM.run(0.3)
-    local lit = Lighting.Ambient.R > 0.6 and Lighting.OutdoorAmbient.R > 0.6 and not Lighting.GlobalShadows
+    local function lit()
+        return math.abs(Lighting.OutdoorAmbient.R - 128 / 255) < 0.01 and Lighting.Brightness == 2 and Lighting.ClockTime == 14 and Lighting.FogEnd == 100000 and not Lighting.GlobalShadows
+    end
+    local first = lit()
     Lighting.OutdoorAmbient = Color3.fromRGB(40, 40, 70) -- the game writes on
+    Lighting.Brightness, Lighting.ClockTime, Lighting.GlobalShadows, Lighting.FogEnd = 0.8, 20, true, 900
     SIM.run(0.3)
-    SIM.check("full bright, also when the game writes its own light again", lit and Lighting.OutdoorAmbient.R > 0.6 and Lighting.ClockTime == 20)
-    Lighting.OutdoorAmbient = Color3.fromRGB(230, 230, 240) -- midday
+    SIM.check("full bright, also when the game writes its own light again", first and lit())
+    set("game.night", true)
     SIM.run(0.3)
-    local noon = Lighting.OutdoorAmbient.R
-    Lighting.OutdoorAmbient = Color3.fromRGB(40, 40, 70)
-    SIM.run(0.3)
-    SIM.check(("midday is not made darker (%.2f), and night is bright again (%.2f)"):format(noon, Lighting.OutdoorAmbient.R), noon > 0.89 and Lighting.OutdoorAmbient.R > 0.69 and Lighting.OutdoorAmbient.R < 0.71)
+    SIM.check("also with Always Night on", lit())
+    set("game.night", false)
     set("game.fullbright", false)
     SIM.run(0.3)
-    SIM.check("off: the game's light, its latest", math.abs(Lighting.OutdoorAmbient.R - 40 / 255) < 0.01 and math.abs(Lighting.Ambient.R - 25 / 255) < 0.01 and Lighting.GlobalShadows and math.abs(Lighting.Brightness - 0.8) < 0.01)
+    SIM.check("off: the game's light, its latest", math.abs(Lighting.OutdoorAmbient.R - 40 / 255) < 0.01 and math.abs(Lighting.Ambient.R - 25 / 255) < 0.01 and Lighting.GlobalShadows and math.abs(Lighting.Brightness - 0.8) < 0.01 and Lighting.ClockTime == 20 and Lighting.FogEnd == 900)
 
     local friend, record = SIM.newInst("Player")
     record.p.Name = "Friend"

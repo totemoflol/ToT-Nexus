@@ -87,7 +87,6 @@ local DEFAULTS = {
     ["vehicle.colour"] = "Hot pink",
     ["vehicle.budget"] = 10000, -- $ in one go at most
     ["vehicle.panelplace"] = {},
-    ["vehicle.flipplace"] = {},
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)
     ["opener.enabled"] = false, -- off at every start
