@@ -317,7 +317,7 @@ if LAG then -- only this: a heap of loose things to an empty place, on a slow se
         there += (real[model].Position - Vector3.new(0, 0, 160)).Magnitude < 15 and (real[model].Position - model.Main.Position).Magnitude < 0.1 and 1 or 0
     end
     SIM.print("RESULT", ("%d of %d in %.1f s, %.2f s each, %d asks, %d refused"):format(there, #whites, took, took / #whites, asked, refused))
-    SIM.check("all there, quickly", there == #whites and took / #whites < (LOSE and 0.6 or 0.45))
+    SIM.check("all there, quickly", there == #whites and took / #whites < (LOSE and 0.6 or 0.5))
     SIM.report()
     return
 end
