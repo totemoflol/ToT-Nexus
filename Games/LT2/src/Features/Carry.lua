@@ -22,7 +22,6 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Items = require("Game/Items")
 
-local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 -- The character stays that high over the things. The game hands them over from 17 studs away (live), and three studs over a truck's load the server sat it
@@ -80,7 +79,7 @@ local function arrived(one)
         return entry.part.ReceiveAge
     end)
     local heard = ok and type(age) == "number" and age > 0 and age < gone - 0.02
-    if (not heard or Items.held(entry.model)) and gone < SILENT then
+    if not heard and not Items.held(entry.model) and gone < SILENT then -- one that is still ours has had all the time it needs
         return nil
     end
     local goal = one.slot.frame().Position
