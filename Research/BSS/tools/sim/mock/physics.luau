@@ -16,6 +16,12 @@ G("Position", function(rec)
         return true, cfOf(rec).Position
     end
 end)
+G("CurrentPhysicalProperties", function(rec)
+    return true, rec.p.CustomPhysicalProperties or PhysicalProperties.new(0.7, 0.3, 0.5, 1, 1)
+end)
+G("AssemblyCenterOfMass", function(rec)
+    return true, cfOf(rec).Position
+end)
 G("Orientation", function(rec)
     if isPart(rec) then
         local x, y, z = cfMethods.ToOrientation(cfOf(rec))
@@ -109,6 +115,9 @@ M("PivotTo", function(self, cf)
         if isPart(x) then
             x.p.CFrame = move * cfOf(x)
         end
+    end
+    if rec.p.PrimaryPart then -- exactly, else the rounding of a model that is moved every frame doubles each time
+        recOf(rec.p.PrimaryPart).p.CFrame = cf
     end
 end)
 M("GetExtentsSize", function(self)

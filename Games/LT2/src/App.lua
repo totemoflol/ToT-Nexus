@@ -19,6 +19,7 @@ local Cashier = require("Game/Cashier")
 local Config = require("Configuration/ConfigManager")
 local Device = require("Core/Device")
 local DiceCleaner = require("Features/DiceCleaner")
+local Driving = require("Features/Driving")
 local Env = require("Core/Env")
 local ExpandView = require("UI/ExpandView")
 local Fly = require("Features/Fly")
@@ -35,13 +36,16 @@ local Opener = require("Features/Opener")
 local MoveStick = require("UI/MoveStick")
 local Organiser = require("Features/Organiser")
 local Pacer = require("Loading/Pacer")
+local PadSelect = require("Features/PadSelect")
 local RangeView = require("Features/RangeView")
+local Repainter = require("Features/Repainter")
 local Selection = require("Features/Selection")
 local Shop = require("Game/Shop")
 local Stats = require("Features/Stats")
 local TaskManager = require("Core/TaskManager")
 local TreeSelect = require("Features/TreeSelect")
 local Theme = require("UI/Theme")
+local VehiclePanel = require("UI/VehiclePanel")
 local VersionWatch = require("Loading/VersionWatch")
 local Water = require("Features/Water")
 local WoodPanel = require("UI/WoodPanel")
@@ -51,7 +55,7 @@ local Woodcutter = require("Features/Woodcutter")
 local World = require("Features/World")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Player", "Game", "Property", "Buy", "Items", "Wood", "Gifts", "Settings" }
+local TABS = { "Home", "Player", "Game", "Property", "Buy", "Items", "Wood", "Vehicle", "Gifts", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local SELECTED = 120 -- s that a selection nobody touches keeps an update waiting
@@ -87,6 +91,7 @@ return function(launcher)
     Config.set("land.expand", false)
     Config.set("items.select", false)
     Config.set("wood.select", false)
+    Config.set("vehicle.select", false)
     if not update.From then
         Config.set("dice.deleteplain", false)
         Config.set("opener.everywhere", false)
@@ -133,7 +138,11 @@ return function(launcher)
             return "your trees are sold"
         elseif WoodWorker.running() then
             return "your wood is cut"
-        elseif (Config.get("items.select") and (Selection.count() > 0 or ArrangeView.mode) or Config.get("wood.select") and TreeSelect.count() > 0) and os.clock() - touched < SELECTED then
+        elseif Repainter.running() then
+            return "your vehicles have their colour"
+        elseif Driving.now.speed > 5 then
+            return "you stop driving"
+        elseif (Config.get("items.select") and (Selection.count() > 0 or ArrangeView.mode) or Config.get("wood.select") and TreeSelect.count() > 0 or Config.get("vehicle.select") and PadSelect.count() > 0) and os.clock() - touched < SELECTED then
             return "you are done with the items you selected"
         end
         return nil
@@ -175,6 +184,9 @@ return function(launcher)
         Woodcutter.unload()
         WoodSeller.unload()
         WoodWorker.unload()
+        Repainter.unload()
+        PadSelect.unload()
+        Driving.stop()
         TreeSelect.unload()
         Selection.unload()
         Cashier.stop()
@@ -204,6 +216,8 @@ return function(launcher)
     ArrangeView.onChanged(chosen)
     TreeSelect.build(window)
     TreeSelect.onChanged(chosen)
+    PadSelect.build(window)
+    PadSelect.onChanged(chosen)
     ArrangeView.build(window)
     for _, name in ipairs(TABS) do
         local ok, wrong = xpcall(require("Tabs/" .. name), debug.traceback, window, app)
@@ -232,6 +246,7 @@ return function(launcher)
     Config.watch("game.waterwalk", Water.setWalk)
     Config.watch("game.nowater", Water.setRemoved)
     World.start()
+    Driving.start()
     Config.watch("fly.enabled", Fly.setEnabled)
     window.Maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input, taken)
         local key = Config.get("fly.key")
@@ -255,6 +270,11 @@ return function(launcher)
             ArrangeView.place()
         elseif Config.get("items.select") and not ArrangeView.mode and pressed("items.deselectkey") then
             Selection.clear()
+        elseif pressed("vehicle.flipkey") and (Driving.now.driving or Driving.tipped()) then
+            VehiclePanel.flip(window)
+        elseif pressed("vehicle.driftkey") then
+            Config.set("vehicle.drift", not Config.get("vehicle.drift"))
+            window:Notify("Vehicle", Config.get("vehicle.drift") and "Tokyo Drift on" or "Tokyo Drift off", 2)
         elseif pressed("items.selectkey") then
             Config.set("items.select", not Config.get("items.select"))
         end
@@ -289,6 +309,7 @@ return function(launcher)
     Config.watch("items.select", function(on)
         if on then
             Config.set("wood.select", false)
+            Config.set("vehicle.select", false)
             window:SetVisible(false) -- the things are behind it
         else
             ArrangeView.cancel()
@@ -299,10 +320,23 @@ return function(launcher)
     Config.watch("wood.select", function(on)
         if on then
             Config.set("items.select", false)
+            Config.set("vehicle.select", false)
             window:SetVisible(false)
         end
         TreeSelect.setEnabled(on)
     end)
+    VehiclePanel.build(window)
+    Config.watch("vehicle.select", function(on)
+        if on then
+            Config.set("items.select", false)
+            Config.set("wood.select", false)
+            window:SetVisible(false)
+        end
+        PadSelect.setEnabled(on)
+    end)
+    Repainter.OnEnd = function(state, text)
+        window:Notify("Vehicle", ("%d of %d in your colour, %d spawns for $%s%s"):format(state.done, state.total, state.rolls, Shop.commas(state.spent), text ~= "Done" and ". " .. text or ""), 8)
+    end
     WoodSeller.OnEnd = function(state, text)
         window:Notify("Wood", ("%d of %d sold for $%s%s"):format(state.done, state.total, Shop.commas(state.spent), text ~= "Done" and ". " .. text or ""), 7)
     end
@@ -361,6 +395,9 @@ return function(launcher)
         WoodSeller = WoodSeller,
         WoodWorker = WoodWorker,
         TreeSelect = TreeSelect,
+        Driving = Driving,
+        PadSelect = PadSelect,
+        Repainter = Repainter,
         Opener = Opener,
         Stats = Stats,
         Busy = busy, -- what an update waits for

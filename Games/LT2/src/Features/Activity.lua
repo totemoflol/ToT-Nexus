@@ -3,7 +3,7 @@
     What the script is doing, in words: the Mini Status at the round button and the title bar.
 
         Activity.now() -> what, more, kind      "Opening gifts", "12 left, 40 opened", "run" or "idle" (kinds as in UI/TitleBar)
-        Activity.job() -> what runs that has a progress (AutoBuy, Organiser, Woodcutter or WoodSeller), or nil
+        Activity.job() -> what runs that has a progress (AutoBuy, Organiser, Woodcutter, WoodSeller, WoodWorker or Repainter), or nil
         Activity.ended(job)                     it is over: named while nothing runs
 
     The first thing that runs is named; with nothing running, the switches that are on, else the last job.
@@ -15,9 +15,12 @@ local ArrangeView = require("UI/ArrangeView")
 local AutoBuy = require("Features/AutoBuy")
 local Config = require("Configuration/ConfigManager")
 local DiceCleaner = require("Features/DiceCleaner")
+local Driving = require("Features/Driving")
 local ExpandView = require("UI/ExpandView")
 local Opener = require("Features/Opener")
 local Organiser = require("Features/Organiser")
+local PadSelect = require("Features/PadSelect")
+local Repainter = require("Features/Repainter")
 local Selection = require("Features/Selection")
 local TreeSelect = require("Features/TreeSelect")
 local WoodSeller = require("Features/WoodSeller")
@@ -43,11 +46,12 @@ local DID = {
     [Woodcutter] = { "tree", "brought" },
     [WoodSeller] = { "tree", "sold" },
     [WoodWorker] = { "piece", "cut" },
+    [Repainter] = { "vehicle", "in your colour" },
 }
 
 function Activity.job()
     return AutoBuy.running() and AutoBuy or Organiser.running() and Organiser or Woodcutter.running() and Woodcutter
-        or WoodSeller.running() and WoodSeller or WoodWorker.running() and WoodWorker or nil
+        or WoodSeller.running() and WoodSeller or WoodWorker.running() and WoodWorker or Repainter.running() and Repainter or nil
 end
 
 function Activity.ended(job)
@@ -88,7 +92,7 @@ function Activity.now()
         what, more = ("Buying %d / %d"):format(AutoBuy.state.done, AutoBuy.state.total), AutoBuy.state.doing or AutoBuy.state.text
     elseif Organiser.running() then
         what, more = ("Moving %d / %d"):format(Organiser.state.done, Organiser.state.total), Organiser.state.text
-    elseif Woodcutter.running() or WoodSeller.running() or WoodWorker.running() then
+    elseif Woodcutter.running() or WoodSeller.running() or WoodWorker.running() or Repainter.running() then
         local state = Activity.job().state
         what, more = ("%s %d / %d"):format(state.text, state.done, state.total), state.doing
     elseif ExpandView.isOpen() then
@@ -98,6 +102,11 @@ function Activity.now()
     elseif Config.get("wood.select") then
         local count = TreeSelect.count()
         what, more = "Selecting trees", (count == 0 and "Nothing yet" or count .. " selected") .. ", " .. Config.get("wood.mode")
+    elseif Config.get("vehicle.select") then
+        local count = PadSelect.count()
+        what, more = "Selecting spawn pads", count == 0 and "Nothing yet" or count .. " selected"
+    elseif Driving.now.driving and (Config.get("vehicle.fast") or Config.get("vehicle.drift")) then
+        what, more = Driving.now.sliding and "Drifting" or "Driving", ("%d studs a second"):format(Driving.now.speed)
     elseif Config.get("opener.enabled") then
         what, more = gifts()
     elseif Config.get("dice.deleteplain") then

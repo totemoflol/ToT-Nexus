@@ -5,7 +5,7 @@
         Driving.start()                 follows the settings vehicle.fast, vehicle.speed, vehicle.drift, vehicle.driftangle
         Driving.flip() -> true, or false and why        the one that is driven, else the nearest of the player's own
         Driving.tipped() -> model or nil                one that lies on its side or roof, driven or close by
-        Driving.now = { speed, top, angle, sliding }    studs a second, degrees; for the tab
+        Driving.now = { driving, speed, top, angle, sliding }    studs a second, degrees; for the tab
         Driving.stop()
 
     Speed: Configuration.MaxSpeed times a factor, on this client; the game's own script does the rest (Game/Vehicles.lua). Put back when the player gets out.
@@ -41,7 +41,7 @@ local GRANT = 1.5 -- s to get hold of one that nobody drives
 local LIFT = 2.5 -- studs over where it lay
 local SMOKE = "rbxasset://textures/particles/smoke_main.dds"
 
-local Driving = { now = { speed = 0, top = 0, angle = 0, sliding = false } }
+local Driving = { now = { driving = false, speed = 0, top = 0, angle = 0, sliding = false } }
 local car, slide, links = nil, nil, {}
 
 local function flat(vector)
@@ -250,6 +250,7 @@ end
 
 local function step(dt)
     local driven = Vehicles.driven()
+    Driving.now.driving = driven ~= nil
     if car and (not driven or driven ~= car) then
         leave()
     end
