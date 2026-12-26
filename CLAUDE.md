@@ -277,6 +277,8 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
   dice lying elsewhere. Since 2.0.12 (owner: "if it gets out of range for deletions make it teleport") the character is put beside dice it cannot delete from afar, clears that spot and is put back; dice out of opened gifts are
   fetched wherever they rolled, also without Ignore Range. Offline only (the owner had left): whether the button takes dice, from how far, and how far the server takes gift presses is NOT known. Asked for again in one go: at most 150 gifts are looked at together (7,219 there).
 - `Tabs/Settings.lua`: window, Anti AFK, updates. Auto update is always on, no switch (owner, 2026-12-25).
+  An update waits for flying, Expand Land, buying, moving, and a selection touched in the last 2 minutes (`busy` in App.lua), and says once what it waits for. Up to 2.0.60 the open Items panel (`items.select`) alone held it back for ever, without a
+  word (owner, 2026-12-26: "how come it isnt auto updating"); the panel comes back after the update.
 Offline: test `lumber` (also BLIND = true: no isnetworkowner): the numbers, 12 of 12 items stay on a stand-in server that does what is measured below. NOT run live: 2.0.x, this version of the item teleport.
 Not wanted from Claude here: dupes, save slots, other players' items or plots.
 

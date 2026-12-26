@@ -3,7 +3,7 @@
     Starts the script: settings, window, features, tabs, the look for new versions. Returns the handle that
     Main.lua keeps in getgenv().ToTLumber.
 
-        launcher = { status = function(text) end, run = Main.lua's run, update = { From, Hidden, Minimized } or nil }
+        launcher = { status = function(text) end, run = Main.lua's run, update = { From, Hidden, Minimized, Select } or nil }
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -48,6 +48,7 @@ local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
 local TABS = { "Home", "Player", "Game", "Property", "Buy", "Items", "Gifts", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
+local SELECTED = 120 -- s that a selection nobody touches keeps an update waiting
 local State = {}
 function State.get(kind, key: string?)
     if kind == "tab" then
@@ -115,6 +116,25 @@ return function(launcher)
     end
 
     local app = {}
+    -- What a new version has to wait for, or nil. The panel alone is no reason: left on, it once kept every update away without a word.
+    local touched, told = 0, false
+    local function chosen()
+        touched = os.clock()
+    end
+    local function busy()
+        if Config.get("fly.enabled") then
+            return "you stop flying"
+        elseif ExpandView.isOpen() then
+            return "you close Expand Land"
+        elseif AutoBuy.running() then
+            return "the buying is done"
+        elseif Organiser.running() then
+            return "your items are moved"
+        elseif Config.get("items.select") and (Selection.count() > 0 or ArrangeView.mode) and os.clock() - touched < SELECTED then
+            return "you are done with the items you selected"
+        end
+        return nil
+    end
     local watch = VersionWatch.new({
         Number = Info.Version,
         VersionFile = Info.VersionFile,
@@ -125,10 +145,15 @@ return function(launcher)
             if app.updateNow then
                 return true
             end
-            return not Config.get("fly.enabled") and not ExpandView.isOpen() and not AutoBuy.running() and not Organiser.running() and not Config.get("items.select") -- always on otherwise (owner: no switch for it)
+            local reason = busy() -- always on otherwise (owner: no switch for it)
+            if reason and not told then
+                told = true
+                window:Notify(Info.Name, "A new version is ready. It starts when " .. reason, 8)
+            end
+            return reason == nil
         end,
         Handover = function()
-            return { Hidden = not window.Visible, Minimized = window.Minimized }
+            return { Hidden = not window.Visible, Minimized = window.Minimized, Select = Config.get("items.select") }
         end,
         Again = launcher.run,
     })
@@ -168,6 +193,8 @@ return function(launcher)
     Stats.start()
     Cashier.start()
     Selection.build(window)
+    Selection.onChanged(chosen)
+    ArrangeView.onChanged(chosen)
     ArrangeView.build(window)
     for _, name in ipairs(TABS) do
         local ok, wrong = xpcall(require("Tabs/" .. name), debug.traceback, window, app)
@@ -273,6 +300,9 @@ return function(launcher)
     TaskManager:Loop("ui.status", 0.5, function()
         window:SetStatus(status())
     end)
+    if update.Select then
+        Config.set("items.select", true)
+    end
     Pacer.complete()
     if update.From and update.From ~= Info.Version then
         Logger.info(("Updated from version %s to %s"):format(update.From, Info.Version))
@@ -298,6 +328,7 @@ return function(launcher)
         Selection = Selection,
         Opener = Opener,
         Stats = Stats,
+        Busy = busy, -- what an update waits for
         Stop = app.unload,
     }
 end

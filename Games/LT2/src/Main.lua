@@ -22,7 +22,7 @@ end
 local gameRequire = require
 
 -- context: from the hub { status = function(text, seconds) end }, from the copy before it
--- { update = { From, Hidden, Minimized } }, or nothing.
+-- { update = { From, Hidden, Minimized, Select } }, or nothing.
 local function run(context)
     context = type(context) == "table" and context or {}
     if type(globals.ToTLumber) == "table" then

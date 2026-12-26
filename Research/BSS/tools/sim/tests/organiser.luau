@@ -233,21 +233,23 @@ selection.clear()
 -- a frame
 SIM.check("Drag", mode("Drag"))
 look(Vector3.new(0, 60, -47), Vector3.new(0, 0, -48))
-local x1, y1 = onScreen(Vector3.new(-16, 0, -62))
-local x2, y2 = onScreen(Vector3.new(16, 0, -34))
-if PICTURE then
-    SIM.down(x1, y1, TOUCH)
-    SIM.step()
-    SIM.move((x1 + x2) / 2, (y1 + y2) / 2)
-    SIM.run(0.1)
-    SIM.move(x2, y2)
-    SIM.run(0.2)
-    SIM.snap("frame")
-    SIM.up()
-else
-    SIM.drag(x1, y1, x2, y2, 10, TOUCH)
+do
+    local x1, y1 = onScreen(Vector3.new(-16, 0, -62))
+    local x2, y2 = onScreen(Vector3.new(16, 0, -34))
+    if PICTURE then
+        SIM.down(x1, y1, TOUCH)
+        SIM.step()
+        SIM.move((x1 + x2) / 2, (y1 + y2) / 2)
+        SIM.run(0.1)
+        SIM.move(x2, y2)
+        SIM.run(0.2)
+        SIM.snap("frame")
+        SIM.up()
+    else
+        SIM.drag(x1, y1, x2, y2, 10, TOUCH)
+    end
+    SIM.run(0.3)
 end
-SIM.run(0.3)
 SIM.check(("Drag: what was in the frame (%d of 30)"):format(picked(whites)), picked(whites) == 30 and selection.count() == 30)
 SIM.check("the frame has gone", not hub.Window.Hud:FindFirstChild("SelectFrame", true).Visible)
 look(Vector3.new(68, 70, 7), Vector3.new(68, 0, 6))
@@ -324,37 +326,39 @@ if not TOUCH then
     SIM.check("and the ghosts stay when the mouse goes away", (middleOf() * Vector3.new(1, 0, 1) - spot).Magnitude < 1)
 end
 -- the stick
-local stick = hub.Window.Hud:FindFirstChild("MoveStick", true)
-local center = stick.AbsolutePosition + stick.AbsoluteSize / 2
-SIM.check("the stick is on the right", stick.Visible and center.X > hub.Window.Hud.AbsoluteSize.X * 0.8)
-local cameraWas, from = camera.CFrame, middleOf()
-SIM.down(center.X, center.Y, TOUCH)
-SIM.step()
-SIM.move(center.X + 12, center.Y)
-SIM.run(0.5)
-local little = middleOf() - from
-SIM.move(center.X, center.Y - 60)
-SIM.run(0.25)
-local far = middleOf() - from - little
-SIM.up()
-SIM.run(0.2)
-local rest = middleOf()
-SIM.run(0.3)
-local right = camera.CFrame.RightVector
-SIM.check(("a small push moves them a little to the right (%.2f), a big one a lot forward (%.1f)"):format(little:Dot(right), -far.Z * (camera.CFrame.UpVector.Z < 0 and 1 or -1)),
-    little:Dot(right) > 0.1 and little:Dot(right) < 1.5 and far.Magnitude > 3 and far:Dot(camera.CFrame.UpVector) > 0 and (middleOf() - rest).Magnitude < 0.001)
-SIM.check("the camera stays, nothing gets chosen or started", camera.CFrame == cameraWas and not organiser.running() and view.mode == "grid")
-aim(spot)
-if PICTURE then
-    SIM.snap("stick")
+do
+    local stick = hub.Window.Hud:FindFirstChild("MoveStick", true)
+    local center = stick.AbsolutePosition + stick.AbsoluteSize / 2
+    SIM.check("the stick is on the right", stick.Visible and center.X > hub.Window.Hud.AbsoluteSize.X * 0.8)
+    local cameraWas, from = camera.CFrame, middleOf()
+    SIM.down(center.X, center.Y, TOUCH)
+    SIM.step()
+    SIM.move(center.X + 12, center.Y)
+    SIM.run(0.5)
+    local little = middleOf() - from
+    SIM.move(center.X, center.Y - 60)
+    SIM.run(0.25)
+    local far = middleOf() - from - little
+    SIM.up()
+    SIM.run(0.2)
+    local rest = middleOf()
+    SIM.run(0.3)
+    local right = camera.CFrame.RightVector
+    SIM.check(("a small push moves them a little to the right (%.2f), a big one a lot forward (%.1f)"):format(little:Dot(right), -far.Z * (camera.CFrame.UpVector.Z < 0 and 1 or -1)),
+        little:Dot(right) > 0.1 and little:Dot(right) < 1.5 and far.Magnitude > 3 and far:Dot(camera.CFrame.UpVector) > 0 and (middleOf() - rest).Magnitude < 0.001)
+    SIM.check("the camera stays, nothing gets chosen or started", camera.CFrame == cameraWas and not organiser.running() and view.mode == "grid")
+    aim(spot)
+    if PICTURE then
+        SIM.snap("stick")
+    end
+    if TOUCH then
+        SIM.press(panel.Grid.Done, true)
+    else
+        SIM.key("G")
+    end
+    SIM.run(0.3)
+    SIM.check("no stick any more", not stick.Visible)
 end
-if TOUCH then
-    SIM.press(panel.Grid.Done, true)
-else
-    SIM.key("G")
-end
-SIM.run(0.3)
-SIM.check("no stick any more", not stick.Visible)
 SIM.check("they are being moved: " .. panel.Title.Text, organiser.running() and panel.Moving.Visible and view.mode == nil and workspace:FindFirstChild("ToTGhosts") == nil)
 local began = os.clock()
 SIM.runUntil(function()
@@ -365,24 +369,26 @@ SIM.run(1)
 local function at(model)
     return real[model].Position
 end
-local spots, level, straight = {}, {}, 0
-for _, model in ipairs(whites) do
-    local p = at(model)
-    spots[("%.1f %.1f %.1f"):format(p.X, p.Y, p.Z)] = true
-    level[math.floor(p.Y * 2 + 0.5)] = (level[math.floor(p.Y * 2 + 0.5)] or 0) + 1
-    straight += math.abs(real[model].LookVector.Z) > 0.99 and 1 or 0
+do
+    local spots, level, straight = {}, {}, 0
+    for _, model in ipairs(whites) do
+        local p = at(model)
+        spots[("%.1f %.1f %.1f"):format(p.X, p.Y, p.Z)] = true
+        level[math.floor(p.Y * 2 + 0.5)] = (level[math.floor(p.Y * 2 + 0.5)] or 0) + 1
+        straight += math.abs(real[model].LookVector.Z) > 0.99 and 1 or 0
+    end
+    local n = 0
+    for _ in pairs(spots) do
+        n += 1
+    end
+    SIM.check(("rows: %d places of their own, %d straight, in %.1f s, %d asks refused"):format(n, straight, took, refused), n == 30 and straight == 30)
+    local low, high = 0, 0
+    for _, model in ipairs(whites) do
+        low += at(model).Y < 1 and 1 or 0
+        high += at(model).Y > 2 and at(model).Y < 2.6 and 1 or 0
+    end
+    SIM.check(("25 below, 5 on them (%d, %d)"):format(low, high), low == 25 and high == 5)
 end
-local n = 0
-for _ in pairs(spots) do
-    n += 1
-end
-SIM.check(("rows: %d places of their own, %d straight, in %.1f s, %d asks refused"):format(n, straight, took, refused), n == 30 and straight == 30)
-local low, high = 0, 0
-for _, model in ipairs(whites) do
-    low += at(model).Y < 1 and 1 or 0
-    high += at(model).Y > 2 and at(model).Y < 2.6 and 1 or 0
-end
-SIM.check(("25 below, 5 on them (%d, %d)"):format(low, high), low == 25 and high == 5)
 SIM.check("nothing else was touched", (function()
     for _, list in ipairs({ greens, axes, inA, inB, ballsA }) do
         for _, model in ipairs(list) do
@@ -544,7 +550,7 @@ watching:Disconnect()
 
 -- how much goes in, and what happens with a full one
 local packed = 0
-do
+local function full() -- a function of its own: the whole program shares 200 local names
     local many = {}
     for index = 1, 170 do
         many[index] = item("Extra", SMALL, CFrame.new(-60 - index % 13 * 2, 0.8, index // 13 * 2))
@@ -598,7 +604,23 @@ do
     no, full = organiser.load({ item("Big", BIG, CFrame.new(-20, 1.6, 90)) }, empty)
     SIM.check("two layers full: " .. tostring(full), not no and full == "That truck is full")
 end
+full()
 SIM.run(1)
+-- what keeps a new version waiting
+local function waits()
+    set("items.select", true)
+    selection.clear()
+    SIM.run(0.3)
+    SIM.check("the panel alone keeps no update away", panel.Visible and hub.Busy() == nil)
+    look(Vector3.new(60, 40, 7), Vector3.new(60, 0, 6))
+    mode("Smart")
+    press(inA[3].Main.Position)
+    SIM.check("things just chosen do: " .. tostring(hub.Busy()), selection.count() > 0 and hub.Busy() ~= nil)
+    SIM.run(125)
+    SIM.check("but not for ever", selection.count() > 0 and hub.Busy() == nil)
+end
+waits()
+selection.clear()
 set("items.select", false)
 SIM.run(0.3)
 SIM.check("off: no panel, the game may drag again", not panel.Visible and SIM.player:GetMouse().TargetFilter == nil)
