@@ -4,7 +4,7 @@
 
         Pack.lie(size) -> turn, width, height, length        how a thing lies: as it is, or on its flat side when it would topple
         Pack.grid(groups, wide, long) -> slots, size         rows on the ground: every group its own block of wide x long, as many layers as it takes
-        Pack.heap(groups) -> slots, size                     the same without a wish: every group a block up to three high, the blocks in rows, as square as it goes
+        Pack.heap(groups) -> slots, size                     the same without a wish: every group a block, flat unless there are many, the blocks in rows, as square as it goes
         Pack.bed(bed, groups, taken, layers, higher) -> slots, left  a truck filled from the cabin backwards, layer on layer
             layers = at most so many on each other, what lies there already counted     higher > 0: as many as fit, to so many studs above the walls
             groups = { { key, count, size = Vector3 }, ... }     taken = { { least, most }, ... } what already lies in it
@@ -19,7 +19,7 @@ local TALL = 1.25 -- so much higher than wide: it is laid down
 local GAP = 0.03 -- studs between things: six gifts of 1.5 go side by side into a bed of 9.4
 local BETWEEN = 1 -- studs between blocks
 local LIFT = 0.02
-local HEAP_HIGH = 3 -- layers of a heap
+local FLAT, TWO = 64, 160 -- so many things lie flat, so many in two layers, more in three: what stands on another has to wait for it
 local SPREAD = 0.2 -- the free room is shared out between them, up to this much
 local HELD = 0.4 -- studs of wall that have to stand beside a thing
 local SUPPORT = 0.8 -- share of a thing that has to stand on something
@@ -78,10 +78,14 @@ function Pack.grid(groups, wide, long)
 end
 
 function Pack.heap(groups)
-    local plans, area = {}, 0
+    local plans, area, count = {}, 0, 0
+    for _, group in ipairs(groups) do
+        count += group.count
+    end
+    local high = count <= FLAT and 1 or count <= TWO and 2 or 3
     for _, group in ipairs(groups) do
         local _, w, _, l = Pack.lie(group.size)
-        local floor = math.ceil(group.count / HEAP_HIGH)
+        local floor = math.ceil(group.count / high)
         local columns = math.clamp(math.floor(math.sqrt(floor * l / w) + 0.5), 1, floor)
         local rows = math.ceil(floor / columns)
         local plan = { group = group, columns = columns, rows = rows, wide = columns * (w + GAP), deep = rows * (l + GAP) }

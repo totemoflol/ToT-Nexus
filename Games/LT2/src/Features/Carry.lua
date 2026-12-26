@@ -12,7 +12,8 @@
 
     The pace, measured live 2026-12-26 (450 moves of small boxes, 21 ms ping): the game hands over one thing at a time, 45 ms after the ask, and a move
     arrives only when this client's next message about it goes out before the next ask takes it back. Kept for 0.1 s every one arrives (0.16 s a thing), for
-    0.065 s nine of ten (0.12 s), for 0.01 s four of ten. So it is 0.065 s, and the few that jumped back are done again. A thing is drawn at its
+    0.065 s eight or nine of ten (0.12 s), for 0.01 s four of ten. 0.08 s is as fast in all as 0.065 (40 boxes in 5.7 s) and loses next to nothing. The few
+    that jumped back are done again. A thing is drawn at its
     place while it is asked for, so that its first message already has it there. What stands on another one waits until that one is known to be there: one that
     did not arrive is shown at its place for 0.29 s more and only then jumps back. Judged after 0.2 s, whole piles were built on things that were not there.
     So it is judged after 0.33 s, and what counts as there is looked at again all the time.
@@ -32,7 +33,7 @@ local BESIDE, LOWEST, HIGHEST = 11, 7.5, 12 -- studs from it, across and up, tha
 local HOP = 0.05 -- s until the server knows where the character is
 local GRAB = 1.2 -- s
 local SURE = 0.1 -- s for a move to arrive for certain
-local HOLD, HOLD_STEP, HOLD_MOST = 0.065, 0.015, 0.15 -- s a thing is kept before the next one is asked for; longer while too many jump back
+local HOLD, HOLD_STEP, HOLD_MOST = 0.08, 0.015, 0.15 -- s a thing is kept before the next one is asked for; longer while too many jump back
 local EARLY = 0.006 -- a frame that ends so little too soon counts, else a whole one more goes by
 local MANY = 0.3 -- share of them that is too many
 local KNOWN, KNOWN_PINGS, ENDLESS = 0.32, 2, 1.5 -- s until one that did not arrive has jumped back, so many pings more; still gliding
