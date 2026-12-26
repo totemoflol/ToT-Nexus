@@ -166,7 +166,7 @@ SIM.invoke.PlayerChatted = function(who, word)
         return nil
     end
     if word == "Initiate" then
-        if os.clock() - count.ended < AGAIN then
+        if os.clock() - count.ended < AGAIN or TRUCKING and (known - each.counter.Position).Magnitude < 25 then -- or the truck is in the way
             return nil
         end
         local cost

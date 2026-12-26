@@ -31,6 +31,7 @@ local Workspace = game:GetService("Workspace")
 local ROUND, TRUCK_ROUND = 24, 60 -- boxes at a time
 local FILL = 8 -- s of laying down
 local SWEEP = 1.2 -- s for the goods under the truck to be this client's (0.4 to 0.9, live)
+local ASIDE = 50 -- studs over the counter that the truck waits while it is paid: right over it the furniture shop's cashier says nothing (live)
 local REACH = 9 -- studs round the middle of the truck that it is waited for
 local HIGH, TRUCK_HIGH = 5, 9 -- studs of boxes on top of each other on the counter
 local NEAR = 13 -- studs: boxes that near are handed over without going there (granted at 17, refused at 30.6, live)
@@ -406,7 +407,7 @@ local function sweep(mine)
             end
             task.wait(SETTLE)
         end
-        mine.body.Put(Truck.above(mine.truck, store.counter.Position + Vector3.new(0, mine.stack, 0)))
+        mine.body.Put(Truck.above(mine.truck, store.counter.Position + Vector3.new(0, ASIDE, 0)))
     end
     for _, entry in ipairs(round) do
         if not table.find(laid, entry) then
