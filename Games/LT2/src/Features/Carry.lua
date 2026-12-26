@@ -20,6 +20,8 @@
 
     A slow server (live the same day: an answer took 80 to 600 ms, 350 on average) made that 0.9 s a thing, all of it waiting. Asked for every 0.15 s without
     waiting for the answer it still hands over nine of ten, each for 0.1 to 0.4 s. So when answers take longer than SLOW several are on their way at once.
+    There the server also needs up to 1.2 s to know of a long jump of the character, and refuses all until then: so the character hovers in one place
+    for all that is in reach there, and in a new place one thing is asked for until it is given.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -35,6 +37,8 @@ local ABOVE = Vector3.new(0, 9, 0)
 local BESIDE, LOWEST, HIGHEST = 11, 7.5, 12 -- studs from it, across and up, that need no hop
 local HOP = 0.05 -- s until the server knows where the character is
 local GRAB = 1.2 -- s
+local GRAB_FIRST = 2.5 -- s for the first thing in a new place
+local STEP_UP, REACHED = 8, 60 -- on a slow server: studs of way that half a stud of height is worth, and what is in reach already
 local SURE = 0.1 -- s for a move to arrive for certain
 local HOLD, HOLD_STEP, HOLD_MOST = 0.08, 0.015, 0.15 -- s a thing is kept before the next one is asked for; longer while too many jump back
 local EARLY = 0.006 -- a frame that ends so little too soon counts, else a whole one more goes by
@@ -47,7 +51,7 @@ local TRIES = 14 -- for one place
 local ROUNDS = 3
 local SLOW = 0.12 -- s for an answer from which on it is not waited for
 local BETWEEN, FLYING = 0.06, 10 -- s on top of the holding time between two asks; that many on their way at most
-local AGAIN = 3 -- times that a thing which was not handed over is tried
+local AGAIN = 6 -- times that a thing which was not handed over is tried
 local REST, REST_MOST = 0.1, 0.8 -- s until everything lies still at the end
 
 local Carry = {}
@@ -57,7 +61,12 @@ local function middle(entry)
 end
 
 local function placeAt(entry, frame)
-    Items.place(entry.model, frame * CFrame.new(-entry.offset))
+    local goal, now = frame * CFrame.new(-entry.offset), entry.part.CFrame
+    if (goal.Position - now.Position).Magnitude < 0.001 and goal.UpVector:Dot(now.UpVector) > 0.99999 and goal.LookVector:Dot(now.LookVector) > 0.99999 then
+        entry.part.AssemblyLinearVelocity, entry.part.AssemblyAngularVelocity = Vector3.zero, Vector3.zero -- set again in every frame it would drift
+    else
+        Items.place(entry.model, goal)
+    end
 end
 Carry.placeAt, Carry.middle = placeAt, middle
 
@@ -113,6 +122,7 @@ end
 
 function Carry.run(body, slots, pool, watch)
     local hold, at, since = HOLD, nil, 0
+    local sure = nil -- where the character was when something was handed over: the server knows that it is there
     local open = {} -- not in place yet
     for _, list in pairs(pool) do
         for _, entry in ipairs(list) do
@@ -127,10 +137,13 @@ function Carry.run(body, slots, pool, watch)
     local function going()
         return watch.going() and body.Alive()
     end
+    local function reaches(entry)
+        local away = at and at - entry.part.Position
+        return away and (away * Vector3.new(1, 0, 1)).Magnitude <= BESIDE and away.Y >= LOWEST and away.Y <= HIGHEST
+    end
     local function go(entry)
         local over = entry.part.Position + ABOVE
-        local away = at and at - entry.part.Position
-        if not away or (away * Vector3.new(1, 0, 1)).Magnitude > BESIDE or away.Y < LOWEST or away.Y > HIGHEST then
+        if not reaches(entry) then
             body.Put(CFrame.new(over))
             at, since = over, os.clock()
         end
@@ -142,8 +155,11 @@ function Carry.run(body, slots, pool, watch)
             task.wait(left)
         end
         local began = os.clock()
-        local got = Items.loose(entry.model) and Items.grab(entry.model, GRAB, meanwhile)
-        slow = slow == 0 and os.clock() - began or slow * 0.7 + (os.clock() - began) * 0.3
+        local got = Items.loose(entry.model) and Items.grab(entry.model, sure == at and GRAB or GRAB_FIRST, meanwhile)
+        if got and sure == at then -- the first one in a new place says how late the server knows of the way there, not how slow it answers
+            slow = slow == 0 and os.clock() - began or slow * 0.7 + (os.clock() - began) * 0.3
+        end
+        sure = got and at or sure
         return got
     end
     local function drop(entry)
@@ -179,7 +195,10 @@ function Carry.run(body, slots, pool, watch)
                 table.insert(blocking, entry)
             end
             if entry.key == slot.key then
-                local value = math.floor(entry.part.Position.Y * 2) * 1000 - (at and (at - entry.part.Position).Magnitude or 0)
+                local value = math.floor(entry.part.Position.Y * 2) * (slow > SLOW and STEP_UP or 1000) - (at and (at - entry.part.Position).Magnitude or 0)
+                if slow > SLOW and reaches(entry) then
+                    value += REACHED
+                end
                 if blocks then
                     value += 1e7 - away.Magnitude * 1e4
                 end
@@ -219,6 +238,7 @@ function Carry.run(body, slots, pool, watch)
                 if mine and not one.got then
                     one.got = os.clock()
                     slow = slow * 0.8 + (one.got - one.at) * 0.2
+                    sure = one.over
                 end
                 if not entry.part.Parent then
                     table.remove(flying, index)
@@ -289,20 +309,16 @@ function Carry.run(body, slots, pool, watch)
             if slot and slow > SLOW then
                 local frame = slot.frame()
                 local entry, blocking = choose(slot, frame)
-                if entry and #blocking == 0 and Items.loose(entry.model) then
-                    go(entry)
-                    while os.clock() - since < HOP do
-                        RunService.Heartbeat:Wait()
-                        fly()
-                    end
-                    if entry.part.Parent and Items.ask(entry.model) then
+                local near = entry and sure == at and reaches(entry)
+                if near and #blocking == 0 and Items.loose(entry.model) then
+                    if Items.ask(entry.model) then
                         drop(entry)
                         asked = os.clock()
-                        table.insert(flying, { slot = slot, entry = entry, was = entry.model:GetPivot(), from = middle(entry).Position, at = asked })
+                        table.insert(flying, { slot = slot, entry = entry, was = entry.model:GetPivot(), from = middle(entry).Position, at = asked, over = at })
                         placeAt(entry, frame)
                         continue
                     end
-                elseif #flying > 0 then -- something is in the way, or it lies there: one at a time, when the others are through
+                elseif #flying > 0 then -- something is in the way, or it lies there, or it is far: one at a time, when the others are through
                     table.insert(queue, 1, slot)
                     RunService.Heartbeat:Wait()
                     continue
@@ -349,7 +365,7 @@ function Carry.run(body, slots, pool, watch)
                     placeAt(entry, slot.frame())
                     filled[slot] = entry
                     local ahead = queue[1] and choose(queue[1], queue[1].frame())
-                    if ahead then
+                    if ahead and slow <= SLOW then
                         go(ahead)
                     end
                     keep(entry, slot, hold)
@@ -357,6 +373,10 @@ function Carry.run(body, slots, pool, watch)
                     break
                 elseif entry.model.Parent then -- the game does not hand it over: another one takes its place
                     entry.model:PivotTo(was)
+                    no[entry] = (no[entry] or 0) + 1
+                    if no[entry] < AGAIN then
+                        table.insert(open, entry)
+                    end
                 end
             end
         end

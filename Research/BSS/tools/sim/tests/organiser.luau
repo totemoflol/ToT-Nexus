@@ -92,14 +92,31 @@ local theirs = item("White", SMALL, CFrame.new(0, 0.8, -30), nil)
 theirs.Owner.Value = nil
 
 -- the server
+if LAG then
+    local trail = {}
+    game:GetService("RunService").Heartbeat:Connect(function()
+        table.insert(trail, { os.clock(), SIM.player.Character.HumanoidRootPart.Position })
+        if #trail > 400 then
+            table.remove(trail, 1)
+        end
+    end)
+    function SIM.wasAt(when)
+        for index = #trail, 1, -1 do
+            if trail[index][1] <= when then
+                return trail[index][2]
+            end
+        end
+        return trail[1] and trail[1][2]
+    end
+end
 local holder, asked, refused = nil, 0, 0
 SIM.invoke.ClientIsDragging = function(model)
     asked += 1
     local wait, from = 0.04, nil
-    if LAG then -- a slow server: answers after LAG on average, in order, one of twelve never; it knows the character from when it was asked
+    if LAG then -- a slow server: answers after LAG on average, in order, one of twelve never; it knows the character from LAG x 1.8 ago (0.64 s live)
         local now = os.clock()
         SIM.answer = math.max((SIM.answer or 0) + 0.001, now + LAG * dice:NextNumber(0.5, 1.5))
-        wait, from = SIM.answer - now, SIM.player.Character.HumanoidRootPart.Position
+        wait, from = SIM.answer - now, SIM.wasAt and SIM.wasAt(now - LAG * 1.8)
         if dice:NextNumber() < 1 / 12 then
             return
         end
@@ -161,7 +178,7 @@ if LAG then -- only this: a heap of loose things to an empty place, on a slow se
         there += (real[model].Position - Vector3.new(0, 0, 160)).Magnitude < 15 and (real[model].Position - model.Main.Position).Magnitude < 0.1 and 1 or 0
     end
     SIM.print("RESULT", ("%d of %d in %.1f s, %.2f s each, %d asks, %d refused"):format(there, #whites, took, took / #whites, asked, refused))
-    SIM.check("all there, quickly", there == #whites and took / #whites < 0.35)
+    SIM.check("all there, quickly", there == #whites and took / #whites < 0.45)
     SIM.report()
     return
 end
@@ -494,7 +511,19 @@ for _, list in ipairs({ inA, inB, ballsA }) do
 end
 selection.clear()
 look(Vector3.new(TOUCH and 16 or 0, 70, -40), Vector3.new(TOUCH and 16 or 0, 0, -42))
-press(whites[3].Main.Position)
+;(function() -- one that nothing lies on, and not under the panel: which one lies where depends on the order they were carried in
+    local free, most = whites[3], -1
+    for _, white in ipairs(whites) do
+        local x, room = onScreen(white.Main.Position), 9
+        for _, green in ipairs(greens) do
+            room = math.min(room, ((green.Main.Position - white.Main.Position) * Vector3.new(1, 0, 1)).Magnitude)
+        end
+        if room > most and x > 60 and x < (VIEWX or 1280) * 0.6 then
+            free, most = white, room
+        end
+    end
+    press(free.Main.Position)
+end)()
 SIM.check(("chosen for the truck: %d"):format(selection.count()), selection.count() == 30)
 mode("Single")
 press(greens[2].Main.Position)
