@@ -41,6 +41,7 @@ local BEAT, LEG = 0.07, 0.1 -- s for one stride; for the way there and after the
 local PUSH = 1.45 -- s: with the way there, what the game hands a piece over for
 local TRIES, JAMMED = 3, 6 -- times for one piece; misses in a row
 local REST, STILL = 0.35, 1 -- s that a plank moves less than so many studs before it is taken away
+local ARRIVED, NEAR = 0.4, 4 -- s until it is seen whether a plank stayed; studs it may have slid
 local MOUTH = 6 -- studs behind the mill that have to be free
 local PILE = { Long = 12, Columns = 4, Layers = 4 } -- one stack
 local LYING = 0.15 -- s a plank is held at its place
@@ -223,17 +224,26 @@ end
 local function plank(mine)
     for model, entry in pairs(mine.planks) do
         local part = model.Parent and model:FindFirstChild("WoodSection")
-        if not part or entry.done then
+        if not part or entry.tries >= TRIES then
             mine.planks[model] = nil
         elseif Items.mine(model) then
             if (part.Position - (entry.at or Vector3.zero)).Magnitude > STILL then
                 entry.at, entry.since = part.Position, os.clock()
+            end
+            if entry.goal then -- it was brought there: whether it stayed
+                if os.clock() - entry.brought > ARRIVED then
+                    if (part.Position - entry.goal.Position).Magnitude < NEAR then
+                        mine.planks[model] = nil
+                    else
+                        return model, part, entry
+                    end
+                end
             elseif os.clock() - entry.since > REST then
                 for _, mill in ipairs(mine.mills) do
                     local main = mill.model.Main
                     local at = main.CFrame:PointToObjectSpace(part.Position)
                     if at.X > 0 and at.X < main.Size.X / 2 + 25 and math.abs(at.Z) < 20 then
-                        return model, part
+                        return model, part, entry
                     end
                 end
             end
@@ -272,21 +282,24 @@ local function spot(mine, size)
 end
 
 local function stack(mine)
-    local model, part = plank(mine)
+    local model, part, entry = plank(mine)
     if not model then
         return false
     end
     mine.state.doing = "Stacking the planks"
     putAway(mine)
-    mine.planks[model].done = true
+    entry.tries += 1
     if mine.carry.Take(model) then
-        local goal = spot(mine, part.Size)
-        if goal then
-            mine.carry.Fly(part, goal, LYING)
+        entry.goal = entry.goal or spot(mine, part.Size)
+        if entry.goal then
+            entry.brought = os.clock()
+            mine.carry.Fly(part, entry.goal, LYING)
+            entry.brought = os.clock()
         elseif going(mine) then
             mine.going, mine.why = false, "No free ground for the planks near you"
         end
     end
+    mine.ending = nil
     return true
 end
 
@@ -407,13 +420,13 @@ function WoodWorker.start(models, mode, mills)
                 local main = mill.model.Main
                 local at = main.CFrame:PointToObjectSpace(part.Position)
                 if at.X > 0 and at.X < main.Size.X / 2 + MOUTH and math.abs(at.Z) < main.Size.Z / 2 and at.Y < 8 then
-                    mine.planks[model] = {}
+                    mine.planks[model] = { tries = 0 }
                 end
             end
         end
         link = folder.ChildAdded:Connect(function(model)
             if model.Name == "Plank" then
-                mine.planks[model] = {}
+                mine.planks[model] = { tries = 0 }
             end
         end)
     end
