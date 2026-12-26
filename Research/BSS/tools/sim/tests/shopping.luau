@@ -143,7 +143,7 @@ local function on(each)
     for _, shelf in ipairs(shelves) do
         for _, box in ipairs(shelf:GetChildren()) do
             local away = (box.Main.Position - each.counter.Position)
-            if math.abs(away.X) < 4.5 and math.abs(away.Z) < 2.5 and math.abs(away.Y) < 7 and touched[box] and (TRUCKING or os.clock() - touched[box] < 4) and os.clock() - touched[box] > NOTICE
+            if math.abs(away.X) < 4.5 and math.abs(away.Z) < 2.5 and math.abs(away.Y) < 11 and touched[box] and (TRUCKING or os.clock() - touched[box] < 4) and os.clock() - touched[box] > NOTICE
                 and not (goodOf[box][4] == "Blueprint" and blueprints:FindFirstChild(goodOf[box][1])) then
                 table.insert(list, box)
                 cost += goodOf[box][3]

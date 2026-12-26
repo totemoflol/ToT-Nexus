@@ -32,7 +32,7 @@ local ROUND, TRUCK_ROUND = 24, 60 -- boxes at a time
 local FILL = 8 -- s of laying down
 local SWEEP = 1.2 -- s for the goods under the truck to be this client's (0.4 to 0.9, live)
 local REACH = 9 -- studs round the middle of the truck that it is waited for
-local HIGH = 5 -- studs of boxes on top of each other on the counter
+local HIGH, TRUCK_HIGH = 5, 9 -- studs of boxes on top of each other on the counter
 local NEAR = 13 -- studs: boxes that near are handed over without going there (granted at 17, refused at 30.6, live)
 local GRAB = 2 -- s to be handed a box
 local SETTLE = 0.1 -- s for a move to reach the server
@@ -339,12 +339,13 @@ local function sweep(mine)
             break
         end
         store = where
-        pack = pack or newPack(store.counter.Size.X, store.counter.Size.Z, HIGH)
+        pack = pack or newPack(store.counter.Size.X, store.counter.Size.Z, TRUCK_HIGH)
         local part = Shop.main(model)
         local frame = counterFrame(pack, store.counter, part.Size)
         if not frame then
             break
         end
+        mine.stack = pack.y + pack.layer
         table.insert(round, { model = model, part = part, want = want, frame = frame })
         want.left -= 1
         owed += want.item.price
@@ -396,7 +397,7 @@ local function sweep(mine)
             end
             task.wait(SETTLE)
         end
-        mine.body.Put(Truck.above(mine.truck, store.counter.Position + Vector3.new(0, HIGH, 0)))
+        mine.body.Put(Truck.above(mine.truck, store.counter.Position + Vector3.new(0, mine.stack, 0)))
     end
     for _, entry in ipairs(round) do
         if not table.find(laid, entry) then
@@ -424,7 +425,7 @@ end
 -- The paid ones, all at once.
 local function deliverLoad(mine, store, load)
     mine.state.text = "Bringing them"
-    mine.body.Put(Truck.above(mine.truck, store.counter.Position + Vector3.new(0, HIGH / 2, 0)))
+    mine.body.Put(Truck.above(mine.truck, store.counter.Position + Vector3.new(0, mine.stack, 0)))
     local deadline = os.clock() + SWEEP
     repeat
         local missing = false
