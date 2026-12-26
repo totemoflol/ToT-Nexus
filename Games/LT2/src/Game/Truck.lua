@@ -25,7 +25,7 @@ local HIGH = 90 -- studs over the ground on the way
 local CORNER = 0.14 -- s at every corner: this client tells the server 15 times a second where things are, so it has been told twice by then
 local LOW = 90 -- studs that it may go low
 local SIDE = 3 -- studs free beside it where it comes down
-local ALONE, BESIDE = 3, 1 -- studs beside a parked one with nothing in them: best, and at least
+local ALONE, BESIDE = 3, 0.2 -- studs beside a parked one with nothing in them: best; and round each of its parts at least
 local CLEAR = 0.6 -- studs between the truck and what is under it
 local TIGHT = 1 -- studs round the truck with nothing loose
 
@@ -98,11 +98,11 @@ function Truck.current(name)
 end
 
 -- Somebody's things, wood or a player in that space, but for `mine` (model -> true). Shop goods do not count.
-local function clear(least, most, ignore, mine)
+local function clearIn(frame, size, ignore, mine)
     local look = OverlapParams.new()
     look.FilterDescendantsInstances = ignore
     local items, logs = Workspace:FindFirstChild("PlayerModels"), Workspace:FindFirstChild("LogModels")
-    for _, part in ipairs(Workspace:GetPartBoundsInBox(CFrame.new((least + most) / 2), most - least, look)) do
+    for _, part in ipairs(Workspace:GetPartBoundsInBox(frame, size, look)) do
         if not part.Anchored then
             if logs and part:IsDescendantOf(logs) then
                 return false
@@ -116,6 +116,26 @@ local function clear(least, most, ignore, mine)
                 if body and Players:GetPlayerFromCharacter(body) then
                     return false
                 end
+            end
+        end
+    end
+    return true
+end
+
+local function clear(least, most, ignore, mine)
+    return clearIn(CFrame.new((least + most) / 2), most - least, ignore, mine)
+end
+
+-- Whether it can go straight up from where it stands: nothing over any of its parts. In a row of parked ones less than a stud is between them.
+local function lifts(model, ignore)
+    for _, part in ipairs(model:GetDescendants()) do
+        if part:IsA("BasePart") then
+            local at, size = part.CFrame, part.Size
+            local x, y, z = at.XVector, at.YVector, at.ZVector
+            local half = Vector3.new(math.abs(x.X) * size.X + math.abs(y.X) * size.Y + math.abs(z.X) * size.Z, math.abs(x.Y) * size.X + math.abs(y.Y) * size.Y + math.abs(z.Y) * size.Z,
+                math.abs(x.Z) * size.X + math.abs(y.Z) * size.Y + math.abs(z.Z) * size.Z) / 2 + Vector3.one * BESIDE
+            if not clear(at.Position - half, at.Position + half + Vector3.new(0, HIGH, 0), ignore) then
+                return false
             end
         end
     end
@@ -144,19 +164,13 @@ function Truck.find(from, but)
         local truck = build(one.model, one.seat)
         if truck then
             local half = (truck.most - truck.least) / 2
-            local reach = math.sqrt(half.X ^ 2 + half.Z ^ 2) -- whichever way it stands
-            local middle = truck.home * truck.middle
-            local look = truck.home.LookVector
-            local along = math.max(math.abs(look.X), math.abs(look.Z)) > 0.99
-            local wide = not along and Vector3.new(reach, 0, reach) or math.abs(look.Z) > 0.5 and Vector3.new(half.X, 0, half.Z) or Vector3.new(half.Z, 0, half.X)
+            local look = truck.home.LookVector * Vector3.new(1, 0, 1)
             local ignore = { one.model, Players.LocalPlayer.Character }
-            local function free(side)
-                local room = wide + Vector3.new(side, 0, side)
-                return clear(middle - room - Vector3.new(0, half.Y - 1, 0), middle + room + Vector3.new(0, HIGH, 0), ignore)
-            end
-            if free(ALONE) then
+            local middle = truck.home * truck.middle + Vector3.new(0, HIGH / 2 + 1, 0)
+            local alone = clearIn(CFrame.lookAt(middle, middle + look), Vector3.new((half.X + ALONE) * 2, HIGH + half.Y * 2, (half.Z + ALONE) * 2), ignore)
+            if alone then
                 return truck
-            elseif not second and free(BESIDE) then
+            elseif not second and lifts(one.model, ignore) then
                 second = truck
             end
         end
