@@ -107,7 +107,6 @@ function Phantom.start(truck, beside)
     local jumping = human:GetStateEnabled(Enum.HumanoidStateType.Jumping)
     local solid = {} -- part of the real character -> it was solid
     local touching = {} -- ... -> it could touch
-    local sitting = human:GetStateEnabled(Enum.HumanoidStateType.Seated)
     local camera = Workspace.CurrentCamera
     local copy = double(character)
     local body = copy and copy:FindFirstChildOfClass("Humanoid")
@@ -163,6 +162,7 @@ function Phantom.start(truck, beside)
         human:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
     end
     if truck then
+        human:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
         human:SetStateEnabled(Enum.HumanoidStateType.Jumping, false) -- a jump of the phantom would throw the real one out of its seat
     end
     local function hold()
@@ -262,9 +262,8 @@ function Phantom.start(truck, beside)
                 part.CanTouch = true
             end
         end
-        if not truck then
-            human:SetStateEnabled(Enum.HumanoidStateType.Seated, sitting)
-        end
+        -- Always, whatever it was before: with it off a player gets into a truck but not properly out again, SeatPart stays set (live). The game never switches it off.
+        human:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
         if truck then
             human:SetStateEnabled(Enum.HumanoidStateType.Jumping, jumping)
             if there() then
