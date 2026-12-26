@@ -12,6 +12,7 @@ local AntiAfk = require("Features/AntiAfk")
 local AutoBuy = require("Features/AutoBuy")
 local BTools = require("Features/BTools")
 local Body = require("Features/Body")
+local BuyView = require("UI/BuyView")
 local Cashier = require("Game/Cashier")
 local Config = require("Configuration/ConfigManager")
 local Device = require("Core/Device")
@@ -68,6 +69,9 @@ function State.set(kind, key, value)
 end
 
 local function status()
+    if AutoBuy.running() then
+        return ("Buying %d / %d"):format(AutoBuy.state.done, AutoBuy.state.total), "run"
+    end
     local money = Stats.money()
     return money and "$" .. Util.formatNumber(money) or "Ready", "idle"
 end
@@ -210,6 +214,10 @@ return function(launcher)
     end
     Config.watch("ui.ministatus", function(on)
         window.Pill:SetEnabled(on)
+    end)
+    local buying = BuyView.build(window)
+    TaskManager:Loop("buy.view", 0.1, function()
+        buying.Update(AutoBuy.running(), AutoBuy.state)
     end)
     TaskManager:Loop("ui.status", 0.5, function()
         window:SetStatus(status())

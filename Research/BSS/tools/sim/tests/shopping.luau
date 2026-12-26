@@ -261,8 +261,8 @@ end
 local set = hub.Config.set
 SIM.press(button("Items"), TOUCH)
 SIM.run(0.6)
-SIM.check("the list: names and prices, twins told apart, no blueprint that is owned", text("Basic Hatchet  $12") ~= nil and text("Straight Conveyor [Conveyor]  $80") ~= nil
-    and text("Straight Conveyor [ConveyorB]  $95") ~= nil and text("Basic Door  $100") ~= nil and text("Hauler  $90,000") ~= nil and text("Corrugated Wall") == nil)
+SIM.check("the list: names and prices, twins told apart, no blueprints", text("Basic Hatchet  $12") ~= nil and text("Straight Conveyor [Conveyor]  $80") ~= nil
+    and text("Straight Conveyor [ConveyorB]  $95") ~= nil and text("Basic Door  $100") == nil and text("Hauler  $90,000") ~= nil and text("Corrugated Wall") == nil)
 if PICTURE then
     SIM.snap("buylist")
 end
@@ -400,16 +400,16 @@ end
 SIM.press(button("Purchase"), TOUCH)
 SIM.run(1)
 SIM.check("nothing chosen: nothing happens", not hub.AutoBuy.running())
-set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]  $80"] = true, ["Basic Door  $100"] = true, ["Hauler  $90,000"] = true })
+set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]  $80"] = true, ["Hauler  $90,000"] = true })
 set("buy.amount", 3)
 SIM.run(0.5)
-SIM.check("the sum: " .. (text(" in all") and text(" in all").Text or "?"), text("4 kinds, 10 in all, $270,376") ~= nil)
+SIM.check("the sum: " .. (text(" in all") and text(" in all").Text or "?"), text("3 kinds, 9 in all, $270,276") ~= nil)
 SIM.press(button("Unselect All"), TOUCH)
 SIM.run(0.5)
 SIM.check("unselect all", next(hub.Config.get("buy.items")) == nil and text("Nothing chosen") ~= nil)
 
 -- a round: 5 hatchets (3 on the shelf), 5 conveyors (2), a blueprint
-set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]  $80"] = true, ["Basic Door  $100"] = true })
+set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]  $80"] = true })
 set("buy.amount", 5)
 SIM.run(0.4)
 local camera = workspace.CurrentCamera
@@ -421,6 +421,18 @@ local phantom = workspace:FindFirstChild("ToTPhantom")
 SIM.check("a phantom stands where the player was, the camera on it", phantom ~= nil and (phantom.HumanoidRootPart.Position - Vector3.new(0, 3, 0)).Magnitude < 6 and camera.CameraSubject == phantom:FindFirstChildOfClass("Humanoid"))
 SIM.check("the real character is at the shop", (root.Position - wood.counter.Position).Magnitude < 60)
 SIM.check("the button stops now", button("Stop Purchasing") ~= nil)
+do -- what one sees of it
+    local bar, bubble = hub.Window.Hud:FindFirstChild("BuyProgress", true), hub.Window.Hud:FindFirstChild("BuyThought", true)
+    SIM.check(("the bar at the top: %s, %s"):format(bar and bar.Now.Text or "none", bar and bar.Count.Text or ""), bar ~= nil and bar.Visible == not TOUCH and bar.AbsolutePosition.Y < 40 and bar.Count.Text:find("/ 10", 1, true) ~= nil)
+    hub.Window:SetVisible(false)
+    SIM.run(0.6)
+    SIM.check(("the bubble: %s"):format(bubble and bubble.Thought.Text or "none"), bubble ~= nil and bubble.Visible and #bubble.Thought.Text > 5 and bubble.AbsolutePosition.X >= 0 and bubble.AbsolutePosition.Y >= 0
+        and not hub.Window.Pill.Frame.Visible and bar.Visible)
+    if PICTURE then
+        SIM.snap("thinking")
+    end
+    hub.Window:SetVisible(true)
+end
 if PICTURE then
     SIM.run(1.5)
     SIM.snap("buying")
@@ -453,12 +465,12 @@ for _, box in ipairs(models:GetChildren()) do
 end
 local state = hub.AutoBuy.state
 SIM.print(("RESULT%s: %d of %d in %.1f s (%.2f s each), too fast %d, refused %d: %s"):format(MANY and ", full shelves" or "", state.done, state.total, took, took / math.max(state.done, 1), count.tooFast, count.refused, state.text))
-SIM.check("everything bought, for the right price", state.done == 11 and state.total == 11 and count.sold == 11 and money.Value == 100000 - 5 * 12 - 5 * 80 - 100 and state.spent == 560)
+SIM.check("everything bought, for the right price", state.done == 10 and state.total == 10 and count.sold == 10 and money.Value == 100000 - 5 * 12 - 5 * 80 and state.spent == 460)
 SIM.check(("several boxes were on the counter at once (%d)"):format(most), most >= 2)
 if OPEN then
-    SIM.check("the five hatchets are open, nothing else", count.opened == 5 and count.foreign == 0 and mine == 6 and close == 6)
+    SIM.check("the five hatchets are open, nothing else", count.opened == 5 and count.foreign == 0 and mine == 5 and close == 5)
 else
-    SIM.check(("all of it lies before the player (%d of %d)"):format(close, mine), mine == 11 and close == 11 and apart and count.opened == 0)
+    SIM.check(("all of it lies before the player (%d of %d)"):format(close, mine), mine == 10 and close == 10 and apart and count.opened == 0)
 end
 SIM.check(("boxes that jumped back were fetched again (%d)"):format(count.jumped), count.jumped > 0)
 SIM.check("the shop was never called without its number", not broken)
@@ -507,6 +519,19 @@ SIM.runUntil(function()
     return not hub.AutoBuy.running()
 end, 40)
 SIM.check("a car from the other store", hub.AutoBuy.state.done == 1 and money.Value == 110000)
+-- the blueprints
+SIM.run(3)
+SIM.check("one blueprint is missing", text("1 of 2 missing, $100") ~= nil)
+SIM.press(button("Buy All Blueprints"), TOUCH)
+SIM.runUntil(function()
+    return not hub.AutoBuy.running()
+end, 30)
+SIM.run(3)
+SIM.check("all blueprints: " .. hub.AutoBuy.state.text, hub.AutoBuy.state.done == 1 and hub.AutoBuy.state.total == 1 and blueprints:FindFirstChild("Door") ~= nil and text("You have all 2") ~= nil and money.Value == 109900)
+SIM.press(button("Buy All Blueprints"), TOUCH)
+SIM.run(0.5)
+SIM.check("nothing more to buy there", not hub.AutoBuy.running())
+
 -- that store closes: the other one still sells, then it says so
 mk("IntValue", { Name = "Open", Value = 420 }, (mk("Folder", { Name = "Hours" }, stores.Cars)))
 mk("IntValue", { Name = "Close", Value = 600 }, stores.Cars.Hours)

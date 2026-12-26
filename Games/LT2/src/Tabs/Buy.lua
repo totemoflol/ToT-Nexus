@@ -1,7 +1,7 @@
 --[[
     Tabs/Buy.lua
     left   Auto Buy: what (several), Unselect All, how many of each (slider and box, the same number), Purchase / Stop Purchasing, a progress bar
-    right  Options: Open Boxes, Truck Buy
+    right  Options: Open Boxes, Truck Buy; Extras: Buy All Blueprints
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -29,7 +29,7 @@ return function(window)
             end
             return labels
         end,
-        Tooltip = "Everything the shops sell, with its price. Choose as many as you like. Blueprints you already have are left out, the shop does not sell them twice",
+        Tooltip = "Everything the shops sell, with its price. Choose as many as you like. Blueprints have their own button under Extras",
     })
     card:AddButton({
         Text = "Unselect All",
@@ -53,6 +53,17 @@ return function(window)
         end)
         return list
     end
+    local function begin(items, amount, open)
+        if Config.get("opener.enabled") then
+            window:Notify("Auto Buy", "Switch the Gift Opener off first, both need your character", 5)
+            return
+        end
+        Config.set("fly.enabled", false)
+        local ok, why = AutoBuy.start(items, amount, { open = open, truck = Config.get("buy.truck") })
+        if not ok then
+            window:Notify("Auto Buy", why, 4)
+        end
+    end
     local total = card:AddLabel({ Text = "", Sub = true })
     local purchase = card:AddButton({
         Text = "Purchase",
@@ -63,15 +74,7 @@ return function(window)
                 AutoBuy.stop()
                 return
             end
-            if Config.get("opener.enabled") then
-                window:Notify("Auto Buy", "Switch the Gift Opener off first, both need your character", 5)
-                return
-            end
-            Config.set("fly.enabled", false)
-            local ok, why = AutoBuy.start(chosen(), Config.get("buy.amount"), { open = Config.get("buy.open"), truck = Config.get("buy.truck") })
-            if not ok then
-                window:Notify("Auto Buy", why, 4)
-            end
+            begin(chosen(), Config.get("buy.amount"), Config.get("buy.open"))
         end,
     })
     local bar = Bar.new(card.Box, Create.nextOrder(), 74)
@@ -91,7 +94,34 @@ return function(window)
         Tooltip = "Sit in the driver's seat of your own empty truck, then press Purchase. The truck empties the whole shelf at once instead of box after box and comes back to where it stood. The boxes land on the nearest free ground",
     })
 
+    local extras = tab:AddCard("Extras", true)
+    extras:AddButton({
+        Text = "Buy All Blueprints",
+        Tooltip = "Buys every blueprint you do not have yet, one of each, and opens the boxes. Stop it with Stop Purchasing",
+        Callback = function()
+            local missing = Shop.blueprints()
+            if AutoBuy.running() then
+                window:Notify("Auto Buy", "Still buying", 3)
+            elseif #missing == 0 then
+                window:Notify("Auto Buy", "You already have every blueprint", 4)
+            else
+                begin(missing, 1, true)
+            end
+        end,
+    })
+    local blueprints = extras:AddLabel({ Text = "", Sub = true })
+
+    local looked = -math.huge
     local function refresh()
+        if os.clock() - looked > 2 then
+            looked = os.clock()
+            local missing, all = Shop.blueprints()
+            local cost = 0
+            for _, item in ipairs(missing) do
+                cost += item.price
+            end
+            blueprints:Set(all == 0 and "No blueprints on the shelves" or #missing == 0 and ("You have all %d"):format(all) or ("%d of %d missing, $%s"):format(#missing, all, Shop.commas(cost)))
+        end
         local running, state = AutoBuy.running(), AutoBuy.state
         purchase:SetText(running and "Stop Purchasing" or "Purchase")
         bar.Frame.Visible = running or state.total > 0
@@ -100,7 +130,7 @@ return function(window)
         end
         local count, cost, kinds = 0, 0, 0
         for _, item in ipairs(chosen()) do
-            local each = item.kind == "Blueprint" and 1 or Config.get("buy.amount")
+            local each = Config.get("buy.amount")
             kinds, count, cost = kinds + 1, count + each, cost + each * item.price
         end
         total:Set(kinds == 0 and "Nothing chosen" or ("%d %s, %d in all, $%s"):format(kinds, kinds == 1 and "kind" or "kinds", count, Shop.commas(cost)))

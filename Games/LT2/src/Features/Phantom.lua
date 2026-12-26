@@ -217,7 +217,7 @@ function Phantom.start(truck, beside)
             copy:Destroy()
         end
     end
-    self.Home = root.CFrame
+    self.Home, self.Copy = root.CFrame, copy
     return self
 end
 

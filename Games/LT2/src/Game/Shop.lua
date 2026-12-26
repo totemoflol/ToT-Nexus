@@ -10,6 +10,7 @@
     Type "Blueprint" is bought once; the ones the player has (PlayerBlueprints) are not sold to them again, the cashier says nothing.
 
         Shop.list() -> { { id, label, name, price, kind } } sorted by label; what was seen once stays in it while the shelf is empty
+        Shop.blueprints() -> the missing ones, how many there are      Shop.hasBlueprint(id)
         Shop.byLabel(label)    Shop.onShelf(id) -> model, store: a free one, or nil
         Shop.stores() -> { { model, counter, folder } }    Shop.hours(store) -> "07:00", "19:00", open now; or nil    Shop.isOpen(store)    Shop.storeName(store)
 ]]
@@ -82,7 +83,7 @@ local function storeOf(folder)
     return best
 end
 
-local function hasBlueprint(id)
+function Shop.hasBlueprint(id)
     local folder = Players.LocalPlayer:FindFirstChild("PlayerBlueprints")
     return folder ~= nil and folder:FindFirstChild(id, true) ~= nil
 end
@@ -117,7 +118,7 @@ function Shop.list()
     look()
     local list, times = {}, {}
     for _, item in pairs(known) do
-        if not (item.kind == "Blueprint" and hasBlueprint(item.id)) then
+        if item.kind ~= "Blueprint" then -- those have a button of their own: Shop.blueprints
             table.insert(list, item)
             times[item.name] = (times[item.name] or 0) + 1
         end
@@ -130,6 +131,24 @@ function Shop.list()
         return a.label:lower() < b.label:lower()
     end)
     return list
+end
+
+-- The blueprints on the shelves that the player lacks, and how many there are in all.
+function Shop.blueprints()
+    look()
+    local list, all = {}, 0
+    for _, item in pairs(known) do
+        if item.kind == "Blueprint" then
+            all += 1
+            if not Shop.hasBlueprint(item.id) then
+                table.insert(list, item)
+            end
+        end
+    end
+    table.sort(list, function(a, b)
+        return a.name .. a.id < b.name .. b.id
+    end)
+    return list, all
 end
 
 function Shop.byLabel(label)
@@ -177,7 +196,7 @@ end
 
 -- "FurnitureStore" -> "Furniture Store"
 function Shop.storeName(store)
-    return (store.model.Name:gsub("(%l)(%u)", "%1 %2"))
+    return store.model.Name == "WoodRUs" and "Wood R Us" or (store.model.Name:gsub("(%l)(%u)", "%1 %2"))
 end
 
 Shop.commas = commas
