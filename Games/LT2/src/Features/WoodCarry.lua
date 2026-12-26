@@ -4,7 +4,7 @@
 
         local carry = WoodCarry.new(body, going)        body: Features/Phantom; going() -> false once it is to end
         carry.Travel(cframe)            the character goes there, far trips up, across and down
-        carry.Take(model) -> part       the lowest piece of a log that this client may move now, or nil
+        carry.Take(model, tries) -> part        the lowest piece of a log that this client may move now, or nil; what is in reach is asked for without a trip
         carry.Keep(part, cframe, seconds)       holds that piece, and all that hangs together with it, there
         carry.Fly(part, cframe, seconds)        the same, but first up, across and down
         WoodCarry.HIGH                  studs that a trip goes up
@@ -26,6 +26,7 @@ local LEG = 0.1 -- s for one leg to arrive at the server
 local ABOVE = 9 -- studs over the wood while it is asked for
 local ARRIVE, AGAIN = 0.2, 0.1 -- s until the server knows that the character is there: the first time, and before every further ask
 local ASK, ASKS = 0.35, 8 -- s, tries
+local REACH = 15 -- studs from the character: the game hands it over from here
 
 local WoodCarry = { HIGH = HIGH }
 
@@ -50,15 +51,17 @@ function WoodCarry.new(body, going)
         return type(isnetworkowner) ~= "function" or isnetworkowner(root) == true
     end
 
-    function carry.Take(model)
+    function carry.Take(model, tries)
         local drag = ReplicatedStorage.Interaction:FindFirstChild("ClientIsDragging")
-        for try = 1, ASKS do
+        for try = 1, tries or ASKS do
             local part = Trees.lowest(model)
             if not (drag and part and model.Parent and going()) then
                 return nil
             end
-            carry.Travel(CFrame.new(part.Position + Vector3.new(0, ABOVE, 0)))
-            task.wait(try == 1 and ARRIVE or AGAIN)
+            if try > 1 or (part.Position - at).Magnitude > REACH then
+                carry.Travel(CFrame.new(part.Position + Vector3.new(0, ABOVE, 0)))
+                task.wait(try == 1 and ARRIVE or AGAIN)
+            end
             drag:FireServer(model)
             local over = os.clock() + ASK
             repeat

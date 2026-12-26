@@ -27,10 +27,13 @@ local HOLD = 0.1 -- s between two looks
 local BURN = 1.6 -- s a piece is held in the furnace; the game hands it over for 1.75
 local LONGEST = 45 -- s for one tree
 local REFUSED = 3 -- times in a row that nothing is handed over
-local TOSS = 0.15 -- s a snapped off piece is held in the furnace; it burns by itself afterwards
+local TOSS = 0.12 -- s a snapped off piece is held in the furnace; it burns by itself afterwards
 local BESIDE = 45 -- studs round the furnace where such pieces lie
-local ROUNDS = 8 -- times that is looked for them
-local SETTLE = 0.8 -- s until what was thrown in is burnt
+local LOST = -15 -- height below which a piece is falling out of the world
+local SWEEP = 90 -- s for the pieces of one tree
+local TRIES = 2 -- asks for one piece before the next one
+local OVER = 10 -- studs over the furnace, where the character waits meanwhile
+local SETTLE = 0.5 -- s until something of what was thrown in is burnt
 local PAID = 1.2 -- s until the last money is there
 
 local WoodSeller = { state = { text = "", doing = "", done = 0, total = 0 } }
@@ -99,7 +102,8 @@ end
 local function scraps(mine)
     local list = {}
     for _, model in ipairs(Trees.mine()) do
-        if not mine.before[model] and (Trees.sections(model)[1].Position - mine.furnace).Magnitude < BESIDE then
+        local at = Trees.sections(model)[1].Position
+        if not mine.before[model] and at.Y > LOST and (at - mine.furnace).Magnitude < BESIDE then
             table.insert(list, model)
         end
     end
@@ -108,7 +112,8 @@ end
 
 local function sweep(mine)
     local goal = CFrame.new(mine.furnace) * CFrame.Angles(0, 0, math.pi / 2)
-    for _ = 1, ROUNDS do
+    local over = os.clock() + SWEEP
+    while os.clock() < over do
         local list = scraps(mine)
         if #list == 0 then
             return true
@@ -117,7 +122,8 @@ local function sweep(mine)
             if not mine.going or not mine.body.Alive() then
                 return false
             end
-            local part = model.Parent and mine.carry.Take(model)
+            mine.carry.Travel(CFrame.new(mine.furnace + Vector3.new(0, OVER, 0)))
+            local part = model.Parent and mine.carry.Take(model, TRIES)
             if part then
                 mine.carry.Keep(part, goal, TOSS)
             end
