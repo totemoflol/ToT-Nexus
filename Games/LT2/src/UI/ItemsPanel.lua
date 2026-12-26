@@ -1,7 +1,7 @@
 --[[
     UI/ItemsPanel.lua
     The small panel on the screen while things are selected (Items tab): the way of selecting, Deselect, Organise, Load Truck; while something is placed its
-    width and length, Turn, Place; while things are moved Stop. Every button is big enough for a finger, with a keyboard it names its key. It can be dragged
+    width and length, Turn, Place; while a truck is chosen Double Layer; while things are moved Stop. Every button is big enough for a finger, with a keyboard it names its key. It can be dragged
     by any part of it and stays where it was put.
 
         ItemsPanel.build(window)
@@ -167,7 +167,18 @@ function ItemsPanel.build(window)
         { name = "Place", text = "Place", kind = "primary", tapped = ArrangeView.place },
         { name = "Cancel", text = "Cancel", tapped = ArrangeView.cancel },
     })
-    row(page("Truck"), { { name = "Cancel", text = "Cancel", tapped = ArrangeView.cancel } })
+    local truck = page("Truck")
+    local layers = row(truck, { {
+        name = "Double",
+        text = "Double Layer",
+        kind = function()
+            return Config.get("items.double") and "primary" or nil
+        end,
+        tapped = function()
+            Config.set("items.double", not Config.get("items.double"))
+        end,
+    } })
+    row(truck, { { name = "Cancel", text = "Cancel", tapped = ArrangeView.cancel } })
     row(page("Moving"), { { name = "Stop", text = "Stop", kind = "primary", tapped = Organiser.stop } })
 
     -- leaves selecting altogether
@@ -224,6 +235,7 @@ function ItemsPanel.build(window)
             set(last.Turn, "Turn" .. key("items.turnkey"))
         elseif now == "Truck" then
             title.Text = "Press the truck to fill"
+            set(layers.Double, Config.get("items.double") and "Double Layer: On" or "Double Layer: Off")
         else
             title.Text = ("%s  %d / %d"):format(Organiser.state.text, Organiser.state.done, Organiser.state.total)
         end
@@ -233,6 +245,9 @@ function ItemsPanel.build(window)
             Theme.restyle(entry.button)
         end
         Selection.showSheet()
+    end), Config.watch("items.double", function()
+        Theme.restyle(layers.Double.button)
+        refresh()
     end), Config.watch("items.select", refresh) }
     window.Maid:Give(function()
         for _, link in ipairs(links) do

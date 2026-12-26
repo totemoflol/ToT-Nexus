@@ -57,7 +57,19 @@ return function(window)
             say(ArrangeView.truck())
         end,
     })
-    organise:AddSlider({ Text = "Stack Above Walls", Flag = "items.higher", Min = 0, Max = 8, Step = 0.5, Tooltip = "Studs above the walls of the truck that may be filled as well. It holds while parked, but falls off when you drive wildly" })
+    organise:AddSwitch({
+        Text = "Double Layer",
+        Flag = "items.double",
+        Tooltip = "Loads trucks in two layers: the floor first, then a second one on top. Off: only one. Big things on the second layer stand above the walls and can fall off while you drive",
+    })
+    organise:AddSlider({
+        Text = "Stack Above Walls",
+        Flag = "items.higher",
+        Min = 0,
+        Max = 8,
+        Step = 0.5,
+        Tooltip = "Above 0 the truck gets as many layers as fit, up to so many studs over its walls, whatever Double Layer says. It holds while parked, but falls off when you drive wildly",
+    })
 
     if UserInputService.KeyboardEnabled then
         local keys = tab:AddCard("Keys", true)

@@ -4,7 +4,8 @@
 
         Pack.lie(size) -> turn, width, height, length        how a thing lies: as it is, or on its flat side when it would topple
         Pack.grid(groups, wide, long) -> slots, size         rows on the ground: every group its own block of wide x long, as many layers as it takes
-        Pack.bed(bed, groups, taken, higher) -> slots, left  a truck filled from the cabin backwards, layer on layer
+        Pack.bed(bed, groups, taken, layers, higher) -> slots, left  a truck filled from the cabin backwards, layer on layer
+            layers = at most so many on each other, what lies there already counted     higher > 0: as many as fit, to so many studs above the walls
             groups = { { key, count, size = Vector3 }, ... }     taken = { { least, most }, ... } what already lies in it
             slot = { key, at = CFrame (the middle of the thing's box, turned as it lies), size = Vector3 (as it lies) }, the lowest first
             grid: round the middle of the ground area, y = 0 is the ground     bed: in Bed.frame
@@ -21,6 +22,7 @@ local SPREAD = 0.2 -- the free room is shared out between them, up to this much
 local HELD = 0.4 -- studs of wall that have to stand beside a thing
 local SUPPORT = 0.8 -- share of a thing that has to stand on something
 local LEVEL = 0.06
+local RESTS = 0.3 -- the same for what lies in there already, which is never quite even
 local SLICE = 0.008 -- s of work in one frame
 
 local Pack = {}
@@ -68,15 +70,30 @@ local function share(room, size)
     return math.clamp((room - count * size) / (count + 1), GAP, SPREAD)
 end
 
-function Pack.bed(bed, groups, taken, higher)
+-- The layer of a thing that lies there already: one more than what it stands on. The wheel arches count as floor.
+local function layerOn(boxes, least, most)
+    local layer = 1
+    for _, box in ipairs(boxes) do
+        if math.abs(box.most.Y - least.Y) < RESTS and box.most.X > least.X and box.least.X < most.X and box.most.Z > least.Z and box.least.Z < most.Z then
+            layer = math.max(layer, box.layer + 1)
+        end
+    end
+    return layer
+end
+
+function Pack.bed(bed, groups, taken, layers, higher)
     local slots, left, boxes = {}, 0, {}
     for _, box in ipairs(bed.blocks) do
-        table.insert(boxes, box)
+        table.insert(boxes, { least = box.least, most = box.most, layer = 0 })
     end
-    for _, box in ipairs(taken) do
-        table.insert(boxes, box)
+    local there = table.clone(taken)
+    table.sort(there, function(a, b)
+        return a.least.Y < b.least.Y
+    end)
+    for _, box in ipairs(there) do
+        table.insert(boxes, { least = box.least, most = box.most, layer = layerOn(boxes, box.least, box.most) })
     end
-    local limit = bed.rim - HELD + higher
+    local limit = higher > 0 and bed.rim - HELD + higher or -math.huge
     local since = os.clock()
     local order = table.clone(groups)
     table.sort(order, function(a, b)
@@ -114,13 +131,14 @@ function Pack.bed(bed, groups, taken, higher)
                         if x < bed.least.X or x + wide > bed.most.X - 0.02 then
                             continue
                         end
-                        local y = bed.floor
+                        local y, layer = bed.floor, 1
                         for _, box in ipairs(boxes) do
-                            if box.most.Y > y and box.most.X > x and box.least.X < x + wide and box.most.Z > z and box.least.Z < z + long then
-                                y = box.most.Y
+                            if box.most.Y > y - LEVEL and box.most.X > x and box.least.X < x + wide and box.most.Z > z and box.least.Z < z + long then
+                                layer = box.most.Y > y + LEVEL and box.layer + 1 or math.max(layer, box.layer + 1)
+                                y = math.max(y, box.most.Y)
                             end
                         end
-                        if y > limit or best and (y > best.y - 0.01) then
+                        if layer > layers and y > limit or best and y > best.y - 0.01 then
                             continue -- not better than what was found: they come from the cabin backwards
                         end
                         local held = y == bed.floor and 1 or 0
@@ -132,7 +150,7 @@ function Pack.bed(bed, groups, taken, higher)
                             end
                         end
                         if held >= SUPPORT then
-                            best = { x = x, y = y, z = z, way = way }
+                            best = { x = x, y = y, z = z, way = way, layer = layer }
                         end
                     end
                 end
@@ -143,7 +161,7 @@ function Pack.bed(bed, groups, taken, higher)
             end
             local wide, long = best.way[2], best.way[3]
             local low = Vector3.new(best.x, best.y + LIFT, best.z)
-            table.insert(boxes, { least = low, most = low + Vector3.new(wide, h, long) })
+            table.insert(boxes, { least = low, most = low + Vector3.new(wide, h, long), layer = best.layer })
             table.insert(slots, { key = group.key, at = CFrame.new(low + Vector3.new(wide, h, long) / 2) * best.way[1], size = Vector3.new(wide, h, long) })
             if os.clock() - since > SLICE then
                 task.wait()

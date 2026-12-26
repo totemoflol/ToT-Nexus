@@ -203,8 +203,11 @@ function Organiser.load(models, vehicle)
             end
         end
     end
-    local slots, left = Pack.bed(bed, groups, taken, Config.get("items.higher"))
+    local slots, left = Pack.bed(bed, groups, taken, Config.get("items.double") and 2 or 1, Config.get("items.higher"))
     if #slots == 0 then
+        if not Config.get("items.double") and #taken > 0 then
+            return false, "No room left on its floor. Double Layer puts them on top"
+        end
         return false, "That truck is full"
     end
     local ok, why = start(finishSlots(slots, groups, function()

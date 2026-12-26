@@ -375,6 +375,16 @@ press(axes[2].Main.Position)
 SIM.press(panel.Choose.Load, TOUCH)
 SIM.run(0.3)
 SIM.check("Load Truck asks for the truck: " .. panel.Title.Text, view.mode == "truck" and panel.Truck.Visible)
+SIM.check("Double Layer is on at first", get("items.double") and panel.Truck.Double.Label.Text == "Double Layer: On")
+if PICTURE then
+    SIM.snap("truck")
+end
+SIM.press(panel.Truck.Double, TOUCH)
+SIM.run(0.3)
+SIM.check("off with a press, still asking", not get("items.double") and panel.Truck.Double.Label.Text == "Double Layer: Off" and view.mode == "truck" and panel.Truck.Double.Label.TextFits)
+SIM.press(panel.Truck.Double, TOUCH)
+SIM.run(0.3)
+SIM.check("and on again", get("items.double") and view.mode == "truck")
 look(Vector3.new(90, 50, 7), Vector3.new(90, 0, 6))
 press((C.Main.CFrame * CFrame.new(0, 1, 10)).Position)
 SIM.check("it is being loaded", organiser.running())
@@ -457,6 +467,42 @@ do
     end, 10)
     SIM.check(("stopped after %d of %d"):format(organiser.state.done, packed), not organiser.running() and organiser.state.done > 5 and organiser.state.done < packed)
     SIM.check("the load that was there stayed", (at(inA[1]) - before[inA[1]]).Magnitude < 0.01)
+    -- one layer or two: how high they stand, and what the message says with a full floor
+    local function layers(list, vehicle, seconds)
+        local fine = organiser.load(list, vehicle)
+        SIM.runUntil(function()
+            return not organiser.running()
+        end, seconds)
+        SIM.run(0.5)
+        local floor, second, above = 0, 0, 0
+        for _, model in ipairs(list) do
+            local p = vehicle.Main.CFrame:PointToObjectSpace(at(model))
+            if math.abs(p.X) < 4.7 and p.Z > 2.5 and p.Z < 20.3 then
+                floor += p.Y < 4 and 1 or 0
+                second += p.Y > 4 and p.Y < 6 and 1 or 0
+                above += p.Y > 6 and 1 or 0
+            end
+        end
+        return fine, floor, second, above
+    end
+    local empty = truck("Pickup1_Vehicle", CFrame.new(-60, 2, 60))
+    local bigs = messy("Big", BIG, Vector3.new(-30, 0, 40), Vector3.new(10, 0, 70), 30)
+    set("items.double", false)
+    local fine, floor, second, above = layers(bigs, empty, 30)
+    SIM.check(("one layer: %d on the floor, %d and %d on them"):format(floor, second, above), fine and floor >= 12 and second == 0 and above == 0)
+    local rest = {}
+    for _, model in ipairs(bigs) do
+        if (at(model) - empty.Main.Position).Magnitude > 25 then
+            table.insert(rest, model)
+        end
+    end
+    local no, full = organiser.load(rest, empty)
+    SIM.check("a full floor: " .. tostring(full), not no and full:find("Double Layer", 1, true) ~= nil)
+    set("items.double", true)
+    fine, floor, second, above = layers(rest, empty, 30)
+    SIM.check(("two layers on what is there: %d more below, %d on them, %d higher"):format(floor, second, above), fine and floor == 0 and second >= 12 and above == 0)
+    no, full = organiser.load({ item("Big", BIG, CFrame.new(-20, 1.6, 90)) }, empty)
+    SIM.check("two layers full: " .. tostring(full), not no and full == "That truck is full")
 end
 SIM.run(1)
 set("items.select", false)
