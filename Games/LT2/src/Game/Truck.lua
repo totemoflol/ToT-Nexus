@@ -40,7 +40,22 @@ local function hitched(model)
     return false
 end
 
-local function build(model, seat)
+-- Everything loose that might lie in or against a truck: { item, part, position }.
+local function things()
+    local list = {}
+    for _, name in ipairs({ "PlayerModels", "LogModels" }) do
+        local folder = Workspace:FindFirstChild(name)
+        for _, item in ipairs(folder and folder:GetChildren() or {}) do
+            local part = item:FindFirstChild("Main") or item:FindFirstChild("WoodSection")
+            if part and part:IsA("BasePart") and not part.Anchored then
+                table.insert(list, { item = item, position = part.Position })
+            end
+        end
+    end
+    return list
+end
+
+local function build(model, seat, all)
     if hitched(model) then
         return nil, "Unhitch the trailer first"
     end
@@ -56,15 +71,11 @@ local function build(model, seat)
             least, most = least:Min(at.Position - half), most:Max(at.Position + half)
         end
     end
-    local items, logs = Workspace:FindFirstChild("PlayerModels"), Workspace:FindFirstChild("LogModels")
-    local all = items and items:GetChildren() or {}
-    for _, log in ipairs(logs and logs:GetChildren() or {}) do
-        table.insert(all, log)
-    end
-    for _, item in ipairs(all) do -- it is turned over: a load would be lost
-        local part = item ~= model and (item:FindFirstChild("Main") or item:FindFirstChild("WoodSection"))
-        if part and part:IsA("BasePart") and not part.Anchored then
-            local at = pivot:PointToObjectSpace(part.Position)
+    local reach = (most - least).Magnitude
+    for _, thing in ipairs(all or things()) do -- it is turned over: a load would be lost
+        local item = thing.item
+        if item ~= model and (thing.position - pivot.Position).Magnitude < reach then
+            local at = pivot:PointToObjectSpace(thing.position)
             if at.X > least.X and at.X < most.X and at.Z > least.Z and at.Z < most.Z and at.Y > 0.5 and at.Y < most.Y + 6 then
                 return nil, "Empty the truck first, it is turned over on the way"
             elseif at.X > least.X - TIGHT and at.X < most.X + TIGHT and at.Z > least.Z - TIGHT and at.Z < most.Z + TIGHT and at.Y < most.Y and not item:FindFirstChild("DriveSeat") then
@@ -144,6 +155,7 @@ end
 
 -- One of the player's own, not `but`, that can be used without anybody sitting in it yet: empty, upright, at rest, nobody in it, and with nothing over or against it. Those that
 -- stand alone come first.
+local latest = nil -- the truck that was used last
 function Truck.find(from, but)
     if type(isnetworkowner) ~= "function" then
         return nil
@@ -156,12 +168,14 @@ function Truck.find(from, but)
             table.insert(found, { model = model, seat = seat, away = (main.Position - from).Magnitude })
         end
     end
-    table.sort(found, function(a, b)
-        return a.away < b.away
+    table.sort(found, function(a, b) -- the one of last time first
+        local x, y = a.model == latest, b.model == latest
+        return x and not y or x == y and a.away < b.away
     end)
+    local all = things()
     local second = nil
     for index, one in ipairs(found) do
-        local truck = build(one.model, one.seat)
+        local truck = build(one.model, one.seat, all)
         if truck then
             local half = (truck.most - truck.least) / 2
             local look = truck.home.LookVector * Vector3.new(1, 0, 1)
@@ -169,12 +183,13 @@ function Truck.find(from, but)
             local middle = truck.home * truck.middle + Vector3.new(0, HIGH / 2 + 1, 0)
             local alone = clearIn(CFrame.lookAt(middle, middle + look), Vector3.new((half.X + ALONE) * 2, HIGH + half.Y * 2, (half.Z + ALONE) * 2), ignore)
             if alone then
+                latest = one.model
                 return truck
             elseif not second and lifts(one.model, ignore) then
                 second = truck
             end
         end
-        if index % 4 == 0 then
+        if index % 8 == 0 then
             task.wait()
         end
     end
