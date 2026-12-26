@@ -397,6 +397,12 @@ do
     Lighting.OutdoorAmbient = Color3.fromRGB(40, 40, 70) -- the game writes on
     SIM.run(0.3)
     SIM.check("full bright, also when the game writes its own light again", lit and Lighting.OutdoorAmbient.R > 0.6 and Lighting.ClockTime == 20)
+    Lighting.OutdoorAmbient = Color3.fromRGB(230, 230, 240) -- midday
+    SIM.run(0.3)
+    local noon = Lighting.OutdoorAmbient.R
+    Lighting.OutdoorAmbient = Color3.fromRGB(40, 40, 70)
+    SIM.run(0.3)
+    SIM.check(("midday is not made darker (%.2f), and night is bright again (%.2f)"):format(noon, Lighting.OutdoorAmbient.R), noon > 0.89 and Lighting.OutdoorAmbient.R > 0.69 and Lighting.OutdoorAmbient.R < 0.71)
     set("game.fullbright", false)
     SIM.run(0.3)
     SIM.check("off: the game's light, its latest", math.abs(Lighting.OutdoorAmbient.R - 40 / 255) < 0.01 and math.abs(Lighting.Ambient.R - 25 / 255) < 0.01 and Lighting.GlobalShadows and math.abs(Lighting.Brightness - 0.8) < 0.01)

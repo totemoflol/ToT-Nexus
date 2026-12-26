@@ -58,6 +58,19 @@ local function hold(object, property, value)
     entry.ours = object[property] -- as the engine rounds it
 end
 
+-- The brighter of the two: outside by day the game is brighter than ours already (live).
+local function brighter(property, value)
+    local entry = held[Lighting] and held[Lighting][property]
+    local now = Lighting[property]
+    local theirs = entry and same(now, entry.ours) and entry.game or now
+    if type(value) == "number" then
+        return math.max(value, theirs)
+    elseif typeof(value) == "Color3" then
+        return Color3.new(math.max(value.R, theirs.R), math.max(value.G, theirs.G), math.max(value.B, theirs.B))
+    end
+    return value
+end
+
 local function choose(object, property, value)
     if value ~= nil then
         hold(object, property, value)
@@ -74,7 +87,7 @@ local function step()
     local bright = Config.get("game.fullbright")
     for property, value in pairs(BRIGHT) do
         if bright then
-            hold(Lighting, property, value)
+            hold(Lighting, property, brighter(property, value))
         else
             release(Lighting, property)
         end
