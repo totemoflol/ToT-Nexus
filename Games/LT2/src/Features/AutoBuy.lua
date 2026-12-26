@@ -32,6 +32,8 @@ local Workspace = game:GetService("Workspace")
 local ROUND, TRUCK_ROUND = 24, 60 -- boxes at a time
 local FILL = 8 -- s of laying down
 local SWEEP = 0.7 -- s for the goods under the truck to be this client's (0.25 to 0.35, live)
+local FIRST = 2 -- s when it gets nothing at all yet: the first time after a long way took over 0.7 (live)
+local MORE = 0.15 -- s without another one, when it has some
 local KEPT = 1.4 -- s of going round the shelves: what the truck got hold of is lost 1.6 to 2.1 s after it left
 local ASIDE = 50 -- studs over the counter that the truck waits while it is paid: right over it the furniture shop's cashier says nothing (live)
 local REACH = 9 -- studs round the middle of the truck that it is waited for
@@ -257,21 +259,20 @@ local function pay(mine, store, round)
         if left == 0 or not mine.going then
             return
         end
-        local before = left
+        local before, count = left, 1
         local result, text = Cashier.turn(store, function(prompt) -- never more than what we put there
-            local count, cost = readPrompt(prompt)
+            local cost
+            count, cost = readPrompt(prompt)
             return cost ~= nil and count <= left and cost <= owed
         end)
         if result == "sold" then
             local seen = os.clock() + 1.5
-            repeat
+            repeat -- they become the player's one after the other, over a frame or two
                 left = markSold(mine, round)
-                if left == before then
+                if left > before - count then
                     task.wait()
                 end
-            until left < before or os.clock() > seen
-            task.wait() -- the rest of them
-            markSold(mine, round)
+            until left <= before - count or os.clock() > seen
         elseif result == "money" then
             finish(mine, "Out of money")
             return
@@ -383,22 +384,26 @@ local function sweep(mine, owed)
             end
             local at = first.part.Position
             mine.body.Put(Truck.above(mine.truck, Vector3.new(at.X, top, at.Z)))
-            local deadline, held = os.clock() + SWEEP, 0
+            local since, held, changed = os.clock(), 0, os.clock()
             repeat
                 task.wait()
-                held = 0
+                local now = 0
                 for _, entry in ipairs(near) do
-                    held += Items.held(entry.model) and 1 or 0
+                    now += Items.held(entry.model) and 1 or 0
                 end
-            until held == #near or os.clock() > deadline
+                if now ~= held then
+                    held, changed = now, os.clock()
+                end
+            until held == #near or held > 0 and os.clock() - changed > MORE or os.clock() - since > (#got > 0 and SWEEP or FIRST)
             for index = #open, 1, -1 do
                 local entry = open[index]
                 if table.find(near, entry) or Items.held(entry.model) then
                     table.remove(open, index)
                     if Items.held(entry.model) then
                         table.insert(got, entry)
+                        mine.over = Vector3.new(at.X, top, at.Z)
                     else
-                        mine.skip[entry.model] = os.clock() + 5
+                        mine.skip[entry.model] = os.clock() + 1
                     end
                 end
             end
@@ -598,6 +603,9 @@ local function byTruck(mine)
             layDown(mine, store, round)
         end
         if #round == 0 then
+            if why == "empty" and mine.over then
+                mine.body.Put(Truck.above(mine.truck, mine.over)) -- there already when the shelf fills up
+            end
             idle(mine, why, shut)
             if mine.going then
                 store, round, why, shut = sweep(mine, 0)
