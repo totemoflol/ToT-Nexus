@@ -293,6 +293,10 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
         SIM.press(button("Purchase"), TOUCH)
         SIM.run(0.5)
         SIM.check("a loaded truck: nothing happens", not hub.AutoBuy.running())
+        cargo.WoodSection.CFrame = CFrame.new(20, 1, 5)
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.5)
+        SIM.check("a load beside the truck: nothing happens", not hub.AutoBuy.running() and main.Position == Vector3.new(0, 2, 0))
         cargo:Destroy()
         local since, last = {}, {}
         game:GetService("RunService").Heartbeat:Connect(function()

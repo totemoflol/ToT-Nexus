@@ -88,7 +88,7 @@ return function(window)
     options:AddSwitch({
         Text = "Truck Buy",
         Flag = "buy.truck",
-        Tooltip = "Sit in the driver's seat of your own empty truck, then press Purchase. The truck empties the whole shelf at once instead of box after box and comes back to where it stood. The boxes land beside it",
+        Tooltip = "Sit in the driver's seat of your own empty truck, parked away from other loads and loose items, then press Purchase. The truck empties the whole shelf at once instead of box after box and comes back to where it stood. The boxes land beside it",
     })
 
     local function refresh()
