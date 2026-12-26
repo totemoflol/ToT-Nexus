@@ -15,12 +15,22 @@
 
     Used by Autofarm and Puffshrooms: threat(field) is cheap enough to ask while
     walking, fight(field, continue) does the fighting.
+
+    Experimental (test build only, Configuration/Beta; owner 2026-12-26: "sometimes the mobs get stuck, reenter field after
+    20s if the mobs dont die ... or just check if its getting hit"):
+      Re-enter When A Mob Is Stuck (combat.unstickmobs): a fight that is UNSTICK_AFTER old while no bug lost health for
+        NO_HITS (it is not being hit, so it is not a slow kill of a weak hive) flies out of the field, OUT studs beyond its edge
+        on the far side from the bug, and back to the middle (MobAvoidance.reenter), at most UNSTICK_TRIES times a fight;
+        only then does the old rule leave a bug that cannot reach the player alone.
+      Stay For Drops (combat.staydrops): after the fight the tokens lying where the bugs went are picked up (Features/Combat/Loot).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
+local Pace = require("Core/Pace")
+local Loot = require("Features/Combat/Loot")
 local FarmState = require("Features/Farming/FarmState")
 local Safety = require("Features/Farming/Safety")
 local Bugs = require("Game/Bugs")
@@ -46,6 +56,11 @@ local STALLED = 15 -- seconds with no bug in REACH and none losing health: nothi
 local CHECK_EVERY = 0.2
 local OVER = 25 -- studs up for a flight that would otherwise go through a mob
 local TOUCH = 14 -- a flight passing this close to a mob (on the ground plane) goes through it
+local UNSTICK_AFTER = 20 -- s of a fight without the bugs dying...
+local NO_HITS = 6 -- ...and this long without any of them losing health: stuck, out of the field and back in
+local UNSTICK_TRIES = 2 -- times a fight
+local OUT = 45 -- studs beyond the edge of the field
+local OUT_WAIT = 3 -- s out there, for the bug to go back or away
 
 local tooStrong = {} -- monster name -> { untilTime, bees }
 local lastCheck, lastField, lastAnswer = -math.huge, nil, false
@@ -184,6 +199,39 @@ function MobAvoidance.flyToMiddle(field, continue, label)
     return fly(spot, { label = label })
 end
 
+--[[
+    Out of `field` and back in: OUT studs beyond its edge on the far side from the bugs at `mobs` (list of Vector3), a moment
+    there, then the middle again (a stuck bug goes back to its spawn or comes out anew). Returns what flyToMiddle does.
+]]
+function MobAvoidance.reenter(field, mobs, continue)
+    local centre, size = Fields.center(field), Fields.size(field)
+    if not centre then
+        return false, "no field"
+    end
+    local sum = Vector3.zero
+    for _, at in ipairs(mobs or {}) do
+        sum += at
+    end
+    local from = #(mobs or {}) > 0 and sum / #mobs or centre
+    local away = Vector3.new(centre.X - from.X, 0, centre.Z - from.Z)
+    away = away.Magnitude > 1 and away.Unit or Vector3.new(1, 0, 0)
+    local reach = (size and math.max(size.X, size.Z) / 2 or 40) + OUT
+    local ok, reason = Movement.to(centre + away * reach + Vector3.new(0, 3, 0), {
+        mode = "Tween",
+        tolerance = 8,
+        shouldContinue = continue,
+        label = "out of " .. field,
+    })
+    if not ok then
+        return false, reason
+    end
+    local left = Pace.clock()
+    while Pace.clock() - left < OUT_WAIT and continue() do
+        task.wait(0.2)
+    end
+    return MobAvoidance.flyToMiddle(field, continue, "back into " .. field)
+end
+
 -- The bug won: leaves `field` and flies to a safer one. False when there is none (or Leave
 -- Dangerous Fields is off).
 local function escape(field, name, continue)
@@ -233,6 +281,16 @@ local function fightIn(field, continue)
     local health, count = healthOf(threats), #threats
     local cornered = false -- nowhere safer to go: keep fighting
     local last = threats[1] and threats[1].Name or "the bug"
+    local unstick = Config.get("combat.unstickmobs") == true -- experimental: off in the normal build
+    local tries, roundStart, lastHit = 0, os.clock(), os.clock() -- this round of the fight, the last time a bug lost health
+    local hitAtAll = false -- a bug that only went away (never hit) left nothing to pick up
+    local seenAt = {} -- bug -> where it was last seen: the drops lie there
+    local function remember(list)
+        for _, monster in ipairs(list) do
+            seenAt[monster] = Monsters.position(monster) or seenAt[monster]
+        end
+    end
+    remember(threats)
     while #threats > 0 and continue() and Config.get("combat.avoidmobs") and Player.alive() do
         last = threats[1].Name
         local chaser = chasing(threats)
@@ -244,7 +302,19 @@ local function fightIn(field, continue)
                 return
             end
             cornered = true
-        elseif os.clock() - lastReach > STALLED and (tooLong or os.clock() - lastProgress > STALLED) then
+        elseif unstick and tries < UNSTICK_TRIES and os.clock() - roundStart >= UNSTICK_AFTER and os.clock() - lastHit >= NO_HITS then
+            tries += 1
+            Dodge.stop(state)
+            Logger.info(("Field mobs: %s has not died in %d s and took no hit for %d s: out of %s and back in (%d of %d)"):format(
+                last, UNSTICK_AFTER, NO_HITS, field, tries, UNSTICK_TRIES))
+            MobAvoidance.reenter(field, positions(threats), continue)
+            threats = MobAvoidance.threats(field)
+            remember(threats)
+            -- not lastReach: a bug that never got at the player still has not, and the rule for lost fights reads it
+            roundStart, lastHit, lastProgress = os.clock(), os.clock(), os.clock()
+            health, count = healthOf(threats), #threats
+        elseif (not unstick or tries >= UNSTICK_TRIES) and os.clock() - lastReach > STALLED
+            and (tooLong or os.clock() - lastProgress > STALLED) then
             for _, monster in ipairs(threats) do
                 tooStrong[monster.Name] = { untilTime = os.clock() + TOO_STRONG_SECONDS, bees = Hive.beeCount() }
             end
@@ -264,12 +334,28 @@ local function fightIn(field, continue)
             if now < health or #threats ~= count then
                 lastProgress = lastLook
             end
+            if now < health or #threats < count then
+                lastHit = lastLook
+            end
+            if now < health then
+                hitAtAll = true
+            end
             health, count = now, #threats
+            remember(threats)
         end
     end
     Dodge.stop(state)
     if not Player.alive() then
         Logger.warn(("Field mobs: died fighting %s in %s"):format(last, field))
+    elseif #threats == 0 and hitAtAll and Config.get("combat.staydrops") == true and continue() then
+        local spots = {}
+        for _, at in pairs(seenAt) do
+            table.insert(spots, at)
+        end
+        local picked = Loot.collect(continue, spots, Loot.STAY)
+        if picked > 0 then
+            Logger.info(("Field mobs: picked up %d drops after %s"):format(picked, last))
+        end
     end
     lastCheck = -math.huge
 end

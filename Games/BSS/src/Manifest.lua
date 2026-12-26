@@ -30,6 +30,7 @@ return {
     "Features/Combat/BugRun",
     "Features/Combat/FightItems",
     "Features/Combat/Hunter",
+    "Features/Combat/Loot",
     "Features/Combat/MobAvoidance",
     "Features/Combat/Puffshrooms",
     "Features/Combat/RoboChallenge",

@@ -269,6 +269,70 @@ function SCENES.standoff()
     SIM.check("pollen is collected again", SIM.require("Game/Player").pollen() > bag)
 end
 
+-- Experimental (owner 2026-12-26): a mob that has not died after 20 s and takes no hits is stuck: out of the field and back in;
+-- one that is being hit, however slowly, is fought on; after a kill the drops are picked up. Test build only: the normal build
+-- (run without BETA) has to behave as before.
+function SCENES.stuckmob()
+    local beta = SIM.require("Configuration/Beta").isBeta()
+    local field = world.fields["Sunflower Field"]
+    local middle = Vector3.new(field[1], field[2] + 3, field[3])
+    SIM.run(20) -- until the farmer is there
+    world.digRate = 0 -- a full bag may not be what ends a fight
+    world.stats.Pollen = 0
+    SIM.settings("combat.avoidmobs=true")
+    -- stuck: stands at the edge, out of reach, and the bees never hit it
+    local wolf = world.monster("Werewolf (Lvl 7)", middle + Vector3.new(28, 0, 0), { hp = 9000, still = true })
+    local farthest = 0
+    local worldStep = SIM.world
+    SIM.world = function(dt)
+        worldStep(dt)
+        local at = world.charPos()
+        if at then
+            farthest = math.max(farthest, Vector3.new(at.X - middle.X, 0, at.Z - middle.Z).Magnitude)
+        end
+    end
+    play(95)
+    local out1, out2 = SIM.logged("back in (1 of 2)"), SIM.logged("back in (2 of 2)")
+    if beta then
+        SIM.check("a stuck mob: out of the field and back in, twice", out1 ~= nil and out2 ~= nil)
+        SIM.check(("the character really left the field (%.0f studs from the middle)"):format(farthest), farthest > 60)
+        SIM.check("then it is left alone as before", SIM.logged("cannot reach you") ~= nil)
+        SIM.check("not before the 20 s", out1 == nil or out1.t - 120 >= 19)
+    else
+        SIM.check("the normal build does not go out and back in", out1 == nil)
+        SIM.check("and leaves it alone as before", SIM.logged("cannot reach you") ~= nil)
+    end
+    -- slow but being hit: a weak hive's kill that takes a minute (the bees take 25 a second); the stuck one wanders off first
+    wolf.root.p.CFrame = CFrame.new(5000, 5, 5000)
+    play(5)
+    local kills = world.kills or 0
+    local bug = world.monster("Ladybug (Lvl 1)", middle + Vector3.new(-12, 0, 6), { hp = 1500, speed = 6, hit = 2 })
+    for _ = 1, 9 do
+        play(10)
+        if DEBUG_SCENE then
+            local at = world.charPos()
+            local hp = bug.hum.p.Health
+            local mp = bug.root.p.CFrame and bug.root.p.CFrame.Position
+            SIM.print(("DBG t=%.0f hp=%.0f char=%s bug=%s status=%s"):format(NOW, hp or -1, tostring(at), tostring(mp), SIM.require("Features/Runner").status()))
+        end
+    end
+    SIM.check("the slow kill is done", (world.kills or 0) > kills)
+    local again = false
+    for _, entry in ipairs(LOGS) do
+        if entry.t > 120 + 95 and tostring(entry.text):find("back in (", 1, true) then
+            again = true
+        end
+    end
+    SIM.check("a mob that is being hit is never left for the trip out", not again)
+    local picked = SIM.logged("drops after")
+    if beta then
+        SIM.check("the drops are picked up after the kill", picked ~= nil)
+    else
+        SIM.check("the normal build does not stay for them", picked == nil)
+    end
+    SIM.check("no death", (world.deaths or 0) == 0)
+end
+
 -- The features that stood in the tabs as " !" until 2026-12-23. The game's side of each is a
 -- stand-in written from its decompiled scripts: these scenes test Atlas X's rules, not the game.
 

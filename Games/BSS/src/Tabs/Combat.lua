@@ -101,6 +101,18 @@ return function(window)
                 Flag = "autofarm.leavedanger",
                 Tooltip = "When a mob is winning, fly to a safer field, heal for a minute and come back. Dying never closes a field. The Mountain Top Field is always left while the Mondo Chick is up, and any field with a Vicious Bee that hurts you, unless you hunt them",
             })
+            page:AddSwitch({
+                Text = "Re-enter When A Mob Is Stuck",
+                Flag = "combat.unstickmobs",
+                Experimental = "Re-enter When A Mob Is Stuck",
+                Tooltip = "A mob that has not died after 20 s and has taken no hit for 6 s is stuck: fly out of the field and back in, twice at most. A mob that is still being hit is only slow to kill (a weak hive) and is fought on. Also for Hunt Field Mobs",
+            })
+            page:AddSwitch({
+                Text = "Stay For Drops",
+                Flag = "combat.staydrops",
+                Experimental = "Stay For Drops",
+                Tooltip = "After every kill, stay and pick up all the tokens the mob dropped before going on (up to 15 s). Also for Hunt Field Mobs",
+            })
         end,
     })
     -- Beside each mob: how many of its spawners are ready, the time left, or the bees needed.
@@ -133,6 +145,18 @@ return function(window)
                 end,
             })
             page:AddSwitch({ Text = "Collect Drops", Flag = "combat.bugloot", Tooltip = "After killing a mob, pick up the tokens lying where it died" })
+            page:AddSwitch({
+                Text = "Re-enter When A Mob Is Stuck",
+                Flag = "combat.unstickmobs",
+                Experimental = "Re-enter When A Mob Is Stuck",
+                Tooltip = "A mob that has not died after 20 s and has taken no hit for 6 s is stuck: fly out of the field and back in, twice at most. A mob that is still being hit is only slow to kill (a weak hive) and is fought on. Also for Hunt Field Mobs",
+            })
+            page:AddSwitch({
+                Text = "Stay For Drops",
+                Flag = "combat.staydrops",
+                Experimental = "Stay For Drops",
+                Tooltip = "After every kill, stay and pick up all the tokens the mob dropped before going on (up to 15 s). Also for Hunt Field Mobs",
+            })
             page:Loop("ui.bugtimers", 1, function()
                 local bees = Hive.beeCount()
                 for typeName, switch in pairs(switches) do
