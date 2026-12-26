@@ -140,17 +140,21 @@ function Phantom.start(truck, beside)
     local last = copyRoot and copyRoot.CFrame
     local function free()
         if (copyRoot.Position - last.Position).Magnitude > LEAP then
+            local tied = false
             for _, part in ipairs(copy:GetDescendants()) do
                 if part:IsA("BasePart") then
                     for _, joint in ipairs(part:GetJoints()) do
                         if not joint:IsDescendantOf(copy) or joint.Name == "RightGrip" then
                             joint:Destroy()
+                            tied = true
                         end
                     end
                 end
             end
-            copyRoot.CFrame = last
-            copyRoot.AssemblyLinearVelocity = Vector3.zero
+            if tied then
+                copyRoot.CFrame = last
+                copyRoot.AssemblyLinearVelocity = Vector3.zero
+            end
         end
         last = copyRoot.CFrame
     end

@@ -123,6 +123,9 @@ end)
 M("GetConnectedParts", function(self) -- nothing is welded here
     return { self }
 end)
+M("GetJoints", function()
+    return {}
+end)
 M("GetTouchingParts", function()
     return {}
 end)
