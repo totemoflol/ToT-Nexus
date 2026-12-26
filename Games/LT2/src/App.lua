@@ -348,6 +348,9 @@ return function(launcher)
     WoodSeller.OnEnd = function(state, text)
         window:Notify("Wood", ("%d of %d sold for $%s%s"):format(state.done, state.total, Shop.commas(state.spent), text ~= "Done" and ". " .. text or ""), 7)
     end
+    WoodFarm.OnFoot = function()
+        window:Notify("Autofarm", "None of your trucks can be used, so it works on foot, which is slower. Park an empty one a little apart from the others, then start again", 10)
+    end
     WoodFarm.OnEnd = function(state, text)
         if not app.farmOn then
             window:Notify("Autofarm", ("%s sold for $%s%s"):format(state.count, Shop.commas(state.spent), text ~= "Stopped" and ". " .. text or ""), 8)

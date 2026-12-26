@@ -8,7 +8,8 @@
         WoodFarm.perHour()    WoodFarm.uptime()  of this run, or of the last one
         WoodFarm.history() -> money made in each of the last BARS minutes, oldest first, the last one still growing
         WoodFarm.offers() -> { { name, worth, seconds }, ... }    the best tree of each kind right now, the most money a second first
-        WoodFarm.OnEnd = function(state, text)   WoodFarm.unload()
+        WoodFarm.OnEnd = function(state, text)   WoodFarm.OnFoot = function()      wanted a truck, but none can be used
+        WoodFarm.unload()
 
     Measured live 2026-12-26 with the Many Axe and a Pickup1:
     - the character can swing its axe in the driver's seat, and a tree that falls beside the truck is this client's after 0.35 s, all of it
@@ -600,8 +601,11 @@ function WoodFarm.start()
                     mine.truck = truck
                     withTruck(mine)
                     return
+                elseif mine.going and WoodFarm.OnFoot then
+                    WoodFarm.OnFoot()
                 end
             end
+            state.text = "Farming wood on foot"
             onFoot(mine)
         end, debug.traceback)
         if not ok then
@@ -635,7 +639,7 @@ function WoodFarm.start()
 end
 
 function WoodFarm.unload()
-    WoodFarm.OnEnd = nil
+    WoodFarm.OnEnd, WoodFarm.OnFoot = nil, nil
     if run then
         run.going = false
         run.body.Stop()
