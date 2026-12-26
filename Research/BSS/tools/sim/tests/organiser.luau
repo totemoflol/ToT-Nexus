@@ -247,6 +247,28 @@ if HAUL then -- only this: a pile to an empty place with a truck: the one the pl
         if not AUTO then
             recOf(human).p.SeatPart = seat
         end
+        if STOPIT then -- hundreds of things that the truck cannot come down to: Stop has to work in the middle of looking for a way
+            local many = messy("White", SMALL, Vector3.new(-160, 0, -160), Vector3.new(-110, 0, -110), 250)
+            local lid = SIM.w.mk("Model", { Name = "Theirs" }, workspace.PlayerModels)
+            SIM.w.mk("Part", { Name = "Main", Position = Vector3.new(-135, 30, -135), Size = Vector3.new(120, 1, 120) }, lid)
+            SIM.w.mk("VehicleSeat", { Name = "DriveSeat", Position = Vector3.new(-135, 32, -135), Size = Vector3.new(2, 1, 2) }, lid)
+            SIM.check("it starts", organiser.place(organiser.plan(many), CFrame.new(0, 0, 160)))
+            SIM.runUntil(function()
+                return recOf(human).p.SeatPart == seat
+            end, 10)
+            for _ = 1, 8 do -- a look round takes longer than a frame in the game: the clock here does not count the work, so the frames are long
+                SIM.step(0.15)
+            end
+            SIM.check("it is looking for a way", organiser.running() and recOf(human).p.SeatPart == seat)
+            local pressed = os.clock()
+            organiser.stop()
+            repeat
+                SIM.step(0.15)
+            until not organiser.running() or os.clock() - pressed > 45
+            SIM.check(("stopped after %.1f s"):format(os.clock() - pressed), not organiser.running() and os.clock() - pressed < 5)
+            SIM.check("the truck is back exactly, nobody in it", (mine:GetPivot().Position - home.Position).Magnitude < 0.001 and recOf(human).p.SeatPart == nil)
+            return
+        end
         local fixed = { [parked] = parked:GetPivot(), [A] = A:GetPivot(), [B] = B:GetPivot() }
         local began, brought = os.clock(), nil
         ok, why = organiser.place(organiser.plan(list), CFrame.new(0, 0, 160))

@@ -23,6 +23,7 @@ local FIRST, SWEEP, MORE = 2, 0.8, 0.15 -- s to get hold of the first things at 
 local KEEP = 0.3 -- s that they are held at their places
 local MINE = 2.6 -- s until the server has them back: only then it is certain where they are
 local ROUNDS = 3
+local SEARCH = 4 -- s of looking for a next spot: with hundreds of things and no way down it went on for minutes, deaf to Stop (owner, live). The rest is brought by hand
 local TRIES = 2 -- for one thing in one round
 
 local TruckCarry = {}
@@ -81,7 +82,8 @@ function TruckCarry.run(body, truck, slots, pool, watch, leave)
 
     -- Goes to the next spot: at the edge of what is left, there with the most under it.
     local function best(tried)
-        while true do
+        local till = os.clock() + SEARCH
+        while going() and os.clock() < till do
             local first, near, at = nil, false, pilot.At()
             for index = #open, 1, -1 do
                 local entry = open[index]
@@ -116,7 +118,13 @@ function TruckCarry.run(body, truck, slots, pool, watch, leave)
             table.sort(spots, function(a, b)
                 return a.count > b.count
             end)
-            for _, one in ipairs(spots) do
+            for index, one in ipairs(spots) do
+                if index % 8 == 0 then
+                    task.wait()
+                end
+                if not going() or os.clock() > till then
+                    return nil
+                end
                 local spot = above(one.x, one.z)
                 if spot and pilot.Over(spot) then
                     return spot
@@ -125,6 +133,7 @@ function TruckCarry.run(body, truck, slots, pool, watch, leave)
             tried[first] = TRIES
             task.wait()
         end
+        return nil
     end
 
     local function free(slot, near)

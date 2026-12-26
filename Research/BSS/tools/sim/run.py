@@ -178,7 +178,7 @@ def whole_round():
     jobs += [('shopping', case, False) for case in ('', 'OPEN = true', 'MANY = true', 'MANY, REFILL, HUNDREDS = true, 0.8, 300', 'MANY, REFILL, HUNDREDS, BIG = true, 0.8, 60, true', 'PACE = 0.4', 'TRUCK = true', 'MENDS = true', 'UNBOX = true', 'UNBOX, TRUCK = true, true', 'UNBOX, TRUCK, HOLES = true, true, true', 'PLACE = true', 'PLACE, OPEN = true, true', 'PLACE, TOUCH, VIEWX, VIEWY = true, true, 844, 390',
                                                  'TOUCH, VIEWX, VIEWY = true, 844, 390')]
     jobs += [('organiser', '', False), ('organiser', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False),
-             ('organiser', 'HAUL = true', False), ('organiser', 'HAUL, AUTO = true, true', False), ('organiser', 'LAG = 0.35', False),
+             ('organiser', 'HAUL = true', False), ('organiser', 'HAUL, AUTO = true, true', False), ('organiser', 'HAUL, AUTO, STOPIT = true, true, true', False), ('organiser', 'LAG = 0.35', False),
              ('woodfarm', '', False), ('woodfarm', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False), ('woodfarm', 'FOOT = true', False), ('woodfarm', 'QUICK = true', False)]
     jobs += [('woodcutter', '', False), ('woodcutter', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False)]
     jobs += [('vehicle', '', False), ('vehicle', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False)]
