@@ -30,7 +30,8 @@ local BESIDE, LOWEST, HIGHEST = 11, 7.5, 12 -- studs from it, across and up, tha
 local HOP = 0.05 -- s until the server knows where the character is
 local GRAB = 1.2 -- s
 local SURE = 0.1 -- s for a move to arrive for certain
-local HOLD, HOLD_STEP, HOLD_MOST = 0.06, 0.015, 0.15 -- s a thing is kept before the next one is asked for; longer while too many jump back
+local HOLD, HOLD_STEP, HOLD_MOST = 0.065, 0.015, 0.15 -- s a thing is kept before the next one is asked for; longer while too many jump back
+local EARLY = 0.006 -- a frame that ends so little too soon counts, else a whole one more goes by
 local MANY = 0.3 -- share of them that is too many
 local KNOWN_LEAST, KNOWN_MOST, KNOWN_PINGS = 0.2, 0.7, 5 -- s after which one that jumped back is seen to have done so
 local THERE = 0.12 -- studs: it lies there already
@@ -119,7 +120,7 @@ function Carry.run(body, slots, pool, watch)
             if slot and entry.part.Parent and Items.held(entry.model) then
                 placeAt(entry, slot.frame())
             end
-        until os.clock() >= over
+        until os.clock() >= over - EARLY
     end
 
     -- Which thing goes there: one that is in the way already, else the highest and then the nearest. And what else is in the way.
