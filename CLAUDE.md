@@ -265,6 +265,14 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
     along the straight line between: it pushed 8 parked pickups by 0.2 to 1.8 studs, three things fell out of one (put back, the trucks were left as they are now). So a truck must never go through where others stand: up, across, down,
     or not at all. Truck Buy has the same danger when other trucks stand between the truck and the shop. Ask the owner before any further test with a truck.
     Offline: test `organiser` (also TOUCH), with the pickup part for part; `SIM.lens = true` gives the offline camera a real perspective.
+  - Wood tab (owner, 2026-12-26: "select a tree from a dropdown ... load a model of it in the ui ... amount slider, and a get tree button which turns into stop ... tp near the tree and hold axe and chop its root so the most of it is preserved, and
+    brought back to player, phantom mode should be on"): `Tabs/Wood.lua`, `Features/Woodcutter.lua`, `Game/Trees.lua` (its head says how trees and axes work), `UI/TreeView.lua` (ViewportFrame). Since 2.0.68.
+    The biggest tree goes first for which there is free ground, lying down, beside the player; nothing loose of anybody's may be under or beside it. Character and wood go up, across and down (90 studs up), because of the parked trucks. The swing is
+    the message of the game's own axe with its own damage and pace: never send more, never faster. GlassAxe is not used (it breaks). Only one thing has the character: `Phantom.busy()`.
+    Live (BJDHC1, Many Axe 10.2 every 1.9 s), the biggest of each, one after the other, all at the first try: Elm 2.5 s, Snowglow 2.4, Birch 4.2, Cherry 4.2, Zombie 4.3, Frost 6.5, Oak 8.5 (131 pieces), Gold 9.9, Pine 10.0, Walnut 10.4,
+    Cave Crawler 11.5, Lava 11.9, Koa 18.4 (222 pieces). Health 100 throughout, never sat down, 0 of 932 of the owner's things moved. NOT tried live: Fir, Blue Spruce, Palm, a weak axe, many at once, a phone.
+    Phantom Wood (LoneCave) is left out on purpose: it stands in the locked cave (Region_MazeCave), the one place the client bans for.
+    Offline: test `woodcutter`.
   Bans: the client only calls `Interaction.Ban` for unlocking `Region_MazeCave` parts; it kicks for a changed save slot value and when `Interaction.Ban` is removed. Also confirmed there: `workspace.Properties.*.Owner / OriginSquare`, `Player.CurrentSaveSlot`.
 - `Tabs/Gifts.lua` (owner, 2026-12-25: a temporary tab, "auto gift opener, like the previous one"): Gift Opener, the old Ball Opener (`Features/Opener.lua`, `OpenPace.lua`, `RangeView.lua`, `Game/Gifts.lua`). Off at every start except after an
   update. Own gifts; with Friends' Gifts (`opener.shared`, off by default) also those of players who gave the Interact permission: the owner has such a permission and wants it. Only the game's own answer counts:

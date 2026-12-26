@@ -70,6 +70,7 @@ local root = SIM.player.Character.HumanoidRootPart
 local human = SIM.player.Character:FindFirstChildOfClass("Humanoid")
 local count = { swings = 0, fast = 0, far = 0, bare = 0, low = 1e9 }
 local last = -9
+local carried = nil
 SIM.invoke.RemoteProxy = function(event, cut)
     local model = event and event.Parent
     if not (model and health[model]) or taken[model] then
@@ -78,6 +79,8 @@ SIM.invoke.RemoteProxy = function(event, cut)
     count.swings += 1
     if cut.tool.Parent ~= SIM.player.Character then
         count.bare += 1
+        return
+    elseif carried == cut.tool then -- in the hand while something was carried: it cuts nothing until it is drawn again
         return
     end
     local numbers = AXES[cut.tool.ToolName.Value]
@@ -119,6 +122,7 @@ SIM.invoke.RemoteProxy = function(event, cut)
 end
 local holder, path = nil, {}
 SIM.invoke.ClientIsDragging = function(model)
+    carried = SIM.player.Character:FindFirstChildOfClass("Tool")
     task.delay(0.04, function()
         holder = (root.Position - model.WoodSection.Position).Magnitude < 17 and model or nil
         local mine = holder

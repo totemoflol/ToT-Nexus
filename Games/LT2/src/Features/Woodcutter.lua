@@ -212,6 +212,7 @@ local function chop(mine, tree)
             RunService.Heartbeat:Wait()
             local model = newLog(mine, tree)
             if model then
+                human:UnequipTools() -- drawn anew at every tree: an axe that stayed in the hand while wood was carried cut nothing any more (live)
                 return model
             end
             health = human.Health
