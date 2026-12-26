@@ -25,7 +25,7 @@ local HIGH = 90 -- studs over the ground on the way
 local CORNER = 0.14 -- s at every corner: this client tells the server 15 times a second where things are, so it has been told twice by then
 local LOW = 90 -- studs that it may go low
 local SIDE = 3 -- studs free beside it where it comes down
-local ALONE, BESIDE = 3, 0.2 -- studs beside a parked one with nothing in them: best; and round each of its parts at least
+local ALONE, BESIDE = 3, 0.05 -- studs beside a parked one with nothing in them: best; and round each of its parts at least
 local CLEAR = 0.6 -- studs between the truck and what is under it
 local TIGHT = 1 -- studs round the truck with nothing loose
 
@@ -55,6 +55,30 @@ local function things()
     return list
 end
 
+-- The box round one part of a truck, measured along the truck itself: its middle there, and its size.
+local function boxOf(pivot, part)
+    local at, size = pivot:ToObjectSpace(part.CFrame), part.Size
+    local x, y, z = at.XVector, at.YVector, at.ZVector
+    return at.Position, Vector3.new(math.abs(x.X) * size.X + math.abs(y.X) * size.Y + math.abs(z.X) * size.Z, math.abs(x.Y) * size.X + math.abs(y.Y) * size.Y + math.abs(z.Y) * size.Z,
+        math.abs(x.Z) * size.X + math.abs(y.Z) * size.Y + math.abs(z.Z) * size.Z)
+end
+
+-- Whether that thing lies against it: closer than TIGHT to one of its parts. The box round all of it is wider than the truck, its doors stand out.
+local function against(model, pivot, item)
+    local look = OverlapParams.new()
+    look.FilterType = Enum.RaycastFilterType.Include
+    look.FilterDescendantsInstances = { item }
+    for _, part in ipairs(model:GetDescendants()) do
+        if part:IsA("BasePart") then
+            local at, size = boxOf(pivot, part)
+            if #Workspace:GetPartBoundsInBox(pivot * CFrame.new(at), size + Vector3.one * TIGHT * 2, look) > 0 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 local function build(model, seat, all)
     if hitched(model) then
         return nil, "Unhitch the trailer first"
@@ -78,7 +102,8 @@ local function build(model, seat, all)
             local at = pivot:PointToObjectSpace(thing.position)
             if at.X > least.X and at.X < most.X and at.Z > least.Z and at.Z < most.Z and at.Y > 0.5 and at.Y < most.Y + 6 then
                 return nil, "Empty the truck first, it is turned over on the way"
-            elseif at.X > least.X - TIGHT and at.X < most.X + TIGHT and at.Z > least.Z - TIGHT and at.Z < most.Z + TIGHT and at.Y < most.Y and not item:FindFirstChild("DriveSeat") then
+            elseif at.X > least.X - TIGHT and at.X < most.X + TIGHT and at.Z > least.Z - TIGHT and at.Z < most.Z + TIGHT and at.Y < most.Y and not item:FindFirstChild("DriveSeat")
+                and against(model, pivot, item) then
                 return nil, "Something lies against the truck, it could get thrown around. Move it away first"
             end
         end
@@ -145,11 +170,9 @@ local function lifts(model, ignore)
     local pivot = model:GetPivot()
     for _, part in ipairs(model:GetDescendants()) do
         if part:IsA("BasePart") then
-            local at, size = pivot:ToObjectSpace(part.CFrame), part.Size
-            local x, y, z = at.XVector, at.YVector, at.ZVector
-            local whole = Vector3.new(math.abs(x.X) * size.X + math.abs(y.X) * size.Y + math.abs(z.X) * size.Z, math.abs(x.Y) * size.X + math.abs(y.Y) * size.Y + math.abs(z.Y) * size.Z,
-                math.abs(x.Z) * size.X + math.abs(y.Z) * size.Y + math.abs(z.Z) * size.Z) + Vector3.one * BESIDE * 2
-            if not clearIn(pivot * CFrame.new(at.Position + Vector3.new(0, HIGH / 2, 0)), whole + Vector3.new(0, HIGH, 0), ignore) then
+            local at, whole = boxOf(pivot, part)
+            whole += Vector3.one * BESIDE * 2
+            if not clearIn(pivot * CFrame.new(at + Vector3.new(0, HIGH / 2, 0)), whole + Vector3.new(0, HIGH, 0), ignore) then
                 return false
             end
         end
