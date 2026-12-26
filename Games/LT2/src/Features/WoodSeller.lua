@@ -166,6 +166,12 @@ local function sweep(mine)
     return #scraps(mine) == 0
 end
 
+-- For Features/WoodFarm.lua: one tree into the furnace, on foot. mine: going, body, carry, furnace, before.
+function WoodSeller.burn(mine, model)
+    local sold = sell(mine, model)
+    return sweep(mine) and sold
+end
+
 local function sellPlanks(mine)
     local state, open, inside, tries, slot = mine.state, mine.planks, {}, {}, 0
     local last = mine.body.Home.Position

@@ -104,22 +104,29 @@ M("GetPivot", function(self)
     local c = (a + b) / 2
     return CF(c.X, c.Y, c.Z)
 end)
+do -- the programs share 200 locals
+local function square(frame) -- else the rounding doubles with every move
+    local right = frame.XVector.Unit
+    return CFrame.fromMatrix(frame.Position, right, (frame.YVector - right * frame.YVector:Dot(right)).Unit)
+end
 M("PivotTo", function(self, cf)
     local rec = R(self, "PivotTo")
     if isPart(rec) then
         self.CFrame = cf
         return
     end
+    cf = square(cf)
     local move = cf * METHODS.GetPivot(self):Inverse()
     for _, x in ipairs(descendantsOf(rec, {})) do
         if isPart(x) then
-            x.p.CFrame = move * cfOf(x)
+            x.p.CFrame = square(move * cfOf(x))
         end
     end
     if rec.p.PrimaryPart then -- exactly, else the rounding of a model that is moved every frame doubles each time
         recOf(rec.p.PrimaryPart).p.CFrame = cf
     end
 end)
+end
 M("GetExtentsSize", function(self)
     local a, b = modelBounds(R(self, "GetExtentsSize"))
     return b - a

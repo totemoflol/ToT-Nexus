@@ -203,6 +203,9 @@ local function work(mine)
     end
 end
 
+-- For Features/WoodFarm.lua: cuts that tree down on foot. mine: going, body, carry, name, fresh.
+Woodcutter.fell = chop
+
 function Woodcutter.start(name, amount)
     if run then
         return false, "Still getting trees"

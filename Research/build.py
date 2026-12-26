@@ -30,7 +30,7 @@ VERSION = 'Configuration/Version'
 GAMES = {
     'ACO': {'title': 'AFK Clone Obby', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Autopilot', 'Tabs/Settings']},
     'FTF': {'title': 'Flee the Facility', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Autofarm', 'Tabs/Survivor', 'Tabs/Visuals', 'Tabs/Settings']},
-    'LT2': {'title': 'Lumber Tycoon 2', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Player', 'Tabs/Game', 'Tabs/Property', 'Tabs/Buy', 'Tabs/Items', 'Tabs/Wood', 'Tabs/Vehicle', 'Tabs/Gifts', 'Tabs/Settings']},
+    'LT2': {'title': 'Lumber Tycoon 2', 'file': 'Main.lua', 'modules': ['App', 'Tabs/Home', 'Tabs/Player', 'Tabs/Game', 'Tabs/Property', 'Tabs/Buy', 'Tabs/Items', 'Tabs/Wood', 'Tabs/Autofarm', 'Tabs/Vehicle', 'Tabs/Gifts', 'Tabs/Settings']},
     'IPG': {'title': 'Idle Potato Game', 'file': 'MainScript.lua', 'modules': [
         VERSION, 'Loading/VersionWatch', 'gamedata', 'lib', 'SellTab', 'AutoTab', 'RebirthTab', 'MiscTab', 'ShopTab', 'BoostsTab',
         'SmartMacro', 'MacroTab']},

@@ -3,7 +3,7 @@
     Starts the script: settings, window, features, tabs, the look for new versions. Returns the handle that
     Main.lua keeps in getgenv().ToTLumber.
 
-        launcher = { status = function(text) end, run = Main.lua's run, update = { From, Hidden, Minimized, Select } or nil }
+        launcher = { status = function(text) end, run = Main.lua's run, update = { From, Hidden, Minimized, Select, Farm } or nil }
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -48,6 +48,7 @@ local Theme = require("UI/Theme")
 local VehiclePanel = require("UI/VehiclePanel")
 local VersionWatch = require("Loading/VersionWatch")
 local Water = require("Features/Water")
+local WoodFarm = require("Features/WoodFarm")
 local WoodPanel = require("UI/WoodPanel")
 local WoodSeller = require("Features/WoodSeller")
 local WoodWorker = require("Features/WoodWorker")
@@ -55,7 +56,7 @@ local Woodcutter = require("Features/Woodcutter")
 local World = require("Features/World")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Player", "Game", "Property", "Buy", "Items", "Wood", "Vehicle", "Gifts", "Settings" }
+local TABS = { "Home", "Player", "Game", "Property", "Buy", "Items", "Wood", "Autofarm", "Vehicle", "Gifts", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local SELECTED = 120 -- s that a selection nobody touches keeps an update waiting
@@ -136,6 +137,8 @@ return function(launcher)
             return "your trees are here"
         elseif WoodSeller.running() then
             return "your trees are sold"
+        elseif WoodFarm.running() then
+            return "the farm has put your truck back"
         elseif WoodWorker.running() then
             return "your wood is cut"
         elseif Repainter.running() then
@@ -157,15 +160,19 @@ return function(launcher)
             if app.updateNow then
                 return true
             end
+            if WoodFarm.running() then -- it never ends by itself: goes on in the new version
+                app.farmOn = true
+                WoodFarm.stop()
+            end
             local reason = busy() -- always on otherwise (owner: no switch for it)
-            if reason and not told then
+            if reason and not told and not app.farmOn then
                 told = true
                 window:Notify(Info.Name, "A new version is ready. It starts when " .. reason, 8)
             end
             return reason == nil
         end,
         Handover = function()
-            return { Hidden = not window.Visible, Minimized = window.Minimized, Select = Config.get("items.select") }
+            return { Hidden = not window.Visible, Minimized = window.Minimized, Select = Config.get("items.select"), Farm = app.farmOn }
         end,
         Again = launcher.run,
     })
@@ -184,6 +191,7 @@ return function(launcher)
         Woodcutter.unload()
         WoodSeller.unload()
         WoodWorker.unload()
+        WoodFarm.unload()
         Repainter.unload()
         PadSelect.unload()
         Driving.stop()
@@ -340,6 +348,11 @@ return function(launcher)
     WoodSeller.OnEnd = function(state, text)
         window:Notify("Wood", ("%d of %d sold for $%s%s"):format(state.done, state.total, Shop.commas(state.spent), text ~= "Done" and ". " .. text or ""), 7)
     end
+    WoodFarm.OnEnd = function(state, text)
+        if not app.farmOn then
+            window:Notify("Autofarm", ("%s sold for $%s%s"):format(state.count, Shop.commas(state.spent), text ~= "Stopped" and ". " .. text or ""), 8)
+        end
+    end
     WoodWorker.OnEnd = function(state, text)
         local did = state.mode == "Dismember" and "%d cuts made" or "%d pieces sawn into planks"
         window:Notify("Wood", did:format(state.done) .. (text ~= "Done" and ". " .. text or ""), 7)
@@ -365,6 +378,16 @@ return function(launcher)
         local what, _, kind = Activity.now()
         window:SetStatus(what, kind)
     end)
+    if update.Farm then
+        task.spawn(function()
+            for _ = 1, 10 do
+                if WoodFarm.start() then
+                    break
+                end
+                task.wait(1)
+            end
+        end)
+    end
     if update.Select then
         Config.set("items.select", true)
     end
@@ -394,6 +417,7 @@ return function(launcher)
         Woodcutter = Woodcutter,
         WoodSeller = WoodSeller,
         WoodWorker = WoodWorker,
+        WoodFarm = WoodFarm,
         TreeSelect = TreeSelect,
         Driving = Driving,
         PadSelect = PadSelect,

@@ -116,7 +116,9 @@ local function clearIn(frame, size, ignore, mine)
     for _, part in ipairs(Workspace:GetPartBoundsInBox(frame, size, look)) do
         if not part.Anchored then
             if logs and part:IsDescendantOf(logs) then
-                return false
+                if not (mine and mine[part.Parent]) then
+                    return false
+                end
             elseif items and part:IsDescendantOf(items) then
                 local model = Things.fromPart(part)
                 if not (model and mine and mine[model]) then
@@ -204,6 +206,8 @@ end
         pilot.Over(position) -> true        upside down right over that position; false: something of somebody's is in the way there, and it stays where it is
         pilot.To(pivot)                     to any pivot, high
         pilot.Home()
+        pilot.Frame()                       the pivot it was put to last
+    Truck.room(truck, pivot, mine)          nothing of anybody's (but `mine`) where it would stand there, nor over it
 ]]
 function Truck.pilot(body, truck, options)
     options = options or {}
@@ -260,7 +264,16 @@ function Truck.pilot(body, truck, options)
     function pilot.At()
         return at
     end
+    function pilot.Frame()
+        return frame
+    end
     return pilot
+end
+
+function Truck.room(truck, pivot, mine)
+    local size = truck.most - truck.least
+    local middle = pivot * truck.middle + Vector3.new(0, HIGH / 2, 0)
+    return clearIn(pivot.Rotation + middle, Vector3.new(size.X + 1, size.Y + HIGH, size.Z + 1), { truck.model, Players.LocalPlayer.Character }, mine)
 end
 
 -- Exactly as it stood, every wheel too, and at rest: between other trucks a jolt would throw their loads about (owner).

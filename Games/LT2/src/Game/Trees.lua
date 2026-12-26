@@ -4,6 +4,8 @@
 
         Trees.NAMES                     what players call them, in the order of the list
         Trees.standing(name) -> { { model, section, volume }, ... }     nobody's, the biggest first; stumps are left out
+        Trees.forest() -> all of them, every kind, unsorted: { model, section, volume, count, name }       takes a few frames
+        Trees.worth(tree) -> $ for its wood at the dropoff      Trees.swings(tree, axe) -> about how many it takes
         Trees.sections(model) -> parts          Trees.lowest(model) -> the piece with ID 1
         Trees.box(model, section) -> size, middle       the box round all of its wood, in the frame of that piece
         Trees.axe(name) -> { tool, damage, cooldown, title } or nil     the player's axe that cuts this kind fastest
@@ -40,6 +42,14 @@ local CLASSES = {
     { "Fir", "Fir" }, { "Blue Spruce", "BlueSpruce" }, { "Palm", "Palm" }, { "Frost", "Frost" }, { "Snowglow", "SnowGlow" }, { "Zombie", "GreenSwampy" },
     { "Gold", "GoldSwampy" }, { "Lava", "Volcano" }, { "Cave Crawler", "CaveCrawler" }, { "Spook", "Spooky" }, { "Sinister", "SpookyNeon" },
 }
+
+-- Measured live 2026-12-26: $ for a cubic stud of raw wood at the dropoff, and how much damage a square stud of trunk takes.
+local WORTH = {
+    Generic = { 1.4, 4 }, Oak = { 0.55, 6 }, Cherry = { 1.3, 3.5 }, Birch = { 2.2, 5 }, Walnut = { 1.1, 6 }, Koa = { 2, 5.5 }, Pine = { 3.6, 5 }, Fir = { 4.5, 5 },
+    BlueSpruce = { 10, 11.5 }, Palm = { 2.5, 3 }, SnowGlow = { 1.5, 3.3 },
+}
+local UNKNOWN = { 1.5, 8 }
+local SLICE = 0.004 -- s of looking at trees in one frame
 
 local Trees = { NAMES = {}, ready = 0 }
 local classOf, nameOf = {}, {}
@@ -123,6 +133,37 @@ local function volume(model)
         count += 1
     end
     return sum, count
+end
+
+function Trees.forest()
+    local list, since = {}, os.clock()
+    for _, region in ipairs(Workspace:GetChildren()) do
+        for _, model in ipairs(region.Name == "TreeRegion" and region:GetChildren() or {}) do
+            local kind, owner = model:FindFirstChild("TreeClass"), model:FindFirstChild("Owner")
+            local name = kind and nameOf[kind.Value]
+            if name and model:FindFirstChild("CutEvent") and not (owner and owner.Value and owner.Value ~= Players.LocalPlayer) then
+                local section = Trees.lowest(model)
+                local wood, count = volume(model)
+                if section and (count > 1 or section.Size.Y > STUMP) then
+                    table.insert(list, { model = model, section = section, volume = wood, count = count, name = name, class = kind.Value })
+                end
+            end
+            if os.clock() - since > SLICE then
+                task.wait()
+                since = os.clock()
+            end
+        end
+    end
+    return list
+end
+
+function Trees.worth(tree)
+    return tree.volume * (WORTH[tree.class] or UNKNOWN)[1]
+end
+
+function Trees.swings(tree, axe)
+    local size = tree.section.Size
+    return math.ceil(size.X * size.Z * (WORTH[tree.class] or UNKNOWN)[2] / axe.damage)
 end
 
 function Trees.standing(name)

@@ -67,6 +67,9 @@ local DEFAULTS = {
     ["wood.mode"] = "Single", -- Single, Group
     ["wood.panelplace"] = {},
     ["wood.mill"] = "All, by size", -- or the title of one sawmill
+    -- Autofarm tab (Features/WoodFarm.lua)
+    ["farm.tree"] = "Best Money", -- or one kind (Game/Trees.NAMES)
+    ["farm.fast"] = true, -- with a truck
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
     -- Vehicle tab (Features/Driving.lua, Features/Repainter.lua)
     ["vehicle.fast"] = false,
