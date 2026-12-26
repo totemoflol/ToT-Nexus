@@ -9,23 +9,38 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local AntiAfk = require("Features/AntiAfk")
-local Bring = require("Features/Bring")
+local AutoBuy = require("Features/AutoBuy")
+local BTools = require("Features/BTools")
+local Body = require("Features/Body")
+local BuyView = require("UI/BuyView")
+local Cashier = require("Game/Cashier")
 local Config = require("Configuration/ConfigManager")
+local Device = require("Core/Device")
+local DiceCleaner = require("Features/DiceCleaner")
 local Env = require("Core/Env")
+local ExpandView = require("UI/ExpandView")
+local Fly = require("Features/Fly")
+local FlyPanel = require("UI/FlyPanel")
+local HardDragger = require("Features/HardDragger")
 local Info = require("Configuration/Info")
+local Items = require("Game/Items")
 local Library = require("UI/Library")
 local Logger = require("Core/Logger")
+local Movement = require("Features/Movement")
 local Notify = require("UI/Notify")
-local OpenCounter = require("UI/OpenCounter")
 local Opener = require("Features/Opener")
 local Pacer = require("Loading/Pacer")
 local RangeView = require("Features/RangeView")
+local Stats = require("Features/Stats")
 local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
+local Util = require("Core/Util")
 local VersionWatch = require("Loading/VersionWatch")
+local Water = require("Features/Water")
+local World = require("Features/World")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Gifts", "Settings" }
+local TABS = { "Home", "Player", "Game", "Property", "Buy", "Gifts", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local State = {}
@@ -54,16 +69,23 @@ function State.set(kind, key, value)
 end
 
 local function status()
-    if not Config.get("opener.enabled") then
-        return "Ball Opener is off", "idle"
+    if AutoBuy.running() then
+        return ("Buying %d / %d"):format(AutoBuy.state.done, AutoBuy.state.total), "run"
     end
-    local stats = Opener.stats
-    return ("Opening: %d ready, %d waiting, %.1f gifts / s"):format(stats.ready, stats.waiting, stats.giftRate), "run"
+    local money = Stats.money()
+    return money and "$" .. Util.formatNumber(money) or "Ready", "idle"
 end
 
 return function(launcher)
     local update = launcher.update or {}
     Config.load()
+    Config.set("fly.enabled", false)
+    Config.set("land.expand", false)
+    if not update.From then
+        Config.set("dice.deleteplain", false)
+        Config.set("opener.everywhere", false)
+        Config.set("opener.enabled", false) -- opened gifts do not come back: only when the player asks for it
+    end
     Theme.apply(Config.get("ui.theme"))
     local width, height = Config.get("ui.width"), Config.get("ui.height")
     local window = Library.new({
@@ -95,15 +117,13 @@ return function(launcher)
             if app.updateNow then
                 return true
             end
-            return Config.get("ui.autoupdate") -- off: Settings > Update Now starts it
+            return not Config.get("fly.enabled") and not ExpandView.isOpen() and not AutoBuy.running() -- always on otherwise (owner: no switch for it)
         end,
         Handover = function()
             return { Hidden = not window.Visible, Minimized = window.Minimized }
         end,
         Again = launcher.run,
     })
-
-    local counter = OpenCounter.new(window)
 
     local closed = false
     app.watch = watch
@@ -112,17 +132,30 @@ return function(launcher)
             return
         end
         closed = true
-        RangeView.setEnabled(false)
-        Bring.setEnabled(false)
-        counter:Destroy()
-        Opener.unload()
+        ExpandView.close()
+        AutoBuy.unload()
+        Cashier.stop()
         AntiAfk.setEnabled(false)
+        Fly.setEnabled(false)
+        RangeView.setEnabled(false)
+        Opener.unload()
+        DiceCleaner.setEnabled(false)
+        Body.stop()
+        Movement.setNoclip(false)
+        Movement.setInfiniteJump(false)
+        BTools.setEnabled(false)
+        HardDragger.setEnabled(false)
+        Water.setWalk(false)
+        Water.setRemoved(false)
+        World.stop()
         TaskManager:CancelAll()
         Config.shutdown()
         window:Destroy()
         Env.removeGuis()
     end
 
+    Stats.start()
+    Cashier.start()
     for _, name in ipairs(TABS) do
         local ok, wrong = xpcall(require("Tabs/" .. name), debug.traceback, window, app)
         if not ok then
@@ -134,10 +167,33 @@ return function(launcher)
         last:Select()
     end
 
-    Config.watch("opener.enabled", Opener.setEnabled)
-    Config.watch("opener.showrange", RangeView.setEnabled)
-    Config.watch("bring.enabled", Bring.setEnabled)
     Config.watch("misc.antiafk", AntiAfk.setEnabled)
+    Config.watch("opener.enabled", Opener.setEnabled)
+    Config.watch("dice.deleteplain", DiceCleaner.setEnabled)
+    Opener.Hold = DiceCleaner.busyHere
+    DiceCleaner.OnGolden = function(name)
+        window:Notify("Golden " .. name, "It stays. " .. DiceCleaner.stats.golden .. " so far", 8)
+    end
+    Config.watch("opener.showrange", RangeView.setEnabled)
+    Body.start()
+    Config.watch("player.noclip", Movement.setNoclip)
+    Config.watch("player.infinitejump", Movement.setInfiniteJump)
+    Config.watch("player.btools", BTools.setEnabled)
+    Config.watch("player.harddrag", HardDragger.setEnabled)
+    Config.watch("game.waterwalk", Water.setWalk)
+    Config.watch("game.nowater", Water.setRemoved)
+    World.start()
+    Config.watch("fly.enabled", Fly.setEnabled)
+    window.Maid:Give(game:GetService("UserInputService").InputBegan:Connect(function(input, taken)
+        local key = Config.get("fly.key")
+        if not taken and not window.Capturing and key ~= "None" and input.KeyCode.Name == key then
+            Config.set("fly.enabled", not Config.get("fly.enabled"))
+        end
+    end))
+    if Device.mobile() then
+        local panel = FlyPanel.build(window)
+        Config.watch("fly.gui", panel.SetShown)
+    end
 
     Config.watch("ui.theme", Theme.apply)
     Config.watch("ui.animatedbg", function(on)
@@ -154,10 +210,14 @@ return function(launcher)
     end)
     Config.watch("ui.notifications", Notify.setEnabled)
     window.Pill.Detail = function()
-        return Config.get("opener.enabled") and ("%d opened"):format(Opener.stats.giftsOpened) or ""
+        return ("$%s / h"):format(Util.formatNumber(Stats.perHour()))
     end
     Config.watch("ui.ministatus", function(on)
         window.Pill:SetEnabled(on)
+    end)
+    local buying = BuyView.build(window)
+    TaskManager:Loop("buy.view", 0.1, function()
+        buying.Update(AutoBuy.running(), AutoBuy.state)
     end)
     TaskManager:Loop("ui.status", 0.5, function()
         window:SetStatus(status())
@@ -176,7 +236,14 @@ return function(launcher)
         Config = Config,
         Logger = Logger,
         Window = window,
+        AutoBuy = AutoBuy,
+        BTools = BTools,
+        DiceCleaner = DiceCleaner,
+        ExpandView = ExpandView,
+        Fly = Fly,
+        Items = Items,
         Opener = Opener,
+        Stats = Stats,
         Stop = app.unload,
     }
 end

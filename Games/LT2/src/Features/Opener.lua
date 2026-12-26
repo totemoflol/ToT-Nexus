@@ -1,6 +1,6 @@
 --[[
     Features/Opener.lua
-    Ball Opener: opens the local player's gifts inside the domain (a circle of `opener.range` studs round the character, see
+    Gift Opener: opens the local player's gifts inside the domain (a circle of `opener.range` studs round the character, see
     Game/Gifts.lua near), as fast as the game takes it, and then the box each one turns into, so the ball (the gift's contents)
     comes out. How the game opens them: Game/Gifts.lua.
 
@@ -22,6 +22,10 @@
     REPORT_EVERY seconds while it runs.
     All sends share one budget of `opener.persecond` a second, spent frame by frame, so a pile of hundreds never floods the
     connection.
+
+    Ignore Range (`opener.everywhere`): every chosen gift on the map, nearest first. Only the FOCUS_MAX nearest are looked at each time, so thousands
+    of gifts cost no more than a pile. Whether the server takes presses from afar is not known: when none is taken for FAR_TRY seconds the
+    character is put onto the pile instead, from spot to spot, and back at the end (never out of a vehicle).
 
         Opener.setEnabled(on)    Opener.unload()    Opener.preview()
         Opener.stats    Opener.inRange -> { gifts, boxes }    Opener.pressedAt[model] -> os.clock() of the last send
@@ -45,16 +49,27 @@ local REMEMBER = 60 -- s an opened gift's spot is kept for its box
 local BURST = 0.5 -- s of the budget that may go out at once (when many gifts open together)
 local LATE = { 0.03, 0.1, 0.3, 1 } -- s: looks again at a new model whose values or parts had not arrived yet
 local SET_ASIDE = 3 -- s a gift or box whose paced press was not taken waits while the others go first
+local FOCUS_EVERY = 0.5 -- s between looks through all gifts of the map
+local FOCUS_MAX = 150 -- Ignore Range: gifts looked at together
+local MARGIN = 15 -- studs beyond the circle that are looked at as well (the character walks)
+local FAR_TRY = 4 -- s without a gift taken from afar: go there
+local REST = 0.8 -- s after the last thing opened before going on: its box, and what comes out
+local STUCK = 8 -- s at one spot with nothing taken: its gifts are left for SKIP seconds
+local SKIP = 90
+local HOLD_MAX = 15 -- s to wait at most for Opener.Hold
 local REPORT_EVERY = 10 -- s between log lines while it runs
 
 local Opener = {
+    FOCUS_MAX = FOCUS_MAX,
     stats = {
         sent = 0, giftsOpened = 0, boxesOpened = 0, ready = 0, waiting = 0, boxes = 0, perSecond = 0,
         giftRate = 0, boxRate = 0, giftPace = nil, boxPace = nil, -- what the server takes (a second), its learned pace (s)
+        left = 0, -- Ignore Range: gifts and boxes still to open, FOCUS_MAX at most
         reachable = 0, -- openable gifts within the game's own reach
     },
     inRange = { gifts = {}, boxes = {} },
     pressedAt = setmetatable({}, { __mode = "k" }),
+    Hold = nil, -- function() -> true while the character is needed where it stands (Features/DiceCleaner.lua)
 }
 
 local running = false
@@ -71,6 +86,12 @@ local lookedAt = setmetatable({}, { __mode = "k" }) -- gift -> { button, at } fo
 local paces = { gift = OpenPace.new("gifts"), box = OpenPace.new("boxes") }
 local pending = {} -- model -> { kind, at }: paced presses not answered yet
 local setAside = setmetatable({}, { __mode = "k" }) -- model -> until
+local focus, focusAt, focusWas = {}, -math.huge, nil -- the gifts and boxes looked at now
+local far = nil -- nil: not known, true: the server takes presses from afar, false: it does not
+local farSince = nil -- first press from afar
+local lastOpened, arrivedAt, home = 0, 0, nil -- going from spot to spot
+local skipped = setmetatable({}, { __mode = "k" }) -- model -> until
+local boxSpots = {} -- where a box was opened: { position, at }
 local report = { at = 0, sent = 0, gifts = 0, boxes = 0 }
 
 -- A new item may be pressed the moment it is there (not while the presses are spaced out).
@@ -115,7 +136,14 @@ local function send(remote, model, ...)
     return ok
 end
 
+local function everywhere()
+    return running and Config.get("opener.everywhere")
+end
+
 local function inDomain(part)
+    if everywhere() then
+        return true
+    end
     local here = root()
     if not here then
         return false
@@ -154,7 +182,7 @@ local function taken(kind, model)
     end
     local line = paces[kind]:accepted(now, waitingCount(kind, model), press ~= nil and now - press.at <= paces[kind]:confirm())
     if line then
-        Logger.info("Ball Opener: " .. line .. (Config.get("opener.smart") and "" or " (Smart Pacing is off, so everything is still sent at once)"))
+        Logger.info("Gift Opener: " .. line .. (Config.get("opener.smart") and "" or " (Smart Pacing is off, so everything is still sent at once)"))
     end
 end
 
@@ -183,9 +211,17 @@ end
 
 local function openBox(interacted, box, now)
     if boxTries[box] == nil then
+        local part = index[box]
         box.AncestryChanged:Connect(function(_, parent)
             if parent == nil and boxTries[box] then
                 Opener.stats.boxesOpened += 1
+                lastOpened = os.clock()
+                if part then
+                    table.insert(boxSpots, { position = part.Position, at = lastOpened })
+                    if #boxSpots > 200 then
+                        table.remove(boxSpots, 1)
+                    end
+                end
                 taken("box", box)
                 boxTries[box] = nil
             end
@@ -206,12 +242,12 @@ local function boxArrived(box, part)
             if not running or not box.Parent then
                 return
             end
-            if Gifts.mine(box) then
+            if Gifts.allowed(box) then
                 break
             end
             task.wait()
         end
-        if not running or not box.Parent or boxTries[box] or not Gifts.mine(box) then
+        if not running or not box.Parent or boxTries[box] or not Gifts.allowed(box) then
             return
         end
         if not fromOpenedGift(box, part) or not (inDomain(part) or nearOpened(box, part)) then
@@ -240,6 +276,7 @@ local function classify(model)
         return false
     end
     index[model] = part
+    table.insert(focus, model)
     if box then
         boxArrived(model, part)
     end
@@ -293,6 +330,8 @@ local function stopIndex()
         indexConnections = nil
     end
     table.clear(index)
+    table.clear(focus)
+    focusAt = -math.huge
 end
 
 -- Gifts ------------------------------------------------------------------------------------------------------------------
@@ -332,6 +371,10 @@ local function watch(gift, part)
         if parent == nil then
             if entry.pressed then
                 Opener.stats.giftsOpened += 1
+                lastOpened = os.clock()
+                if entry.reach == false then
+                    far = true
+                end
                 table.insert(openedSpots, { position = part.Position, at = os.clock(), pressed = entry.firstPress or os.clock() })
                 taken("gift", gift)
             end
@@ -358,6 +401,48 @@ local function buttonOf(gift, now)
     return seen.button
 end
 
+-- What is looked at now: the circle and a little more, or (Ignore Range) the nearest FOCUS_MAX that can be opened. Going through all of
+-- the map's gifts takes a few ms, so not at every look.
+local function refocus(position, now, wanted)
+    local all = everywhere()
+    if now - focusAt < (all and 2 * FOCUS_EVERY or FOCUS_EVERY) and focusWas == all then
+        return
+    end
+    focusAt, focusWas = now, all
+    local limit = Config.get("opener.range") + MARGIN
+    local found = {}
+    for model, part in pairs(index) do
+        if not model.Parent or not part.Parent then
+            index[model] = nil
+        else
+            local distance = (part.Position - position).Magnitude
+            if all or distance <= limit then
+                table.insert(found, { model = model, part = part, distance = distance })
+            end
+        end
+    end
+    table.clear(focus)
+    if all then
+        table.sort(found, function(a, b)
+            return a.distance < b.distance
+        end)
+    end
+    for _, item in ipairs(found) do
+        if not all then
+            table.insert(focus, item.model)
+        elseif #focus >= FOCUS_MAX then
+            break
+        elseif (skipped[item.model] or 0) <= now and Gifts.allowed(item.model) then
+            local name = item.model:FindFirstChild("ItemName")
+            local gift = Gifts.isGift(item.model)
+            if gift and (not wanted or (name and wanted[name.Value])) and Gifts.button(item.model) or not gift and nearOpened(item.model, item.part) then
+                table.insert(focus, item.model)
+            end
+        end
+    end
+    Opener.stats.left = #focus
+end
+
 -- The look round the character ------------------------------------------------------------------------------------------
 
 local function scan()
@@ -377,12 +462,17 @@ local function scan()
         end
     end
     local gifts, boxes, keep, ready = {}, {}, {}, 0
-    for model, part in pairs(index) do
-        if not model.Parent or not part.Parent then
-            index[model] = nil
-        else
-            local distance = Gifts.flatDistance(position, part.Position)
-            if distance and distance <= range and Gifts.mine(model) then
+    refocus(position, now, wanted)
+    local all, once = everywhere(), {}
+    if all then
+        range = math.huge
+    end
+    for _, model in ipairs(focus) do
+        local part = index[model]
+        if part and model.Parent and part.Parent and not once[model] then
+            once[model] = true
+            local distance = all and (part.Position - position).Magnitude or Gifts.flatDistance(position, part.Position)
+            if distance and distance <= range and Gifts.allowed(model) then
                 if Gifts.isGift(model) then
                     local item = model:FindFirstChild("ItemName")
                     if not wanted or (item and wanted[item.Value]) then
@@ -395,6 +485,9 @@ local function scan()
                             reach = Gifts.inReach(headAt, model, part),
                         }
                         table.insert(gifts, entry)
+                        if watched[model] and not watched[model].pressed then
+                            watched[model].reach = entry.reach
+                        end
                         if entry.ready then
                             ready += 1
                         end
@@ -405,8 +498,8 @@ local function scan()
             end
         end
     end
-    for gift in pairs(watched) do
-        if not keep[gift] then
+    for gift, entry in pairs(watched) do
+        if not keep[gift] and not (all and entry.pressed and (skipped[gift] or 0) <= now) then
             forget(gift) -- out of the domain
         end
     end
@@ -428,7 +521,7 @@ local function scan()
         for kind, pace in pairs(paces) do
             local line = pace:update(now, waitingCount(kind))
             if line then
-                Logger.info("Ball Opener: " .. line .. (Config.get("opener.smart") and "" or " (Smart Pacing is off: all are still pressed together)"))
+                Logger.info("Gift Opener: " .. line .. (Config.get("opener.smart") and "" or " (Smart Pacing is off: all are still pressed together)"))
             end
         end
     end
@@ -439,11 +532,89 @@ local function scan()
                 local mode, every = paces[kind]:mode(), paces[kind]:interval()
                 return mode .. (every and (" every %.2f s"):format(every) or "") .. (Config.get("opener.smart") and "" or ", not used")
             end
-            Logger.info(("Ball Opener: %d presses in %d s, the game took %d gifts and %d boxes (gifts %s, boxes %s)"):format(
+            Logger.info(("Gift Opener: %d presses in %d s, the game took %d gifts and %d boxes (gifts %s, boxes %s)"):format(
                 sent, math.floor(now - report.at + 0.5), stats.giftsOpened - report.gifts, stats.boxesOpened - report.boxes, pace("gift"), pace("box")))
         end
         report.at, report.sent, report.gifts, report.boxes = now, stats.sent, stats.giftsOpened, stats.boxesOpened
     end
+end
+
+-- Ignore Range without presses from afar: from spot to spot ---------------------------------------------------------------
+
+local function moveTo(frame)
+    local character = Players.LocalPlayer.Character
+    local here, human = root(), character and character:FindFirstChildOfClass("Humanoid")
+    if not here or not human or human.Health <= 0 or human.SeatPart then
+        return false
+    end
+    home = home or here.CFrame
+    here.CFrame = frame
+    here.AssemblyLinearVelocity = Vector3.zero
+    arrivedAt, focusAt = os.clock(), -math.huge
+    return true
+end
+
+local function goHome()
+    local back = home
+    if back and moveTo(back) then
+        home = nil
+    end
+end
+
+local function travel(now)
+    if not everywhere() then
+        goHome()
+        return
+    end
+    if far ~= false and farSince and now - math.max(farSince, lastOpened) > FAR_TRY then
+        far = false
+        Logger.info("Gift Opener: nothing is opened from afar, going to the gifts")
+        for gift in pairs(watched) do
+            forget(gift)
+        end
+        table.clear(pending)
+        table.clear(setAside)
+        paces.gift, paces.box = OpenPace.new("gifts"), OpenPace.new("boxes")
+    end
+    if far ~= false or now - math.max(lastOpened, arrivedAt) < REST then
+        return
+    end
+    local target = nil
+    for _, list in ipairs({ Opener.inRange.boxes, Opener.inRange.gifts }) do
+        for _, item in ipairs(list) do
+            if item.model.Parent and item.ready ~= false and (skipped[item.model] or 0) <= now then
+                if item.reach then
+                    if now - math.max(lastOpened, arrivedAt) < STUCK then
+                        return -- still at work here
+                    end
+                    skipped[item.model] = now + SKIP
+                elseif not target or item.distance < target.distance then
+                    target = item
+                end
+            end
+        end
+    end
+    if Opener.Hold and now - math.max(lastOpened, arrivedAt) < HOLD_MAX and Opener.Hold() then
+        return
+    end
+    if target then
+        moveTo(CFrame.new(target.part.Position + Vector3.new(0, target.part.Size.Y / 2 + 3, 0)))
+    elseif Opener.stats.left == 0 then
+        goHome()
+    end
+end
+
+-- A thing that lies where a box was opened a moment ago came out of it.
+function Opener.cameOut(position)
+    for number = #boxSpots, 1, -1 do
+        local spot = boxSpots[number]
+        if os.clock() - spot.at > 4 then
+            return false
+        elseif (spot.position - position).Magnitude < 6 then
+            return true
+        end
+    end
+    return false
 end
 
 -- The sender ---------------------------------------------------------------------------------------------------------
@@ -500,6 +671,12 @@ local function sendKind(kind, list, now, remote)
     local pace = paces[kind]
     local mode = Config.get("opener.smart") and pace:mode() or "parallel"
     local near = list[1].reach
+    if not near and everywhere() then
+        if far == false then
+            return -- not from here: travel goes there
+        end
+        farSince = farSince or now
+    end
     if mode == "stream" or mode == "spaced" then
         if tokens < 1 or not pace:due(now) then
             return
@@ -561,6 +738,9 @@ local function step(dt)
 end
 
 function Opener.setEnabled(on)
+    if not on then
+        goHome()
+    end
     running = on
     TaskManager:Cancel("opener.scan")
     if sender then
@@ -576,19 +756,24 @@ function Opener.setEnabled(on)
         return
     end
     if not Gifts.remote("RemoteProxy") then
-        Logger.warn("Ball Opener: ReplicatedStorage.Interaction.RemoteProxy is not there")
+        Logger.warn("Gift Opener: ReplicatedStorage.Interaction.RemoteProxy is not there")
     end
     tokens = math.max(Config.get("opener.persecond") * BURST, 1) -- ready for a burst at once
     report.at, report.sent, report.gifts, report.boxes = os.clock(), Opener.stats.sent, Opener.stats.giftsOpened, Opener.stats.boxesOpened
+    far, farSince, lastOpened, arrivedAt, focusAt = nil, nil, 0, 0, -math.huge
+    table.clear(skipped)
     scan()
-    TaskManager:Loop("opener.scan", SCAN_EVERY, scan)
+    TaskManager:Loop("opener.scan", SCAN_EVERY, function()
+        scan()
+        travel(os.clock())
+    end)
     sender = RunService.Heartbeat:Connect(function(dt)
         if not running then
             return
         end
         local ok, problem = pcall(step, dt)
         if not ok then
-            Logger.error("Ball Opener: " .. tostring(problem))
+            Logger.error("Gift Opener: " .. tostring(problem))
         end
     end)
 end

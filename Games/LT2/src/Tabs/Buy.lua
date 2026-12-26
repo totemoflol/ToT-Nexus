@@ -1,0 +1,158 @@
+--[[
+    Tabs/Buy.lua
+    left   Auto Buy: what (a mini window by group, UI/ItemPicker), how many of each (slider and box, the same number), Purchase / Stop Purchasing, a progress bar
+    right  Options: Open Boxes, Truck Buy; Extras: Buy All Blueprints
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local AutoBuy = require("Features/AutoBuy")
+local Bar = require("UI/Bar")
+local Config = require("Configuration/ConfigManager")
+local Create = require("UI/Create")
+local ItemPicker = require("UI/ItemPicker")
+local Shop = require("Game/Shop")
+
+local MOST = 200 -- of each
+
+return function(window)
+    local tab = window:AddTab({ Name = "Auto Buy", Split = true })
+    local card = tab:AddCard("Auto Buy")
+    local picker
+    local items = card:AddFeature({
+        Text = "Items",
+        Tooltip = "Everything the shops sell, by group. Choose as many as you like. Blueprints have their own button under Extras",
+        Detail = function()
+            local count, first = 0, nil
+            for label, on in pairs(Config.get("buy.items")) do
+                local item = on and Shop.byLabel(label)
+                if item then
+                    count, first = count + 1, item
+                end
+            end
+            return count == 0 and "Choose" or count == 1 and first.title or count .. " chosen"
+        end,
+        Settings = function() end, -- its mini window is UI/ItemPicker
+    })
+    function items:Open()
+        picker:Open()
+    end
+    Config.watch("buy.items", function()
+        card:RefreshDetails()
+    end)
+    card:AddSlider({ Text = "Amount Of Each", Flag = "buy.amount", Min = 1, Max = MOST, Step = 1 })
+    card:AddTextbox({ Text = "Amount", Flag = "buy.amount", Numeric = true, Min = 1, Max = MOST, Wide = true })
+
+    local function chosen()
+        local list = {}
+        for label, on in pairs(Config.get("buy.items")) do
+            local item = on and Shop.byLabel(label)
+            if item then
+                table.insert(list, item)
+            end
+        end
+        table.sort(list, function(a, b)
+            return a.label < b.label
+        end)
+        return list
+    end
+    local function begin(items, amount, open)
+        if Config.get("opener.enabled") then
+            window:Notify("Auto Buy", "Switch the Gift Opener off first, both need your character", 5)
+            return
+        end
+        Config.set("fly.enabled", false)
+        local ok, why = AutoBuy.start(items, amount, { open = open, truck = Config.get("buy.truck") })
+        if not ok then
+            window:Notify("Auto Buy", why, 4)
+        end
+    end
+    local total = card:AddLabel({ Text = "", Sub = true })
+    local purchase = card:AddButton({
+        Text = "Purchase",
+        Kind = "primary",
+        Tooltip = "Buys it with your money and puts it down in front of where you stand now. You go on as a phantom meanwhile; others see your real character in the shops",
+        Callback = function()
+            if AutoBuy.running() then
+                AutoBuy.stop()
+                return
+            end
+            begin(chosen(), Config.get("buy.amount"), Config.get("buy.open"))
+        end,
+    })
+    local bar = Bar.new(card.Box, Create.nextOrder(), 74)
+    AutoBuy.OnEnd = function(state, why)
+        window:Notify("Auto Buy", ("%d of %d bought for $%s%s"):format(state.done, state.total, Shop.commas(state.spent), why and ". " .. why or ""), 8)
+    end
+
+    local options = tab:AddCard("Options", true)
+    options:AddSwitch({
+        Text = "Open Boxes",
+        Flag = "buy.open",
+        Tooltip = "Opens the boxes of axes and loose items once they are here, about 2 seconds each. Machines, furniture, vehicles and wires stay in their box: opening those means placing them",
+    })
+    options:AddSwitch({
+        Text = "Truck Buy",
+        Flag = "buy.truck",
+        Tooltip = "Sit in the driver's seat of your own empty truck, then press Purchase. The truck empties the whole shelf at once instead of box after box and comes back to where it stood. The boxes land on the nearest free ground",
+    })
+
+    local extras = tab:AddCard("Extras", true)
+    extras:AddButton({
+        Text = "Buy All Blueprints",
+        Tooltip = "Buys every blueprint you do not have yet, one of each, and opens the boxes. Stop it with Stop Purchasing",
+        Callback = function()
+            local missing = Shop.blueprints()
+            if AutoBuy.running() then
+                window:Notify("Auto Buy", "Still buying", 3)
+            elseif #missing == 0 then
+                window:Notify("Auto Buy", "You already have every blueprint", 4)
+            else
+                begin(missing, 1, true)
+            end
+        end,
+    })
+    local blueprints = extras:AddLabel({ Text = "", Sub = true })
+
+    local function sum()
+        local count, cost, kinds = 0, 0, 0
+        for _, item in ipairs(chosen()) do
+            local each = Config.get("buy.amount")
+            kinds, count, cost = kinds + 1, count + each, cost + each * item.price
+        end
+        return kinds == 0 and "Nothing chosen" or ("%d %s, %d in all, $%s"):format(kinds, kinds == 1 and "kind" or "kinds", count, Shop.commas(cost))
+    end
+    picker = ItemPicker.new(window, {
+        Title = "Items",
+        Items = Shop.list,
+        Get = function()
+            return Config.get("buy.items")
+        end,
+        Set = function(value)
+            Config.set("buy.items", value)
+        end,
+        Sum = sum,
+    })
+
+    local looked = -math.huge
+    local function refresh()
+        if os.clock() - looked > 2 then
+            looked = os.clock()
+            local missing, all = Shop.blueprints()
+            local cost = 0
+            for _, item in ipairs(missing) do
+                cost += item.price
+            end
+            blueprints:Set(all == 0 and "No blueprints on the shelves" or #missing == 0 and ("You have all %d"):format(all) or ("%d of %d missing, $%s"):format(#missing, all, Shop.commas(cost)))
+        end
+        local running, state = AutoBuy.running(), AutoBuy.state
+        purchase:SetText(running and "Stop Purchasing" or "Purchase")
+        bar.Frame.Visible = running or state.total > 0
+        if state.total > 0 then
+            bar:Set(state.text, ("%d / %d"):format(state.done, state.total), state.done / state.total, not running and state.done >= state.total)
+        end
+        total:Set(sum())
+    end
+    refresh()
+    tab:Loop("buy.state", 0.2, refresh)
+end

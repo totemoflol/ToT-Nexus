@@ -103,15 +103,17 @@ return function(launcher)
         Build = Info.Build,
         BadKey = "ToTFleeFacilityBadVersion",
         Say = Logger.info,
-        -- not while the timing check is on the screen
-        Ready = function()
+        -- not while the timing check is on the screen, nor in danger
+        Ready = function(waited)
             if app.updateNow then
                 return true
-            elseif not Config.get("ui.autoupdate") then
-                return false -- Settings > Update Now starts it
-            end
+            end -- always on (owner, 2026-12-25: no way to turn it off; a saved "ui.autoupdate" = false is ignored)
             local timing = Facility.timing(game:GetService("Players").LocalPlayer)
-            return not (timing and timing.circle.Visible)
+            if timing and timing.circle.Visible then
+                return false
+            end
+            -- not while down, lifted or with the beast close (seen live: an update in the middle of a chase), 3 min at most
+            return not Autofarm.unsafe() or (waited or 0) > 180
         end,
         Handover = function()
             return { Hidden = not window.Visible, Minimized = window.Minimized }
@@ -205,8 +207,8 @@ return function(launcher)
         end
     end))
     window.Pill.Detail = function()
-        local distance = Alerts.beastDistance
-        return distance and ("beast %d studs"):format(math.floor(distance)) or ""
+        local reading = Alerts.reading
+        return reading and ("beast " .. reading.short) or ""
     end
     Config.watch("ui.ministatus", function(on)
         window.Pill:SetEnabled(on)

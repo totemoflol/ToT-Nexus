@@ -115,7 +115,9 @@ local EASE_IN = 0.3 -- s from the slowest to full speed when a flight starts
 local EASE_OUT = 4 -- studs before the end where it slows down
 local SLOWEST = 0.3 -- of the speed, at the start and the very end
 local TURN = 10 -- how fast the facing follows the way it flies (per second, exponential)
-local LIFT_UP, LIFT_DOWN = 40, 20 -- studs a second the beast lift rises and comes down
+-- studs a second the beast lift rises and comes down. Up was 40: seen live 2026-12-25, the beast was 20 studs away when the
+-- lift began and hit the character 0.5 s later, 16 studs up of the 20 it needed.
+local LIFT_UP, LIFT_DOWN = 90, 20
 
 --[[
     Beast lift: `Travel.liftFor(spot)` (set by the Autofarm, nil = none) says how many studs above the route the root
@@ -123,6 +125,7 @@ local LIFT_UP, LIFT_DOWN = 40, 20 -- studs a second the beast lift rises and com
     and comes down again when it is 0. A flight that has reached its end waits above it until the lift is 0, then lands.
 ]]
 Travel.liftFor = nil
+Travel.ground = nil -- while a flight runs: its spot on the route this frame, without the lift (where it comes down)
 
 local flight = nil -- the flight while one runs or holds: see startFlight
 local flightCount = 0 -- names the render step of each flight
@@ -135,6 +138,7 @@ function Travel.land()
         return
     end
     flight = nil
+    Travel.ground = nil
     current.drive:Disconnect()
     for part, collide in pairs(current.collide) do
         if part.Parent then
@@ -222,6 +226,7 @@ local function drive(current)
     local span = at[i + 1] - at[i]
     local spot = span > 0 and path[i]:Lerp(path[i + 1], math.clamp((current.along - at[i]) / span, 0, 1)) or path[i + 1]
     local direction = span > 0 and (path[i + 1] - path[i]) / span or Vector3.zero
+    Travel.ground = spot
     local wantLift = Travel.liftFor and Travel.liftFor(spot) or 0
     current.liftTarget = wantLift
     local before = current.lift
@@ -316,13 +321,15 @@ local function fly(points, stop, keep)
     table.remove(smooth, 1)
     setPath(current, smooth, from)
     current.spot = root.Position
+    local token = {} -- another fly() on the same flight (it is reused) takes it over: this one then ends, no landing
+    current.owner = token
     local arrived = false
     while true do
         if stop and stop() then -- asked every frame, before the first one too
             break
         end
         RunService.Heartbeat:Wait()
-        if flight ~= current or not root.Parent or human.Health <= 0 then
+        if flight ~= current or current.owner ~= token or not root.Parent or human.Health <= 0 then
             break
         end
         if current.moved then
@@ -335,7 +342,7 @@ local function fly(points, stop, keep)
             break
         end
     end
-    if flight == current and keep ~= "go on" and not (keep and arrived) then
+    if flight == current and current.owner == token and keep ~= "go on" and not (keep and arrived) then
         Travel.land()
     end
     return arrived
@@ -383,6 +390,39 @@ function Travel.fly(position, stop)
         return false
     end
     return fly(points, stop, false)
+end
+
+-- Blatant: flies along the corridors to the spot (a root position, e.g. the middle of a vent) and stays there in the
+-- air, no landing, until another flight or Travel.land(). True when there.
+-- via: a place the route goes to first (a vent's opening: the middle of a vent is no place to stand, so a route search
+-- to it runs to its limit, seen live 2026-12-25: 15 s of searching), then straight on to the spot.
+function Travel.hover(position, stop, via)
+    local points = route(via or position)
+    if via then
+        table.insert(points, position)
+    end
+    if stop and stop() then
+        return false
+    end
+    return fly(points, stop, true)
+end
+
+-- The beast lift when nothing flies: a flight that holds the spot it starts from, rises as far as Travel.liftFor asks
+-- and lands when that is 0 again. Started by the beast watcher every frame it is needed (nothing happens while a
+-- flight runs: that one is lifted already). Seen live 2026-12-25, four times: the danger was seen 1.5 to 2 s before
+-- the hit, but the farm was busy (searching a route, at a trigger) and no flight ran, so nothing rose.
+function Travel.rise()
+    local root = body()
+    if flight or not root then
+        return
+    end
+    local spot = standPoint(root.Position)
+    task.spawn(fly, { spot }, nil, false)
+end
+
+-- Is a flight (or a hover) running?
+function Travel.flying()
+    return flight ~= nil
 end
 
 -- Is the character lifted over the beast (or about to be)?
@@ -584,6 +624,37 @@ function Travel.chase(target, stop, reach)
     Travel.land()
     local at = target()
     return at ~= nil and within(at, reach)
+end
+
+-- Goes along steps planned already (NavGrid.plan's steps: floor points, kind = how to cross): Blatant flies them,
+-- Normal walks them (doors, windows and vents as on a planned walk). No new search. True when at the last one.
+function Travel.along(steps, stop)
+    local root, human = body()
+    if not root or #steps == 0 then
+        return false
+    end
+    local goal = steps[#steps].position
+    if Config.get("farm.mode") == "Blatant" then
+        local points = {}
+        for _, step in ipairs(steps) do
+            table.insert(points, step.position + Vector3.new(0, 3, 0))
+        end
+        fly(points, stop, false)
+    else
+        Travel.land()
+        for _, step in ipairs(steps) do
+            local ok
+            if step.kind then
+                ok = cross(step.kind, human, root, step.position, stop, root.Position)
+            else
+                ok = walkTo(human, root, step.position, stop)
+            end
+            if not ok or (stop and stop()) or human.Health <= 0 then
+                break
+            end
+        end
+    end
+    return Travel.near(goal + Vector3.new(0, 3, 0), REACH + 1)
 end
 
 function Travel.to(position, stop)

@@ -1,46 +1,93 @@
 --[[
     Tabs/Home.lua
-    The Ball Opener at a glance: gifts in range (openable now / waiting), boxes, what was opened, sends a second.
+    left   Money: what you have, what came in and went out, a chart
+    right  Session, My Items
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
-local Config = require("Configuration/ConfigManager")
-local Opener = require("Features/Opener")
+local Stats = require("Features/Stats")
+local Util = require("Core/Util")
 local Widgets = require("UI/Widgets")
+local World = require("Features/World")
+
+local Players = game:GetService("Players")
+local KINDS = 6 -- lines under My Items
+
+local function money(value)
+    return "$" .. Util.formatNumber(value)
+end
+
+local function ping()
+    local ok, value = pcall(function()
+        return Players.LocalPlayer:GetNetworkPing() * 1000
+    end)
+    return ok and ("%d ms"):format(value) or "-"
+end
+
+local function clock()
+    local minutes = math.floor(World.clock() * 60)
+    return ("%02d:%02d"):format(minutes // 60 % 24, minutes % 60)
+end
 
 return function(window)
     local tab = window:AddTab({ Name = "Home", Split = true })
 
-    local status = tab:AddCard("Ball Opener")
-    local now = Widgets.headline(status)
-    local tiles = Widgets.tiles(status, { { "Targeted", "Openable", "Boxes" }, { "Gifts Opened", "Boxes Opened", "Gifts / s" } })
+    local cash = tab:AddCard("Money")
+    local tiles = Widgets.tiles(cash, { { "Money", "Per Hour" }, { "Earned", "Spent" } })
+    local chart = Widgets.columns(cash, {
+        Text = "Earned per 5 min",
+        Count = Stats.PERIODS,
+        From = "1 h ago",
+        Empty = "nothing yet",
+        Describe = function(ago, text)
+            return ago == 0 and "now: " .. text or ("%d min ago: %s"):format(ago * Stats.PERIOD // 60, text)
+        end,
+    })
+    cash:AddButton({ Text = "Start Counting Again", Tooltip = "Sets Earned, Spent, Per Hour, the chart and the session time back to 0", Callback = Stats.reset })
 
-    local quick = tab:AddCard("Quick", true)
-    quick:AddSwitch({ Text = "Ball Opener", Flag = "opener.enabled", Tooltip = "Opens your gifts within the range (which ones: Gifts tab), then the box each turns into" })
-    quick:AddSwitch({ Text = "Show Range", Flag = "opener.showrange" })
-    quick:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk" })
+    local session = tab:AddCard("Session", true)
+    local now = Widgets.tiles(session, { { "Time Played", "Players" }, { "Ping", "FPS" }, { "Time In Game", "My Items" } })
 
-    tab:Loop("ui.home", 0.5, function()
-        local stats = Opener.stats
-        local gifts = #Opener.inRange.gifts
-        if not Config.get("opener.enabled") then
-            now:Set("Ball Opener is off", "Disabled")
-        elseif stats.ready > 0 and stats.reachable == 0 then
-            now:Set(("%d gifts can be opened, none within the game's reach (%d studs): walk closer"):format(stats.ready, 9), "Caution")
-        elseif stats.ready > 0 then
-            local pace = stats.giftRate > 0 and (", the game takes %.1f a second"):format(stats.giftRate) or ""
-            now:Set(("Opening %d gifts%s"):format(stats.ready, pace), "Good")
-        elseif gifts > 0 then
-            now:Set(("%d gifts targeted, waiting until they can be opened"):format(gifts), "Caution")
-        else
-            now:Set("No gifts of yours in the circle", "Caution")
+    local items = tab:AddCard("My Items", true)
+    local lines = Widgets.lines(items, KINDS)
+
+    local frames, since = 0, os.clock()
+    window.Maid:Give(game:GetService("RunService").Heartbeat:Connect(function()
+        frames += 1
+    end))
+
+    tab:Loop("ui.home", 1, function()
+        local have = Stats.money()
+        tiles:Set("Money", have and money(have) or "-")
+        tiles:Set("Per Hour", money(Stats.perHour()))
+        tiles:Set("Earned", money(Stats.earned))
+        tiles:Set("Spent", money(Stats.spent))
+        chart:Set(Stats.history(), money)
+
+        local passed = os.clock() - since
+        now:Set("Time Played", Util.formatDuration(Stats.uptime()))
+        now:Set("Players", ("%d / %d"):format(#Players:GetPlayers(), Players.MaxPlayers))
+        now:Set("Ping", ping())
+        now:Set("FPS", passed > 0 and tostring(math.floor(frames / passed + 0.5)) or "-")
+        now:Set("Time In Game", clock())
+        now:Set("My Items", tostring(Stats.items.total))
+        frames, since = 0, os.clock()
+
+        local list = {}
+        for kind, count in pairs(Stats.items.kinds) do
+            table.insert(list, { kind, count })
         end
-        tiles:Set("Targeted", tostring(gifts))
-        tiles:Set("Openable", tostring(stats.ready))
-        tiles:Set("Boxes", tostring(stats.boxes))
-        tiles:Set("Gifts Opened", tostring(stats.giftsOpened))
-        tiles:Set("Boxes Opened", tostring(stats.boxesOpened))
-        tiles:Set("Gifts / s", ("%.1f"):format(stats.giftRate)) -- what the game really took, last 5 s
+        table.sort(list, function(a, b)
+            return a[2] == b[2] and a[1] < b[1] or a[2] > b[2]
+        end)
+        for index = KINDS + 1, #list do -- the rest in the last line
+            list[KINDS] = { "Everything Else", list[KINDS][2] + list[index][2] }
+            list[index] = nil
+        end
+        for _, line in ipairs(list) do
+            line[2] = tostring(line[2])
+        end
+        lines:Set(#list > 0 and list or { { "Nothing of yours on the map", "" } })
     end)
 end

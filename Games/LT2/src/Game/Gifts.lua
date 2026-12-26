@@ -4,8 +4,7 @@
     game's own client scripts (PlayerGui.InteractionGUI.ObjectInteractionClient):
 
       workspace.PlayerModels.<item>   every item: ItemName, Type, Owner (ObjectValue -> Player), Main part
-      2026CGift_White                 "Gift of Pearlescence", Type "Gift". On 2026-12-24 it had NO ButtonRemote_Main: it could not
-                                      be opened yet.
+      2026CGift_White                 "Gift of Pearlescence", Type "Gift". No ButtonRemote_Main on 2026-12-24, there on 2026-12-25.
       2020CGift_Teal                  opens: it has a BindableEvent ButtonRemote_Main (ButtonPrompt "Open Gift"); the game sends
                                       Interaction.RemoteProxy:FireServer(<that BindableEvent>) for "Button interaction". The gift
                                       then becomes a model "Box" at the same spot (PurchasedBoxItemName "TealBall", Type "Loose Item").
@@ -15,11 +14,19 @@
     is not known.
 
         Gifts.mine(model)          the model is the local player's
+        Gifts.allowed(model, kind) it is, or (opener.shared) its owner is here and permits it (kind: "Interact", "Grab", "Destroy"): the game's
+                                   own answer (Interaction.InteractionPermission:UserCanInteract), asked again every ASK_EVERY seconds.
+                                   Never waits: false until the first answer is there
         Gifts.button(gift)         its ButtonRemote_* or nil
         Gifts.near(position, range, wanted) -> gifts, boxes (each list of { model, part, distance }), distance across the ground
         Gifts.inReach(head, model, part)   within the game's own reach: REACH studs (or the item's Range value) from the head to the
                                            nearest point of the part, as the game's interaction script measures it (to the mouse hit)
 ]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Env = require("Core/Env")
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -34,9 +41,11 @@ Gifts.CHOICES = {
     ["White Gifts"] = { [Gifts.WHITE] = true },
     ["Teal Gifts"] = { [Gifts.TEAL] = true },
     ["White And Teal"] = { [Gifts.WHITE] = true, [Gifts.TEAL] = true },
+    ["Dice Gifts"] = { ["2026CGift_Dice"] = true },
+    ["Green Gifts"] = { ["2026CGift_Green"] = true },
     ["All Gifts"] = false,
 }
-Gifts.CHOICE_ORDER = { "White Gifts", "Teal Gifts", "White And Teal", "All Gifts" }
+Gifts.CHOICE_ORDER = { "All Gifts", "Dice Gifts", "White Gifts", "Green Gifts", "Teal Gifts", "White And Teal" }
 
 function Gifts.models()
     return workspace:FindFirstChild("PlayerModels")
@@ -45,6 +54,46 @@ end
 function Gifts.mine(model)
     local owner = model:FindFirstChild("Owner")
     return owner ~= nil and owner:IsA("ObjectValue") and owner.Value == Players.LocalPlayer
+end
+
+local ASK_EVERY = 3
+local answers = setmetatable({}, { __mode = "k" }) -- player -> { [kind] = { yes, at } }
+
+local function ask(model, kind, answer)
+    answer.at = os.clock()
+    task.spawn(function()
+        local module = ReplicatedStorage:FindFirstChild("Interaction")
+        module = module and module:FindFirstChild("InteractionPermission")
+        local ok, yes = Env.gameCall(function()
+            return require(module):UserCanInteract(Players.LocalPlayer, model, kind)
+        end)
+        answer.yes = ok and yes == true
+    end)
+end
+
+function Gifts.allowed(model, kind)
+    kind = kind or "Interact"
+    if Gifts.mine(model) then
+        return true
+    elseif not Config.get("opener.shared") then
+        return false
+    end
+    local owner = model:FindFirstChild("Owner")
+    owner = owner and owner:IsA("ObjectValue") and owner.Value
+    if not owner or not owner:IsA("Player") or owner.Parent ~= Players then
+        return false
+    end
+    local own = answers[owner] or {}
+    answers[owner] = own
+    local answer = own[kind]
+    if not answer then
+        answer = { yes = false, at = -math.huge }
+        own[kind] = answer
+    end
+    if os.clock() - answer.at > ASK_EVERY then
+        ask(model, kind, answer)
+    end
+    return answer.yes
 end
 
 function Gifts.isGift(model)

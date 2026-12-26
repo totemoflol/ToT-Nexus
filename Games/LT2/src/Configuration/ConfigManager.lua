@@ -16,22 +16,49 @@ local HttpService = game:GetService("HttpService")
 local SAVE_AFTER = 1 -- s
 
 local DEFAULTS = {
-    -- Ball Opener (Features/Opener.lua, Features/RangeView.lua)
-    ["opener.enabled"] = false,
-    ["opener.range"] = 9, -- studs round the character, across the ground (the domain is a circle)
+    -- Player tab (Features/Body.lua, Features/Fly.lua, UI/FlyPanel.lua)
+    ["player.walk"] = false,
+    ["player.walkspeed"] = 40, -- studs a second; the game's own is 16
+    ["player.jump"] = false,
+    ["player.jumppower"] = 80, -- the game's own is 50
+    ["player.noclip"] = false,
+    ["player.infinitejump"] = false,
+    ["player.btools"] = false,
+    ["player.harddrag"] = false,
+    ["fly.enabled"] = false, -- never kept: a start in mid-air would surprise (App.lua)
+    ["fly.speed"] = 60,
+    ["fly.key"] = "None",
+    ["fly.gui"] = false, -- the small panel for phones
+    ["fly.guiplace"] = {},
+
+    -- Game tab (Features/World.lua)
+    ["game.day"] = false,
+    ["game.night"] = false,
+    ["game.nofog"] = false,
+    ["game.waterwalk"] = false,
+    ["game.nowater"] = false,
+    -- Auto Buy tab (Features/AutoBuy.lua)
+    ["buy.items"] = {}, -- { [label] = true }
+    ["buy.amount"] = 1,
+    ["buy.open"] = false,
+    ["buy.truck"] = false,
+    ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
+
+    -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)
+    ["opener.enabled"] = false, -- off at every start
+    ["opener.range"] = 9, -- studs round the character, across the ground
+    ["opener.everywhere"] = false, -- Ignore Range: every chosen gift on the map; off at every start
     ["opener.showrange"] = true,
-    ["opener.persecond"] = 250, -- sends a second at most, all gifts and boxes together (was opener.rate, 150, before 1.0.3)
-    ["opener.boxes"] = true, -- also open the box a gift turns into (the ball comes out)
-    ["opener.smart"] = true, -- Smart Pacing: one press at a time at the server's pace once it takes them one by one (Features/OpenPace.lua)
-    ["opener.gifts"] = "White Gifts", -- or "All Gifts"
-    ["opener.counter"] = true, -- the floating card with gifts a second and the totals while the opener runs (UI/OpenCounter.lua)
-    ["bring.enabled"] = false, -- Bring Gifts: keep openable gifts within the game's reach (Features/Bring.lua)
-    ["bring.keep"] = 8, -- openable gifts kept within reach
-    ["bring.far"] = false, -- also fetch gifts beyond the hand-over range: the character is set beside the gift and back
+    ["opener.persecond"] = 250, -- presses a second at most
+    ["opener.boxes"] = true, -- also the box a gift turns into
+    ["opener.smart"] = true, -- Features/OpenPace.lua
+    ["opener.shared"] = false, -- also gifts of players who gave this one the Interact permission
+    ["opener.gifts"] = "All Gifts",
+    ["dice.deleteplain"] = false, -- Features/DiceCleaner.lua; off at every start
 
     ["misc.antiafk"] = true,
 
-    ["ui.autoupdate"] = true, -- start a new version from GitHub by itself (Loading/VersionWatch)
+    ["ui.autoupdate"] = true, -- no longer read: auto update is always on; kept so old files stay valid
     ["ui.theme"] = "ToT",
     ["ui.animatedbg"] = true,
     ["ui.toggleicon"] = "ToT Hub",
@@ -43,7 +70,6 @@ local DEFAULTS = {
     ["ui.folders"] = {},
     ["ui.windowplace"] = {},
     ["ui.buttonspot"] = {},
-    ["ui.counterplace"] = {}, -- where the floating counter was dragged to: { x scale, x offset, y scale, y offset }
     ["ui.width"] = 0,
     ["ui.height"] = 0,
 }

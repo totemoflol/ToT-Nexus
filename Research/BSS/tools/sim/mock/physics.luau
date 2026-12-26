@@ -120,6 +120,9 @@ M("GetBoundingBox", function(self)
     local c = (a + b) / 2
     return CF(c.X, c.Y, c.Z), b - a
 end)
+M("GetConnectedParts", function(self) -- nothing is welded here
+    return { self }
+end)
 M("GetTouchingParts", function()
     return {}
 end)
@@ -729,8 +732,8 @@ M("TakeDamage", function(self, n)
     local r = R(self, "TakeDamage")
     self.Health = mathmax(0, P(r, "Health") - n)
 end)
-M("LoadAnimation", function()
-    return newInst("Folder")
+M("LoadAnimation", function() -- a track that does nothing
+    return { Play = function() end, Stop = function() end, AdjustSpeed = function() end, Destroy = function() end }
 end)
 M("GetPlayingAnimationTracks", function(self)
     return R(self, "GetPlayingAnimationTracks").tracks or {}

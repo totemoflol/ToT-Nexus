@@ -61,13 +61,13 @@ return function(window)
     alerts:AddFeature({
         Text = "Beast Alert",
         Flag = "alert.beast",
-        Tooltip = "A message when the beast comes close, once each time it does",
+        Tooltip = "A message when the beast comes close, once each time it does. Close means by the way its own body can walk to you (doors, windows and climbs counted, no vents), not in a straight line: a beast under a floor it cannot climb to, or one with no way to you at all, is no alert",
         Detail = function()
-            local distance = Alerts.beastDistance
-            return distance and ("%d studs away"):format(math.floor(distance)) or ""
+            local reading = Alerts.reading
+            return reading and reading.short or ""
         end,
         Settings = function(page)
-            page:AddSlider({ Text = "Range", Flag = "alert.range", Min = 20, Max = 200, Step = 5, Suffix = " studs" })
+            page:AddSlider({ Text = "Range", Flag = "alert.range", Min = 20, Max = 200, Step = 5, Suffix = " studs", Tooltip = "Studs of its way to you (across the ground while that way is not known yet)" })
         end,
     })
 

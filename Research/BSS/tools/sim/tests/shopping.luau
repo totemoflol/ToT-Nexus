@@ -1,0 +1,622 @@
+-- Lumber Tycoon 2's Auto Buy (Games/LT2/src/Features/AutoBuy.lua) against a stand-in shop that does what was seen live on 2026-12-25:
+--   a box is handed to a client whose character is near it (as the server knows it, HOP_LAG late), one at a time, for 1.75 s
+--   the cashier sells everything at once that the player put on the counter within the last 4 s (stacked too), notices it NOTICE s after that, takes
+--   the confirmation only PACE s after the question, and answers nothing for AGAIN s after an EndChat
+--   a call without the cashier's ID breaks the shops for that player for good
+--   OPEN = true     Open Boxes       TOUCH, VIEWX, VIEWY   a phone
+--   Seen since: a box takes 2 s to open and no other is taken meanwhile; now and then a paid box jumps back to the shop when the next one is asked for
+--   TRUCK = true    only Truck Buy, with a truck
+--   MANY = true     full shelves
+--   Says nothing about the real server beyond that.
+local mk = SIM.w.mk
+OPEN = OPEN == true
+local MANY = MANY == true
+PACE, NOTICE, AGAIN = PACE or 0.15, NOTICE or 0.28, AGAIN or 0.6
+LAG = LAG or 0.05
+recOf(game).p.PlaceId = 13822889
+recOf(game:GetService("Players")).p.MaxPlayers = 6
+recOf(game:GetService("Lighting")).p.ClockTime = 14.5
+for _, name in ipairs({ "Map", "FlowerZones", "Flowers", "Honeycombs", "HivePlatforms", "Toys", "NPCs", "Gates", "MonsterSpawners", "Territories" }) do
+    local object = workspace:FindFirstChild(name)
+    if object then
+        object:Destroy()
+    end
+end
+workspace.FallenPartsDestroyHeight = -400
+mk("Part", { Name = "Ground", Position = Vector3.new(0, -1, 0), Size = Vector3.new(2000, 2, 2000), Anchored = true }, workspace)
+local storage = game:GetService("ReplicatedStorage")
+local models = mk("Folder", { Name = "PlayerModels" }, workspace)
+do
+    local interaction = mk("Folder", { Name = "Interaction" }, storage)
+    for _, name in ipairs({ "RemoteProxy", "ClientInteracted", "ClientIsDragging" }) do
+        mk("RemoteEvent", { Name = name }, interaction)
+    end
+end
+local talk = mk("Folder", { Name = "NPCDialog" }, storage)
+mk("RemoteFunction", { Name = "PlayerChatted" }, talk)
+local prompt = mk("RemoteEvent", { Name = "PromptChat" }, talk)
+local stats = SIM.player:FindFirstChild("leaderstats") or mk("Folder", { Name = "leaderstats" }, SIM.player)
+local money = mk("IntValue", { Name = "Money", Value = 100000 }, stats)
+local blueprints = mk("Folder", { Name = "PlayerBlueprints" }, SIM.player)
+mk("Folder", { Name = "Wall" }, blueprints)
+
+local GOODS = { -- id, name, price, type, size, shelf spots, seconds to refill
+    { "Hatchet", "Basic Hatchet", 12, "Tool", Vector3.new(3, 1, 1), MANY and 8 or 3, 4 },
+    { "Conveyor", "Straight Conveyor", 80, "Structure", Vector3.new(2, 2, 3), MANY and 6 or 2, 4 },
+    { "ConveyorB", "Straight Conveyor", 95, "Structure", Vector3.new(2, 2, 3), 1, 4 },
+    { "Wall", "Corrugated Wall", 60, "Blueprint", Vector3.new(2, 1, 2), 1, 4 },
+    { "Door", "Basic Door", 100, "Blueprint", Vector3.new(2, 1, 2), 1, 4 },
+    { "Car", "Hauler", 90000, "Vehicle", Vector3.new(4, 4, 4), 1, 30 },
+}
+local info = mk("Folder", { Name = "ClientItemInfo" }, storage)
+for _, good in ipairs(GOODS) do
+    local entry = mk("Folder", { Name = good[1] }, info)
+    mk("StringValue", { Name = "ItemName", Value = good[2] }, entry)
+    mk("IntValue", { Name = "Price", Value = good[3] }, entry)
+end
+local stores = mk("Folder", { Name = "Stores" }, workspace)
+local function store(name, at, id)
+    local model = mk("Model", { Name = name }, stores)
+    local counter = mk("Part", { Name = "Counter", Position = at, Size = Vector3.new(7.6, 0.4, 3.6), Anchored = true }, model)
+    local seller = mk("Model", { Name = name .. "Seller" }, model)
+    mk("Part", { Name = "HumanoidRootPart", Position = at + Vector3.new(0, 1, 4), Size = Vector3.new(2, 2, 1), Anchored = true, CanCollide = false }, seller)
+    mk("Humanoid", {}, seller)
+    local choice = mk("DialogChoice", { Name = "BuyPrompt" }, seller)
+    return { counter = counter, seller = seller, id = id, choice = choice, thanks = mk("DialogChoice", { Name = "Thanks" }, seller), poor = mk("DialogChoice", { Name = "NoThanks" }, seller) }
+end
+local wood, cars = store("Wood", Vector3.new(300, 2, 0), 12), store("Cars", Vector3.new(700, 2, 0), 13)
+local shelves = { (mk("Model", { Name = "ShopItems" }, stores)), (mk("Model", { Name = "ShopItems" }, stores)) }
+local function stock(good, spot)
+    local car = good[1] == "Car"
+    local box = mk("Model", { Name = "Box" })
+    local row = table.find(GOODS, good)
+    mk("Part", { Name = "Main", Position = (car and Vector3.new(720, 2.1, 0) or Vector3.new(310 + spot * 5, 0.6 + good[5].Y / 2, row * 6)), Size = good[5] }, box)
+    mk("StringValue", { Name = "BoxItemName", Value = good[1] }, box)
+    mk("StringValue", { Name = "Type", Value = good[4] }, box)
+    mk("ObjectValue", { Name = "Owner" }, box)
+    box.Parent = shelves[car and 2 or 1]
+    return box
+end
+local goodOf, spotOf = {}, {}
+for _, good in ipairs(GOODS) do
+    for spot = 1, good[6] do
+        local box = stock(good, spot)
+        goodOf[box], spotOf[box] = good, spot
+    end
+end
+
+-- the stand-in server
+local count = { sold = 0, tooFast = 0, refused = 0, opened = 0, foreign = 0, rounds = 0, ended = -9, jumped = 0, jumps = 0, opening = false }
+local known = nil -- where the server thinks the character is
+local holder, heldTill = nil, 0
+local touched, broken, lastWord, asked = {}, false, -1e9, nil
+local function body()
+    local character = SIM.player.Character
+    return character and character:FindFirstChild("HumanoidRootPart")
+end
+game:GetService("RunService").Heartbeat:Connect(function()
+    local root = body()
+    if root then
+        local at = root.Position
+        task.delay(LAG, function()
+            known = at
+        end)
+        for _, each in ipairs({ wood, cars }) do
+            local near = known and (known - each.seller.HumanoidRootPart.Position).Magnitude < 9
+            if near and not each.told then
+                each.told = true
+                task.delay(0.3, function()
+                    fireEvent(recOf(prompt), "OnClientEvent", true, { Character = each.seller, Name = "Seller", ID = each.id, Dialog = each.seller })
+                end)
+            end
+        end
+    end
+end)
+isnetworkowner = function(part)
+    return holder ~= nil and part.Parent == holder and os.clock() < heldTill
+end
+getgenv().isnetworkowner = isnetworkowner
+SIM.invoke.ClientIsDragging = function(model)
+    task.delay(0.04, function()
+        local part = model.Parent and model:FindFirstChild("Main")
+        if part and known and (known - part.Position).Magnitude < 20 then
+            if holder and holder ~= model and holder.Parent == models then
+                count.jumps += 1
+                if count.jumps % 6 == 2 then
+                    holder.Main.CFrame = count.heldFrom
+                    count.jumped += 1
+                end
+            end
+            if holder ~= model then
+                count.heldFrom = part.CFrame
+            end
+            holder, heldTill = model, os.clock() + 1.75
+            model.Owner.Value = SIM.player
+            touched[model] = os.clock()
+        else
+            count.refused += 1
+        end
+    end)
+end
+local function on(each)
+    local list, cost = {}, 0
+    for _, shelf in ipairs(shelves) do
+        for _, box in ipairs(shelf:GetChildren()) do
+            local away = (box.Main.Position - each.counter.Position)
+            if math.abs(away.X) < 4.5 and math.abs(away.Z) < 2.5 and math.abs(away.Y) < 11 and touched[box] and (TRUCKING or os.clock() - touched[box] < 4) and os.clock() - touched[box] > NOTICE
+                and not (goodOf[box][4] == "Blueprint" and blueprints:FindFirstChild(goodOf[box][1])) then
+                table.insert(list, box)
+                cost += goodOf[box][3]
+            end
+        end
+    end
+    return #list > 0 and list or nil, cost
+end
+SIM.invoke.PlayerChatted = function(who, word)
+    if type(who) ~= "table" or who.ID == nil then
+        broken = true
+        error("ServerScriptService.NPCDialog.NPCDialog:22: attempt to index nil with 'ChattedFuntion'")
+    elseif broken then
+        return nil
+    end
+    local each = who.ID == wood.id and wood or cars
+    if word == "EndChat" then
+        asked = nil
+        count.ended = os.clock()
+        return nil
+    end
+    if word == "Initiate" then
+        if os.clock() - count.ended < AGAIN or TRUCKING and (known - each.counter.Position).Magnitude < 25 then -- or the truck is in the way
+            return nil
+        end
+        local cost
+        asked, cost = on(each)
+        if asked then
+            lastWord = os.clock()
+            each.choice.ResponseDialog = #asked == 1 and ("Buy this %s for $%d?"):format(goodOf[asked[1]][2], cost) or ("Buy these %d items for $%d?"):format(#asked, cost)
+            return each.choice
+        end
+        return nil
+    end
+    local boxes, cost = asked, 0
+    asked = nil
+    if os.clock() - lastWord < PACE then
+        count.tooFast += 1
+        return nil
+    end
+    if not boxes or on(each) == nil then
+        return nil
+    end
+    for _, box in ipairs(boxes) do
+        cost += goodOf[box][3]
+    end
+    if money.Value < cost then
+        return each.poor
+    end
+    money.Value -= cost
+    count.rounds += 1
+    for _, box in ipairs(boxes) do
+        local good, spot = goodOf[box], spotOf[box]
+        count.sold += 1
+        box.BoxItemName.Name = "PurchasedBoxItemName"
+        box.Name = "Box Purchased by TestPlayer"
+        box.Parent = models
+        if good[4] == "Blueprint" then
+            mk("Folder", { Name = good[1] }, blueprints)
+        end
+        task.delay(good[7], function()
+            local new = stock(good, spot)
+            goodOf[new], spotOf[new] = good, spot
+        end)
+    end
+    return each.thanks
+end
+SIM.invoke.ClientInteracted = function(box, action)
+    if action == "Open box" and box.Parent == models and (known - box.Main.Position).Magnitude < 30 then
+        if count.opening then
+            return
+        end
+        count.opening = true
+        task.delay(2, function()
+            count.opening = false
+            count.opened += 1
+            count.foreign += goodOf[box][4] ~= "Tool" and 1 or 0
+            box:Destroy()
+        end)
+    end
+end
+
+-- the script
+FILESYS["ToTHub/lumber-tycoon.json"] = game:GetService("HttpService"):JSONEncode({ ["ui.autoupdate"] = false, ["buy.open"] = OPEN })
+SIM.run(1)
+local root = body()
+root.CFrame = CFrame.new(0, 3, 0)
+SIM.run(1)
+local source = SIM.http["https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/LT2/Main.lua"]
+task.spawn(assert(loadstring(source, "=LT2")))
+SIM.runUntil(function()
+    return getgenv().ToTLumber ~= nil or #ERRORS > 0
+end, 30)
+local hub = getgenv().ToTLumber
+SIM.check("it starts", hub ~= nil)
+if not hub then
+    SIM.printLogs(1, 30)
+    SIM.report()
+    return
+end
+local tab = hub.Window.TabsByName["Auto Buy"]
+tab:Select()
+SIM.run(1)
+local function text(wanted)
+    for _, object in ipairs(tab.Frame:GetDescendants()) do
+        if (object:IsA("TextLabel") or object:IsA("TextButton")) and object.Text:find(wanted, 1, true) then
+            return object
+        end
+    end
+end
+local function button(wanted)
+    local label = text(wanted)
+    return label and (label:IsA("TextButton") and label or label:FindFirstAncestorWhichIsA("TextButton"))
+end
+local set = hub.Config.set
+do -- choosing: a mini window by group
+    local picker
+    local function find(name, wanted) -- a line of it by its text
+        for _, object in ipairs(picker:GetDescendants()) do
+            if object.Name == name and object:IsA("TextButton") and (not wanted or object.Label.Text == wanted) then
+                return object
+            end
+        end
+    end
+    local function lines()
+        local list = {}
+        for _, object in ipairs(picker.Items:GetChildren()) do
+            if object.Name == "Item" then
+                table.insert(list, object.Label.Text .. " " .. object.Price.Text)
+            end
+        end
+        return table.concat(list, ", ")
+    end
+    SIM.press(button("Items"), TOUCH)
+    SIM.run(0.6)
+    picker = hub.Window.Main:FindFirstChild("ItemPicker", true)
+    SIM.check("the items open in a mini window", picker ~= nil and hub.Window.OverlayPanel == picker)
+    local groups = {}
+    for _, object in ipairs(picker.Groups:GetChildren()) do
+        if object.Name == "Group" then
+            table.insert(groups, object.Label.Text .. " " .. object.Count.Text)
+        end
+    end
+    SIM.check("its groups: " .. table.concat(groups, ", "), table.concat(groups, ", ") == (GROUPS and table.concat(groups, ", ") or "Chosen 0, Axes 1, Trucks 1, Conveyors 2"))
+    SIM.check("the first group is open: " .. lines(), lines():find("Basic Hatchet $12", 1, true) == 1 or GROUPS)
+    SIM.press(find("Group", "Conveyors"), TOUCH)
+    SIM.run(0.3)
+    SIM.check("another group, twins told apart: " .. lines(), lines():find("Straight Conveyor [Conveyor] $80, Straight Conveyor [ConveyorB] $95", 1, true) ~= nil)
+    SIM.press(find("Item", "Straight Conveyor [Conveyor]"), TOUCH)
+    SIM.press(find("Group", "Trucks"), TOUCH)
+    SIM.run(0.3)
+    SIM.press(find("Item", "Hauler"), TOUCH)
+    SIM.run(0.3)
+    local chosen = hub.Config.get("buy.items")
+    SIM.check("two pressed, two chosen: " .. picker.Sum.Text, chosen["Straight Conveyor [Conveyor]  $80"] and chosen["Hauler  $90,000"] and picker.Sum.Text == "2 kinds, 2 in all, $90,080")
+    if PICTURE then
+        SIM.snap("buylist")
+    end
+    SIM.press(find("Group", "Chosen"), TOUCH)
+    SIM.run(0.3)
+    SIM.check("what is chosen, by group: " .. lines(), lines() == "Hauler $90,000, Straight Conveyor [Conveyor] $80")
+    SIM.press(find("Item", "Hauler"), TOUCH)
+    SIM.run(0.3)
+    SIM.check("taken off again", hub.Config.get("buy.items")["Hauler  $90,000"] == nil)
+    picker.Search.Text = "hatch"
+    SIM.run(0.3)
+    SIM.check("the search goes over all groups: " .. lines(), lines():find("Basic Hatchet $12", 1, true) ~= nil and not lines():find("Conveyor", 1, true))
+    picker.Search.Text = "corrugated"
+    SIM.run(0.3)
+    SIM.check("no blueprints", lines() == "")
+    if PICTURE then
+        picker.Search.Text = "con"
+        SIM.run(0.4)
+        SIM.snap("buysearch")
+    end
+    SIM.press(find("Group", "Axes"), TOUCH) -- ends the search
+    SIM.run(0.3)
+    SIM.check("a group ends the search: " .. lines(), picker.Search.Text == "" and lines():find("Basic Hatchet", 1, true) ~= nil)
+    SIM.press(find("Clear"), TOUCH)
+    SIM.run(0.3)
+    SIM.check("unselect all", next(hub.Config.get("buy.items")) == nil and picker.Sum.Text == "Nothing chosen")
+    for _, object in ipairs(picker:GetDescendants()) do
+        if object:IsA("TextLabel") and object.Text ~= "" and not object.TextFits then
+            SIM.check("cut off: " .. object.Text, false)
+        end
+    end
+    SIM.press(find("Done"), TOUCH)
+    SIM.run(0.4)
+    SIM.check("closed", hub.Window.OverlayPanel == nil and picker.Parent == nil)
+end
+
+if TRUCK then -- Truck Buy: the driver's client gets everything loose near the truck, all at once (GRAB s later), until the truck has been away for a second
+    local function trucking()
+        local human = SIM.player.Character:FindFirstChildOfClass("Humanoid")
+        local truck = mk("Model", { Name = "Pickup1_Vehicle" }, models)
+        local main = mk("Part", { Name = "Main", Position = Vector3.new(0, 2, 0), Size = Vector3.new(8, 1, 5) }, truck)
+        mk("Part", { Name = "Bed", Position = Vector3.new(0, 2, 11), Size = Vector3.new(9, 1, 18), CanCollide = false }, truck)
+        mk("Part", { Name = "Roof", Position = Vector3.new(0, 7.8, 0), Size = Vector3.new(8, 0.2, 5), CanCollide = false }, truck)
+        local seat = mk("VehicleSeat", { Name = "DriveSeat", Position = Vector3.new(-2, 3, 0), Size = Vector3.new(2, 1, 2), CanCollide = false }, truck)
+        mk("ObjectValue", { Name = "Owner", Value = SIM.player }, truck)
+        truck.PrimaryPart = main
+        recOf(main).p.AssemblyRootPart = main
+        set("buy.truck", true)
+        set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]  $80"] = true, ["Hauler  $90,000"] = true })
+        set("buy.amount", 2)
+        SIM.run(0.4)
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.5)
+        SIM.check("not in a truck: nothing happens", not hub.AutoBuy.running() and count.sold == 0)
+        recOf(human).p.SeatPart = seat
+        local cargo = mk("Model", { Name = "Log" }, models)
+        mk("Part", { Name = "WoodSection", Position = Vector3.new(0, 4, 10), Size = Vector3.new(1, 1, 4) }, cargo)
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.5)
+        SIM.check("a loaded truck: nothing happens", not hub.AutoBuy.running())
+        cargo.WoodSection.CFrame = CFrame.new(5, 1, 5)
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.5)
+        SIM.check("something against the truck: nothing happens", not hub.AutoBuy.running() and main.Position == Vector3.new(0, 2, 0))
+        for side = -1, 1, 2 do -- other loads on both sides of it
+            local load = mk("Model", { Name = "Load" }, models)
+            mk("Part", { Name = "WoodSection", Position = Vector3.new(side * 9, 3, 5), Size = Vector3.new(4, 4, 12), Anchored = true }, load)
+        end
+        cargo:Destroy()
+        local since, last = {}, {}
+        game:GetService("RunService").Heartbeat:Connect(function()
+            root.CFrame = seat.CFrame * CFrame.new(0, 2, 0)
+            local middle = truck:GetPivot() * Vector3.new(0, 0, 8)
+            for _, folder in ipairs({ shelves[1], shelves[2], models }) do
+                for _, box in ipairs(folder:GetChildren()) do
+                    local part = box ~= truck and box:FindFirstChild("Main")
+                    if part then
+                        local away = part.Position - middle
+                        if (away * Vector3.new(1, 0, 1)).Magnitude < 12 and math.abs(away.Y) < 10 then
+                            since[box] = since[box] or os.clock()
+                            last[box] = os.clock()
+                        elseif last[box] and os.clock() - last[box] > 1.7 then
+                            since[box] = nil
+                        end
+                    end
+                end
+            end
+        end)
+        isnetworkowner = function(part)
+            return part == main or since[part.Parent] ~= nil and os.clock() - since[part.Parent] > 0.28
+        end
+        getgenv().isnetworkowner = isnetworkowner
+        for _, folder in ipairs(shelves) do -- the cashier does not ask who put it there
+            for _, box in ipairs(folder:GetChildren()) do
+                touched[box] = 0
+            end
+        end
+        TRUCKING = true
+        for _, box in ipairs(shelves[1]:GetChildren()) do -- another shelf, too far for the same grab
+            if goodOf[box][1] == "Conveyor" then
+                box.Main.CFrame += Vector3.new(0, 0, 45)
+            end
+        end
+        local lost, off = 0, {}
+        game:GetService("RunService").Heartbeat:Connect(function() -- goods that nobody dragged are taken back
+            for _, shelf in ipairs(shelves) do
+                for _, box in ipairs(shelf:GetChildren()) do
+                    local on = math.min((box.Main.Position - wood.counter.Position).Magnitude, (box.Main.Position - cars.counter.Position).Magnitude) < 7
+                    off[box] = on and (off[box] or os.clock()) or nil
+                    if on and box.Owner.Value == nil and os.clock() - off[box] > 1 then
+                        local good, spot = goodOf[box], spotOf[box]
+                        box:Destroy()
+                        lost += 1
+                        local new = stock(good, spot)
+                        goodOf[new], spotOf[new] = good, spot
+                    end
+                end
+            end
+        end)
+        local before, began = money.Value, os.clock()
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.3)
+        local phantom = workspace:FindFirstChild("ToTPhantom")
+        SIM.check("the phantom stands beside the truck", phantom ~= nil and math.abs(phantom.HumanoidRootPart.Position.X) + math.abs(phantom.HumanoidRootPart.Position.Z) > 5)
+        SIM.runUntil(function()
+            return not hub.AutoBuy.running()
+        end, 40)
+        local state, here, under = hub.AutoBuy.state, 0, 0
+        for _, box in ipairs(models:GetChildren()) do
+            if box ~= truck and box.Name ~= "Load" then
+                local at = box.Main.Position
+                here += (at * Vector3.new(1, 0, 1)).Magnitude < 60 and 1 or 0
+                under += math.abs(at.X) < 11 and at.Z > -3 and at.Z < 20 and 1 or 0
+            end
+        end
+        SIM.print(("RESULT truck: %d of %d in %.1f s, %d payments, spent %d: %s"):format(state.done, state.total, os.clock() - began, count.rounds, before - money.Value, state.text))
+        SIM.check("nothing was taken back from the counter (" .. lost .. ")", lost == 0)
+        SIM.check("out of money for the second car, the rest is paid", state.done == 5 and before - money.Value == 24 + 160 + 90000 and count.rounds == 2)
+        SIM.check(("all near the truck (%d here), none under it or on the loads beside it (%d)"):format(here, under), here == 5 and under == 0)
+        SIM.run(0.5)
+        SIM.check("the truck is back where it stood", (main.Position - Vector3.new(0, 2, 0)).Magnitude < 1 and main.CFrame.UpVector.Y > 0.99 and workspace.CurrentCamera.CameraSubject == human)
+        -- the player gets thrown out in the middle of it
+        money.Value = 1000
+        set("buy.items", { ["Basic Hatchet  $12"] = true })
+        SIM.run(6)
+        for _, box in ipairs(shelves[1]:GetChildren()) do
+            touched[box] = 0
+        end
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.4)
+        recOf(human).p.SeatPart = nil
+        SIM.runUntil(function()
+            return not hub.AutoBuy.running()
+        end, 20)
+        SIM.check("out of the truck: " .. hub.AutoBuy.state.text, hub.AutoBuy.state.text == "You are not in the truck any more" and workspace:FindFirstChild("ToTPhantom") == nil)
+        SIM.check("nothing was logged as an error", not SIM.logged("[Error]"))
+    end
+    trucking()
+    if #ERRORS > 0 or SIM.logged("[Error]") then
+        SIM.printLogs(1, 40)
+    end
+    SIM.report()
+    return
+end
+SIM.press(button("Purchase"), TOUCH)
+SIM.run(1)
+SIM.check("nothing chosen: nothing happens", not hub.AutoBuy.running())
+set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]  $80"] = true, ["Hauler  $90,000"] = true })
+set("buy.amount", 3)
+SIM.run(0.5)
+SIM.check("the sum: " .. (text(" in all") and text(" in all").Text or "?"), text("3 kinds, 9 in all, $270,276") ~= nil)
+SIM.check("the row says how many", text("3 chosen") ~= nil)
+
+-- a round: 5 hatchets (3 on the shelf), 5 conveyors (2), a blueprint
+set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]  $80"] = true })
+set("buy.amount", 5)
+SIM.run(0.4)
+local camera = workspace.CurrentCamera
+local human = SIM.player.Character:FindFirstChildOfClass("Humanoid")
+local began = os.clock()
+SIM.press(button("Purchase"), TOUCH)
+SIM.run(1)
+local phantom = workspace:FindFirstChild("ToTPhantom")
+SIM.check("a phantom stands where the player was, the camera on it", phantom ~= nil and (phantom.HumanoidRootPart.Position - Vector3.new(0, 3, 0)).Magnitude < 6 and camera.CameraSubject == phantom:FindFirstChildOfClass("Humanoid"))
+SIM.check("the real character is at the shop", (root.Position - wood.counter.Position).Magnitude < 60)
+SIM.check("the button stops now", button("Stop Purchasing") ~= nil)
+do -- what one sees of it
+    local bar, bubble = hub.Window.Hud:FindFirstChild("BuyProgress", true), hub.Window.Hud:FindFirstChild("BuyThought", true)
+    SIM.check(("the bar at the top: %s, %s"):format(bar and bar.Now.Text or "none", bar and bar.Count.Text or ""), bar ~= nil and bar.Visible == not TOUCH and bar.AbsolutePosition.Y < 40 and bar.Count.Text:find("/ 10", 1, true) ~= nil)
+    hub.Window:SetVisible(false)
+    SIM.run(0.6)
+    SIM.check(("the bubble: %s"):format(bubble and bubble.Thought.Text or "none"), bubble ~= nil and bubble.Visible and #bubble.Thought.Text > 5 and bubble.AbsolutePosition.X >= 0 and bubble.AbsolutePosition.Y >= 0
+        and not hub.Window.Pill.Frame.Visible and bar.Visible)
+    if PICTURE then
+        SIM.snap("thinking")
+    end
+    hub.Window:SetVisible(true)
+end
+if PICTURE then
+    SIM.run(1.5)
+    SIM.snap("buying")
+end
+phantom.HumanoidRootPart.CFrame = CFrame.new(20, 3, 20) -- the player walks about
+local most = 0
+SIM.runUntil(function()
+    local there = 0
+    for _, box in ipairs(shelves[1]:GetChildren()) do
+        there += (box.Main.Position - wood.counter.Position).Magnitude < 5 and 1 or 0
+    end
+    most = math.max(most, there)
+    return not hub.AutoBuy.running()
+end, 120)
+local took = os.clock() - began
+local mine, close, apart = 0, 0, true
+local lying = {}
+for _, box in ipairs(models:GetChildren()) do
+    mine += 1
+    local at = box.Main.Position
+    close += (at * Vector3.new(1, 0, 1)).Magnitude < 28 and 1 or 0
+    for _, other in ipairs(lying) do
+        local gap = at - other.Main.Position
+        local a, b = box.Main.Size, other.Main.Size
+        if math.abs(gap.X) < (a.X + b.X) / 2 - 0.05 and math.abs(gap.Y) < (a.Y + b.Y) / 2 - 0.05 and math.abs(gap.Z) < (a.Z + b.Z) / 2 - 0.05 then
+            apart = false
+        end
+    end
+    table.insert(lying, box)
+end
+local state = hub.AutoBuy.state
+SIM.print(("RESULT%s: %d of %d in %.1f s (%.2f s each), too fast %d, refused %d: %s"):format(MANY and ", full shelves" or "", state.done, state.total, took, took / math.max(state.done, 1), count.tooFast, count.refused, state.text))
+SIM.check("everything bought, for the right price", state.done == 10 and state.total == 10 and count.sold == 10 and money.Value == 100000 - 5 * 12 - 5 * 80 and state.spent == 460)
+SIM.check(("several boxes were on the counter at once (%d)"):format(most), most >= 2)
+if OPEN then
+    SIM.check("the five hatchets are open, nothing else", count.opened == 5 and count.foreign == 0 and mine == 5 and close == 5)
+else
+    SIM.check(("all of it lies before the player (%d of %d)"):format(close, mine), mine == 10 and close == 10 and apart and count.opened == 0)
+end
+SIM.check(("boxes that jumped back were fetched again (%d)"):format(count.jumped), count.jumped > 0)
+SIM.check("the shop was never called without its number", not broken)
+SIM.run(0.5)
+SIM.check("the player is where the phantom went, the camera is back, the body solid", (root.Position - Vector3.new(20, 3, 20)).Magnitude < 5 and camera.CameraSubject == human and workspace:FindFirstChild("ToTPhantom") == nil
+    and SIM.player.Character.Torso.CanCollide)
+SIM.check("the button buys again", button("Stop Purchasing") == nil)
+
+-- stopping: what is paid still comes
+models:ClearAllChildren()
+count.sold = 0
+set("buy.items", { ["Basic Hatchet  $12"] = true })
+set("buy.amount", 50)
+SIM.run(6)
+SIM.press(button("Purchase"), TOUCH)
+SIM.runUntil(function()
+    return count.sold >= 2
+end, 30)
+SIM.press(button("Stop Purchasing"), TOUCH)
+SIM.runUntil(function()
+    return not hub.AutoBuy.running()
+end, 15)
+local home = 0
+for _, box in ipairs(models:GetChildren()) do
+    home += (box.Main.Position - Vector3.new(20, 0, 20)).Magnitude < 30 and 1 or 0
+end
+SIM.check(("stopped: %d paid, %d here"):format(count.sold, home + (OPEN and count.opened - 5 or 0)), not hub.AutoBuy.running() and count.sold < 14 and home + (OPEN and count.opened - 5 or 0) == count.sold)
+
+-- the money runs out
+money.Value = 30
+SIM.run(6)
+set("buy.amount", 4)
+SIM.press(button("Purchase"), TOUCH)
+SIM.runUntil(function()
+    return not hub.AutoBuy.running()
+end, 40)
+SIM.check(("out of money after %d: %s"):format(hub.AutoBuy.state.done, hub.AutoBuy.state.text), hub.AutoBuy.state.done == 2 and money.Value == 6 and hub.AutoBuy.state.text == "Out of money")
+
+-- another store, and closing in the middle of it
+money.Value = 200000
+set("buy.items", { ["Hauler  $90,000"] = true })
+set("buy.amount", 1)
+SIM.run(1)
+SIM.press(button("Purchase"), TOUCH)
+SIM.runUntil(function()
+    return not hub.AutoBuy.running()
+end, 40)
+SIM.check("a car from the other store", hub.AutoBuy.state.done == 1 and money.Value == 110000)
+-- the blueprints
+SIM.run(3)
+SIM.check("one blueprint is missing", text("1 of 2 missing, $100") ~= nil)
+SIM.press(button("Buy All Blueprints"), TOUCH)
+SIM.runUntil(function()
+    return not hub.AutoBuy.running()
+end, 30)
+SIM.run(3)
+SIM.check("all blueprints: " .. hub.AutoBuy.state.text, hub.AutoBuy.state.done == 1 and hub.AutoBuy.state.total == 1 and blueprints:FindFirstChild("Door") ~= nil and text("You have all 2") ~= nil and money.Value == 109900)
+SIM.press(button("Buy All Blueprints"), TOUCH)
+SIM.run(0.5)
+SIM.check("nothing more to buy there", not hub.AutoBuy.running())
+
+-- that store closes: the other one still sells, then it says so
+mk("IntValue", { Name = "Open", Value = 420 }, (mk("Folder", { Name = "Hours" }, stores.Cars)))
+mk("IntValue", { Name = "Close", Value = 600 }, stores.Cars.Hours)
+SIM.run(31)
+set("buy.items", { ["Basic Hatchet  $12"] = true, ["Hauler  $90,000"] = true })
+SIM.run(0.5)
+SIM.press(button("Purchase"), TOUCH)
+SIM.runUntil(function()
+    return not hub.AutoBuy.running()
+end, 20)
+SIM.check("a closed store: " .. hub.AutoBuy.state.text, hub.AutoBuy.state.done == 1 and hub.AutoBuy.state.text == "Cars is closed, it is open from 07:00 to 10:00")
+set("buy.items", { ["Basic Hatchet  $12"] = true })
+set("buy.amount", 5)
+SIM.run(0.5)
+SIM.press(button("Purchase"), TOUCH)
+SIM.run(1.2)
+hub.Stop()
+SIM.run(2)
+SIM.check("closing: no phantom, the character back, solid", workspace:FindFirstChild("ToTPhantom") == nil and (root.Position - Vector3.new(20, 3, 20)).Magnitude < 40 and SIM.player.Character.Torso.CanCollide and camera.CameraSubject == human)
+if #ERRORS > 0 or SIM.logged("[Error]") then
+    SIM.printLogs(1, 40)
+end
+SIM.check("nothing was logged as an error", not SIM.logged("[Error]"))
+SIM.report()

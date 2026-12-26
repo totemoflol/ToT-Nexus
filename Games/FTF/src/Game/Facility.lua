@@ -135,10 +135,60 @@ function Facility.inMap(map, position)
     return inside(box)
 end
 
+-- The box round the map's parts (20 studs of margin): { low, high }, or nil.
+function Facility.box(map)
+    if not map then
+        return nil
+    end
+    local box = boxCache[map]
+    if not box then
+        box = measure(map)
+        boxCache[map] = box
+    end
+    return box
+end
+
 -- The character's root part while it is alive in the world, or nil.
 function Facility.root(player)
     local character = player.Character
     return character and character:FindFirstChild("HumanoidRootPart"), character
+end
+
+--[[
+    How far a computer is hacked (0..1), or nil when nobody has been seen at it. A computer holds no progress value the
+    client can see (read live 2026-12-25: Screen, its BillboardGui, three ComputerTrigger parts); the players typing at
+    it do: their stat ActionProgress (replicated for every player) is the computer's progress while they type. So: for
+    each player who types (CurrentAnimation "Typing") the nearest computer within TYPING_REACH gets their progress, and
+    that stays remembered when they leave.
+]]
+local TYPING_REACH = 9 -- studs from a typing player's root to the computer's screen
+local progressSeen = setmetatable({}, { __mode = "k" })
+function Facility.computerProgress(computers)
+    local typed = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        local root = Facility.root(player)
+        local progress = Facility.stat(player, "ActionProgress")
+        if root and Facility.stat(player, "CurrentAnimation") == "Typing" and type(progress) == "number" then
+            local best, bestDistance = nil, TYPING_REACH
+            for _, computer in ipairs(computers) do
+                local distance = (computer.screen.Position - root.Position).Magnitude
+                if distance < bestDistance then
+                    best, bestDistance = computer, distance
+                end
+            end
+            if best then
+                typed[best.model] = math.max(typed[best.model] or 0, progress)
+            end
+        end
+    end
+    for model, progress in pairs(typed) do
+        progressSeen[model] = math.clamp(progress, 0, 1)
+    end
+    local result = {}
+    for _, computer in ipairs(computers) do
+        result[computer.model] = progressSeen[computer.model]
+    end
+    return result
 end
 
 -- The computers of the map: { model, screen, state }.

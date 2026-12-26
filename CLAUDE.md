@@ -180,43 +180,84 @@ FTF 1.0.12, 2026-12-25 (owner: "see what qol things u can improve"): Hide Range 
 typing), the status while hiding says how far the beast is and where it comes out, Home > This Session (hacked, freed, escaped, hid). Compiled and
 linted only; NOT run in the game (the client was in Bee Swarm).
 
-## Lumber Tycoon 2 (`Games/LT2/`, place 13822889), 2026-12-24
+## Lumber Tycoon 2 (`Games/LT2/`, place 13822889), started again 2026-12-25
 
-Built like the obby: `Games/LT2/src` + the Bee Swarm window, `python3 Research/build.py LT2`; in the hub's catalog. Tabs Home, Gifts (Ball Opener, Anti AFK), Settings.
-Read live (BJDHC1, Delta; `Game/Gifts.lua` has the names): items are models in `workspace.PlayerModels` (ItemName, Type, Owner = ObjectValue, Main). Dragging
-(`PlayerGui.ItemDraggingGUI.Dragger`): `Interaction.ClientIsDragging:FireServer(item)` every 0.5 s gives the client the physics, a BodyPosition moves it; reach 11 studs.
-A gift opens with `Interaction.RemoteProxy:FireServer(gift.ButtonRemote_Main)` (prompt "Open Gift") and becomes a model "Box" at the same spot (PurchasedBoxItemName
-"TealBall", Type "Loose Item"); `Interaction.ClientInteracted:FireServer(box, "Open box")` gives the item (ItemName "TealBall"). Done once by hand on a 2020CGift_Teal.
-The owner's target, 2026CGift_White ("Gift of Pearlescence", hundreds on his plot), had NO ButtonRemote_Main on 2026-12-24: not openable yet. The Ball Opener watches
-every own gift in the domain for the button (ChildAdded) and presses it in that moment, then every 0.15 s until it is gone; the box it turns into is opened the moment it
-arrives (PlayerModels.ChildAdded); never-pressed gifts and boxes go before repeats; one budget for all sends (`opener.persecond`, default 250 a second, max 500, half a
-second of it at once; `opener.rate` before 1.0.3). Gifts and boxes are kept in an index (ChildAdded / ChildRemoved), looked over every 0.1 s. The domain (1.0.3, owner)
-is a flat circle round the character on what it stands on (distance across the ground, at most 12 studs above or below): fill, edge, turning arcs, a pulse
-(CylinderHandleAdornments on the terrain); every targeted gift has an outline and a diamond marker (green ready, white waiting, yellow box, bigger for 0.35 s after a press).
-OFFLINE TEST 2026-12-25 (owner: "I cant keep opening gifts, can u simulate it offline"): `Research/BSS/tools/sim/tests/lumber.luau` runs the script on a plot with
-24 teal gifts against a stand-in server: MODEL parallel / cooldown (one per GAP, presses meanwhile dropped) / reset (dropped presses restart the wait) / queue (every
-press waits in a line), SHARED (gifts and boxes one limit), REACH (+ CONSUME: a far press uses the turn), WHITE (button later), SMART = false, BUILD = an older commit
-(run.py adds 2193f7d = 1.0.3). 8 cases are in the round. The mock got CylinderHandleAdornment and SelectionBox (they were missing). Times for 24 gifts, GAP 0.4:
-1.0.3 / 1.0.7: parallel 0.3 / 0.3 s, cooldown 11.8 / 11.6, queue 9.5 / 9.5 (764 / 48 presses), shared queue 62 / 19.0, reset STUCK / 21.2, shared reset STUCK / 40.6,
-reach that counts STUCK / 11.6, shared cooldown 23.6 / 21.5. Found offline: 1.0.3-1.0.6 opened a box bought in a shop lying among the gifts (a box near an opened
-gift counted); now only a box that came after the gift beside it was pressed. 100 gifts (GIFTS = 100: a 1.6-stud grid in stacked layers like a real
-pile), 1.0.3 / 1.0.7: parallel 0.5 / 0.5 s, cooldown 52 / 43, queue 40 / 40 (8168 / 200 presses), shared queue not done in 400 s / 80, shared cooldown 81 / 83,
-reset STUCK / 83, shared reset STUCK / 161. The owner saw 1.0.3 open gifts one by one, so the real server is not "reset" (1.0.3 would
-have opened one): most likely cooldown or queue. NOT known which; 1.0.7 NOT run in the game.
-Smart Pacing since 1.0.7 (`Features/OpenPace.lua`, per kind, learned for the session): probe (each new item pressed once, no repeats) -> two taken within 0.06 s =
-parallel (all again every 0.15 s); three taken one by one = queue (no repeats while anything of any kind is taken; then after max(2 s, 4 x gap)); no second one within
-1.2 s while nothing of any kind is taken = stream (one press every 0.04 s to the item pressed longest ago); a stream with nothing taken for 2.5 s = spaced (one press per
-interval, 0.5 s at first, x0.92 per taken press, x1.5 per press not answered in 2.5 x the usual answer time; one interval and one clock for gifts and boxes together;
-the other kind follows into spaced). Only items within the game's reach are pressed while any is left. The 1.0.5 notes below describe the first version.
-Owner 2026-12-25 on 1.0.3: "it only opens one at a time". The client already sent every ready gift in one frame, so the server takes them one by one (its code is not
-visible; how it limits is not known). Smart Pacing (1.0.5, `opener.smart`, default on, `Features/OpenPace.lua`): accepts (gift or box gone) are noted with how many others
-waited; 5 gaps one at a time = the server's pace (median x 0.9), then ONE press of that kind per interval to the item pressed longest ago (5% shorter per taken press, 25%
-longer after two not taken within 1 s, an untaken item waits 3 s); two taken within 0.06 s = parallel, back to all at once. Repeating every gift every 0.15 s against a
-one-at-a-time server only queues behind it or restarts its wait. 1.0.6 (owner: "make it faster", no data yet: Superbia was not connected): the game's own reach
-(`Gifts.inReach`: 9 studs or the item's Range value, head to the nearest point of the part, as ObjectInteractionClient measures) goes first in every list and in paced
-picks, the rest of the circle only after (faint markers); pacing learns after 3 gaps (was 5); Home says "walk closer" when nothing openable is within reach. Home's tile "Gifts / s" and the status line show what the game really took; every 10 s a log line
-("Ball Opener: N presses in 10 s, the game took G gifts and B boxes ...") tells the pace. Each item also has Owner.LastInteraction (IntValue, 0 on a new gift, 357 on
-the box after the hand opening): maybe the server's per-item time; not read further.
+Owner: "remove everything lets redo, but remember the item teleportation function, first home tab, this tab should have general stats". 2.0.x is built like the obby
+(`Games/LT2/src` + the Bee Swarm window, `python3 Research/build.py LT2`; in the hub's catalog). The old script (Ball Opener, Smart Pacing, range circle) is in git: last build 1.0.7, commit ad28bf4.
+- `Tabs/Home.lua` on `Features/Stats.lua`: money (`leaderstats.Money`), earned, spent, per hour, chart per 5 min, time, players, ping, FPS, time in game, own items by `Type`. Money that
+  comes within 15 s of a change of `Player.CurrentSaveSlot` (only read) is a loaded slot, no income. Both names are from memory, NOT checked live.
+- `Game/Items.lua`: the item teleport (`Items.send(model, cframe)`, `Items.move(list, targetOf, continue, report)`), in no tab yet; `getgenv().ToTLumber.Items`. Own items only, never one joined to something
+  (a truck), not while sitting in a vehicle.
+- `Tabs/Player.lua` (owner: "Player tab ... speed, walkspeed and add a fly thing, detect whether user is on mobile or pc"): Walk Speed and Jump Power (`Features/Body.lua`), Fly and Fly Speed (`Features/Fly.lua`: BodyVelocity + BodyGyro,
+  steered by Humanoid.MoveDirection and the camera). `Core/Device.lua`: mobile = touch and no keyboard. Mobile gets Fly GUI (`UI/FlyPanel.lua`: -, speed, +, Fly button, draggable), PC gets Fly Keybind ("?" = none, "..." = waiting;
+  own copy of `UI/Controls/Keybind.lua`). Noclip and Infinite Jump (`Features/Movement.lua`), BTools (`Features/BTools.lua`: own Tools, changes only on this client, undone when switched off). Fly is off at every start; an update waits while flying. Whether the game kicks for speed or flying is NOT known: its scripts were not read for it.
+- `Tabs/Game.lua`: Always Day, Always Night, No Fog (`Features/World.lua`: Lighting.ClockTime, FogStart / FogEnd, Atmosphere, written every frame, the game's values come back), Teleport To Player / To Base (`Features/Teleport.lua`:
+  workspace.Properties.<plot>.Owner).
+  The five features that were on hold (owner, 2026-12-25) are built since 2.0.17, read and tried live (BJDHC1):
+  - Walk On Water, Remove Water (`Features/Water.lua`): the water is about 15 flat anchored parts "Water" at y -12.5, CanCollide false. The game's `PlayerGui.Scripts.CharacterFloat` on the client floats and hurts the character in them and passes over parts
+    with Transparency 1, so that is all Remove Water does. Walk On Water is an 80-stud floor of our own that goes along (a floor of 2048 studs did not hold the character). Live: walked 40 studs on the river, jumped, lifted out when put in, no
+    damage; with Remove Water no floating. NOT tried: driving on it. The character is hurt out at sea (fell in twice while testing): test near the shore and set it onto the floor. NEVER change CanCollide of the water.
+  - Hard Dragger (`Features/HardDragger.lua`, Player tab): the game's part "Dragger" in workspace with BodyPosition (17000, P 10000, D 800) and BodyGyro (200, 1200, 140), made to fit the item's mass, put back afterwards. Live with a gift (mass 2.4);
+    NOT tried with something heavy (a pickup has mass 431).
+  - Property tab (owner: Get Land only without land; with land it "turns into a toggle, it shows a zoomed out ui above the plot with ghost lands ... and price tag, players click it to expand"): Get Land, or Expand Land (`UI/ExpandView.lua`, flag
+    `land.expand`, closed at every start) with Max Land beside it. `Features/Land.lua` makes the shop window's own calls (SetPropertyPurchasingValue, ClientPurchasedProperty, ClientExpandedProperty), 25 squares of 40 studs in all.
+    Price: Ruhven's chat (`NPCDialog.PlayerChatted` "Initiate", "EnterPurchase", standing at the land shop) made the server name 75,000 with 25 squares owned, so 3,000 for each square owned; with fewer squares that is worked out, NOT seen ("~" in the tag). What a
+    purchase really took is kept in `ToTHub/lumber-land-prices.json`. Buying stops when a square comes and no money goes (the changelog names a "free land exploit"): keep that.
+    Live (BJDHC1, 2.0.18) with a stand-in plot: camera, buttons (0.9 px off at most), a press, Done, all put back. A REAL purchase is NOT tried: that account owns all 25; whether the server wants the shop's chat first is NOT known.
+  - Auto Buy tab (`Tabs/Buy.lua`, `Features/AutoBuy.lua`, `Phantom.lua`, `Game/Shop.lua`, `Game/Cashier.lua`; owner: a dropdown of everything purchasable, several at once, unselect, slider and textbox, Purchase / Stop Purchasing, progress bar, the items
+    come to where Purchase was pressed, a phantom to walk on with, Open Boxes and "truck auto buy", "a revamped version since i dont wanna copy others").
+    Read and tried live (BJDHC1, one hatchet for $12): the heads of `Game/Shop.lua` and `Game/Cashier.lua` say how shelves, counters and cashiers work. A shelf box is handed over like any item (Owner = the player for some 4 s), put on the counter it is
+    sold with "Initiate", 0.35 s, "ConfirmPurchase", the player standing anywhere; it stays in this client's hands and goes to the player with one PivotTo. Open box works for tools.
+    NEVER call `NPCDialog.PlayerChatted` without the cashier's ID: Claude did once, the server script failed on it ("attempt to index nil with 'ChattedFuntion'") and no shop answered that player any more until a rejoin.
+    Seen live on 2.0.27 / 2.0.28: after a rejoin the shops answered again; the game opens a box in 2.1 to 2.6 s and takes no other meanwhile, so they are opened one by one; now and then a paid box jumps back to the shop, `fetchStrays` gets it again.
+    Faster since 2.0.31 (owner: "see if u can make it purchase faster"). Measured live: the cashier sells EVERYTHING of the player's on the counter at once, stacked boxes too ("Buy these 5 items for $60?"; the older note "one box at a time" was wrong). It notices a
+    box 0.3 s after it was put down, asked earlier it names fewer and then says nothing for 0.7 s; the confirmation is taken 0.18 s after the question, not after 0.10. A moved item sticks when 0.1 s go by before the next is asked for (0 of 16 jumped back; 3 of 16 at 0.07 s).
+    So it works in rounds: fill the counter (`fill`, 12 boxes or 2.6 s), pay once (`pay`), bring them. Live (BJDHC1): 14 hatchets in 7.4 s, 0.53 s a box (1.1 s before), rounds of 6 because the shelf holds 6 and is full again about a second later; hatchets and glass panes
+    from two stores in one order, 4 in 4.1 s; no box lost. Shops with Hours do not notice anybody while closed (Furniture Store at 06:34): what is open is bought first, then it says so. NOT tried live: that message, Car, Fine Art, Logic Store and Shack, big boxes (vehicles,
+    beds), Stop, long runs, a stray really fetched again.
+    Other shops, live 2026-12-26 (2.0.31): bed, refrigerator, couch, Shabby Sawmill, wire, dynamite and a painting, 7 things from 5 stores in 7.6 s, $1,441. NOT tried: the Car Store, the dear sawmills.
+    Truck Buy (`Game/Truck.lua`, `sweep` / `deliverLoad` in AutoBuy.lua, flag `buy.truck`, off; since 2.0.37): owner: "u are in a truck then u can use it". Seen live 2026-12-26 (BJDHC1, a pickup parked between ten loaded ones):
+    - whatever loose lies near a driven truck is that client's all at once after 0.4 to 0.9 s, shop goods too. A whole shelf goes to the counter in one move and home in one move. isnetworkowner says it for a truck's root part only.
+    - the cashier does not ask who put a box there, but shop goods without an Owner are taken back 2.2 s after they left the shelf; one drag call each (`Items.claim`, all in one go) keeps them. Done when there is more than one shelf to go to. Unpaid boxes are put back (`giveBack`).
+    - the furniture shop's cashier says nothing while the truck is right over the counter: it waits 50 studs up while paying.
+    - 12 of 3 kinds from two stores in 6.5 s, 12 from three shelves of one store in 8.1 s, a Small Trailer ($1,800, Car Store) in 1.9 s, a box that jumped back really fetched again. By hand it is about as fast for a few different things; the truck pays for whole shelves.
+    OWNER, 2026-12-26: "i have several truckloads with items nearby dont fling those", then "use the current one ur in, but make sure it goes back to same spot or u might fling the trucks infront". So `Truck.settle` puts every body of it back exactly, at rest (0.001 studs off after 7 runs); boxes only
+    on ground with nothing on it (`nextTo`), refused when something lies against or in the truck. 811 things noted before and after each run: none moved over 0.3 studs, except two gifts by 0.5 and 0.3 when a test let the phantom drop from 30 studs and one by 0.34 after that. Do the same
+    comparison before testing there again. Stop, live on 2.0.37: pressed with 6 boxes on the counter: nothing paid, counter empty 1.2 s after the start, truck back. While the window is hidden the button keeps its old text (the loop rests), it still stops. NOT tried live: the big sawmills, Open Boxes with the truck, other trucks than Pickup1, a phone.
+    Deleting, live 2026-12-25 (the 36 test hatchets, owner's wish): `Interaction.DestroyStructure:FireServer(box)` deletes a purchased box, one about every 0.8 s (presses in between do nothing); an opened tool stays, that goes by dragging it under the map
+    (Y -60, gone within seconds). Dice were not tried with the button.
+    Faster again, 2026-12-26 (owner: "optimise and speed up purchasing with truck purchase on and off", "speed up tp"). Measured live, 18 to 100 ms ping:
+    - by hand: the character flies to the next box while the last one settles; one drag call is nearly always enough (asking every 0.03 s was no faster and took the ping from 25 to 90 ms). 0.24 -> 0.15 s a
+      box; 0.08 s to settle (0 of 36 lost; at 0.05 s 1 of 12, at 0.03 s 3 of 12), a little longer after boxes jumped back. A shelf of six from start to end 4.1 -> 2.7 s.
+    - truck: goods are ours 0.25 to 0.35 s after it is over them and stay so for 1.6 to 2.1 s after it left, no drag call needed. So: all shelves first (1.4 s at most), everything down at once, the next
+      load while the cashier is paid. A character alone, without the truck, gets nothing.
+    - the cashier can be asked from 0.1 to 0.4 s after the last box; after a "nothing" ask again at once. Its number is kept in `getgenv().ToTLumberCashiers` for that server.
+    - a pile on the counter topples now and then: a box that rolled off is put back (`putBack`), else the script asked the cashier for 6 s about a box that was not there (2.0.37 got stuck at 6 of 12 on that).
+    - do not measure with a loop that looks through the shelves every frame: that alone made a run a second longer.
+    While buying (owner, same day): `UI/BuyView.lua`: progress bar at the top of the screen, and a thought bubble at the round button that says what the real character does and where (`AutoBuy.state.doing`). Both stay
+    away while they would lie on the open window (phones), the title bar says "Buying 5 / 10" then. Blueprints are not in the item list any more: Extras > Buy All Blueprints buys the missing ones, one of each, and
+    opens the boxes. Read live: 79 kinds on the shelves, $5,500 for all; BJDHC1 has them all, so a real purchase with that button is NOT tried live (offline only). Boxes go to the nearest free ground, by hand as well.
+    Choosing (owner, 2026-12-26: the dropdown was "too messy, i want it to open like a config, then it sorts like trucks, trailers and axes and other stuff"): the row Items opens `UI/ItemPicker.lua`: groups on the
+    left, their items by price on the right, "Chosen", a search over all. `Game/Catalog.lua` sorts by the game's type and the item's id (the game calls 65 of 120 things "Structure"); something new it does not know lands in Other.
+    The saved flag `buy.items` is as before (label with price -> true). Live (BJDHC1, as a probe in the running window): 13 groups, opens in 19 ms, nothing cut off, a real click chooses. NOT seen live: a finger.
+  Bans: the client only calls `Interaction.Ban` for unlocking `Region_MazeCave` parts; it kicks for a changed save slot value and when `Interaction.Ban` is removed. Also confirmed there: `workspace.Properties.*.Owner / OriginSquare`, `Player.CurrentSaveSlot`.
+- `Tabs/Gifts.lua` (owner, 2026-12-25: a temporary tab, "auto gift opener, like the previous one"): Gift Opener, the old Ball Opener (`Features/Opener.lua`, `OpenPace.lua`, `RangeView.lua`, `Game/Gifts.lua`). Off at every start except after an
+  update. Own gifts; with Friends' Gifts (`opener.shared`, off by default) also those of players who gave the Interact permission: the owner has such a permission and wants it. Only the game's own answer counts:
+  `require(ReplicatedStorage.Interaction.InteractionPermission):UserCanInteract(player, model, "Interact")` (its first answer comes a moment later). Test `giftopener`.
+  Read live 2026-12-25 (BJDHC1): the white, green and dice gifts of 2026 have their ButtonRemote_Main now. One 2026CGift_Dice of a player who gave permission, opened from 7 studs: box after 0.15 s, "D12" after 0.36 s, both that player's.
+  Delete Plain Dice (`Features/DiceCleaner.lua`, owner: "auto delete ones that arent golden"): a die says what it is in `Settings.State` = {"hue":"Black","gold":false}. The game has no delete button for loose items (DestroyStructure is
+  for structures); a die dragged under the map falls out of the world and the server deletes it (live: two plain dice; the second was back with the server when it went). Off at every start, golden and silent dice are never touched.
+  2.0.11 (owner: there IS a destroy item button; his piles are huge, so Ignore Range): `opener.everywhere` opens the chosen gifts on the whole map, from afar first; when nothing is taken for 4 s the character goes from pile to pile and back.
+  The cleaner presses the game's delete button first (`DestroyStructure:FireServer(item)`, as ItemInfoClient does) and drops a die out of the map when that does nothing; whole circle, with Ignore Range also what came out of opened gifts, never
+  dice lying elsewhere. Since 2.0.12 (owner: "if it gets out of range for deletions make it teleport") the character is put beside dice it cannot delete from afar, clears that spot and is put back; dice out of opened gifts are
+  fetched wherever they rolled, also without Ignore Range. Offline only (the owner had left): whether the button takes dice, from how far, and how far the server takes gift presses is NOT known. Asked for again in one go: at most 150 gifts are looked at together (7,219 there).
+- `Tabs/Settings.lua`: window, Anti AFK, updates. Auto update is always on, no switch (owner, 2026-12-25).
+Offline: test `lumber` (also BLIND = true: no isnetworkowner): the numbers, 12 of 12 items stay on a stand-in server that does what is measured below. NOT run live: 2.0.x, this version of the item teleport.
+Not wanted from Claude here: dupes, save slots, other players' items or plots.
+
+What was read and measured in the game:
+Items are models in `workspace.PlayerModels` (ItemName, Type, Owner = ObjectValue, Main). A gift opens with `Interaction.RemoteProxy:FireServer(gift.ButtonRemote_Main)` and becomes a model "Box" at the same spot
+(PurchasedBoxItemName, Type "Loose Item"); `Interaction.ClientInteracted:FireServer(box, "Open box")` gives the item. The server takes gifts one by one (owner). 2026CGift_White had NO ButtonRemote_Main on 2026-12-24.
 Measured live 2026-12-25 (BJDHC1, by hand through Superbia, no script): the server gives the client the physics of ONE item at a time (a second ClientIsDragging takes the
 first back) and only within about 38 studs of the character (lost at 38.5). An item carried farther falls back to the server and flies on with its speed. The game's reach is 9 studs; a server check of
 the distance is not known. Never touch the save slot: `LoadSaveClient` kicks and logs "Exploit" when its value is changed.
@@ -231,16 +272,6 @@ item. Proof that they are real: from beside the new spot (106-108 studs from the
 at 110 (the server judges the hand-over by its own positions). An item welded to a truck (`Main:GetJoints()` not empty, AssemblyRootPart a truck part) is refused:
 leave it, a PivotTo there would move the whole truck. Gifts merely lying on a truck bed are loose (799 of the owner's 800). No game script kicks for idling, so the
 long-session disconnect is Roblox's 20 minutes (Anti AFK: Idled + a click every 4 min).
-Bring Gifts (1.0.8, `Features/Bring.lua`, Gifts tab, `bring.enabled` / `bring.keep` 8 / `bring.far` off; ON THE BRANCH ONLY, not on main): while the Ball Opener
-runs, keeps `bring.keep` openable gifts (button present, chosen kind, not welded) within the game's reach: the nearest other one is handed over (drag call,
-14 studs at most) and put on a free spot 3.5-5.5 studs round the character, then 0.12 s of waiting; with Fetch From Afar the character is set on a clear
-spot beside a farther gift (up to 200 studs, never within 4 studs of a vehicle's box) and back. Offline: the opener test still passes; Bring itself NOT
-run (offline nor live: the client stopped answering). Also in 1.0.8 (branch): Smart Pacing decides sooner (PROBE_WAIT 0.8, STALL 1.6; offline 24 gifts: cooldown
-11.6 -> 11.2 s, reset 21.2 -> 19.9, shared reset 40.6 -> 39.3, queue 9.5 the same), and a floating counter (`UI/OpenCounter.lua`, `opener.counter` default on,
-place in `ui.counterplace`) in the window's HUD: gifts a second the game took, gifts opened and balls since the start; offline checks in `lumber`.
-Seen live 2026-12-25: 1.0.3 loads from main, the circle's six parts lie on the floor at the feet (y 0.18 on a floor at 0.1). The owner ran the opener himself on teal
-gifts (one at a time, his report). NOT run in the game: Smart Pacing (1.0.5, rebuilt in 1.0.7), reach first (1.0.6), the markers, the box opening on white gifts (assumed to work like the teal one). 1.0.2 was
-loaded once in the game (2026-12-25, BJDHC1) with the opener off; three teal gifts were dragged by hand to a spot 12.8 studs from the rest for the owner's test.
 
 ## The badge (2026-12-23, owner)
 

@@ -12,11 +12,15 @@
     double jump through, Vent = crawl, Door = open with E if closed. The beast makes cells near it expensive and
     the ones right by it closed.
 
-        NavGrid.plan(from, to, options) -> { { position, kind } ... } or nil, why
+        NavGrid.plan(from, to, options) -> { { position, kind } ... }, nodes, cost or nil, why
+            cost: the route in studs of walking, crossings counted as the time they take
             kind: nil (walk), "jump", "climb" (double jump), "Window", "Vent", "Door"
             options.beast   Vector3 or nil
             options.noVents true: no Vent links (the beast cannot crawl)
+            options.group   collision group of the body ("PLAYERS_BODIES", or "BEAST_BODY": the beast's, which the
+                            VENT blocks stop too; read live 2026-12-25)
             options.yield   function, called now and then (the work is spread over frames)
+            options.maxNodes cells searched before "too far to plan" (default MAX_NODES)
 
     Measured 2026-12-24 ("Abandoned Facility Optimus", R6): gravity 196.2, JumpPower 36 -> 3.3 studs a jump;
     window sills 4 studs above the floor (the double jump is needed); vent openings about 3 studs high.
@@ -54,9 +58,9 @@ local DIRECTIONS = {
     { 1, 1, 1.4142 }, { 1, -1, 1.4142 }, { -1, 1, 1.4142 }, { -1, -1, 1.4142 },
 }
 
-local memo, memoAt = {}, 0
+local memos, memoAt = {}, 0
 
-local function params()
+local function params(group)
     local skip = { workspace:FindFirstChild("ToTFleeNav") }
     for _, player in ipairs(Players:GetPlayers()) do
         if player.Character then
@@ -67,12 +71,12 @@ local function params()
     ray.FilterType = Enum.RaycastFilterType.Exclude
     ray.FilterDescendantsInstances = skip
     ray.RespectCanCollide = true
-    ray.CollisionGroup = "PLAYERS_BODIES"
+    ray.CollisionGroup = group
     local overlap = OverlapParams.new()
     overlap.FilterType = Enum.RaycastFilterType.Exclude
     overlap.FilterDescendantsInstances = skip
     overlap.RespectCanCollide = true
-    overlap.CollisionGroup = "PLAYERS_BODIES"
+    overlap.CollisionGroup = group
     return ray, overlap
 end
 
@@ -89,7 +93,7 @@ local function floorOf(ix, iz, near, ray)
     return nil
 end
 
-local function standable(ix, iz, floor, overlap)
+local function standable(memo, ix, iz, floor, overlap)
     local id = key(ix, iz, floor)
     local known = memo[id]
     if known ~= nil then
@@ -167,10 +171,13 @@ end
 function NavGrid.plan(from, to, options)
     options = options or {}
     if os.clock() - memoAt > MEMO_SECONDS then
-        table.clear(memo)
+        table.clear(memos)
         memoAt = os.clock()
     end
-    local ray, overlap = params()
+    local group = options.group or "PLAYERS_BODIES"
+    memos[group] = memos[group] or {}
+    local memo = memos[group]
+    local ray, overlap = params(group)
     local links = linksByCell()
     local sx, sz = cellOf(from)
     local gx, gz = cellOf(to)
@@ -214,7 +221,7 @@ function NavGrid.plan(from, to, options)
                 break
             end
             count += 1
-            if count > MAX_NODES then
+            if count > (options.maxNodes or MAX_NODES) then
                 return nil, "too far to plan"
             end
             if os.clock() - sliceAt > SLICE then
@@ -242,9 +249,9 @@ function NavGrid.plan(from, to, options)
                 local floor = floorOf(nx, nz, node.floor, ray)
                 if floor then
                     local rise = floor - node.floor
-                    if rise <= CLIMB_UP and rise >= -DROP_MAX and standable(nx, nz, floor, overlap) then
+                    if rise <= CLIMB_UP and rise >= -DROP_MAX and standable(memo, nx, nz, floor, overlap) then
                         local diagonalOk = direction[3] == 1
-                            or (standable(node.ix + direction[1], node.iz, node.floor, overlap) and standable(node.ix, node.iz + direction[2], node.floor, overlap))
+                            or (standable(memo, node.ix + direction[1], node.iz, node.floor, overlap) and standable(memo, node.ix, node.iz + direction[2], node.floor, overlap))
                         if diagonalOk then
                             if rise > JUMP_UP then
                                 offer(nx, nz, floor, direction[3] + CLIMB_COST, "climb")
@@ -334,11 +341,11 @@ function NavGrid.plan(from, to, options)
             sliceAt = os.clock()
         end
     end
-    return steps, count
+    return steps, count, found.g * CELL
 end
 
 function NavGrid.clear()
-    table.clear(memo)
+    table.clear(memos)
 end
 
 return NavGrid
