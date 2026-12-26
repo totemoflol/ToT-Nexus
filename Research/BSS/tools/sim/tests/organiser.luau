@@ -95,12 +95,21 @@ theirs.Owner.Value = nil
 local holder, asked, refused = nil, 0, 0
 SIM.invoke.ClientIsDragging = function(model)
     asked += 1
-    task.delay(0.04, function()
+    local wait, from = 0.04, nil
+    if LAG then -- a slow server: answers after LAG on average, in order, one of twelve never; it knows the character from when it was asked
+        local now = os.clock()
+        SIM.answer = math.max((SIM.answer or 0) + 0.001, now + LAG * dice:NextNumber(0.5, 1.5))
+        wait, from = SIM.answer - now, SIM.player.Character.HumanoidRootPart.Position
+        if dice:NextNumber() < 1 / 12 then
+            return
+        end
+    end
+    task.delay(wait, function()
         if holder and holder ~= model then -- handed back: only what had arrived counts
             holder:PivotTo(real[holder])
         end
         local root = SIM.player.Character.HumanoidRootPart
-        local near = (root.Position - real[model].Position).Magnitude < 17
+        local near = ((from or root.Position) - real[model].Position).Magnitude < 17
         refused += near and 0 or 1
         holder = near and model or nil
         local mine = holder
@@ -117,9 +126,10 @@ SIM.invoke.ClientIsDragging = function(model)
         end)
     end)
 end
-getgenv().isnetworkowner = function(part)
+isnetworkowner = function(part) -- a global here, else the script does not see it and works blind
     return holder ~= nil and part:IsDescendantOf(holder)
 end
+getgenv().isnetworkowner = isnetworkowner
 
 FILESYS["ToTHub/lumber-tycoon.json"] = game:GetService("HttpService"):JSONEncode({ ["ui.autoupdate"] = false, ["items.select"] = true, ["items.wide"] = 1, ["items.long"] = 1 })
 SIM.run(1)
@@ -138,6 +148,23 @@ if not hub then
 end
 local selection, view, organiser, get, set = hub.Selection, hub.ArrangeView, hub.Organiser, hub.Config.get, hub.Config.set
 SIM.check("selecting is off at the start", not get("items.select"))
+if LAG then -- only this: a heap of loose things to an empty place, on a slow server
+    hub.Window:SetVisible(false)
+    local plan, began = organiser.plan(whites), os.clock()
+    SIM.check("it goes", organiser.place(plan, CFrame.new(0, 0, 160)))
+    SIM.runUntil(function()
+        return not organiser.running()
+    end, 90)
+    local took, there = os.clock() - began, 0
+    SIM.run(1)
+    for _, model in ipairs(whites) do
+        there += (real[model].Position - Vector3.new(0, 0, 160)).Magnitude < 15 and (real[model].Position - model.Main.Position).Magnitude < 0.1 and 1 or 0
+    end
+    SIM.print("RESULT", ("%d of %d in %.1f s, %.2f s each, %d asks, %d refused"):format(there, #whites, took, took / #whites, asked, refused))
+    SIM.check("all there, quickly", there == #whites and took / #whites < 0.35)
+    SIM.report()
+    return
+end
 local tab = hub.Window.TabsByName.Items
 tab:Select()
 SIM.run(0.6)

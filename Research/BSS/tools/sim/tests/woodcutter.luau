@@ -140,9 +140,10 @@ SIM.invoke.ClientIsDragging = function(model)
         end)
     end)
 end
-getgenv().isnetworkowner = function(part)
+isnetworkowner = function(part) -- a global here, else the script does not see it and works blind
     return holder ~= nil and part:IsDescendantOf(holder)
 end
+getgenv().isnetworkowner = isnetworkowner
 
 -- the wood dropoff: about once a second it burns what lies in the furnace and pays 1 for each piece
 local stats = SIM.player:FindFirstChild("leaderstats") or mk("Folder", { Name = "leaderstats" }, SIM.player)

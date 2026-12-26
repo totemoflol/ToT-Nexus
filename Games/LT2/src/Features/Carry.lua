@@ -17,6 +17,9 @@
     place while it is asked for, so that its first message already has it there. What stands on another one waits until that one is known to be there: one that
     did not arrive is shown at its place for 0.29 s more and only then jumps back. Judged after 0.2 s, whole piles were built on things that were not there.
     So it is judged after 0.33 s, and what counts as there is looked at again all the time.
+
+    A slow server (live the same day: an answer took 80 to 600 ms, 350 on average) made that 0.9 s a thing, all of it waiting. Asked for every 0.15 s without
+    waiting for the answer it still hands over nine of ten, each for 0.1 to 0.4 s. So when answers take longer than SLOW several are on their way at once.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -42,6 +45,9 @@ local THERE = 0.12 -- studs: it lies there already
 local LOST, LOST_LEAST = 1, 0.35 -- studs from its place: once more; for small things half their height or width
 local TRIES = 14 -- for one place
 local ROUNDS = 3
+local SLOW = 0.12 -- s for an answer from which on it is not waited for
+local BETWEEN, FLYING = 0.06, 10 -- s on top of the holding time between two asks; that many on their way at most
+local AGAIN = 3 -- times that a thing which was not handed over is tried
 local REST, REST_MOST = 0.1, 0.8 -- s until everything lies still at the end
 
 local Carry = {}
@@ -63,11 +69,11 @@ local function limit(entry)
     return math.clamp(math.min(entry.size.X, entry.size.Y, entry.size.Z) / 2, LOST_LEAST, LOST)
 end
 
-local function known()
+local function known(slow)
     local ok, ping = pcall(function()
         return Players.LocalPlayer:GetNetworkPing()
     end)
-    return KNOWN + math.clamp(ok and type(ping) == "number" and ping or 0.05, 0, 0.4) * KNOWN_PINGS
+    return KNOWN + math.clamp(math.max(ok and type(ping) == "number" and ping or 0.05, slow > SLOW and slow or 0), 0, 0.5) * KNOWN_PINGS
 end
 
 -- Whether a thing that was let go lies at its place: true, false, or nil while that cannot be told yet.
@@ -116,6 +122,7 @@ function Carry.run(body, slots, pool, watch)
     local filled, inPlace = {}, 0 -- slot -> entry
     local lies, under = {}, supports(slots) -- slot -> true: it is known to be there
     local tries, badly = {}, 0
+    local slow, flying, asked, no = 0, {}, 0, {} -- s an answer takes; asked for: { slot, entry, was, from, at, got }; when the last ask went out; entry -> refusals
 
     local function going()
         return watch.going() and body.Alive()
@@ -134,7 +141,10 @@ function Carry.run(body, slots, pool, watch)
         if left > 0 then -- waiting for nothing would still take a frame, for every thing
             task.wait(left)
         end
-        return Items.loose(entry.model) and Items.grab(entry.model, GRAB, meanwhile)
+        local began = os.clock()
+        local got = Items.loose(entry.model) and Items.grab(entry.model, GRAB, meanwhile)
+        slow = slow == 0 and os.clock() - began or slow * 0.7 + (os.clock() - began) * 0.3
+        return got
     end
     local function drop(entry)
         local index = table.find(open, entry)
@@ -199,8 +209,40 @@ function Carry.run(body, slots, pool, watch)
     end
 
     local function work(queue)
-        local sent, late = {}, known() -- on their way: { slot, entry, from, at }
-        while going() and (#queue > 0 or #sent > 0) do
+        local sent = {} -- on their way: { slot, entry, from, at }
+        -- Those that were asked for ahead: drawn at their places, and let go once the game had handed them over for long enough.
+        local function fly()
+            for index = #flying, 1, -1 do
+                local one = flying[index]
+                local entry = one.entry
+                local mine = entry.part.Parent and Items.held(entry.model)
+                if mine and not one.got then
+                    one.got = os.clock()
+                    slow = slow * 0.8 + (one.got - one.at) * 0.2
+                end
+                if not entry.part.Parent then
+                    table.remove(flying, index)
+                    table.insert(queue, 1, one.slot)
+                elseif one.got and (not mine or os.clock() - one.got >= hold) then
+                    table.remove(flying, index)
+                    filled[one.slot] = entry
+                    table.insert(sent, { slot = one.slot, entry = entry, from = one.from, at = os.clock() })
+                elseif not one.got and os.clock() - one.at > GRAB then
+                    table.remove(flying, index)
+                    entry.model:PivotTo(one.was)
+                    no[entry] = (no[entry] or 0) + 1
+                    if no[entry] < AGAIN then
+                        table.insert(open, entry)
+                    end
+                    table.insert(queue, 1, one.slot)
+                else
+                    placeAt(entry, one.slot.frame())
+                end
+            end
+        end
+        while going() and (#queue > 0 or #sent > 0 or #flying > 0) do
+            local late = known(slow)
+            fly()
             for index = #sent, 1, -1 do
                 local one = sent[index]
                 local there = arrived(one, late)
@@ -239,8 +281,34 @@ function Carry.run(body, slots, pool, watch)
                     end
                 end
             end
+            if slow > SLOW and (#flying >= FLYING or os.clock() - asked < hold + BETWEEN - EARLY) then
+                RunService.Heartbeat:Wait()
+                continue
+            end
             local slot = nextOf(queue)
-            if not slot and #sent == 0 then
+            if slot and slow > SLOW then
+                local frame = slot.frame()
+                local entry, blocking = choose(slot, frame)
+                if entry and #blocking == 0 and Items.loose(entry.model) then
+                    go(entry)
+                    while os.clock() - since < HOP do
+                        RunService.Heartbeat:Wait()
+                        fly()
+                    end
+                    if entry.part.Parent and Items.ask(entry.model) then
+                        drop(entry)
+                        asked = os.clock()
+                        table.insert(flying, { slot = slot, entry = entry, was = entry.model:GetPivot(), from = middle(entry).Position, at = asked })
+                        placeAt(entry, frame)
+                        continue
+                    end
+                elseif #flying > 0 then -- something is in the way, or it lies there: one at a time, when the others are through
+                    table.insert(queue, 1, slot)
+                    RunService.Heartbeat:Wait()
+                    continue
+                end
+            end
+            if not slot and #sent == 0 and #flying == 0 then
                 break
             elseif not slot then
                 RunService.Heartbeat:Wait()
@@ -294,6 +362,17 @@ function Carry.run(body, slots, pool, watch)
         end
     end
 
+    local function letGo() -- stopped: what the game had not handed over yet is where it was
+        for _, one in ipairs(flying) do
+            if one.got then
+                filled[one.slot] = one.entry
+            elseif one.entry.part.Parent then
+                one.entry.model:PivotTo(one.was)
+            end
+        end
+        table.clear(flying)
+    end
+
     for round = 1, ROUNDS do
         local queue = {}
         for _, slot in ipairs(slots) do
@@ -303,6 +382,7 @@ function Carry.run(body, slots, pool, watch)
         end
         table.clear(given)
         work(queue)
+        letGo()
         if not going() then
             task.wait(SURE) -- the last one still has to arrive
             break

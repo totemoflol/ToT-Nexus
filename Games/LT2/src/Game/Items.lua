@@ -199,6 +199,16 @@ function Items.grab(model, seconds, meanwhile)
     return false
 end
 
+-- Asks for it without waiting for the answer. False when there is no way to tell whether it came.
+function Items.ask(model)
+    local drag = remote()
+    if not drag or type(isnetworkowner) ~= "function" then
+        return false
+    end
+    drag:FireServer(model)
+    return true
+end
+
 -- Whether this client may still move it.
 function Items.held(model)
     local part = Items.part(model)
