@@ -33,7 +33,7 @@ local Workspace = game:GetService("Workspace")
 
 local BLUE = Color3.fromRGB(70, 160, 255)
 local SLOP = 8 -- px a press may wander and still be a press
-local TAP = 0.5 -- s for a finger; longer is looking about
+local TAP = 1.5 -- s for a finger that stays where it is; much slower than a tap, for phones that lag
 local FAR = 900 -- studs a press reaches
 local FINGER, MOUSE = 34, 12 -- px beside a thing that still mean it
 local FRAME = 0.05 -- s between two looks at what is in the frame

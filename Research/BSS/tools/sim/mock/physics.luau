@@ -724,9 +724,15 @@ M("ChangeState", function(self, s)
         setState(ch, s.Name)
     end
 end)
-M("SetStateEnabled", function() end)
-M("GetStateEnabled", function()
-    return true
+local shutStates = setmetatable({}, { __mode = "k" }) -- humanoid -> { [state's name] = true }
+M("SetStateEnabled", function(self, state, on)
+    local rec = R(self, "SetStateEnabled")
+    shutStates[rec] = shutStates[rec] or {}
+    shutStates[rec][state.Name] = not on or nil
+end)
+M("GetStateEnabled", function(self, state)
+    local rec = R(self, "GetStateEnabled")
+    return not (shutStates[rec] and shutStates[rec][state.Name])
 end)
 M("TakeDamage", function(self, n)
     local r = R(self, "TakeDamage")
