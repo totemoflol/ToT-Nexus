@@ -8,12 +8,15 @@
 
     A branch is cut off at its lower end, where it hangs on another piece; that leaves a stub of 0.3 studs on the other one (the game cuts no lower). What
     is longer than the sawmill takes is cut to length. With "Both" the joints are cut while the mill is busy. The axe swings at its own pace and damage.
+    Planks that come to rest at the mouth of the mill are stacked beside the player: three of them jam it (live). What a conveyor takes away is left alone.
     Seen live 2026-12-26: an Elm of 13 pieces in 23 s with the Many Axe (one swing a joint), a piece takes 2 to 7 s in the Fair Sawmill.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Ground = require("Game/Ground")
+local Items = require("Game/Items")
 local Logger = require("Core/Logger")
 local Phantom = require("Features/Phantom")
 local Sawmills = require("Game/Sawmills")
@@ -34,6 +37,11 @@ local LONGEST = 40 -- s for one joint
 local AROUND = 60 -- studs round a cut where its pieces lie
 local HOLD = 0.25 -- s a piece is held on the rollers
 local GRACE, SLOW = 10, 0.6 -- s that a piece may take in the mill, and more for each cubic stud
+local REST = 0.6 -- s a plank lies still before it is taken away
+local MOUTH = 6 -- studs behind the mill that have to be free
+local PILE = { Long = 12, Columns = 4, Layers = 4 } -- one stack
+local LYING = 0.15 -- s a plank is held at its place
+local LAST = 3 -- s to wait for the last planks
 local HURT = 40 -- health
 
 local WoodWorker = { state = { text = "", doing = "", done = 0, total = 0 } }
@@ -206,6 +214,73 @@ local function feed(mine)
     return false
 end
 
+-- Planks of this run that lie still behind the mill, and older ones in its mouth.
+local function plank(mine)
+    local frame, half = mine.mill.model.Main.CFrame, mine.mill.model.Main.Size.X / 2
+    for model, entry in pairs(mine.planks) do
+        local part = model.Parent and model:FindFirstChild("WoodSection")
+        if not part or entry.done then
+            mine.planks[model] = nil
+        elseif Items.mine(model) then
+            local at = frame:PointToObjectSpace(part.Position)
+            if (part.Position - (entry.at or Vector3.zero)).Magnitude > 0.1 then
+                entry.at, entry.since = part.Position, os.clock()
+            elseif os.clock() - entry.since > REST and at.X > 0 and at.X < half + 25 then
+                return model, part
+            end
+        end
+    end
+    return nil
+end
+
+-- Where the next plank goes: side by side, then one behind the other, then on top.
+local function spot(mine, size)
+    local pile = mine.pile
+    while pile do
+        while pile.column <= PILE.Columns do
+            local from = pile.filled
+            if from == 0 or from + size.Y <= PILE.Long then
+                pile.filled = from + size.Y + 0.1
+                return pile.base * CFrame.new((pile.layer + 0.5) * size.Z + 0.02 - pile.high / 2, from + size.Y / 2 - PILE.Long / 2, (pile.column - 0.5 - PILE.Columns / 2) * (size.X + 0.1))
+                    * CFrame.fromMatrix(Vector3.zero, Vector3.zAxis, Vector3.yAxis)
+            end
+            pile.column, pile.filled = pile.column + 1, 0
+        end
+        pile.layer, pile.column = pile.layer + 1, 1
+        if pile.layer >= PILE.Layers then
+            pile, mine.pile = nil, nil
+        end
+    end
+    local high = size.Z * PILE.Layers
+    local base = Ground.free(mine.body.Home, Vector3.new(high, PILE.Long, (size.X + 0.1) * PILE.Columns), { Players.LocalPlayer.Character, mine.body.Copy }, function()
+        return going(mine)
+    end)
+    if not base then
+        return nil
+    end
+    mine.pile = { base = base, high = high, layer = 0, column = 1, filled = 0 }
+    return spot(mine, size)
+end
+
+local function stack(mine)
+    local model, part = plank(mine)
+    if not model then
+        return false
+    end
+    mine.state.doing = "Stacking the planks"
+    putAway(mine)
+    mine.planks[model].done = true
+    if mine.carry.Take(model) then
+        local goal = spot(mine, part.Size)
+        if goal then
+            mine.carry.Fly(part, goal, LYING)
+        elseif going(mine) then
+            mine.going, mine.why = false, "No free ground for the planks near you"
+        end
+    end
+    return true
+end
+
 local function count(mine)
     local state, joints, whole = mine.state, 0, 0
     for _, model in ipairs(mine.family) do
@@ -239,7 +314,7 @@ local function work(mine)
         count(mine)
         if not going(mine) then
             break
-        elseif not (saws and not sawing and feed(mine)) then
+        elseif not (saws and not sawing and feed(mine)) and not (saws and stack(mine)) then
             local model, part, height
             if cuts then
                 model, part, height = nextCut(mine)
@@ -250,7 +325,11 @@ local function work(mine)
                 mine.state.doing = "The sawmill is working"
                 task.wait(0.05)
             elseif not sawing then
-                break
+                mine.ending = mine.ending or os.clock()
+                if not saws or next(mine.planks) == nil or os.clock() - mine.ending > LAST then
+                    break
+                end
+                task.wait(0.05)
             end
         end
     end
@@ -304,7 +383,7 @@ function WoodWorker.start(models, mode, mill)
     local state = { text = TITLES[mode], doing = "Getting ready", done = 0, total = 0, mode = mode }
     local mine = {
         going = true, body = body, mode = mode, mill = mill, state = state, family = list, known = {}, stuck = {}, skipped = {},
-        length = mill and mill.length, cuts = 0, sawn = 0, swung = 0, blocked = 0,
+        length = mill and mill.length, cuts = 0, sawn = 0, swung = 0, blocked = 0, planks = {},
     }
     for _, model in ipairs(Trees.mine()) do
         mine.known[model] = true
@@ -314,10 +393,29 @@ function WoodWorker.start(models, mode, mill)
     end)
     run, WoodWorker.state = mine, state
     count(mine)
+    local folder, link = Items.folder(), nil
+    if mode ~= "Dismember" then
+        local main = mill.model.Main
+        for _, model in ipairs(folder:GetChildren()) do
+            local part = model.Name == "Plank" and Items.mine(model) and model:FindFirstChild("WoodSection")
+            local at = part and main.CFrame:PointToObjectSpace(part.Position)
+            if at and at.X > 0 and at.X < main.Size.X / 2 + MOUTH and math.abs(at.Z) < main.Size.Z / 2 and at.Y < 8 then
+                mine.planks[model] = {}
+            end
+        end
+        link = folder.ChildAdded:Connect(function(model)
+            if model.Name == "Plank" then
+                mine.planks[model] = {}
+            end
+        end)
+    end
     task.spawn(function()
         local ok, wrong = xpcall(work, debug.traceback, mine)
         if not ok then
             Logger.error("Wood: " .. tostring(wrong))
+        end
+        if link then
+            link:Disconnect()
         end
         local alive = body.Alive()
         if alive then

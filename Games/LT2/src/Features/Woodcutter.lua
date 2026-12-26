@@ -17,6 +17,7 @@ local AutoBuy = require("Features/AutoBuy")
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Organiser = require("Features/Organiser")
+local Ground = require("Game/Ground")
 local Phantom = require("Features/Phantom")
 local Trees = require("Game/Trees")
 local WoodCarry = require("Features/WoodCarry")
@@ -34,13 +35,6 @@ local BRINGS = 4 -- tries
 local HOLD = 0.2 -- s the wood is kept at its place
 local LIES = 0.5 -- s until it is seen whether it stayed
 local OFF = 25 -- studs it may roll or tip and still count
-local FIRST, STEP, LAST = 6, 7, 130 -- studs round the player that are looked at
-local ANGLES = 16
-local EYES, DEEP = 4, 14 -- studs over and under the player where ground is looked for: not on a roof
-local PAD = 3 -- studs beside it
-local UNDER = 0.5 -- studs over the ground that do not count: the ground itself
-local LOOSE = 5 -- studs under the wood where nothing loose may lie
-local SLICE = 0.006 -- s of looking in one frame
 
 local Woodcutter = { state = { text = "", doing = "", done = 0, total = 0 } }
 local run = nil
@@ -73,48 +67,10 @@ end
 -- Free ground for a tree lying down, the nearest to the player: the frame its lowest piece has to get, or nil.
 local function room(mine, tree)
     local size, middle = Trees.box(tree.model, tree.section)
-    local ignore = { Players.LocalPlayer.Character, mine.body.Copy }
-    local cast = RaycastParams.new()
-    cast.FilterType = Enum.RaycastFilterType.Exclude
-    cast.FilterDescendantsInstances = ignore
-    local look = OverlapParams.new()
-    look.FilterDescendantsInstances = ignore
-    -- low things would count as ground: whatever is loose may not be under it either
-    local under = OverlapParams.new()
-    under.FilterType = Enum.RaycastFilterType.Include
-    under.FilterDescendantsInstances = { Workspace:FindFirstChild("PlayerModels"), Trees.logs() }
-    local function loose(base)
-        for _, part in ipairs(Workspace:GetPartBoundsInBox(base * CFrame.new(-size.X / 2 - LOOSE / 2, 0, 0), Vector3.new(LOOSE, size.Y + PAD * 2, size.Z + PAD * 2), under)) do
-            if not part.Anchored then
-                return true
-            end
-        end
-        return false
-    end
-    local home, since = mine.home.Position, os.clock()
-    for ring = FIRST, LAST, STEP do
-        for step = 0, ANGLES - 1 do
-            local way = (mine.home.Rotation * CFrame.Angles(0, step / ANGLES * math.pi * 2, 0)).LookVector * Vector3.new(1, 0, 1)
-            way = way.Magnitude > 0.1 and way.Unit or Vector3.xAxis
-            local ground = Workspace:Raycast(home + way * (ring + size.Y / 2) + Vector3.new(0, EYES, 0), Vector3.new(0, -EYES - DEEP, 0), cast)
-            if ground and ground.Normal.Y > 0.9 then
-                -- its X goes up, its Y (the trunk) points away from the player
-                local base = CFrame.fromMatrix(ground.Position + Vector3.new(0, size.X / 2 + 0.2, 0), Vector3.yAxis, way)
-                local box = Vector3.new(size.X - UNDER, size.Y + PAD * 2, size.Z + PAD * 2)
-                if #Workspace:GetPartBoundsInBox(base * CFrame.new(UNDER / 2, 0, 0), box, look) == 0 and not loose(base) then
-                    return base * CFrame.new(-middle)
-                end
-            end
-            if os.clock() - since > SLICE then
-                RunService.Heartbeat:Wait()
-                since = os.clock()
-                if not going(mine) then
-                    return nil
-                end
-            end
-        end
-    end
-    return nil
+    local base = Ground.free(mine.home, size, { Players.LocalPlayer.Character, mine.body.Copy }, function()
+        return going(mine)
+    end)
+    return base and base * CFrame.new(-middle)
 end
 
 local function pick(mine)

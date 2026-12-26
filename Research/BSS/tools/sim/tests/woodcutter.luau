@@ -422,6 +422,7 @@ local function lumber()
             log(model, off)
         end)
     end
+    SIM.mouths = {}
     local function mill(id, at, length, thick)
         local model = mk("Model", { Name = id })
         mk("StringValue", { Name = "ItemName", Value = id }, model)
@@ -438,9 +439,22 @@ local function lumber()
         model.Parent = workspace.PlayerModels
         mk("StringValue", { Name = "ItemName", Value = id == "Sawmill2" and "Fair Sawmill" or "Sawmax 02" }, mk("Folder", { Name = id }, info))
         local inside, since = nil, 0
+        local function mouth()
+            local here = 0
+            for _, plank in ipairs(workspace.PlayerModels:GetChildren()) do
+                local part = plank.Name == "Plank" and plank:FindFirstChild("WoodSection")
+                here += part and (part.Position - at - Vector3.new(11, 2, 0)).Magnitude < 4 and 1 or 0
+            end
+            return here
+        end
+        SIM.mouths[id] = mouth
         task.spawn(function()
             while model.Parent do
                 task.wait(0.1)
+                if mouth() > 1 then -- jammed
+                    since = os.clock()
+                    continue
+                end
                 for _, piece in ipairs(logs:GetChildren()) do
                     local real, number = nil, 0
                     for _, part in ipairs(piece:GetChildren()) do
@@ -456,6 +470,10 @@ local function lumber()
                         elseif os.clock() - since > 2 then
                             if number == 1 and real.Size.Y <= length and real.Size.X <= thick and math.abs(real.CFrame.UpVector.X) > 0.99 then
                                 made += 1
+                                local plank = mk("Model", { Name = "Plank" })
+                                mk("ObjectValue", { Name = "Owner", Value = SIM.player }, plank)
+                                mk("Part", { Name = "WoodSection", Size = Vector3.new(2.4, real.Size.Y * 0.6, 1.6), CFrame = CFrame.new(at + Vector3.new(11, 2, 0)), Anchored = true }, plank)
+                                plank.Parent = workspace.PlayerModels
                                 piece:Destroy()
                             else
                                 wrong += 1
@@ -548,6 +566,20 @@ local function lumber()
     SIM.run(0.5)
     took = wait()
     SIM.check(("both at once in %.1f s: %d pieces, %s"):format(took, made, hub.WoodWorker.state.text), made == 14 and (own()) == 0 and hub.WoodWorker.state.text == "Done" and hub.WoodWorker.state.done == 9)
+    local boxes, near, crossing = {}, 0, 0
+    for _, plank in ipairs(workspace.PlayerModels:GetChildren()) do
+        if plank.Name == "Plank" then
+            local part = plank.WoodSection
+            near += (part.Position - root.Position).Magnitude < 45 and part.Position.Y < 9 and part.Position.Y > 0.7 and math.abs(part.CFrame.UpVector.Y) < 0.01 and 1 or 0
+            for _, other in ipairs(boxes) do
+                local off = other.CFrame:PointToObjectSpace(part.Position)
+                crossing += math.abs(off.X) < 2.3 and math.abs(off.Z) < 1.5 and math.abs(off.Y) < (part.Size.Y + other.Size.Y) / 2 - 0.05 and 1 or 0
+            end
+            table.insert(boxes, part)
+        end
+    end
+    SIM.check(("%d planks, %d stacked beside the player, %d in each other, mouths %d and %d"):format(#boxes, near, crossing, SIM.mouths.Sawmill2(), SIM.mouths.Sawmill4()),
+        #boxes == 14 and near == 14 and crossing == 0 and SIM.mouths.Sawmill2() + SIM.mouths.Sawmill4() == 0)
     SIM.check("nothing wrong on the way (" .. wrong .. "), never faster than the axe (" .. count.fast .. ")", wrong == 0 and count.fast == 0)
     SIM.run(1.5) -- here the two bodies stand on each other for a moment
     SIM.check("the character is back at " .. tostring(root.Position) .. ", in its hands " .. tostring(SIM.player.Character:FindFirstChildOfClass("Tool")), (root.Position - Vector3.new(0, 3, 0)).Magnitude < 4 and not SIM.player.Character:FindFirstChildOfClass("Tool"))
