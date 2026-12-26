@@ -33,7 +33,8 @@ readable Bee Swarm Simulator (BSS) script modelled on the protected
   (name -> its settings) and `Experimental = "<name>"` on its controls. The normal build leaves those controls out (UI/Section, UI/Search) and reads their
   settings as off (false for a switch, else the default; `Config.get` and the change listeners), so a switch may be ON by default: on in the test build,
   off in the normal one, whatever the shared config holds. `Beta.has(name)` for code. Released = taken off the list (no label, every build). Offline test
-  `experimental` (both builds). The other games have no test build yet.
+  `experimental` (both builds). Only for games that need it, like Bee Swarm: "its unnecessary for lt2 for now"
+  (owner, same day), so no "(EXP)" in Lumber Tycoon 2. The other games have no test build yet.
 
 ## Name (2026-12-23, owner)
 
@@ -251,8 +252,8 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
     Putting itself right (owner, same day: "auto debug thing, like if some of my gifts are on the counter and something happens and i turn it back on, the someones items or trucks is in ur way"; 2.0.113): the player's own loose things at a shop are not
     in the truck's way any more; with somebody's vehicle or things there the truck goes home, the player gets out (also of the one they sat in) and the rest is bought by hand. Paid things of an earlier run are fetched first (`leftBehind`: what lies on a
     counter, and what `getgenv().ToTLumberBuying` remembers), unpaid ones on the counter go back to the shelf (`clearCounter`), a run that got stuck starts over three times (`repair`: 2, 4, 6 s). Offline (`shopping` with MENDS, TRUCK): 2.0.111 fails there with
-    the owner's own message. Purchase And Place (EXP): ghosts say where the boxes go (`ArrangeView.spot`, the panel, stick and keys of the Items tab; heaps over 10 studs refused), test PLACE. Use All My Money fills in the budget. NOTHING of this is run live
-    (Superbia was down). LT2 has no beta build: what is not tried live carries "(EXP)" in its name.
+    the owner's own message. Purchase And Place: ghosts say where the boxes go (`ArrangeView.spot`, the panel, stick and keys of the Items tab; heaps over 10 studs refused), test PLACE. Use All My Money fills in the budget. NOTHING of this is run live
+    (Superbia was down).
     Choosing (owner, 2026-12-26: the dropdown was "too messy, i want it to open like a config, then it sorts like trucks, trailers and axes and other stuff"): the row Items opens `UI/ItemPicker.lua`: groups on the
     left, their items by price on the right, "Chosen", a search over all. `Game/Catalog.lua` sorts by the game's type and the item's id (the game calls 65 of 120 things "Structure"); something new it does not know lands in Other.
     The saved flag `buy.items` is as before (label with price -> true). Live (BJDHC1, as a probe in the running window): 13 groups, opens in 19 ms, nothing cut off, a real click chooses. NOT seen live: a finger.
