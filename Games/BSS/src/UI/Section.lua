@@ -18,6 +18,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Animate = require("UI/Animate")
+local Beta = require("Configuration/Beta")
 local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
 local Pacer = require("Loading/Pacer")
@@ -335,11 +336,29 @@ function Section:_register(frame, text, tooltip)
     Search.add(self.Window, self, frame, text, tooltip)
 end
 
--- One method per control. Each counts as one step of the paced start-up (Loading/Pacer).
+-- What an experimental control (Configuration/Beta) gives back in the normal build, where it is not built: anything read from it
+-- is itself, anything called on it does nothing, anything set on it is dropped.
+local Skipped = setmetatable({}, {
+    __index = function(self)
+        return self
+    end,
+    __newindex = function() end,
+    __call = function() end,
+})
+Section.Skipped = Skipped
+
+-- One method per control. Each counts as one step of the paced start-up (Loading/Pacer). A control with `Experimental` is
+-- marked " (EXP)" in the test build and left out of the normal one (Configuration/Beta).
 for _, kind in ipairs({ "Button", "Switch", "Slider", "Textbox", "Dropdown", "Modal", "Choice", "Chips", "Feature", "Keybind", "Row" }) do
     local build = Controls[kind]
     Section["Add" .. kind] = function(self, options)
         Pacer.step()
+        if type(options) == "table" and options.Experimental then
+            options = Beta.control(options)
+            if not options then
+                return Skipped
+            end
+        end
         return build(self, options)
     end
 end

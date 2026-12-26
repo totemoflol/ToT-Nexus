@@ -85,13 +85,14 @@ local without = {}
 for _, flag in ipairs(WITHOUT) do
     without[flag] = true
 end
+local Beta = SIM.require("Configuration/Beta")
 local missing, total = {}, 0
 local function walk(node, path)
     for key, value in pairs(node) do
         local flag = path == "" and key or path .. "." .. key
         if bound[flag] then
             total += 1
-        elseif not without[flag] then
+        elseif not without[flag] and not Beta.hidesSetting(flag) then -- an experimental one has no control in the normal build
             if type(value) == "table" and next(value) ~= nil then
                 walk(value, flag)
             elseif flag:sub(1, 8) ~= "webhook." then -- that tab is hidden

@@ -138,6 +138,8 @@ return {
         killtunnelbear = false, -- Tunnel Bear
         killkingbeetle = false, -- King Beetle
         bugloot = true, -- after a mob dies, pick up the tokens it dropped
+        unstickmobs = true, -- EXP (test build only): a mob not dead after 20 s and not being hit: out of the field and back in
+        staydrops = true, -- EXP (test build only): after every kill stay until what the mob dropped is picked up
         bugtypes = { -- Monsters section: which mobs are hunted when they spawn
             Werewolf = false,
             Spider = false,

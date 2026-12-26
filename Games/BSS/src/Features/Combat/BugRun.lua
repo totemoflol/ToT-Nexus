@@ -23,6 +23,14 @@
     spawners of one mob are ready the nearest goes first. Spawners behind a
     bee gate the hive cannot pass are left out. A spawner that could not be
     reached or did not go down is left alone for RETRY_AFTER seconds.
+
+    Experimental (test build only, Configuration/Beta; owner 2026-12-26):
+      Re-enter When A Mob Is Stuck (combat.unstickmobs): when the mob is there but has not died after UNSTICK_AFTER and lost no
+        health for NO_HITS (so it is not a weak hive's slow kill) and did not come within NEAR of the player for as long
+        (one that comes at the player is not stuck), the character flies out of the field and back
+        (MobAvoidance.reenter), at most UNSTICK_TRIES times; if it still takes no hits after that the spawner waits RETRY_AFTER.
+      Stay For Drops (combat.staydrops): after every kill, whatever Collect Drops says, it stays until the drops are picked up
+        (Features/Combat/Loot, Loot.STAY).
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -32,13 +40,13 @@ local Logger = require("Core/Logger")
 local Runner = require("Features/Runner")
 local Safety = require("Features/Farming/Safety")
 local MobAvoidance = require("Features/Combat/MobAvoidance")
+local Loot = require("Features/Combat/Loot")
 local Bugs = require("Game/Bugs")
 local Data = require("Game/Data")
 local Dodge = require("Game/Dodge")
 local Fields = require("Game/Fields")
 local FarmState = require("Features/Farming/FarmState")
 local Hive = require("Game/Hive")
-local Tokens = require("Game/Tokens")
 local Monsters = require("Game/Monsters")
 local Movement = require("Game/Movement")
 local Player = require("Game/Player")
@@ -55,6 +63,10 @@ local HEALTH_FLEE = 0.4 -- ...and is left below this one
 local LOOT_RADIUS = 30 -- studs round where the mob died
 local LOOT_SECONDS = 8 -- most spent picking up
 local LOOT_APPEAR = 1.5 -- the drops take a moment to show
+local UNSTICK_AFTER = 20 -- s of a fight with the mob there and not dead...
+local NO_HITS = 6 -- ...and this long without it losing health: stuck, out of the field and back in
+local UNSTICK_TRIES = 2
+local NEAR = 22 -- studs (flat): a mob this close to the player is coming at it, not stuck
 local retryAt = {} -- spawner name -> os.clock()
 local tooStrong = {} -- spawner name -> bees the hive had when its mob won
 local kills = {} -- type -> mobs killed this session
@@ -182,52 +194,34 @@ end
 
 
 -- Where this spawner's mob is now (nil when none is near it).
-local function mobPosition(typeName, spawner)
-    local best, bestDistance = nil, 80
+-- The mob of this spawner (the nearest of its type within 80 studs) and where it is.
+local function mobOf(typeName, spawner)
+    local best, bestAt, bestDistance = nil, nil, 80
     for _, monster in ipairs(Monsters.find(typeName)) do
         local position = Monsters.position(monster)
         if position and flat(position, spawner.Position) < bestDistance then
-            best, bestDistance = position, flat(position, spawner.Position)
+            best, bestAt, bestDistance = monster, position, flat(position, spawner.Position)
         end
     end
-    return best
+    return best, bestAt
 end
 
--- Walks over the tokens lying round `centre` (what the mob dropped). Also for a Vicious Bee (Hunter).
-function BugRun.collectDrops(job, centre)
-    local started = os.clock()
-    local taken = {}
-    while os.clock() - started < LOOT_SECONDS and Runner.shouldContinue(job) do
-        local here = Player.position()
-        if not here then
-            return
-        end
-        local best, bestDistance = nil, math.huge
-        for _, token in ipairs(Tokens.Providers.tokens()) do
-            local at = token.Position
-            if not taken[token] and math.abs(at.Y - centre.Y) < 20 and flat(at, centre) <= LOOT_RADIUS
-                and flat(at, here) < bestDistance then
-                best, bestDistance = token, flat(at, here)
-            end
-        end
-        if best then
-            taken[best] = true
-            Movement.to(best.Position, {
-                mode = "Walk",
-                avoid = false,
-                fallbackTween = false,
-                tolerance = 2,
-                timeout = 2,
-                shouldContinue = function()
-                    return Runner.shouldContinue(job) and Tokens.available(best, "tokens")
-                end,
-            })
-        elseif os.clock() - started > LOOT_APPEAR then
-            return
-        else
-            task.wait(0.2)
-        end
-    end
+local function mobPosition(typeName, spawner)
+    local _, at = mobOf(typeName, spawner)
+    return at
+end
+
+local function healthOf(monster)
+    local humanoid = monster and monster:FindFirstChildOfClass("Humanoid")
+    return humanoid and humanoid.Health or nil
+end
+
+-- Walks over the tokens lying round `centre` (what the mob dropped). Also for a Vicious Bee (Hunter). `options`: Loot.STAY
+-- to stay until they are all picked up (Stay For Drops), else the old short look.
+function BugRun.collectDrops(job, centre, options)
+    return Loot.collect(function()
+        return Runner.shouldContinue(job)
+    end, { centre }, options or { appear = LOOT_APPEAR, cap = LOOT_SECONDS, radius = LOOT_RADIUS })
 end
 
 -- The mobs to keep away from: this one (at `at`) and any other after the player.
@@ -298,12 +292,42 @@ local function hunt(job)
     local started = os.clock()
     local diedNear = spawner.Position
     local seenAt, wakes, noShow = started, 0, false
+    local unstick = field ~= nil and Config.get("combat.unstickmobs") == true -- experimental: off in the normal build
+    local tries, roundStart, lastHit, lastHealth, stuck = 0, started, started, nil, false
+    local lastNear = started
     local area = field and Dodge.centreArea(field) or Dodge.circleArea(spawner.Position, 30)
     local state = {}
     FarmState.setNoConvert("bugrun", true) -- a full bag waits: the mob despawns when the player leaves (BugRun.run ends it)
     while continue() and os.clock() - started < FIGHT_CAP do
-        local at = mobPosition(typeName, spawner)
+        local mob, at = mobOf(typeName, spawner)
         local threats = dangers(at) -- also a mob that chased the character far from its spawner
+        local health = healthOf(mob)
+        if health and (lastHealth == nil or health < lastHealth) then
+            if lastHealth ~= nil then
+                lastHit = os.clock()
+            end
+        end
+        lastHealth = health or lastHealth
+        local me = Player.position()
+        if at and me and Vector3.new(at.X - me.X, 0, at.Z - me.Z).Magnitude <= NEAR then
+            lastNear = os.clock()
+        end
+        if at and unstick and os.clock() - roundStart >= UNSTICK_AFTER and os.clock() - lastHit >= NO_HITS
+            and os.clock() - lastNear >= NO_HITS then -- one that comes at the player is not stuck
+            if tries >= UNSTICK_TRIES then
+                stuck = true
+                break
+            end
+            tries += 1
+            Dodge.stop(state)
+            Logger.info(("Monsters: %s has not died in %d s and took no hit for %d s: out of %s and back in (%d of %d)"):format(
+                typeName, UNSTICK_AFTER, NO_HITS, field, tries, UNSTICK_TRIES))
+            MobAvoidance.reenter(field, { at }, continue)
+            roundStart, lastHit, seenAt, lastNear = os.clock(), os.clock(), os.clock(), os.clock()
+            mob, at = mobOf(typeName, spawner)
+            threats = dangers(at)
+            lastHealth = healthOf(mob)
+        end
         if at then
             diedNear = at
             seenAt, wakes = os.clock(), 0
@@ -349,10 +373,17 @@ local function hunt(job)
     if not Bugs.isReady(spawner) then
         kills[typeName] = (kills[typeName] or 0) + 1
         Logger.success(("Monsters: %s is down (%d this session)"):format(typeName, kills[typeName]))
-        if Config.get("combat.bugloot") == true then
+        local stay = Config.get("combat.staydrops") == true -- experimental: off in the normal build
+        if stay or Config.get("combat.bugloot") == true then
             Runner.setStatus("Monsters: picking up what " .. typeName .. " dropped")
-            BugRun.collectDrops(job, diedNear)
+            local picked = BugRun.collectDrops(job, diedNear, stay and Loot.STAY or nil)
+            if stay and picked > 0 then
+                Logger.info(("Monsters: picked up %d drops after %s"):format(picked, typeName))
+            end
         end
+    elseif stuck then
+        Logger.info(("Monsters: %s still took no hits after %d tries; trying again in %d s"):format(typeName, UNSTICK_TRIES, RETRY_AFTER))
+        retryAt[spawner.Name] = os.clock() + RETRY_AFTER
     elseif noShow then
         Logger.info(("Monsters: no %s came out at %s; trying again in %d s"):format(typeName, spawner.Name, RETRY_AFTER))
         retryAt[spawner.Name] = os.clock() + RETRY_AFTER

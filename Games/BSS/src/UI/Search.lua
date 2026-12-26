@@ -13,6 +13,7 @@
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local Beta = require("Configuration/Beta")
 local Animate = require("UI/Animate")
 local Create = require("UI/Create")
 local Logger = require("Core/Logger")
@@ -77,6 +78,12 @@ local function recorder(panel, path, list)
             return function(_, options)
                 if type(options) ~= "table" or method == "AddLabel" then
                     return nothing
+                end
+                if options.Experimental then -- as UI/Section builds it: " (EXP)" in the test build, not at all in the normal one
+                    options = Beta.control(options)
+                    if not options then
+                        return nothing
+                    end
                 end
                 if method == "AddChips" then
                     for _, item in ipairs(options.Items) do

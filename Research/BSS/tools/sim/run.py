@@ -139,7 +139,7 @@ def whole_round():
     jobs = [('start', '', False), ('start', '', True), ('controls', '', False), ('controls', '', True),
             ('unload', '', False), ('unload', '', True), ('configs', '', False),
             ('start', 'BETA = true', True), ('unload', 'BETA = true', True), ('controls', 'BETA = true', False),
-            ('beta', 'BETA = true', True), ('atlas', '', False), ('atlas', '', True), ('accounts', '', False),
+            ('beta', 'BETA = true', True), ('experimental', '', True), ('experimental', 'BETA = true', True), ('atlas', '', False), ('atlas', '', True), ('accounts', '', False),
             ('loader', 'WANT = "normal"', True), ('loader', 'SIM_ID, WANT = 4862936905, "beta"', True),
             ('loader', 'SIM_ID, WANT, BROKEN_TEST = 4862936905, "normal", true', True)]
     jobs += [('cloneobby', 'STYLE = "%s"' % style, False) for style in ('Tween', 'Walk')]
@@ -160,6 +160,7 @@ def whole_round():
         'combat.bugtypes.Ladybug=true;combat.bugtypes.Rhino Beetle=true;autofarm.farmbadges=true')]
     jobs += [('scenes', 'SCENE = "%s"' % name, False) for name in re.findall(
         r'^function SCENES\.(\w+)', read(os.path.join(HERE, 'tests', 'scenes.luau')), re.M)]
+    jobs += [('scenes', 'SCENE = "stuckmob" BETA = true', False)]  # experimental features: the test build
     jobs += [('touch', 'TOUCH, VIEWX, VIEWY = true, %d, %d' % size, True)
              for size in ((844, 390), (667, 375), (800, 450), (1180, 820))]
     jobs += [('broken', 'BREAK_AT = %s' % json.dumps(at) + more, True) for at, more in (

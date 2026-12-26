@@ -42,6 +42,7 @@ local Defaults = require("Configuration/Defaults")
 local AtlasFormat = require("Configuration/AtlasFormat")
 local AtlasImport = require("Configuration/AtlasImport")
 local BetaStart = require("Configuration/BetaStart")
+local Beta = require("Configuration/Beta")
 local Info = require("Configuration/Info")
 local Util = require("Core/Util")
 local Logger = require("Core/Logger")
@@ -100,7 +101,19 @@ local isNew = false -- there was no config at all when this copy started
 -- Values
 -------------------------------------------------------------------------------
 
+-- What an experimental feature's setting reads as in the normal build: off for a switch, else its default.
+function Config.hiddenValue(path)
+    local default = Util.getPath(Defaults, path)
+    if type(default) == "boolean" then
+        return false
+    end
+    return Util.deepCopy(default)
+end
+
 function Config.get(path)
+    if Beta.hidesSetting(path) then -- an experimental feature's setting: off in the normal build (Configuration/Beta)
+        return Config.hiddenValue(path)
+    end
     local value = Util.getPath(data, path)
     if value == nil then
         return Util.deepCopy(Util.getPath(Defaults, path))
@@ -113,6 +126,9 @@ function Config.default(path)
 end
 
 local function notify(path, value)
+    if Beta.hidesSetting(path) then
+        value = Config.hiddenValue(path) -- another account's test build switched it on: not here
+    end
     for _, callback in ipairs(listeners[path] or {}) do
         task.spawn(callback, value, path)
     end
