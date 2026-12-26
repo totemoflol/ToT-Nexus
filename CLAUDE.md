@@ -249,6 +249,7 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
     Live (BJDHC1, 12 hatchets): rows 2x3 and 3x2 in 2.1 to 2.7 s, lying there already 0.4 s; loaded into an empty pickup in 2.4 to 3.2 s, truck 0.002 to 0.004 studs off; Smart, Single, Drag with real mouse events, Drag and a press with a made-up finger.
     NOT GOOD live: unloading with the character 3 studs over the load: the SERVER sat it down in the cabin (CanTouch and the Seated state on the client change nothing), its weight rolled that empty pickup 0.46 studs, twice. Since then it stays 9 studs up
     (the game hands over from 17) and a seated character stands up before it is moved. Live after that: 9 loads and 9 unloads of that pickup, the last 10 of them watched every frame: nobody sat, truck 0.005 studs off at most, 0 of 932 things moved.
+    The released build on that account: updated itself, panel, a Group press and the keys X, Z, C, V work. Pickup back where it stood (0.002 studs), the 12 test boxes deleted.
     Keep the 9 studs. NOT tried live: a full load, unloading a loaded truck between others, a real finger, trailers.
     Offline: test `organiser` (also TOUCH), with the pickup part for part; `SIM.lens = true` gives the offline camera a real perspective.
   Bans: the client only calls `Interaction.Ban` for unlocking `Region_MazeCave` parts; it kicks for a changed save slot value and when `Interaction.Ban` is removed. Also confirmed there: `workspace.Properties.*.Owner / OriginSquare`, `Player.CurrentSaveSlot`.
