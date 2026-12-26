@@ -139,15 +139,17 @@ local function clear(least, most, ignore, mine)
     return clearIn(CFrame.new((least + most) / 2), most - least, ignore, mine)
 end
 
--- Whether it can go straight up from where it stands: nothing over any of its parts. In a row of parked ones less than a stud is between them.
+-- Whether it can go straight up from where it stands: nothing over any of its parts, each measured along the truck itself. In a row of parked ones less than a stud
+-- is between them, and none stands quite straight: measured along the map's axes they all seemed to be in each other's way (live).
 local function lifts(model, ignore)
+    local pivot = model:GetPivot()
     for _, part in ipairs(model:GetDescendants()) do
         if part:IsA("BasePart") then
-            local at, size = part.CFrame, part.Size
+            local at, size = pivot:ToObjectSpace(part.CFrame), part.Size
             local x, y, z = at.XVector, at.YVector, at.ZVector
-            local half = Vector3.new(math.abs(x.X) * size.X + math.abs(y.X) * size.Y + math.abs(z.X) * size.Z, math.abs(x.Y) * size.X + math.abs(y.Y) * size.Y + math.abs(z.Y) * size.Z,
-                math.abs(x.Z) * size.X + math.abs(y.Z) * size.Y + math.abs(z.Z) * size.Z) / 2 + Vector3.one * BESIDE
-            if not clear(at.Position - half, at.Position + half + Vector3.new(0, HIGH, 0), ignore) then
+            local whole = Vector3.new(math.abs(x.X) * size.X + math.abs(y.X) * size.Y + math.abs(z.X) * size.Z, math.abs(x.Y) * size.X + math.abs(y.Y) * size.Y + math.abs(z.Y) * size.Z,
+                math.abs(x.Z) * size.X + math.abs(y.Z) * size.Y + math.abs(z.Z) * size.Z) + Vector3.one * BESIDE * 2
+            if not clearIn(pivot * CFrame.new(at.Position + Vector3.new(0, HIGH / 2, 0)), whole + Vector3.new(0, HIGH, 0), ignore) then
                 return false
             end
         end
