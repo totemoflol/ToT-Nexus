@@ -78,6 +78,7 @@ local ASIDE_SHOP = 7 -- studs beside the counter for a box whose shelf is not kn
 local CELL = 16 -- studs: Open Boxes with a chosen place goes from one such square to the next
 local SHOP = 120 -- studs round a counter that count as that shop
 local LEFT, HOME_FAR = 45, 100 -- studs round a counter where the player's own things were left behind, when what is bought goes at least that far from there
+local BY_HAND = 12 -- so few that may have jumped back are fetched by hand: sooner done than waiting for them with the truck
 local LAST = 20 -- s at most of looking after what jumped back, before the truck is left
 local BORN = 1.5 -- s for the new model of something that unboxes itself
 local LOOK = 400 -- things looked at before a frame goes by
@@ -414,7 +415,7 @@ end
 
 -- Before the truck is left: by hand it would be one after the other.
 local function lastLook(mine)
-    local deadline = os.clock() + LAST
+    local deadline = os.clock() + (#mine.watch > BY_HAND and LAST or 0)
     while #mine.watch > 0 and mine.body.Alive() and not mine.blocked and os.clock() < deadline do
         local back = jumpedBack(mine)
         if #back > 0 then
