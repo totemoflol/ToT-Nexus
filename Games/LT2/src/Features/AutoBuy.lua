@@ -376,6 +376,15 @@ local function sweep(mine)
                     task.wait()
                 end
             until not missing or not got or os.clock() > deadline
+            if got and #near < #open then -- more shelves to go to: these lie on the counter for longer
+                local models = {}
+                for _, entry in ipairs(near) do
+                    if Items.held(entry.model) then
+                        table.insert(models, entry.model)
+                    end
+                end
+                Items.claim(models, SWEEP)
+            end
             for index = #open, 1, -1 do
                 local entry = open[index]
                 if entry.part.Parent and Items.held(entry.model) then

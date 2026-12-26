@@ -331,6 +331,27 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
             end
         end
         TRUCKING = true
+        for _, box in ipairs(shelves[1]:GetChildren()) do -- another shelf, too far for the same grab
+            if goodOf[box][1] == "Conveyor" then
+                box.Main.CFrame += Vector3.new(0, 0, 45)
+            end
+        end
+        local lost, off = 0, {}
+        game:GetService("RunService").Heartbeat:Connect(function() -- goods that nobody dragged are taken back
+            for _, shelf in ipairs(shelves) do
+                for _, box in ipairs(shelf:GetChildren()) do
+                    local on = math.min((box.Main.Position - wood.counter.Position).Magnitude, (box.Main.Position - cars.counter.Position).Magnitude) < 7
+                    off[box] = on and (off[box] or os.clock()) or nil
+                    if on and box.Owner.Value == nil and os.clock() - off[box] > 1 then
+                        local good, spot = goodOf[box], spotOf[box]
+                        box:Destroy()
+                        lost += 1
+                        local new = stock(good, spot)
+                        goodOf[new], spotOf[new] = good, spot
+                    end
+                end
+            end
+        end)
         local before, began = money.Value, os.clock()
         SIM.press(button("Purchase"), TOUCH)
         SIM.run(0.3)
@@ -348,6 +369,7 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
             end
         end
         SIM.print(("RESULT truck: %d of %d in %.1f s, %d payments, spent %d: %s"):format(state.done, state.total, os.clock() - began, count.rounds, before - money.Value, state.text))
+        SIM.check("nothing was taken back from the counter (" .. lost .. ")", lost == 0)
         SIM.check("out of money for the second car, the rest is paid", state.done == 5 and before - money.Value == 24 + 160 + 90000 and count.rounds == 2)
         SIM.check(("all near the truck (%d here), none under it or on the loads beside it (%d)"):format(here, under), here == 5 and under == 0)
         SIM.run(0.5)

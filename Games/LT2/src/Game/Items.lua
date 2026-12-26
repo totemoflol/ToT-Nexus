@@ -195,6 +195,27 @@ function Items.grab(model, seconds)
     return false
 end
 
+-- One drag call for each: the game notes the player as their Owner. Shop goods without one are taken back 2.2 s after they left the shelf, with
+-- one they stay (live). The hands of a truck's driver are full again after some 0.4 s. Waits for both, `seconds` at most.
+function Items.claim(models, seconds)
+    local drag = remote()
+    if not drag then
+        return
+    end
+    for _, model in ipairs(models) do
+        drag:FireServer(model)
+    end
+    local deadline = os.clock() + seconds
+    local missing
+    repeat
+        task.wait()
+        missing = false
+        for _, model in ipairs(models) do
+            missing = missing or model.Parent ~= nil and not (Items.mine(model) and Items.held(model))
+        end
+    until not missing or os.clock() > deadline
+end
+
 -- Whether this client may still move it.
 function Items.held(model)
     local part = Items.part(model)
