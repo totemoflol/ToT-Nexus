@@ -41,6 +41,8 @@ local DEFAULTS = {
     -- Auto Buy tab (Features/AutoBuy.lua)
     ["buy.items"] = {}, -- { [label] = true }
     ["buy.amount"] = 1,
+    ["buy.bybudget"] = false, -- as many as buy.budget pays for instead of buy.amount
+    ["buy.budget"] = 10000,
     ["buy.open"] = false,
     ["buy.fast"] = true, -- with a truck (was buy.truck, for which the player had to sit in one)
     -- Items tab (Features/Selection.lua, UI/ArrangeView.lua, UI/ItemsPanel.lua)
