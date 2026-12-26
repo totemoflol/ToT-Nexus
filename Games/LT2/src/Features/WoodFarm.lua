@@ -56,7 +56,7 @@ local LAND = 0.12 -- s until the server knows that the character is at the tree
 local FALLS = 0.3 -- s after a swing until the tree is a log
 local TRIP = 1.35 -- s: there, a moment at the furnace, back. A faster axe leaves no time for that
 local BACK = 0.45 -- s from the furnace to the tree
-local ENOUGH = 6 -- logs that may still wait when the next tree is begun
+local ENOUGH, MANY = 200, 30 -- cubic studs, logs: what may still wait when the next tree is begun; the rest of a tree goes in between its swings
 local ASIDE = 0.6 -- studs between the truck and the trunk
 local HURT = 45 -- health
 local LOOK = 15 -- s between two looks at the forest
@@ -255,7 +255,7 @@ end
 -- One frame at the furnace: whatever is this client's goes in. Returns those that have to be got hold of, and how many are left at all.
 local function feed(mine)
     adopt(mine)
-    local open, left, twigs, now = {}, 0, 0, os.clock()
+    local open, left, twigs, wood, now = {}, 0, 0, 0, os.clock()
     for model, info in pairs(mine.logs) do
         local part = model.Parent and heart(model, info)
         if not part then
@@ -266,6 +266,7 @@ local function feed(mine)
             local branchy = info.pieces > BRANCHY
             if info.wood > TWIG then
                 left += 1
+                wood += info.wood
             else
                 twigs += 1
             end
@@ -284,7 +285,7 @@ local function feed(mine)
             end
         end
     end
-    mine.state.logs = left
+    mine.state.logs, mine.much = left, wood > ENOUGH or left > MANY
     if twigs > (mine.clean and 0 or TWIGS) then
         left += twigs
         mine.clean = true
@@ -449,7 +450,10 @@ end
 
 local function withTruck(mine)
     local state, job = mine.state, nil
-    mine.pilot = Truck.pilot(mine.body, mine.truck, { Mine = mine.logs, Wait = function(seconds)
+    local own = setmetatable({}, { __index = function(_, model) -- also what has just snapped off and is not in the list yet
+        return mine.logs[model] or not mine.before[model] and Trees.isMine(model)
+    end })
+    mine.pilot = Truck.pilot(mine.body, mine.truck, { Mine = own, Wait = function(seconds)
         pause(mine, seconds)
     end })
     while going(mine) do
@@ -467,7 +471,7 @@ local function withTruck(mine)
             mine.clean, left = true, twigs
         end
         local untouched, time = not job or job.swings == 0, Trees.ready - os.clock()
-        if left > 0 and (untouched and (not job or job.quick or left > ENOUGH) or time > (mine.at and TRIP or BACK + 0.1)) then
+        if left > 0 and (untouched and (not job or job.quick or mine.much) or time > (mine.at and TRIP or BACK + 0.1)) then
             mine.at = nil
             tend(mine, untouched and math.max(os.clock() + 0.3, Trees.ready - BACK) or Trees.ready - BACK)
         elseif not job then

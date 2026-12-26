@@ -45,8 +45,8 @@ local CLASSES = {
 
 -- Measured live 2026-12-26: $ for a cubic stud of raw wood at the dropoff, and how much damage a square stud of trunk takes.
 local WORTH = {
-    Generic = { 1.4, 4 }, Oak = { 0.55, 6 }, Cherry = { 1.3, 3.5 }, Birch = { 2.2, 5 }, Walnut = { 1.1, 6 }, Koa = { 2, 5.5 }, Pine = { 3.6, 5 }, Fir = { 4.5, 5 },
-    BlueSpruce = { 10, 11.5 }, Palm = { 2.5, 3 }, SnowGlow = { 1.5, 3.3 },
+    Generic = { 1.4, 4 }, Oak = { 0.55, 6 }, Cherry = { 1.3, 3.5 }, Birch = { 2.2, 5 }, Walnut = { 1.1, 6 }, Koa = { 2.6, 5.5 }, Pine = { 3.6, 5 }, Fir = { 4.5, 5 },
+    BlueSpruce = { 10, 11.5 }, Palm = { 2.5, 3 }, SnowGlow = { 1.5, 3.3 }, CaveCrawler = { 5, 8 },
 }
 local UNKNOWN = { 1.5, 8 }
 local SLICE = 0.004 -- s of looking at trees in one frame
