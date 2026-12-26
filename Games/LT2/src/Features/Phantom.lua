@@ -140,6 +140,10 @@ function Phantom.start(truck, beside)
             end
             return
         end
+        if human.SeatPart then -- the server sat it down somewhere: moved now it would take that truck along
+            human:ChangeState(Enum.HumanoidStateType.Jumping)
+            return
+        end
         root.CFrame = held
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
@@ -206,7 +210,7 @@ function Phantom.start(truck, beside)
         end
         links = nil
         local place = copy and copyRoot.Parent and copyRoot.Position.Y > Workspace.FallenPartsDestroyHeight + 50 and copyRoot.CFrame or self.Home
-        if there() and not truck then
+        if there() and not truck and not human.SeatPart then
             root.CFrame = place -- away from any seat before it can touch again
         end
         for part in pairs(solid) do
@@ -229,8 +233,10 @@ function Phantom.start(truck, beside)
             end
             camera.CameraSubject = human
         elseif there() then
-            root.CFrame = place
-            root.AssemblyLinearVelocity = Vector3.zero
+            if not human.SeatPart then
+                root.CFrame = place
+                root.AssemblyLinearVelocity = Vector3.zero
+            end
             camera.CameraSubject = human
         end
         if copy then

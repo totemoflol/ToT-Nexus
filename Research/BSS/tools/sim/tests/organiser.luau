@@ -424,8 +424,17 @@ for model, position in pairs(before) do
     same = same and (at(model) - position).Magnitude < 0.01
 end
 SIM.check("the other trucks still have theirs", same)
-SIM.check(("the character never came near a cabin (%.1f studs)"):format(nearest), nearest > 5)
 SIM.check("nothing is selected any more", selection.count() == 0)
+SIM.check("unloading begins", organiser.place(organiser.plan(load, 5, 5), CFrame.new(0, 0, -90)))
+SIM.runUntil(function()
+    return not organiser.running()
+end, 60)
+SIM.run(1)
+local out = 0
+for _, model in ipairs(load) do
+    out += at(model).Z < -75 and 1 or 0
+end
+SIM.check(("unloaded again: %d of 32, and never nearer to a seat than %.1f studs"):format(out, nearest), out == 32 and nearest > 6)
 watching:Disconnect()
 
 -- how much goes in, and what happens with a full one
