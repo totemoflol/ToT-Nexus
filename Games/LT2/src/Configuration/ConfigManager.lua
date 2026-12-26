@@ -50,6 +50,7 @@ local DEFAULTS = {
     ["items.wide"] = 5,
     ["items.long"] = 5,
     ["items.tome"] = false, -- Teleport brings them to the player at once, without asking where
+    ["items.truck"] = false, -- Teleport and Organise with the truck the player sits in
     ["items.double"] = true, -- a truck is loaded in two layers, off: one
     ["items.higher"] = 0, -- studs above a truck's walls; more than 0: as many layers as fit up to there
     ["items.widekey"] = "Z", -- free in the game (it uses W A S D Q E R T F L B, the arrows, Shift and Backspace)

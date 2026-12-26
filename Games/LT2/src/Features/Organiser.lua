@@ -10,6 +10,7 @@
 
     A truck gets only what is selected, wherever it comes from: which other trucks are left alone is decided when selecting. What lies in the bed and is not
     selected stays and is packed around.
+    With the setting items.truck, place() goes with the truck the player sits in (Features/TruckCarry.lua). Filling a truck is always done by hand.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -24,6 +25,8 @@ local Pack = require("Game/Pack")
 local Phantom = require("Features/Phantom")
 local Selection = require("Features/Selection")
 local Things = require("Game/Things")
+local Truck = require("Game/Truck")
+local TruckCarry = require("Features/TruckCarry")
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -124,7 +127,7 @@ local function parking(home, ignore)
     end
 end
 
-local function start(slots, pool, text, ended)
+local function start(slots, pool, text, ended, trucking)
     if run then
         return false, "Still moving things"
     elseif AutoBuy.running() then
@@ -137,8 +140,18 @@ local function start(slots, pool, text, ended)
     if Phantom.busy() then
         return false, "Your character is busy with something else"
     end
+    local truck, beside, why = nil, nil, nil
+    if trucking then
+        truck, why = Truck.current("Use My Truck")
+        if not truck then
+            return false, why
+        end
+        local spot = parking(truck.home.Position, { Players.LocalPlayer.Character, truck.model })(Vector3.new(3, 6, 3))
+        beside = spot or truck.home + Vector3.new(0, truck.most.Y + 4, 0)
+    end
     Config.set("fly.enabled", false)
-    local body, why = Phantom.start()
+    local body
+    body, why = Phantom.start(truck, beside)
     if not body then
         return false, why == "Get out of the vehicle first, or switch Truck Buy on" and "Get out of the vehicle first" or why
     end
@@ -155,7 +168,12 @@ local function start(slots, pool, text, ended)
         park = parking(body.Home.Position, { Players.LocalPlayer.Character, body.Copy }),
     }
     task.spawn(function()
-        local ok, wrong = xpcall(Carry.run, debug.traceback, body, slots, pool, watch)
+        local ok, wrong
+        if truck then
+            ok, wrong = xpcall(TruckCarry.run, debug.traceback, body, truck, slots, pool, watch)
+        else
+            ok, wrong = xpcall(Carry.run, debug.traceback, body, slots, pool, watch)
+        end
         if not ok then
             Logger.error("Organiser: " .. tostring(wrong))
         end
@@ -163,6 +181,7 @@ local function start(slots, pool, text, ended)
         body.Stop()
         run = nil
         local result = not ok and "Something went wrong, see the log" or not alive and "Your character died" or not mine.going and "Stopped"
+            or state.done < state.total and truck and ("%d of %d are in place. The truck cannot get to the rest, other things are in the way: switch Use My Truck off for those"):format(state.done, state.total)
             or state.done < state.total and ("%d of %d are in place, the game did not hand over the rest"):format(state.done, state.total) or "Done"
         state.text, state.doing = result, result
         if ended then
@@ -178,7 +197,7 @@ end
 function Organiser.place(plan, frame, text)
     return start(finishSlots(plan.slots, plan.groups, function()
         return frame
-    end), plan.pool, text or "Putting them in rows")
+    end), plan.pool, text or "Putting them in rows", nil, Config.get("items.truck"))
 end
 
 function Organiser.load(models, vehicle)

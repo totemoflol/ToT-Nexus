@@ -762,7 +762,7 @@ function AutoBuy.start(items, amount, options)
     end
     local truck, target, beside, why = nil, nil, nil, nil
     if options.truck then
-        truck, why = Truck.current()
+        truck, why = Truck.current("Truck Buy")
         if not truck then
             return false, why
         end

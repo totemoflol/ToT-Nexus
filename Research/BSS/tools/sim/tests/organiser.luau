@@ -166,6 +166,90 @@ if not hub then
 end
 local selection, view, organiser, get, set = hub.Selection, hub.ArrangeView, hub.Organiser, hub.Config.get, hub.Config.set
 SIM.check("selecting is off at the start", not get("items.select"))
+if HAUL then -- only this: a pile to an empty place with the truck the player sits in
+    hub.Window:SetVisible(false)
+    local function hauling()
+        local mine, human = truck("Pickup1_Vehicle", CFrame.new(60, 2, 60)), SIM.player.Character:FindFirstChildOfClass("Humanoid")
+        local seat = mine.DriveSeat
+        for _, part in ipairs(mine:GetDescendants()) do -- one body in the game
+            if part:IsA("BasePart") then
+                recOf(part).p.AssemblyRootPart = mine.Main
+            end
+        end
+        local parked = truck("Pickup1_Vehicle", CFrame.new(72, 2, 60)) -- close beside it
+        local far = messy("White", SMALL, Vector3.new(-90, 0, -60), Vector3.new(-80, 0, -50), 6)
+        local by = item("White", SMALL, CFrame.new(82, 0.8, 5)) -- between the parked ones
+        local list = { by }
+        for _, group in ipairs({ whites, greens, axes, far }) do
+            table.move(group, 1, #group, #list + 1, list)
+        end
+        local home, since, last, corners, low, was = mine:GetPivot(), {}, {}, 0, 0, mine:GetPivot().Position
+        local loose = {}
+        for model in pairs(real) do
+            loose[model] = true
+        end
+        game:GetService("RunService").Heartbeat:Connect(function()
+            local root = SIM.player.Character.HumanoidRootPart
+            if recOf(human).p.SeatPart == seat then
+                root.CFrame = seat.CFrame * CFrame.new(0, 2, 0)
+            end
+            local now = mine:GetPivot().Position
+            if ((now - was) * Vector3.new(1, 0, 1)).Magnitude > 1 then
+                corners += 1
+                low += math.min(now.Y, was.Y) < 60 and 1 or 0
+            end
+            was = now
+            local middle = mine:GetPivot() * Vector3.new(0, 0, 8)
+            for model in pairs(loose) do
+                local part = model:FindFirstChild("Main")
+                if part then
+                    local gap = part.Position - middle
+                    if (gap * Vector3.new(1, 0, 1)).Magnitude < 13 and math.abs(gap.Y) < 11 then
+                        since[model], last[model] = since[model] or os.clock(), os.clock()
+                    elseif last[model] and os.clock() - last[model] > 1.7 then
+                        since[model], last[model] = nil, nil
+                    end
+                    if since[model] and os.clock() - since[model] > 0.28 then
+                        real[model] = part.CFrame
+                    end
+                end
+            end
+        end)
+        isnetworkowner = function(part)
+            local model = part.Parent
+            return part == mine.Main or since[model] ~= nil and os.clock() - since[model] > 0.28
+        end
+        getgenv().isnetworkowner = isnetworkowner
+        set("items.truck", true)
+        local ok, why = organiser.place(organiser.plan(list), CFrame.new(0, 0, 160))
+        SIM.check("not in a truck: it says so", not ok and why:find("driver's seat") ~= nil)
+        recOf(human).p.SeatPart = seat
+        local fixed = { [parked] = parked:GetPivot(), [A] = A:GetPivot(), [B] = B:GetPivot() }
+        local began, brought = os.clock(), nil
+        ok, why = organiser.place(organiser.plan(list), CFrame.new(0, 0, 160))
+        SIM.check("it goes " .. tostring(why or ""), ok)
+        SIM.runUntil(function()
+            brought = brought or organiser.state.done >= #list - 1 and os.clock() - began or nil
+            return not organiser.running()
+        end, 60)
+        local took, there = os.clock() - began, 0
+        SIM.run(0.5)
+        for _, model in ipairs(list) do
+            there += model ~= by and (real[model].Position - Vector3.new(0, 0, 160)).Magnitude < 22 and 1 or 0
+        end
+        SIM.print("RESULT", ("%d of %d, brought in %.1f s, done in %.1f s, %d ways across, %s"):format(there, #list, brought or -1, took, corners, organiser.state.text))
+        SIM.check("all but the one between parked trucks", there == #list - 1 and (by.Main.Position - Vector3.new(82, 0.8, 5)).Magnitude < 0.1)
+        SIM.check("across only high up (" .. low .. " low)", low == 0 and corners > 1)
+        SIM.check("the truck is back exactly", (mine:GetPivot().Position - home.Position).Magnitude < 0.001 and mine:GetPivot().UpVector.Y > 0.9999)
+        for model, frame in pairs(fixed) do
+            SIM.check("a parked one did not move", (model:GetPivot().Position - frame.Position).Magnitude < 0.001)
+        end
+        SIM.check("no phantom is left", workspace:FindFirstChild("ToTPhantom") == nil)
+    end
+    hauling()
+    SIM.report()
+    return
+end
 if LAG then -- only this: a heap of loose things to an empty place, on a slow server
     hub.Window:SetVisible(false)
     local plan, began = organiser.plan(whites), os.clock()

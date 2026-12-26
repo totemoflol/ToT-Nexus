@@ -1,13 +1,13 @@
 --[[
     Game/Truck.lua
-    The truck the player drives, for Auto Buy's Truck Buy.
+    The truck the player drives, for Auto Buy's Truck Buy and for teleporting things with it.
 
     Read and tried live 2026-12-25 (Pickup1_Vehicle): a truck is a model in PlayerModels (Owner, Main, DriveSeat). Its driver's client moves it: PivotTo
     stays, however far (the game's own teleport does the same, Util.PhysicsUtil). isnetworkowner tells it for the assembly's root part only.
     Whatever loose lies close to it is this client's as well after 0.25 to 0.35 s, everything at once, shop goods too, and stays so for 1.6 to 2.1 s
     when the truck is somewhere else (a character alone, without a truck, gets nothing). 7 studs above the goods it was all of them within its length, 14 above nothing.
 
-        Truck.current() -> truck, or nil and why      truck = { model, seat, top, middle, home }
+        Truck.current(name) -> truck, or nil and why (naming that switch)      truck = { model, seat, top, middle, home }
         Truck.settle(truck)     back exactly as it stood, at rest
         Truck.above(truck, position) -> the pivot that has it upside down right over that position, the bed downwards
 ]]
@@ -31,16 +31,16 @@ local function hitched(model)
     return false
 end
 
-function Truck.current()
+function Truck.current(name)
     local player = Players.LocalPlayer
     local human = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
     local seat = human and human.Health > 0 and human.SeatPart
     local model = seat and seat.Parent
     local owner = model and model:FindFirstChild("Owner")
     if type(isnetworkowner) ~= "function" then
-        return nil, "Your executor cannot do Truck Buy, switch it off"
+        return nil, "Your executor cannot do that, switch " .. name .. " off"
     elseif not seat or seat.Name ~= "DriveSeat" or not model:IsA("Model") then
-        return nil, "Sit in the driver's seat of your truck first, or switch Truck Buy off"
+        return nil, "Sit in the driver's seat of your truck first, or switch " .. name .. " off"
     elseif not owner or owner.Value ~= player then
         return nil, "This is not your truck"
     elseif hitched(model) then
@@ -64,7 +64,7 @@ function Truck.current()
         if part and part:IsA("BasePart") and not part.Anchored then
             local at = pivot:PointToObjectSpace(part.Position)
             if at.X > least.X and at.X < most.X and at.Z > least.Z and at.Z < most.Z and at.Y > 0.5 and at.Y < most.Y + 6 then
-                return nil, "Empty the truck first, it is turned over in the shop"
+                return nil, "Empty the truck first, it is turned over on the way"
             elseif at.X > least.X - TIGHT and at.X < most.X + TIGHT and at.Z > least.Z - TIGHT and at.Z < most.Z + TIGHT and at.Y < most.Y and not item:FindFirstChild("DriveSeat") then
                 return nil, "Something lies against the truck, it could get thrown around. Move it away first"
             end

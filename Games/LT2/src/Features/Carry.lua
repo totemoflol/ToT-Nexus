@@ -45,8 +45,7 @@ local GRAB_FIRST = 2.5 -- s for the first thing in a new place
 local STEP_UP, REACHED = 8, 60 -- on a slow server: studs of way that half a stud of height is worth, and what is in reach already
 local REACHED_QUICK = 2500 -- the same on a quick one: a bit over a stud of height
 local SURE = 0.1 -- s for a move to arrive for certain
-local HOLD, HOLD_MOST = 0.08, 0.18 -- s a thing is kept before the next one is asked for
-local QUICK, SHARE = 0.06, 0.4 -- an answer after so many s is a quick one; that share of what it takes longer it is kept longer
+local HOLD = 0.08 -- s a thing is kept before the next one is asked for
 local WORSE, BETTER, WORST = 0.01, 0.002, 0.04 -- s more for each one that jumped back, less for each that did not, at most
 local EARLY = 0.006 -- a frame that ends so little too soon counts, else a whole one more goes by
 local KNOWN, KNOWN_PINGS, ENDLESS = 0.32, 2, 1.5 -- s until one that did not arrive has jumped back, so many pings more; still gliding
@@ -126,6 +125,8 @@ local function supports(slots)
     return under
 end
 
+Carry.away, Carry.limit, Carry.supports = away, limit, supports
+
 local function run(mask, body, slots, pool, watch)
     local extra, at, since = 0, nil, 0 -- extra: s on top because things jumped back
     local sure = nil -- where the character was when something was handed over: the server knows that it is there
@@ -141,9 +142,8 @@ local function run(mask, body, slots, pool, watch)
     local sent, bound = {}, {} -- on their way: { slot, entry, from, at }; entry -> slot: jumped back from there
     local slow, flying, asked, no = 0, {}, 0, {} -- s an answer takes; asked for: { slot, entry, was, from, at, got }; when the last ask went out; entry -> refusals
 
-    -- With 40 ms to the server nothing jumps back after 0.08 s, with 80 to 120 ms 7 to 10 of 50 did (live).
     local function hold()
-        return math.min(HOLD + math.max(slow - QUICK, 0) * SHARE + extra, HOLD_MOST)
+        return HOLD + extra
     end
     local function going()
         return watch.going() and body.Alive()

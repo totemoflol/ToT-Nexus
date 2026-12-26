@@ -52,6 +52,11 @@ return function(window)
         Flag = "items.tome",
         Tooltip = "On: they come right next to you, without a shadow and without asking",
     })
+    teleport:AddSwitch({
+        Text = "Use My Truck",
+        Flag = "items.truck",
+        Tooltip = "Much faster for a pile. Sit in the driver's seat of an empty truck of yours first. It flies over the things, takes all of them at once and goes back to where it stood. Things right beside other vehicles stay where they are. Also for Organise Selected",
+    })
 
     local organise = tab:AddCard("Organisers", true)
     organise:AddSlider({ Text = "Width", Flag = "items.wide", Min = 1, Max = ArrangeView.MOST, Step = 1 })
