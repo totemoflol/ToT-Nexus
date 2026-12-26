@@ -122,7 +122,7 @@ return function(window)
         if title ~= seen then
             seen, chosen = title, Sawmills.chosen(title) -- looks through everything on the land: not at every refresh
         end
-        limits:Set(#chosen == 0 and "Put one on your land, then it shows up here" or #chosen > 1 and #chosen .. " at once, each piece in the smallest that takes it"
+        limits:Set(#chosen == 0 and "Put one on your land, then it shows up here" or #chosen > 1 and #chosen .. " sawmills, each piece goes to the smallest that takes it"
             or ("Takes pieces up to %g long and %g thick"):format(chosen[1].length, chosen[1].thick))
         local running, state = WoodWorker.running(), WoodWorker.state
         for mode, entry in pairs(doing) do

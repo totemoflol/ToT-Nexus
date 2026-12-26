@@ -468,7 +468,7 @@ local function lumber()
                         if inside ~= piece then
                             wrong += inside and inside.Parent and 1 or 0
                             inside, since = piece, os.clock()
-                        elseif os.clock() - since > 2 then
+                        elseif math.abs(off.X + real.Size.Y / 2 - 5.2) < 0.6 then
                             if number == 1 and real.Size.Y <= length and real.Size.X <= thick and math.abs(real.CFrame.UpVector.X) > 0.99 then
                                 made += 1
                                 SIM.fed[id] = (SIM.fed[id] or 0) + 1
@@ -535,7 +535,7 @@ local function lumber()
         end
     end
     SIM.run(5)
-    SIM.check("all sawmills are chosen at first: " .. hub.Config.get("wood.mill"), hub.Config.get("wood.mill") == "All, by size" and label("2 at once, each piece in the smallest that takes it") ~= nil)
+    SIM.check("all sawmills are chosen at first: " .. hub.Config.get("wood.mill"), hub.Config.get("wood.mill") == "All, by size" and label("2 sawmills, each piece goes to the smallest that takes it") ~= nil)
     set("wood.mill", "Fair Sawmill")
     SIM.run(0.5)
     SIM.check("one of them", label("Takes pieces up to 10 long and 1.6 thick") ~= nil)
@@ -559,12 +559,12 @@ local function lumber()
     local took = wait()
     local real, most, long = own()
     SIM.check(("dismembered in %.1f s: %d cuts, %d pieces, %d together at most, %.1f long at most; %s"):format(took, joints, real, most, long, hub.WoodWorker.state.text),
-        joints == 6 and real == 7 and most == 1 and long <= 10 and hub.WoodWorker.state.text == "Done" and hub.WoodWorker.state.done == 6)
-    SIM.check("its pieces are selected (" .. hub.TreeSelect.count() .. ")", hub.TreeSelect.count() == 7)
+        joints == 5 and real == 6 and most == 1 and long == 14 and hub.WoodWorker.state.text == "Done" and hub.WoodWorker.state.done == 5)
+    SIM.check("its pieces are selected (" .. hub.TreeSelect.count() .. ")", hub.TreeSelect.count() == 6)
     SIM.press(panel.Choose.Saw, TOUCH)
     SIM.run(0.5)
     took = wait()
-    SIM.check(("sawn in %.1f s: %d pieces, the trunk stays: %s"):format(took, made, hub.WoodWorker.state.text), made == 5 and (own()) == 2 and hub.WoodWorker.state.text:find("2 too thick") ~= nil)
+    SIM.check(("sawn in %.1f s: %d pieces, the trunk stays: %s"):format(took, made, hub.WoodWorker.state.text), made == 5 and (own()) == 1 and hub.WoodWorker.state.text:find("1 too thick") ~= nil)
     set("wood.mill", "All, by size")
     hub.TreeSelect.add({ cutTree(Vector3.new(60, 2, 0)) })
     SIM.press(panel.Choose.Both, TOUCH)

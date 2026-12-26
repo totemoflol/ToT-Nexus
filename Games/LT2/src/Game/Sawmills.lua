@@ -7,10 +7,11 @@
         Sawmills.chosen(title) -> list      that one, or all of them for ALL (also when it is gone)
         Sawmills.best(mills, part) -> title of none ("long", "thick"), or nil and those that suit it best
         Sawmills.reach(mills, thickness) -> how long a piece that thick may be, or nil
-        Sawmills.entry(mill, part) -> cframe        where a piece of a tree has to lie to be drawn in
+        Sawmills.lane(mill, part, front) -> cframe  a piece on its rollers, the front end so many studs behind the blade (- before it)
 
     Read live 2026-12-26: a sawmill is a structure in PlayerModels with Main, Settings (DimX, DimZ: the plank), Conveyor and an Info sign that names the
     greatest length and thickness of a log (Fair Sawmill 10 / 1.6, Sawmax 02 10 / 2.6, Sawmax 02L 18 / 2.6). Wood goes in at -X and leaves as a Plank at +X.
+    It is sawn when its front end reaches 2.8 studs before the far end of Main (Fair Sawmill and both Sawmax 02); the plank is there at once, whole.
     The stubs that a cut leaves on a piece do no harm.
 ]]
 
@@ -20,7 +21,7 @@ local Items = require("Game/Items")
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local INSIDE = 2.7 -- studs from the first roller to the middle of the piece
+local BLADE = 2.8 -- studs from the far end of Main to where the front of a piece is sawn
 local ON_TOP = 0.3 -- studs from the middle of the rollers to where wood lies
 
 local Sawmills = { ALL = "All, by size" }
@@ -111,16 +112,16 @@ function Sawmills.reach(mills, thickness)
     return reach
 end
 
-function Sawmills.entry(mill, part)
-    local frame = mill.model.Main.CFrame
-    local first, high = 0, 0
+-- On the rollers with its front end so many studs before (-) or behind (+) the blade.
+function Sawmills.lane(mill, part, front)
+    local main = mill.model.Main
+    local high = 0
     for _, roller in ipairs(mill.model.Conveyor:GetDescendants()) do
         if roller:IsA("BasePart") then
-            local at = frame:PointToObjectSpace(roller.Position)
-            first, high = math.min(first, at.X), math.max(high, at.Y)
+            high = math.max(high, main.CFrame:PointToObjectSpace(roller.Position).Y)
         end
     end
-    return frame * CFrame.new(first + INSIDE, high + ON_TOP + part.Size.X / 2, 0) * CFrame.Angles(0, 0, -math.pi / 2) -- a piece is long along its own Y
+    return main.CFrame * CFrame.new(main.Size.X / 2 - BLADE + front - part.Size.Y / 2, high + ON_TOP + part.Size.X / 2, 0) * CFrame.Angles(0, 0, -math.pi / 2) -- a piece is long along its own Y
 end
 
 return Sawmills
