@@ -123,8 +123,14 @@ end)
 M("GetConnectedParts", function(self) -- nothing is welded here
     return { self }
 end)
-M("GetJoints", function()
-    return {}
+M("GetJoints", function(self)
+    local list = {}
+    for _, object in ipairs(workspace:GetDescendants()) do
+        if object:IsA("JointInstance") and (object.Part0 == self or object.Part1 == self) then
+            table.insert(list, object)
+        end
+    end
+    return list
 end)
 M("GetTouchingParts", function()
     return {}

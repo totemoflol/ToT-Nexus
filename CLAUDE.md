@@ -275,6 +275,12 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
     phantom was dragged along by it (cut off in `Phantom.lua`). NOT tried live: Blue Spruce, a weak axe, a phone.
     Phantom Wood (LoneCave) is left out on purpose: it stands in the locked cave (Region_MazeCave), the one place the client bans for.
     Offline: test `woodcutter`.
+    Selling (owner, 2026-12-26: "add group select tree to sell, select tree to sell, also dont put preview there we need it later"): the preview is small in the left card, the right column holds Sell Trees and has room left ON PURPOSE.
+    `Features/TreeSelect.lua` (own logs in workspace.LogModels, Single / Group), `UI/WoodPanel.lua` on `UI/ScreenPanel.lua` (shared with the Items panel), `Features/WoodSeller.lua`, `Features/WoodCarry.lua` (carrying, shared with the woodcutter).
+    Measured live with a hand-written probe: whatever is held in a furnace of the wood dropoff (`Stores.WoodRUs.Furnace`, the box between BoundsA and BoundsB) is burnt about once a second and paid at once, no talking to anybody. Branched trees go in as
+    they are, the rest falls apart and is asked for again. A whole Walnut (158 pieces) $607 in 7.3 s, an Oak (131) $333 in 8.7 s, Frost $887, an Elm $75 to $138 in 2 to 6 s; 0 of 932 of the owner's things moved.
+    Ghost "stuck in the real body": the released 2.0.69 did not do it in three live runs (0.0 studs, also with the axe in the hand at the start), but every drawn axe left a `RightGrip` on the real arm (29 there) and the copy took them along. Since 2.0.72 the copy
+    keeps no grip at all, one that is dragged off is cut loose and put back, and the arm is cleaned after a run.
   Bans: the client only calls `Interaction.Ban` for unlocking `Region_MazeCave` parts; it kicks for a changed save slot value and when `Interaction.Ban` is removed. Also confirmed there: `workspace.Properties.*.Owner / OriginSquare`, `Player.CurrentSaveSlot`.
 - `Tabs/Gifts.lua` (owner, 2026-12-25: a temporary tab, "auto gift opener, like the previous one"): Gift Opener, the old Ball Opener (`Features/Opener.lua`, `OpenPace.lua`, `RangeView.lua`, `Game/Gifts.lua`). Off at every start except after an
   update. Own gifts; with Friends' Gifts (`opener.shared`, off by default) also those of players who gave the Interact permission: the owner has such a permission and wants it. Only the game's own answer counts:

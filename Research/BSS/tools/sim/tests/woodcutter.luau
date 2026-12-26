@@ -234,6 +234,14 @@ SIM.run(1)
 SIM.check("it runs, the button stops it", cutter.running() and button("Stop") ~= nil)
 SIM.check("the player walks on as a phantom", workspace:FindFirstChild("ToTPhantom") ~= nil)
 SIM.check("that hangs on nothing of the real character", workspace.ToTPhantom:FindFirstChild("RightGrip", true) == nil)
+do -- something ties it to the real one later on: cut off, and back where it was
+    local own = workspace.ToTPhantom.HumanoidRootPart
+    local was = own.Position
+    local rope = mk("Weld", { Name = "Rope", Part0 = own, Part1 = root }, root)
+    own.CFrame = root.CFrame + Vector3.new(0, 200, 0)
+    SIM.run(0.1)
+    SIM.check(("tied to the real one it gets loose (%.1f studs off)"):format((own.Position - was).Magnitude), rope.Parent == nil and (own.Position - was).Magnitude < 3)
+end
 local gift = mk("Model", { Name = "White" }, workspace.PlayerModels)
 gift.PrimaryPart = mk("Part", { Name = "Main", Size = Vector3.one, Position = Vector3.new(15, 0.5, 15) }, gift)
 mk("ObjectValue", { Name = "Owner", Value = SIM.player }, gift)
