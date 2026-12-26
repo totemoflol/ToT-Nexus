@@ -55,9 +55,21 @@ return function(window)
 
     local result = tab:AddCard("This Run", true)
     local tiles = Widgets.tiles(result, { { "Made", "Per Hour" }, { "Trees", "Time" } })
+    local chart = Widgets.columns(result, {
+        Text = "Made per minute",
+        Count = WoodFarm.BARS,
+        From = "12 min ago",
+        Empty = "nothing yet",
+        Describe = function(ago, text)
+            return ago == 0 and "now: " .. text or ("%d min ago: %s"):format(ago, text)
+        end,
+    })
     local offers = tab:AddCard("Best Trees Now", true)
     local lines = Widgets.lines(offers, OFFERS)
 
+    local function money(value)
+        return "$" .. Util.formatNumber(value)
+    end
     local looked = -math.huge
     local function refresh()
         local running, state = WoodFarm.running(), WoodFarm.state
@@ -66,16 +78,17 @@ return function(window)
         if state.text ~= "" then
             bar:Set(running and state.doing or state.text, "$" .. Shop.commas(state.spent), running and state.share or 0, false)
         end
-        tiles:Set("Made", "$" .. Util.formatNumber(state.spent))
-        tiles:Set("Per Hour", "$" .. Util.formatNumber(WoodFarm.perHour()))
+        tiles:Set("Made", money(state.spent))
+        tiles:Set("Per Hour", money(WoodFarm.perHour()))
         tiles:Set("Trees", tostring(state.done))
         tiles:Set("Time", Util.formatDuration(WoodFarm.uptime()))
+        chart:Set(WoodFarm.history(), money)
         if os.clock() - looked > LOOK then
             looked = os.clock()
             local list = {}
             for index, one in ipairs(WoodFarm.offers()) do
                 if index <= OFFERS then
-                    table.insert(list, { one.name, "$" .. Util.formatNumber(one.worth) })
+                    table.insert(list, { one.name, ("$%s, %d s"):format(Util.formatNumber(one.worth), math.ceil(one.seconds)) })
                 end
             end
             if #list == 0 then

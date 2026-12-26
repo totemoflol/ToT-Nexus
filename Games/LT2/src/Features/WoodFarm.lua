@@ -6,7 +6,8 @@
         WoodFarm.start() -> true, or false and why      farm.tree: one kind, or BEST; farm.fast: with an empty truck of the player's
         WoodFarm.running()    WoodFarm.stop()    WoodFarm.state = { text, doing, done, total, spent, count, share }      spent: the money that came in
         WoodFarm.perHour()    WoodFarm.uptime()  of this run, or of the last one
-        WoodFarm.offers() -> { { name, worth }, ... }    the best tree of each kind right now, the most money a second first
+        WoodFarm.history() -> money made in each of the last BARS minutes, oldest first, the last one still growing
+        WoodFarm.offers() -> { { name, worth, seconds }, ... }    the best tree of each kind right now, the most money a second first
         WoodFarm.OnEnd = function(state, text)   WoodFarm.unload()
 
     Measured live 2026-12-26 with the Many Axe and a Pickup1:
@@ -63,7 +64,7 @@ local SELLING, PIECE, ONE = 2.5, 0.035, 0.4 -- s that selling a tree takes, and 
 local PAID = 1.2 -- s until the last money is there
 local OTHERS = 30 -- studs round another player whose trees are left alone
 
-local WoodFarm = { BEST = "Best Money", state = { text = "", doing = "", done = 0, total = 0, spent = 0 } }
+local WoodFarm = { BEST = "Best Money", BARS = 12, state = { text = "", doing = "", done = 0, total = 0, spent = 0 } }
 local run, last = nil, nil
 local forest, looked, looking = {}, -math.huge, false
 
@@ -85,6 +86,15 @@ end
 
 function WoodFarm.perHour()
     return WoodFarm.state.spent / math.max(WoodFarm.uptime(), 30) * 3600
+end
+
+function WoodFarm.history()
+    local mine, list = run or last, {}
+    local now = WoodFarm.uptime() // 60
+    for index = math.max(0, now - WoodFarm.BARS + 1), now do
+        table.insert(list, mine and mine.minutes[index] or 0)
+    end
+    return list
 end
 
 local function going(mine)
@@ -138,10 +148,10 @@ end
 function WoodFarm.offers()
     look()
     local list, seen = {}, {}
-    for _, one in ipairs(ranked(WoodFarm.BEST, true)) do
+    for _, one in ipairs(ranked(WoodFarm.BEST, Config.get("farm.fast"))) do
         if not seen[one.tree.name] then
             seen[one.tree.name] = true
-            table.insert(list, { name = one.tree.name, worth = Trees.worth(one.tree) })
+            table.insert(list, { name = one.tree.name, worth = Trees.worth(one.tree), seconds = Trees.worth(one.tree) / one.rate })
         end
     end
     return list
@@ -528,7 +538,7 @@ function WoodFarm.start()
         return false, why == "Get out of the vehicle first, or switch Truck Buy on" and "Get out of the vehicle first" or why
     end
     local state = { text = "Farming wood", doing = "Getting ready", done = 0, total = 0, spent = 0, count = "0 trees", share = 0 }
-    local mine = { going = true, body = body, home = body.Home, state = state, furnace = furnace, logs = {}, cut = {}, fresh = {}, before = {}, skip = {}, slot = 0, moved = 0, began = os.clock() }
+    local mine = { going = true, body = body, home = body.Home, state = state, furnace = furnace, logs = {}, cut = {}, fresh = {}, before = {}, skip = {}, minutes = {}, slot = 0, moved = 0, began = os.clock() }
     for _, model in ipairs(Trees.mine()) do
         local part = Trees.lowest(model)
         if part and (part.Position - furnace).Magnitude < NEAR then -- left over from last time
@@ -552,6 +562,8 @@ function WoodFarm.start()
         local now = Stats.money()
         if now and money and now > money then -- what the player spends meanwhile does not count against it
             state.spent += now - money
+            local minute = WoodFarm.uptime() // 60
+            mine.minutes[minute] = (mine.minutes[minute] or 0) + now - money
         end
         money = now or money
         return run == mine or mine.ended == nil or os.clock() - mine.ended < PAID
