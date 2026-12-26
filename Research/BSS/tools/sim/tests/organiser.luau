@@ -608,6 +608,31 @@ full()
 SIM.run(1)
 -- what keeps a new version waiting
 local function waits()
+    local pill = hub.Window.Pill
+    local function says(what, more)
+        SIM.run(0.7)
+        local good = pill.Frame.Visible and pill.Title.Text == what and pill.Numbers.Text == more and pill.Title.TextFits and pill.Numbers.TextFits
+        SIM.check(("the round button says: %s | %s"):format(pill.Title.Text, pill.Numbers.Text), good)
+    end
+    set("items.select", false)
+    says("Idle", "Last: " .. organiser.state.done .. " items moved")
+    set("player.walk", true)
+    set("player.noclip", true)
+    says("Idle", "Noclip, Walk Speed 40")
+    if PICTURE then
+        SIM.snap("pill")
+    end
+    set("player.walk", false)
+    set("player.noclip", false)
+    set("fly.enabled", true)
+    says("Flying", "Speed 60")
+    set("fly.enabled", false)
+    set("opener.enabled", true)
+    says("Waiting for gifts", "0 opened")
+    set("opener.enabled", false)
+    set("items.mode", "Smart")
+    set("items.select", true)
+    says("Selecting items", "Nothing yet, Smart")
     set("items.select", true)
     selection.clear()
     SIM.run(0.3)

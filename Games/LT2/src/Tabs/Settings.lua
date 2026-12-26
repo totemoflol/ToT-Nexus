@@ -20,7 +20,7 @@ return function(window, app)
 
     local use = tab:AddSection("Window", true)
     use:AddKeybind({ Text = "Toggle Key", Flag = "ui.togglekey" })
-    use:AddSwitch({ Text = "Mini Status", Flag = "ui.ministatus", Tooltip = "While the window is hidden, the round button shows your money" })
+    use:AddSwitch({ Text = "Mini Status", Flag = "ui.ministatus", Tooltip = "While the window is hidden, the round button says what the script is doing" })
     use:AddSwitch({ Text = "Messages", Flag = "ui.notifications" })
     use:AddSwitch({ Text = "Anti AFK", Flag = "misc.antiafk", Tooltip = "Stops Roblox from removing you after 20 minutes without input" })
     local updates = tab:AddCard("Updates", true)

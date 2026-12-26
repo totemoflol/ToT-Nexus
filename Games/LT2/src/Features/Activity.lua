@@ -1,0 +1,95 @@
+--[[
+    Features/Activity.lua
+    What the script is doing, in words: the Mini Status at the round button and the title bar.
+
+        Activity.now() -> what, more, kind      "Opening gifts", "12 left, 40 opened", "run" or "idle" (kinds as in UI/TitleBar)
+        Activity.ended(moving, state)           a purchase or a move is over (AutoBuy.state, Organiser.state): named while nothing runs
+
+    The first thing that runs is named; with nothing running, the switches that are on, else the last job.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local ArrangeView = require("UI/ArrangeView")
+local AutoBuy = require("Features/AutoBuy")
+local Config = require("Configuration/ConfigManager")
+local DiceCleaner = require("Features/DiceCleaner")
+local ExpandView = require("UI/ExpandView")
+local Opener = require("Features/Opener")
+local Organiser = require("Features/Organiser")
+local Selection = require("Features/Selection")
+
+local ON = { -- setting -> its name while nothing else is going on
+    { "player.noclip", "Noclip" },
+    { "player.infinitejump", "Infinite Jump" },
+    { "player.walk", "Walk Speed", "player.walkspeed" },
+    { "player.jump", "Jump Power", "player.jumppower" },
+    { "player.harddrag", "Hard Dragger" },
+    { "player.btools", "BTools" },
+    { "game.waterwalk", "Walk On Water" },
+}
+
+local Activity = {}
+local last = nil
+
+function Activity.ended(moving, state)
+    if state.done > 0 then
+        last = ("Last: %d %s %s"):format(state.done, state.done == 1 and "item" or "items", moving and "moved" or "bought")
+    else
+        last = "Last: " .. state.text
+    end
+end
+
+local function choosing()
+    local info = ArrangeView.info
+    if ArrangeView.mode == "truck" then
+        return "Loading a truck", "Press the truck to fill"
+    elseif ArrangeView.mode == "grid" then
+        return ("Placing %d x %d"):format(info.wide, info.long), info.free and "Press where, then Done" or "No room there"
+    elseif ArrangeView.mode == "teleport" then
+        return "Placing " .. info.count .. (info.count == 1 and " item" or " items"), info.free and "Press where, then Done" or "No room there"
+    end
+    local count = Selection.count()
+    return "Selecting items", (count == 0 and "Nothing yet" or count .. " selected") .. ", " .. Config.get("items.mode")
+end
+
+local function gifts()
+    local stats = Opener.stats
+    local left = Config.get("opener.everywhere") and stats.left or #Opener.inRange.gifts + #Opener.inRange.boxes
+    local opened = stats.giftsOpened .. " opened"
+    if left == 0 then
+        return "Waiting for gifts", opened
+    end
+    return "Opening gifts", ("%d%s left, %s"):format(left, left >= Opener.FOCUS_MAX and "+" or "", opened)
+end
+
+function Activity.now()
+    local what, more
+    if AutoBuy.running() then
+        what, more = ("Buying %d / %d"):format(AutoBuy.state.done, AutoBuy.state.total), AutoBuy.state.doing or AutoBuy.state.text
+    elseif Organiser.running() then
+        what, more = ("Moving %d / %d"):format(Organiser.state.done, Organiser.state.total), Organiser.state.text
+    elseif ExpandView.isOpen() then
+        what, more = "Expanding land", "Press a square"
+    elseif Config.get("items.select") then
+        what, more = choosing()
+    elseif Config.get("opener.enabled") then
+        what, more = gifts()
+    elseif Config.get("dice.deleteplain") then
+        what, more = "Deleting plain dice", ("%d deleted, %d golden"):format(DiceCleaner.stats.deleted, DiceCleaner.stats.golden)
+    elseif Config.get("fly.enabled") then
+        what, more = "Flying", "Speed " .. Config.get("fly.speed")
+    end
+    if what then
+        return what, more, "run"
+    end
+    local on = {}
+    for _, entry in ipairs(ON) do
+        if Config.get(entry[1]) then
+            table.insert(on, entry[2] .. (entry[3] and " " .. Config.get(entry[3]) or ""))
+        end
+    end
+    return "Idle", #on > 0 and table.concat(on, ", ") or last or "Press to open", "idle"
+end
+
+return Activity

@@ -11,6 +11,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local AntiAfk = require("Features/AntiAfk")
 local ArrangeView = require("UI/ArrangeView")
 local AutoBuy = require("Features/AutoBuy")
+local Activity = require("Features/Activity")
 local BTools = require("Features/BTools")
 local Body = require("Features/Body")
 local BuyView = require("UI/BuyView")
@@ -39,7 +40,6 @@ local Selection = require("Features/Selection")
 local Stats = require("Features/Stats")
 local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
-local Util = require("Core/Util")
 local VersionWatch = require("Loading/VersionWatch")
 local Water = require("Features/Water")
 local World = require("Features/World")
@@ -72,16 +72,6 @@ function State.set(kind, key, value)
         folders[key] = value and "closed" or "open"
         Config.set("ui.folders", folders)
     end
-end
-
-local function status()
-    if AutoBuy.running() then
-        return ("Buying %d / %d"):format(AutoBuy.state.done, AutoBuy.state.total), "run"
-    elseif Organiser.running() then
-        return ("Moving %d / %d"):format(Organiser.state.done, Organiser.state.total), "run"
-    end
-    local money = Stats.money()
-    return money and "$" .. Util.formatNumber(money) or "Ready", "idle"
 end
 
 return function(launcher)
@@ -270,7 +260,7 @@ return function(launcher)
     end)
     Config.watch("ui.notifications", Notify.setEnabled)
     window.Pill.Detail = function()
-        return ("$%s / h"):format(Util.formatNumber(Stats.perHour()))
+        return (select(2, Activity.now()))
     end
     Config.watch("ui.ministatus", function(on)
         window.Pill:SetEnabled(on)
@@ -289,16 +279,21 @@ return function(launcher)
         window:Notify("Items", text == "Done" and state.done .. " in place" or text, 5)
     end
     local buying, organising = BuyView.build(window), false
+    local working = false
     TaskManager:Loop("buy.view", 0.1, function()
         if Organiser.running() then
-            organising = true
+            organising, working = true, true
         elseif AutoBuy.running() then
-            organising = false
+            organising, working = false, true
+        elseif working then
+            working = false
+            Activity.ended(organising, organising and Organiser.state or AutoBuy.state)
         end
         buying.Update(AutoBuy.running() or Organiser.running(), organising and Organiser.state or AutoBuy.state)
     end)
     TaskManager:Loop("ui.status", 0.5, function()
-        window:SetStatus(status())
+        local what, _, kind = Activity.now()
+        window:SetStatus(what, kind)
     end)
     if update.Select then
         Config.set("items.select", true)

@@ -276,6 +276,8 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
   The cleaner presses the game's delete button first (`DestroyStructure:FireServer(item)`, as ItemInfoClient does) and drops a die out of the map when that does nothing; whole circle, with Ignore Range also what came out of opened gifts, never
   dice lying elsewhere. Since 2.0.12 (owner: "if it gets out of range for deletions make it teleport") the character is put beside dice it cannot delete from afar, clears that spot and is put back; dice out of opened gifts are
   fetched wherever they rolled, also without Ignore Range. Offline only (the owner had left): whether the button takes dice, from how far, and how far the server takes gift presses is NOT known. Asked for again in one go: at most 150 gifts are looked at together (7,219 there).
+- Mini Status and title bar (owner, 2026-12-26: money there is "useless, make it like the mini status like what the script is doing"): `Features/Activity.lua` names what runs and how far it is; with nothing running "Idle" and the switches that are on,
+  else the last job. Money is on Home only. A new feature that takes a while gets a line there.
 - `Tabs/Settings.lua`: window, Anti AFK, updates. Auto update is always on, no switch (owner, 2026-12-25).
   An update waits for flying, Expand Land, buying, moving, and a selection touched in the last 2 minutes (`busy` in App.lua), and says once what it waits for. Up to 2.0.60 the open Items panel (`items.select`) alone held it back for ever, without a
   word (owner, 2026-12-26: "how come it isnt auto updating"); the panel comes back after the update.
