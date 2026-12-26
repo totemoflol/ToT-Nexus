@@ -8,6 +8,7 @@
     when the truck is somewhere else. 7 studs above the goods it was all of them within its length, 14 above nothing.
 
         Truck.current() -> truck, or nil and why      truck = { model, seat, top, middle, home }
+        Truck.settle(truck)     back exactly as it stood, at rest
         Truck.above(truck, position) -> the pivot that has it upside down right over that position, the bed downwards
 ]]
 
@@ -17,21 +18,9 @@ local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 
 local CLEAR = 0.6 -- studs between the truck and what is under it
-local ALONE = 25 -- studs round the truck without any load: what is near it when it comes and goes could be thrown about (owner)
+local TIGHT = 1 -- studs round the truck with nothing loose
 
 local Truck = {}
-
--- In the box of another vehicle, or standing right over it.
-local function onVehicle(vehicles, position)
-    for _, vehicle in ipairs(vehicles) do
-        local frame, size = vehicle:GetBoundingBox()
-        local at = frame:PointToObjectSpace(position)
-        if math.abs(at.X) < size.X / 2 and math.abs(at.Z) < size.Z / 2 and at.Y > -size.Y / 2 and at.Y < size.Y / 2 + 8 then
-            return true
-        end
-    end
-    return false
-end
 
 local function hitched(model)
     for _, object in ipairs(model:GetDescendants()) do
@@ -70,25 +59,36 @@ function Truck.current()
         end
     end
     local items = Workspace:FindFirstChild("PlayerModels")
-    local vehicles = {}
-    for _, item in ipairs(items and items:GetChildren() or {}) do
-        if item ~= model and item:IsA("Model") and item:FindFirstChildWhichIsA("VehicleSeat") then
-            table.insert(vehicles, item)
-        end
-    end
     for _, item in ipairs(items and items:GetChildren() or {}) do -- it is turned over: a load would be lost
         local part = item ~= model and (item:FindFirstChild("Main") or item:FindFirstChild("WoodSection"))
         if part and part:IsA("BasePart") and not part.Anchored then
             local at = pivot:PointToObjectSpace(part.Position)
             if at.X > least.X and at.X < most.X and at.Z > least.Z and at.Z < most.Z and at.Y > 0.5 and at.Y < most.Y + 6 then
                 return nil, "Empty the truck first, it is turned over in the shop"
-            elseif at.X > least.X - ALONE and at.X < most.X + ALONE and at.Z > least.Z - ALONE and at.Z < most.Z + ALONE and not item:FindFirstChild("DriveSeat")
-                and (not item:FindFirstChild("PurchasedBoxItemName") or onVehicle(vehicles, part.Position)) then -- bought boxes on the ground are its own from before
-                return nil, "Other items or loads are too close, they could get thrown around. Park this truck on its own first"
+            elseif at.X > least.X - TIGHT and at.X < most.X + TIGHT and at.Z > least.Z - TIGHT and at.Z < most.Z + TIGHT and at.Y < most.Y and not item:FindFirstChild("DriveSeat") then
+                return nil, "Something lies against the truck, it could get thrown around. Move it away first"
             end
         end
     end
-    return { model = model, seat = seat, least = least, most = most, top = most.Y, middle = (least + most) / 2, home = pivot }
+    local parts = {} -- every body of it (the wheels are their own) where it stands now
+    for _, part in ipairs(model:GetDescendants()) do
+        if part:IsA("BasePart") and (part.AssemblyRootPart == nil or part.AssemblyRootPart == part) then
+            parts[part] = part.CFrame
+        end
+    end
+    return { model = model, parts = parts, seat = seat, least = least, most = most, top = most.Y, middle = (least + most) / 2, home = pivot }
+end
+
+-- Exactly as it stood, every wheel too, and at rest: between other trucks a jolt would throw their loads about (owner).
+function Truck.settle(truck)
+    truck.model:PivotTo(truck.home)
+    for part, frame in pairs(truck.parts) do
+        if part.Parent then
+            part.CFrame = frame
+            part.AssemblyLinearVelocity = Vector3.zero
+            part.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
 end
 
 function Truck.above(truck, position)

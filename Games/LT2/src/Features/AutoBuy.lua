@@ -47,6 +47,7 @@ local QUIET = 2 -- rounds in a row that the cashier did not sell
 local REFILL = 90 -- s to wait for a shelf
 local FAILS = 6 -- boxes in a row that could not be fetched
 local OPENS = { Tool = true, ["Loose Item"] = true } -- everything else is placed by hand when its box is opened
+local FAR = 90 -- studs from the truck that free ground for the boxes is looked for
 local WIDE, DEEP, GAP = 16, 16, 0.4 -- studs: how the boxes are laid out before the player
 
 local AutoBuy = { state = { text = "", done = 0, total = 0, spent = 0 }, OnEnd = nil }
@@ -557,23 +558,26 @@ local function carrier(mine)
     end
 end
 
--- Where the boxes go beside a truck: the side with the least on it. Returns that spot, looking away from the truck, and where the phantom starts.
+-- Where the boxes go beside a truck: the nearest ground with nothing at all on it, else nil. Returns that spot, looking away from the truck, and where
+-- the phantom starts.
 local function nextTo(truck)
     local flat = CFrame.lookAt(truck.home.Position, truck.home.Position + truck.home.LookVector * Vector3.new(1, 0, 1))
     local half, middle = (truck.most - truck.least) / 2, flat * CFrame.new(truck.middle.X, 0, truck.middle.Z)
     local low = truck.home.Position.Y + truck.least.Y
-    local best, fewest = nil, math.huge
-    for _, side in ipairs({ { -90, half.X }, { 90, half.X }, { 0, half.Z }, { 180, half.Z } }) do -- right, left, front, back
-        local at = middle * CFrame.Angles(0, math.rad(side[1]), 0) * CFrame.new(0, 0, -side[2])
-        at = at + Vector3.new(0, low - at.Position.Y, 0)
-        local params = OverlapParams.new()
-        params.FilterDescendantsInstances = { truck.model, Players.LocalPlayer.Character }
-        local there = #Workspace:GetPartBoundsInBox(at * CFrame.new(0, 5, -4 - DEEP / 2), Vector3.new(WIDE, 8, DEEP), params)
-        if there < fewest then
-            best, fewest = at, there
+    local params = OverlapParams.new()
+    params.FilterDescendantsInstances = { truck.model, Players.LocalPlayer.Character }
+    for out = 2, FAR, 6 do
+        for _, side in ipairs({ { -90, half.X }, { 90, half.X }, { 0, half.Z }, { 180, half.Z } }) do -- right, left, front, back
+            local at = middle * CFrame.Angles(0, math.rad(side[1]), 0) * CFrame.new(0, 0, -side[2] - out)
+            at = at + Vector3.new(0, low - at.Position.Y, 0)
+            local space = at * CFrame.new(0, 0, -4 - DEEP / 2)
+            local ground = Workspace:Raycast(space.Position + Vector3.new(0, 3, 0), Vector3.new(0, -6, 0))
+            if ground and #Workspace:GetPartBoundsInBox(space + Vector3.new(0, 8, 0), Vector3.new(WIDE + 3, 14, DEEP + 3), params) == 0 then
+                return at, at * CFrame.new(0, 3.2, -4)
+            end
         end
     end
-    return best, best * CFrame.new(0, 3.2, -2.5)
+    return nil
 end
 
 function AutoBuy.running()
@@ -606,6 +610,9 @@ function AutoBuy.start(items, amount, options)
             return false, why
         end
         target, beside = nextTo(truck)
+        if not target then
+            return false, "There is no free ground near the truck for the boxes"
+        end
     end
     local body
     body, why = Phantom.start(truck, beside)

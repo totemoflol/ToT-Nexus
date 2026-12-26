@@ -293,10 +293,14 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
         SIM.press(button("Purchase"), TOUCH)
         SIM.run(0.5)
         SIM.check("a loaded truck: nothing happens", not hub.AutoBuy.running())
-        cargo.WoodSection.CFrame = CFrame.new(20, 1, 5)
+        cargo.WoodSection.CFrame = CFrame.new(5, 1, 5)
         SIM.press(button("Purchase"), TOUCH)
         SIM.run(0.5)
-        SIM.check("a load beside the truck: nothing happens", not hub.AutoBuy.running() and main.Position == Vector3.new(0, 2, 0))
+        SIM.check("something against the truck: nothing happens", not hub.AutoBuy.running() and main.Position == Vector3.new(0, 2, 0))
+        for side = -1, 1, 2 do -- other loads on both sides of it
+            local load = mk("Model", { Name = "Load" }, models)
+            mk("Part", { Name = "WoodSection", Position = Vector3.new(side * 9, 3, 5), Size = Vector3.new(4, 4, 12), Anchored = true }, load)
+        end
         cargo:Destroy()
         local since, last = {}, {}
         game:GetService("RunService").Heartbeat:Connect(function()
@@ -337,15 +341,15 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
         end, 40)
         local state, here, under = hub.AutoBuy.state, 0, 0
         for _, box in ipairs(models:GetChildren()) do
-            if box ~= truck then
+            if box ~= truck and box.Name ~= "Load" then
                 local at = box.Main.Position
-                here += (at * Vector3.new(1, 0, 1)).Magnitude < 45 and 1 or 0
-                under += math.abs(at.X) < 4.5 and at.Z > -3 and at.Z < 20 and 1 or 0
+                here += (at * Vector3.new(1, 0, 1)).Magnitude < 60 and 1 or 0
+                under += math.abs(at.X) < 11 and at.Z > -3 and at.Z < 20 and 1 or 0
             end
         end
         SIM.print(("RESULT truck: %d of %d in %.1f s, %d payments, spent %d: %s"):format(state.done, state.total, os.clock() - began, count.rounds, before - money.Value, state.text))
         SIM.check("out of money for the second car, the rest is paid", state.done == 5 and before - money.Value == 24 + 160 + 90000 and count.rounds == 2)
-        SIM.check(("all beside the truck (%d here, %d under it)"):format(here, under), here == 5 and under == 0)
+        SIM.check(("all near the truck (%d here), none under it or on the loads beside it (%d)"):format(here, under), here == 5 and under == 0)
         SIM.run(0.5)
         SIM.check("the truck is back where it stood", (main.Position - Vector3.new(0, 2, 0)).Magnitude < 1 and main.CFrame.UpVector.Y > 0.99 and workspace.CurrentCamera.CameraSubject == human)
         -- the player gets thrown out in the middle of it

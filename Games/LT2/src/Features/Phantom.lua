@@ -14,7 +14,9 @@
     (MoveDirection, Jump) is handed on to the phantom, and the real body is held where it was put.
 ]]
 
-local _require = ... -- module loader passed in by Main.lua (see Main.lua)
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Truck = require("Game/Truck")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -123,6 +125,10 @@ function Phantom.start(truck, beside)
     local function hold()
         if truck then
             if human.SeatPart == truck.seat then
+                if held == truck.home then
+                    Truck.settle(truck)
+                    return
+                end
                 truck.model:PivotTo(held)
                 mover.AssemblyLinearVelocity = Vector3.zero
                 mover.AssemblyAngularVelocity = Vector3.zero
@@ -199,9 +205,7 @@ function Phantom.start(truck, beside)
         if truck then
             human:SetStateEnabled(Enum.HumanoidStateType.Jumping, jumping)
             if there() then
-                truck.model:PivotTo(truck.home)
-                mover.AssemblyLinearVelocity = Vector3.zero
-                mover.AssemblyAngularVelocity = Vector3.zero
+                Truck.settle(truck)
             end
             camera.CameraSubject = human
         elseif there() then
