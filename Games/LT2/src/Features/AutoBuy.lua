@@ -11,10 +11,15 @@
     boxes were PAID, not after they were taken (live): the truck waits over it then.
     On foot the real character gets into an empty truck of the player's by itself for that (Truck.find, Phantom.Board) and out again; without one, or when the
     truck cannot get to a shelf, it goes on by hand.
+    It puts itself right (owner, 2026-12-26): what an earlier run left behind paid is fetched first (`leftBehind`), what it left unpaid on a counter goes back to the shelf
+    (`clearCounter`), a truck with something in its way goes home and the rest is done by hand, and a run that got stuck starts over up to REPAIRS times (`repair`).
     Boxes that were not paid go back to their place on the shelf: else the next buyer at that counter would be asked to pay them.
 
-        AutoBuy.start(items, amount, { open, truck }) -> true, or false and why     items: from Shop.list(); amount: of each (a blueprint: one), or { [item.id] = count }
+        AutoBuy.money() -> what the player has
+        AutoBuy.wants(items, amount) -> { { item, left } }, how many in all
+        AutoBuy.start(items, amount, { open, truck, place }) -> true, or false and why     items: from Shop.list(); amount: of each (a blueprint: one), or { [item.id] = count }
         AutoBuy.share(items, budget) -> { [item.id] = count }, how many in all, what they cost     as many as the budget (and the money there is) pays for
+            place = { base = CFrame, size, slots = { [item.id] = { { at }, ... } } }: where every box goes (UI/ArrangeView.lua), else free ground before the player
         AutoBuy.stop()          what is paid is still brought, but not opened any more
         AutoBuy.running()       AutoBuy.state -> { text, doing, done, total, spent }     doing: the same with where the real character is
         AutoBuy.OnEnd = function(state, why) end
@@ -27,6 +32,7 @@ local Items = require("Game/Items")
 local Logger = require("Core/Logger")
 local Phantom = require("Features/Phantom")
 local Shop = require("Game/Shop")
+local Things = require("Game/Things")
 local Truck = require("Game/Truck")
 
 local Players = game:GetService("Players")
@@ -62,12 +68,27 @@ local FEW = 4 -- things: fewer are there sooner by hand
 local WIDE, DEEP, GAP = 16, 16, 0.4 -- studs: how the boxes are laid out before the player
 local HEAP = 8 -- studs: a heap is no higher, the next one lies on other free ground (1000 boxes)
 local HEAPS_FAR = 140 -- studs from the player that ground for more heaps is looked for
+local REPAIRS, PAUSE = 3, 2 -- times a run that got stuck starts over, and s before the first of them, longer each time
+local OVER_COUNTER = 14 -- studs above a counter that still count as on it
+local FOREIGN = 1.5 -- s that the cashier may ask for more than ours before the counter is looked at
+local ASIDE_SHOP = 7 -- studs beside the counter for a box whose shelf is not known any more
+local CELL = 16 -- studs: Open Boxes with a chosen place goes from one such square to the next
+local SHOP = 120 -- studs round a counter that count as that shop
+local LOOK = 400 -- things looked at before a frame goes by
 local EVEN = 0.6 -- studs that ground may be higher or lower at its corners
 
--- The player's own paid boxes in a shop are not in the way of the truck: one that jumped back there once kept it from the shelf (live).
+-- The player's own loose things in a shop are not in the way of the truck: a box that jumped back there once kept it from the shelf (live), and so did gifts that had
+-- been left there (owner). Their vehicles are, whatever they carry.
 local OWN = setmetatable({}, { __index = function(_, model)
-    return model:FindFirstChild("PurchasedBoxItemName") ~= nil and Items.mine(model)
+    return Items.mine(model) and Things.usable(model)
 end })
+
+-- Kept over a restart of the script: paid things that are not home yet, and from where an unpaid one was taken.
+local globals = type(getgenv) == "function" and getgenv() or _G
+if type(globals.ToTLumberBuying) ~= "table" then
+    globals.ToTLumberBuying = { astray = setmetatable({}, { __mode = "k" }), origins = setmetatable({}, { __mode = "k" }) }
+end
+local astray, origins = globals.ToTLumberBuying.astray, globals.ToTLumberBuying.origins
 
 local AutoBuy = { state = { text = "", done = 0, total = 0, spent = 0 }, OnEnd = nil }
 local run = nil
@@ -79,9 +100,12 @@ local function money()
     return value and tonumber(value.Value) or 0
 end
 
-local function finish(mine, why)
+AutoBuy.money = money
+
+-- `again`: worth another try (repair).
+local function finish(mine, why, again)
     if mine.going then
-        mine.going, mine.why = false, why
+        mine.going, mine.why, mine.again = false, why, again
     end
 end
 
@@ -108,12 +132,14 @@ end
 
 -- The truck over that spot. False: a vehicle or something of somebody's is in the way.
 local function steer(mine, position)
-    if mine.pilot.Over(position) then
+    local free, what = mine.pilot.Over(position)
+    if free then
         return true
     end
-    mine.blocked = true
-    if not mine.auto then
-        finish(mine, "Another vehicle or somebody's things are in the way of your truck")
+    if not mine.blocked then
+        mine.blocked = true -- the rest by hand
+        local thing = what and Things.fromPart(what)
+        Logger.info(("Auto Buy: %s is in the way of the truck, going on by hand"):format(thing and (thing:FindFirstChild("DriveSeat") and "a vehicle" or Things.kind(thing)) or "something"))
     end
     return false
 end
@@ -179,21 +205,37 @@ local function counterFrame(pack, counter, size)
 end
 
 local function nextSpot(mine, size)
-    local x, y, z = mine.pack:Next(size)
+    local x, y, z
+    if mine.pack then
+        x, y, z = mine.pack:Next(size)
+    end
     if not x then
         local ground = mine.more()
         mine.target = ground or mine.target
-        mine.pack = newPack(WIDE, DEEP, ground and HEAP or math.huge, ground == nil and mine.pack.top or 0) -- no ground left: on top of the last heap
+        mine.pack = newPack(WIDE, DEEP, ground and HEAP or math.huge, ground == nil and mine.pack and mine.pack.top or 0) -- no ground left: on top of the last heap
         x, y, z = mine.pack:Next(size)
     end
     return mine.target * CFrame.new(x - WIDE / 2, y + 0.1, -z - 4)
 end
 
 local function giveSpot(mine, entry)
-    if not entry.spot then
+    if entry.spot then
+        return
+    end
+    local place = mine.place
+    local slots = place and place.slots[entry.want.item.id]
+    local slot = slots and table.remove(slots, 1) -- the lowest first
+    if not slot then
         entry.spot = nextSpot(mine, entry.part.Size)
         entry.heap = mine.target
+        return
     end
+    entry.spot = place.base * slot.at
+    local x, z = math.floor(slot.at.X / CELL + 0.5), math.floor(slot.at.Z / CELL + 0.5)
+    local key = x .. " " .. z
+    place.cells = place.cells or {}
+    place.cells[key] = place.cells[key] or { frame = place.base * CFrame.new(x * CELL, place.size.Y, z * CELL), order = key }
+    entry.cell = place.cells[key]
 end
 
 -- While a box settles the character is already on its way to the next one.
@@ -220,6 +262,7 @@ end
 -- A box now and then jumps back to the shop when the next one is asked for (1 of 3, live): fetched again. The last one is not taken back
 -- by anything, so it needs no look.
 local function fetchStrays(mine)
+    local vain = 0 -- passes that got nothing
     for _ = 1, 4 do
         local strays = {}
         for _, entry in ipairs(mine.brought) do
@@ -231,17 +274,115 @@ local function fetchStrays(mine)
         if #strays > 0 then
             settle = math.min(settle + SLOWER, SETTLE_MOST)
         end
-        if #strays == 0 or not mine.body.Alive() then
+        if #strays == 0 or vain == 2 or not mine.body.Alive() then
             return
         end
+        vain += 1
         for _, entry in ipairs(strays) do
             tell(mine, "Going back for " .. entry.want.item.name)
             if hold(mine, entry.model, entry.part) then
                 Items.place(entry.model, entry.spot)
+                vain = 0
                 task.wait(settle)
             end
         end
         task.wait(Items.late())
+    end
+end
+
+-- What is home needs no looking after any more.
+local function settled(mine)
+    for _, entry in ipairs(mine.brought) do
+        if not entry.model.Parent or (entry.part.Position - entry.spot.Position).Magnitude <= STRAY then
+            astray[entry.model] = nil
+        end
+    end
+end
+
+-- On a store's counter, or over it.
+local function onCounter(store, position)
+    local counter = store.counter
+    local at = counter.CFrame:PointToObjectSpace(position)
+    return math.abs(at.X) <= counter.Size.X / 2 + ROLLED and math.abs(at.Z) <= counter.Size.Z / 2 + ROLLED and at.Y > 0 and at.Y < OVER_COUNTER
+end
+
+-- Paid things of the player's that an earlier run left: those it knows of, while they are at a shop, and what lies on a counter. Never out of a truck.
+local function leftBehind()
+    local list, stores, vehicles = {}, Shop.stores(), nil
+    local folder = Items.folder()
+    for index, model in ipairs(folder and folder:GetChildren() or {}) do
+        if index % LOOK == 0 then
+            task.wait()
+        end
+        local part = model.Parent and model:IsA("Model") and Items.mine(model) and Items.part(model)
+        local found = false
+        for _, store in ipairs(part and stores or {}) do
+            found = found or onCounter(store, part.Position) or astray[model] and (part.Position - store.counter.Position).Magnitude < SHOP
+        end
+        if found and Things.usable(model) then
+            vehicles = vehicles or Things.vehicles()
+            if not Things.vehicleOf(model, vehicles) then
+                table.insert(list, { model = model, part = part, want = { item = { name = "what was left behind", kind = "" } } })
+            end
+        end
+    end
+    return list
+end
+
+local function rescue(mine)
+    local list = leftBehind()
+    for index, entry in ipairs(list) do
+        if not mine.body.Alive() then
+            return
+        end
+        deliver(mine, entry, list[index + 1])
+    end
+    if #list > 0 then
+        Logger.info(("Auto Buy: %d paid %s from an earlier run fetched"):format(#list, #list == 1 and "box" or "boxes"))
+    end
+end
+
+-- Unpaid goods on the counter that are not of this round go back to the shelf: the cashier would want them paid. Not what somebody else is carrying. Returns how many.
+local function clearCounter(mine, store, round, but)
+    local ours, count = {}, 0
+    for _, entry in ipairs(round) do
+        ours[entry.model] = true
+    end
+    for _, model in ipairs(Shop.goods()) do
+        local part, owner = Shop.main(model), model:FindFirstChild("Owner")
+        if part and model ~= but and not ours[model] and not part.Anchored and onCounter(store, part.Position) and (not owner or owner.Value == nil or owner.Value == Players.LocalPlayer) then
+            tell(mine, "Tidying the counter", store)
+            local back = origins[model]
+            if not back then
+                for _, other in ipairs(model.Parent:GetChildren()) do -- on top of one of its kind
+                    local shelf = other ~= model and Shop.idOf(other) == Shop.idOf(model) and Shop.main(other)
+                    if shelf and not onCounter(store, shelf.Position) then
+                        back = shelf.CFrame + Vector3.new(0, part.Size.Y + 0.1, 0)
+                        break
+                    end
+                end
+            end
+            back = back or store.counter.CFrame * CFrame.new(count * 3 - 3, part.Size.Y / 2, store.counter.Size.Z / 2 + ASIDE_SHOP)
+            if hold(mine, model, part) then
+                Items.place(model, back)
+                origins[model] = nil
+                count += 1
+                task.wait(settle)
+            end
+        end
+    end
+    if count > 0 then
+        Logger.info(("Auto Buy: %d unpaid %s on the counter put back"):format(count, count == 1 and "box" or "boxes"))
+        task.wait(NOTICE)
+    end
+    return count
+end
+
+-- Once for every store of a run.
+local function visit(mine, store, round, but)
+    if not mine.visited[store.model] then
+        mine.visited[store.model] = true
+        clearCounter(mine, store, round, but)
     end
 end
 
@@ -251,17 +392,27 @@ local function openBoxes(mine)
     if not remote then
         return
     end
+    local list, number = table.clone(mine.brought), {}
+    for index, entry in ipairs(list) do
+        number[entry] = index
+    end
+    table.sort(list, function(a, b) -- square by square
+        local x, y = a.cell and a.cell.order or "", b.cell and b.cell.order or ""
+        return x < y or x == y and number[a] < number[b]
+    end)
     local heap = nil
-    for index, entry in ipairs(mine.brought) do
-        if entry.heap ~= heap then -- the game opens only what is near
-            heap = entry.heap
-            mine.body.PutBody(heap * CFrame.new(0, 3, mine.truck and -4 - DEEP / 2 or 0) + Vector3.new(0, mine.truck and 5 or 0, 0))
+    for index, entry in ipairs(list) do
+        local near = entry.cell or entry.heap
+        if near ~= heap then -- the game opens only what is near
+            heap = near
+            local lift = Vector3.new(0, mine.truck and 5 or 0, 0)
+            mine.body.PutBody((entry.cell and entry.cell.frame * CFrame.new(0, 3, 0) or entry.heap * CFrame.new(0, 3, mine.truck and -4 - DEEP / 2 or 0)) + lift)
             task.wait(0.4)
         end
         if mine.halt then
             return
         elseif OPENS[entry.want.item.kind] or entry.want.item.kind == "Blueprint" and not Shop.hasBlueprint(entry.want.item.id) then
-            tell(mine, ("Opening box %d of %d"):format(index, #mine.brought))
+            tell(mine, ("Opening box %d of %d"):format(index, #list))
             local model, deadline = entry.model, os.clock() + OPENING
             while model.Parent and mine.body.Alive() and os.clock() < deadline do -- one at a time: the game takes no other meanwhile
                 remote:FireServer(model, "Open box")
@@ -293,6 +444,8 @@ local function markSold(mine, round)
     for _, entry in ipairs(round) do
         if not entry.sold and paid(entry) then
             entry.sold = true
+            astray[entry.model], origins[entry.model] = true, nil
+            entry.want.got += 1
             mine.state.done += 1
             mine.state.spent += entry.want.item.price
         elseif not entry.sold and not entry.gone and entry.model.Parent then
@@ -323,7 +476,7 @@ local function putBack(mine, store, round)
 end
 
 local function pay(mine, store, round)
-    local strange = nil
+    local strange, since = nil, nil
     tell(mine, "Paying", store)
     task.wait(NOTICE)
     local deadline = os.clock() + PAY
@@ -361,11 +514,21 @@ local function pay(mine, store, round)
             return
         elseif result == "other" then
             strange = text -- not all of them seen yet, or something else lies there
+            since = since or os.clock()
+            if os.clock() - since > FOREIGN then
+                if mine.truck then -- it is somewhere else: by hand it is put right
+                    mine.blocked, mine.visited[store.model] = true, nil
+                    return
+                elseif clearCounter(mine, store, round) > 0 then
+                    strange = nil
+                end
+                since = nil
+            end
         end
         task.wait()
     until os.clock() > deadline or not mine.body.Alive()
     if strange then
-        finish(mine, "Something else lies on the counter. The cashier asks: " .. tostring(strange))
+        finish(mine, "Something else lies on the counter. The cashier asks: " .. tostring(strange), true)
     end
 end
 
@@ -394,7 +557,7 @@ local function meet(mine, store)
         task.wait()
     until Cashier.info(store) or not mine.going or os.clock() > deadline
     if not Cashier.info(store) and mine.going then
-        finish(mine, "The cashier did not notice you." .. closedHint(store))
+        finish(mine, "The cashier did not notice you." .. closedHint(store), closedHint(store) == "")
         return false
     end
     return mine.going
@@ -459,6 +622,7 @@ local function sweep(mine, owed)
     end
     local got = {}
     if #round > 0 and meet(mine, store) then
+        visit(mine, store, round)
         tell(mine, "Emptying the shelves", store)
         mine.last = store
         local open, began = table.clone(round), os.clock()
@@ -505,7 +669,7 @@ local function sweep(mine, owed)
             end
             mine.fails = held > 0 and 0 or mine.fails + 1
             if mine.fails >= FAILS then
-                finish(mine, "The truck does not get hold of anything on the shelves")
+                finish(mine, "The truck does not get hold of anything on the shelves", true)
             end
         end
     end
@@ -531,7 +695,8 @@ local function layDown(mine, store, round)
         local entry = round[index]
         local frame = entry.part.Parent and Items.held(entry.model) and counterFrame(pack, store.counter, entry.part.Size)
         if frame then
-            entry.origin, entry.frame = entry.part.CFrame, frame
+            entry.origin, entry.frame = origins[entry.model] or entry.part.CFrame, frame
+            origins[entry.model] = entry.origin
             Items.place(entry.model, frame)
         else
             entry.want.left += 1
@@ -545,6 +710,7 @@ local function giveBack(mine, round)
     for _, entry in ipairs(round) do
         if not entry.sold and not paid(entry) and entry.part.Parent and mine.body.Alive() and (Items.held(entry.model) or hold(mine, entry.model, entry.part)) then
             Items.place(entry.model, entry.origin)
+            origins[entry.model] = nil
             if not mine.truck then
                 task.wait(settle)
             end
@@ -596,6 +762,7 @@ local function fill(mine)
         end
         store = where
         mine.last = store
+        visit(mine, store, round, model)
         pack = pack or newPack(store.counter.Size.X, store.counter.Size.Z, HIGH)
         local part = Shop.main(model)
         local frame = counterFrame(pack, store.counter, part.Size)
@@ -605,7 +772,8 @@ local function fill(mine)
         tell(mine, "Taking " .. want.item.name, store)
         if hold(mine, model, part) then
             mine.fails = 0
-            local origin = part.CFrame
+            local origin = origins[model] or part.CFrame
+            origins[model] = origin
             Items.place(model, frame)
             table.insert(round, { model = model, part = part, want = want, origin = origin, frame = frame })
             began = began or os.clock()
@@ -618,7 +786,7 @@ local function fill(mine)
             mine.skip[model] = os.clock() + 1.5 -- on a slow server the first one after a long way is often refused
             mine.fails += 1
             if mine.fails >= FAILS then
-                finish(mine, "The game does not hand over anything from the shelves")
+                finish(mine, "The game does not hand over anything from the shelves", true)
             end
         end
     end
@@ -656,7 +824,7 @@ local function quietly(mine, store, sold)
     mine.quiet = sold > 0 and 0 or (mine.quiet or 0) + 1
     if mine.quiet >= QUIET then
         local hint = closedHint(store)
-        finish(mine, "The cashier does not answer." .. (hint ~= "" and hint or " If no shop does, rejoin the game"))
+        finish(mine, "The cashier does not answer." .. (hint ~= "" and hint or " If no shop does, rejoin the game"), hint == "")
     end
 end
 
@@ -699,7 +867,7 @@ local function checkout(mine, store, round)
     local ok, wrong = xpcall(pay, debug.traceback, mine, store, round)
     if not ok then
         Logger.error("Auto Buy: " .. tostring(wrong))
-        finish(mine, "Something went wrong, see the log")
+        finish(mine, "Something went wrong, see the log", true)
     end
     markSold(mine, round)
     local load, waiting, back = {}, {}, {}
@@ -733,6 +901,7 @@ local function checkout(mine, store, round)
     for _, entry in ipairs(back) do
         if Items.held(entry.model) then
             Items.place(entry.model, entry.origin)
+            origins[entry.model] = nil
         else
             table.insert(mine.unpaid, entry)
         end
@@ -798,6 +967,38 @@ local function byTruck(mine)
     task.wait(mine.auto and 0 or Items.late()) -- what went astray shows then
 end
 
+-- One way of doing it, with a mistake in it caught: the rest is still tried again.
+local function attempt(mine, work)
+    local ok, wrong = xpcall(work, debug.traceback, mine)
+    if not ok then
+        Logger.error("Auto Buy: " .. tostring(wrong))
+        finish(mine, "Something went wrong, see the log", true)
+    end
+end
+
+-- Stuck: a moment later once more from the start, by hand, with only what is still lacking.
+local function repair(mine)
+    for try = 1, REPAIRS do
+        local lacking = 0
+        for _, want in ipairs(mine.wants) do
+            want.left = want.count - want.got
+            lacking += want.left
+        end
+        if not mine.again or mine.halt or lacking == 0 or not mine.body.Alive() then
+            return
+        end
+        Logger.info(("Auto Buy: %s. Trying again (%d of %d)"):format(tostring(mine.why), try, REPAIRS))
+        tell(mine, ("Fixing it, try %d of %d"):format(try, REPAIRS))
+        task.wait(PAUSE * try)
+        if mine.halt then
+            return
+        end
+        mine.going, mine.why, mine.again = true, nil, nil
+        mine.fails, mine.quiet, mine.empty, mine.visited, mine.skip = 0, 0, nil, {}, {}
+        attempt(mine, byHand)
+    end
+end
+
 local function carrier(mine)
     if mine.auto then
         local own = Truck.find(mine.body.Home.Position)
@@ -807,17 +1008,26 @@ local function carrier(mine)
     end
     if mine.truck then
         mine.pilot = Truck.pilot(mine.body, mine.truck, { Mine = OWN })
-        byTruck(mine)
-        if mine.auto then
-            mine.body.Leave()
-            mine.truck, mine.pilot, mine.at = nil, nil, nil
-            task.wait(#mine.brought > 0 and Items.late() or 0) -- the game takes everything back now: what did not arrive shows
+    end
+    attempt(mine, rescue)
+    if mine.truck then
+        attempt(mine, byTruck)
+        if mine.auto or mine.blocked or mine.again then -- also out of the one the player sat in: it stands where it stood
+            if mine.body.Leave(true) then
+                mine.truck, mine.pilot, mine.at = nil, nil, nil
+                task.wait(#mine.brought > 0 and Items.late() or 0) -- the game takes everything back now: what did not arrive shows
+            elseif not mine.auto then
+                finish(mine, "Something is in the way of your truck, and you did not get out of it")
+            end
         end
     end
     if not mine.truck then
-        byHand(mine)
+        mine.busy, mine.taken = {}, {}
+        attempt(mine, byHand)
+        repair(mine)
     end
     fetchStrays(mine)
+    settled(mine)
     if mine.open and not mine.halt and mine.body.Alive() and #mine.brought > 0 then
         openBoxes(mine)
     end
@@ -886,20 +1096,25 @@ function AutoBuy.share(items, budget)
     return counts, total, start - left
 end
 
+function AutoBuy.wants(items, amount)
+    local wants, total = {}, 0
+    for _, item in ipairs(items) do
+        local count = type(amount) == "table" and (amount[item.id] or 0) or item.kind == "Blueprint" and 1 or math.max(1, math.floor(amount))
+        if count > 0 then
+            table.insert(wants, { item = item, left = count, count = count, got = 0 })
+            total += count
+        end
+    end
+    return wants, total
+end
+
 function AutoBuy.start(items, amount, options)
     if run then
         return false, "Still buying"
     elseif #items == 0 then
         return false, "Choose something to buy first"
     end
-    local wants, total = {}, 0
-    for _, item in ipairs(items) do
-        local count = type(amount) == "table" and (amount[item.id] or 0) or item.kind == "Blueprint" and 1 or math.max(1, math.floor(amount))
-        if count > 0 then
-            table.insert(wants, { item = item, left = count })
-            total += count
-        end
-    end
+    local wants, total = AutoBuy.wants(items, amount)
     if total == 0 then
         return false, "That budget does not pay for any of it"
     end
@@ -938,10 +1153,15 @@ function AutoBuy.start(items, amount, options)
         local flat = CFrame.lookAt(ground, ground + look)
         target = freeGround(flat, Vector3.zero, { Players.LocalPlayer.Character, body.Copy }, 0, FAR / 2) or flat -- else right before the player
     end
-    local start, ignore = target, { Players.LocalPlayer.Character, body.Copy, truck and truck.model }
+    local place, half = options.place, Vector3.zero
+    local start = place and place.base or target
+    if place then -- what has no slot of its own lies beside it
+        half = Vector3.one * math.max(place.size.X, place.size.Z) * 0.71
+    end
+    local ignore = { Players.LocalPlayer.Character, body.Copy, truck and truck.model }
     local function more()
         for turn = 0, 2 do -- straight on and to the sides, then between those
-            local at = freeGround(start * CFrame.Angles(0, math.rad(turn * 30), 0), Vector3.zero, ignore, 0, HEAPS_FAR, true)
+            local at = freeGround(start * CFrame.Angles(0, math.rad(turn * 30), 0), half, ignore, 0, HEAPS_FAR, true)
             if at then
                 return at
             end
@@ -951,7 +1171,7 @@ function AutoBuy.start(items, amount, options)
     local state = { text = "Starting", doing = "Getting ready", done = 0, total = total, spent = 0 }
     local mine = {
         going = true, wants = wants, brought = {}, skip = {}, fails = 0, lost = 0, state = state, body = body,
-        open = options.open == true, truck = truck, auto = options.truck == true and not seated and total >= FEW, target = target, pack = newPack(WIDE, DEEP, HEAP), more = more,
+        open = options.open == true, truck = truck, auto = options.truck == true and not seated and total >= FEW, target = start, pack = not place and newPack(WIDE, DEEP, HEAP) or nil, more = more, place = place, visited = {},
     }
     run, AutoBuy.state = mine, state
     task.spawn(function()

@@ -9,7 +9,7 @@
       ReplicatedStorage.ClientItemInfo   name and price of every item
     Type "Blueprint" is bought once; the ones the player has (PlayerBlueprints) are not sold to them again, the cashier says nothing.
 
-        Shop.list() -> { { id, label, name, price, kind } } sorted by label; what was seen once stays in it while the shelf is empty
+        Shop.goods() -> models      Shop.list() -> { { id, label, name, price, kind, size (of its box) } } sorted by label; what was seen once stays in it while the shelf is empty
         Shop.blueprints() -> the missing ones, how many there are      Shop.hasBlueprint(id)
         Shop.byLabel(label)    Shop.onShelf(id) -> model, store: a free one, or nil
         Shop.stores() -> { { model, counter, folder } }    Shop.hours(store) -> "07:00", "19:00", open now; or nil    Shop.isOpen(store)    Shop.storeName(store)
@@ -102,12 +102,15 @@ local function look()
     for _, folder in ipairs(folders()) do
         for _, model in ipairs(folder:GetChildren()) do
             local id = Shop.idOf(model)
+            if id and known[id] and not known[id].size then
+                known[id].size = Shop.main(model) and Shop.main(model).Size
+            end
             if id and not known[id] then
                 local entry = info and info:FindFirstChild(id, true)
                 local price, name = entry and entry:FindFirstChild("Price"), entry and entry:FindFirstChild("ItemName")
                 local kind = model:FindFirstChild("Type")
                 if price and tonumber(price.Value) then
-                    known[id] = { id = id, name = name and name.Value or id, price = tonumber(price.Value), kind = kind and kind.Value or "" }
+                    known[id] = { id = id, name = name and name.Value or id, price = tonumber(price.Value), kind = kind and kind.Value or "", size = Shop.main(model) and Shop.main(model).Size }
                 end
             end
         end
@@ -157,6 +160,19 @@ function Shop.byLabel(label)
         Shop.list()
     end
     return known[labels[label]]
+end
+
+-- Everything unpaid in the shops.
+function Shop.goods()
+    local list = {}
+    for _, folder in ipairs(folders()) do
+        for _, model in ipairs(folder:GetChildren()) do
+            if model:IsA("Model") then
+                table.insert(list, model)
+            end
+        end
+    end
+    return list
 end
 
 -- Free: on nobody's hands but the player's own.

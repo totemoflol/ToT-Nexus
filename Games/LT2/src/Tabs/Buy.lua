@@ -1,11 +1,13 @@
 --[[
     Tabs/Buy.lua
-    left   Auto Buy: what (a mini window by group, UI/ItemPicker), how many of each (slider and box, the same number) or a budget, Purchase / Stop Purchasing, a progress bar
+    left   Auto Buy: what (a mini window by group, UI/ItemPicker), how many of each (slider and box, the same number) or a budget (Use All My Money fills it in), Purchase / Stop Purchasing,
+           Purchase And Place (ghosts say where, UI/ArrangeView), a progress bar
     right  Options: Open Boxes, Truck Buy; Extras: Buy All Blueprints
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
+local ArrangeView = require("UI/ArrangeView")
 local AutoBuy = require("Features/AutoBuy")
 local Bar = require("UI/Bar")
 local Config = require("Configuration/ConfigManager")
@@ -15,6 +17,7 @@ local Organiser = require("Features/Organiser")
 local Phantom = require("Features/Phantom")
 local Shop = require("Game/Shop")
 
+local UNKNOWN = Vector3.new(2, 2, 2) -- studs, a box that was never on a shelf
 local MOST = 1000 -- of each; with a budget there is no limit
 
 return function(window)
@@ -45,9 +48,17 @@ return function(window)
     card:AddSwitch({ Text = "Use A Budget", Flag = "buy.bybudget", Tooltip = "Buys as many as your budget pays for, also more than 1,000. With several items chosen it buys the same number of each, and what is left over goes to the cheapest. Never more than the money you have" })
     local slider = card:AddSlider({ Text = "Amount Of Each", Flag = "buy.amount", Min = 1, Max = MOST, Step = 1 })
     local amount = card:AddTextbox({ Text = "Amount", Flag = "buy.amount", Numeric = true, Min = 1, Max = MOST, Wide = true })
-    local budget = card:AddTextbox({ Text = "Budget $", Flag = "buy.budget", Numeric = true, Short = true, Min = 0, Max = 1e9, Wide = true, Placeholder = "100k" })
+    local budget = card:AddTextbox({ Text = "Budget $", Flag = "buy.budget", Numeric = true, Short = true, Min = 0, Max = 1e12, Wide = true, Placeholder = "100k" })
+    local all = card:AddButton({
+        Text = "Use All My Money",
+        Tooltip = "Sets the budget to all the money you have right now",
+        Callback = function()
+            Config.set("buy.budget", AutoBuy.money())
+        end,
+    })
     Config.watch("buy.bybudget", function(on)
         slider.Frame.Visible, amount.Frame.Visible, budget.Frame.Visible = not on, not on, on
+        all.Frame.Visible = on
     end)
 
     local function chosen()
@@ -66,21 +77,30 @@ return function(window)
     local function counts()
         return Config.get("buy.bybudget") and AutoBuy.share(chosen(), Config.get("buy.budget")) or Config.get("buy.amount")
     end
-    local function begin(items, amount, open)
+    local function free()
         if Config.get("opener.enabled") then
             window:Notify("Auto Buy", "Switch the Gift Opener off first, both need your character", 5)
-            return
+            return false
         end
         if Phantom.busy() and not AutoBuy.running() and not Organiser.running() then
             window:Notify("Auto Buy", "Your character is busy with something else", 4)
-            return
+            return false
         end
         if Organiser.running() then
             window:Notify("Auto Buy", "Your items are still being organised", 4)
+            return false
+        end
+        return true
+    end
+    local function begin(items, amount, open, place)
+        if not free() then
             return
         end
+        if ArrangeView.mode == "buy" then
+            ArrangeView.cancel()
+        end
         Config.set("fly.enabled", false)
-        local ok, why = AutoBuy.start(items, amount, { open = open, truck = Config.get("buy.fast") })
+        local ok, why = AutoBuy.start(items, amount, { open = open, truck = Config.get("buy.fast"), place = place })
         if not ok then
             window:Notify("Auto Buy", why, 4)
         end
@@ -96,6 +116,31 @@ return function(window)
                 return
             end
             begin(chosen(), counts(), Config.get("buy.open"))
+        end,
+    })
+    local placing = card:AddButton({
+        Text = "Purchase And Place (EXP)",
+        Tooltip = "Shows where the boxes will lie before anything is bought. Press the ground to move them, use the stick on the right for small steps, set width and length, then press Buy. Works with a finger too",
+        Callback = function()
+            if AutoBuy.running() or not free() then
+                return
+            end
+            local items, amount, open = chosen(), counts(), Config.get("buy.open")
+            local wants, total = AutoBuy.wants(items, amount)
+            if total == 0 then
+                window:Notify("Auto Buy", #items == 0 and "Choose something to buy first" or "That budget does not pay for any of it", 4)
+                return
+            end
+            local groups = {}
+            for _, want in ipairs(wants) do
+                table.insert(groups, { key = want.item.id, count = want.count, size = want.item.size or UNKNOWN })
+            end
+            local ok, why = ArrangeView.spot(groups, function(place)
+                begin(items, amount, open, place)
+            end)
+            if not ok then
+                window:Notify("Auto Buy", why, 4)
+            end
         end,
     })
     local bar = Bar.new(card.Box, Create.nextOrder(), 74)
@@ -170,6 +215,7 @@ return function(window)
         end
         local running, state = AutoBuy.running(), AutoBuy.state
         purchase:SetText(running and "Stop Purchasing" or "Purchase")
+        placing.Frame.Visible = not running
         bar.Frame.Visible = running or state.total > 0
         if state.total > 0 then
             bar:Set(state.text, ("%d / %d"):format(state.done, state.total), state.done / state.total, not running and state.done >= state.total)

@@ -10,7 +10,7 @@
         phantom.PutBody(cframe)              so that the character is there, also in the truck
         phantom.ForBody(cframe)              what Put needs for that
         phantom.Board(truck) -> true         started on foot: the real character gets into that truck (Truck.find) in about 0.2 s, Put moves the truck from then on
-        phantom.Leave() -> true              puts it back exactly where it stood and gets out; Put moves the character again
+        phantom.Leave(anyway) -> true        (anyway: also out of one that the player sat in) puts it back exactly where it stood and gets out; Put moves the character again
         phantom.Alive() -> the real character is there and healthy
         phantom.Stop()                       the real character comes to where the phantom is; a truck goes back to where it stood
 
@@ -290,8 +290,8 @@ function Phantom.start(truck, beside)
         held, changing = other.home, false
         return true
     end
-    function self.Leave()
-        if not (truck and boarded and links) then
+    function self.Leave(anyway)
+        if not (truck and (boarded or anyway) and links) then
             return false
         end
         held = truck.home

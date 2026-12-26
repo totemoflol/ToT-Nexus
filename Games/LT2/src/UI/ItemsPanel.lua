@@ -91,12 +91,12 @@ function ItemsPanel.build(window)
     local last = row(grid, {
         { name = "Turn", text = "Turn", tapped = ArrangeView.turn },
         { name = "Done", text = "Done", kind = "primary", tapped = ArrangeView.place },
-        { name = "Cancel", text = "Cancel", tapped = ArrangeView.cancel },
+        { name = "Cancel", text = "Cancel", tapped = ArrangeView.back },
     })
     local heap = row(page("Teleport"), {
         { name = "Turn", text = "Turn", tapped = ArrangeView.turn },
         { name = "Done", text = "Done", kind = "primary", tapped = ArrangeView.place },
-        { name = "Cancel", text = "Cancel", tapped = ArrangeView.cancel },
+        { name = "Cancel", text = "Cancel", tapped = ArrangeView.back },
     })
     local truck = page("Truck")
     local layers = row(truck, { {
@@ -109,7 +109,7 @@ function ItemsPanel.build(window)
             Config.set("items.double", not Config.get("items.double"))
         end,
     } })
-    row(truck, { { name = "Cancel", text = "Cancel", tapped = ArrangeView.cancel } })
+    row(truck, { { name = "Cancel", text = "Cancel", tapped = ArrangeView.back } })
     row(page("Moving"), { { name = "Stop", text = "Stop", kind = "primary", tapped = Organiser.stop } })
 
     local function key(flag)
@@ -122,7 +122,7 @@ function ItemsPanel.build(window)
         end
     end
     local function refresh()
-        local now = Organiser.running() and "Moving" or ArrangeView.mode == "grid" and "Grid" or ArrangeView.mode == "teleport" and "Teleport" or ArrangeView.mode == "truck" and "Truck" or "Choose"
+        local now = Organiser.running() and "Moving" or ArrangeView.rows() and "Grid" or ArrangeView.mode == "teleport" and "Teleport" or ArrangeView.mode == "truck" and "Truck" or "Choose"
         frame.Visible = (Config.get("items.select") or Organiser.running()) and not window.Visible
         if not frame.Visible then
             return
@@ -136,13 +136,14 @@ function ItemsPanel.build(window)
             set(deselect.Deselect, "Deselect All" .. key("items.deselectkey"))
         elseif now == "Grid" then
             local info = ArrangeView.info
-            title.Text = ("%d x %d%s, %d items"):format(info.wide, info.long, info.high > 1 and ", " .. info.high .. " high" or "", info.count)
+            local buying = ArrangeView.mode == "buy"
+            title.Text = info.tall and "Too high, make it wider" or ("%d x %d%s, %d %s"):format(info.wide, info.long, info.high > 1 and ", " .. info.high .. " high" or "", info.count, buying and "boxes" or "items")
             set(wide.WideName, "Width" .. key("items.widekey"))
             set(long.LongName, "Length" .. key("items.longkey"))
             set(wide.Wide, tostring(info.wide))
             set(long.Long, tostring(info.long))
             set(last.Turn, "Turn" .. key("items.turnkey"))
-            set(last.Done, "Done" .. key("items.donekey"))
+            set(last.Done, (buying and "Buy" or "Done") .. key("items.donekey"))
         elseif now == "Teleport" then
             title.Text = ArrangeView.info.count .. (ArrangeView.info.free and " items: press where to" or " items: no room there")
             set(heap.Turn, "Turn" .. key("items.turnkey"))

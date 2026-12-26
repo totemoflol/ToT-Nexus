@@ -1,11 +1,16 @@
 --[[
     UI/ArrangeView.lua
-    Where the selected things go, as see-through ghosts (Items tab): rows on the ground, one heap that is teleported, or a truck to fill.
+    Where the selected things go, as see-through ghosts (Items tab): rows on the ground, one heap that is teleported, or a truck to fill. Also where a purchase goes
+    (Auto Buy tab): rows of boxes that are still in the shop.
 
         ArrangeView.build(window)
         ArrangeView.grid() / .teleport() / .truck() -> true, or false and why     begins it; ArrangeView.cancel()
             teleport: with the setting items.tome the things come to the player at once, no ghosts
-        ArrangeView.mode            nil, "grid", "teleport" or "truck"
+        ArrangeView.spot(groups, done) -> true, or false and why      the same for what is bought: groups = { { key, count, size }, ... }
+            done({ base = CFrame, size, slots = { [key] = { { at }, ... } } }), the lowest slots first
+        ArrangeView.back()          Cancel on the panel: for a purchase the window comes back
+        ArrangeView.mode            nil, "grid", "teleport", "truck" or "buy"
+        ArrangeView.rows()          true while width and length can be changed
         ArrangeView.ghosts()        true while there are ghosts to move
         ArrangeView.wider(by) / .longer(by)      1 x 2, 1 x 3 ... and from the most back to 1; settings items.wide and items.long
         ArrangeView.turn()          an eighth of a turn
@@ -22,6 +27,7 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 local Config = require("Configuration/ConfigManager")
 local Device = require("Core/Device")
 local Organiser = require("Features/Organiser")
+local Pack = require("Game/Pack")
 local Selection = require("Features/Selection")
 local Things = require("Game/Things")
 
@@ -31,6 +37,8 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local MOST = 20 -- things one way
+local MOST_BOUGHT = 40
+local TALLEST = 10 -- studs of boxes on each other: higher they topple
 local FULL = 160 -- ghosts; more are shown as one box
 local GOOD, BAD = Color3.fromRGB(90, 220, 130), Color3.fromRGB(240, 90, 90)
 local TRUCK = Color3.fromRGB(90, 220, 130)
@@ -41,7 +49,7 @@ local UNEVEN = 0.4 -- studs
 local BESIDE = 3 -- studs between the player and what comes to them
 local ROUND = { 0, 45, -45, 90, -90, 135, -135, 180 } -- degrees from straight ahead
 
-local ArrangeView = { mode = nil, info = { wide = 1, long = 1, high = 1, count = 0, free = true } }
+local ArrangeView = { mode = nil, info = { wide = 1, long = 1, high = 1, count = 0, free = true, tall = false } }
 ArrangeView.MOST = MOST
 
 local listeners = {}
@@ -132,7 +140,11 @@ local function freeAt(base, size)
 end
 
 local function free()
-    return freeAt(frameNow(), mine.plan.size)
+    return not ArrangeView.info.tall and freeAt(frameNow(), mine.plan.size)
+end
+
+local function across()
+    return mine.wide or Config.get("items.wide"), mine.long or Config.get("items.long")
 end
 
 local function move(position)
@@ -147,15 +159,22 @@ local function rebuild()
     end
     mine.ghosts = {}
     local asked = ArrangeView.mode == "grid"
-    local plan = Organiser.plan(mine.models, asked and Config.get("items.wide") or nil, asked and Config.get("items.long") or nil)
+    local wide, long = across()
+    local plan
+    if mine.groups then
+        local slots, size = Pack.grid(mine.groups, wide, long)
+        plan = { groups = mine.groups, slots = slots, size = size }
+    else
+        plan = Organiser.plan(mine.models, asked and wide or nil, asked and long or nil)
+    end
     mine.plan = plan
     local most = 0
     for _, group in ipairs(plan.groups) do
-        local columns = math.min(Config.get("items.wide"), group.count)
-        local rows = math.min(Config.get("items.long"), math.ceil(group.count / columns))
+        local columns = math.min(wide, group.count)
+        local rows = math.min(long, math.ceil(group.count / columns))
         most = math.max(most, math.ceil(group.count / (columns * rows)))
     end
-    ArrangeView.info = { wide = Config.get("items.wide"), long = Config.get("items.long"), high = most, count = #plan.slots, free = true }
+    ArrangeView.info = { wide = wide, long = long, high = most, count = #plan.slots, free = true, tall = mine.groups ~= nil and most > 1 and plan.size.Y > TALLEST }
     if #plan.slots <= FULL then
         for _, slot in ipairs(plan.slots) do
             table.insert(mine.ghosts, { part = ghost(slot.size, mine.folder), at = CFrame.new(slot.at.Position) })
@@ -168,13 +187,26 @@ local function rebuild()
     changed()
 end
 
+function ArrangeView.rows()
+    return ArrangeView.mode == "grid" or ArrangeView.mode == "buy"
+end
+
 local function step(flag, by)
-    if ArrangeView.mode ~= "grid" then
+    if not ArrangeView.rows() then
         return
     end
-    local most = math.clamp(#mine.models, 1, MOST)
-    local value = Config.get(flag) + by
-    Config.set(flag, value > most and 1 or value < 1 and most or value)
+    local buying = mine.groups ~= nil
+    local most = math.clamp(buying and mine.most or #mine.models, 1, buying and MOST_BOUGHT or MOST)
+    local wide, long = across()
+    local value = (flag == "items.wide" and wide or long) + by
+    value = value > most and 1 or value < 1 and most or value
+    if not buying then
+        Config.set(flag, value)
+    elseif flag == "items.wide" then
+        mine.wide = value
+    else
+        mine.long = value
+    end
     rebuild()
 end
 
@@ -195,7 +227,7 @@ function ArrangeView.turn()
 end
 
 function ArrangeView.ghosts()
-    return ArrangeView.mode == "grid" or ArrangeView.mode == "teleport"
+    return ArrangeView.rows() or ArrangeView.mode == "teleport"
 end
 
 function ArrangeView.nudge(offset)
@@ -228,27 +260,38 @@ function ArrangeView.cancel()
         end
         old.folder:Destroy()
         changed()
+        if old.quiet then -- nothing was being selected before
+            Config.set("items.select", false)
+        end
     end
     Selection.showSheet()
 end
 
-local function begin(mode)
+function ArrangeView.back()
+    local buying = ArrangeView.mode == "buy"
+    ArrangeView.cancel()
+    if buying then
+        window:SetVisible(true)
+    end
+end
+
+local function begin(mode, groups)
     local models = {}
-    for _, model in ipairs(Selection.list()) do
+    for _, model in ipairs(groups and {} or Selection.list()) do
         if Things.usable(model) then
             table.insert(models, model)
         end
     end
     if Organiser.running() then
         return false, "Still moving things"
-    elseif #models == 0 then
+    elseif #models == 0 and not groups then
         return false, "Select something first"
     end
     ArrangeView.cancel()
     local folder = Instance.new("Folder")
     folder.Name = "ToTGhosts"
     folder.Parent = Workspace
-    mine = { models = models, ghosts = {}, folder = folder, yaw = 0, looked = 0 }
+    mine = { models = models, ghosts = {}, folder = folder, yaw = 0, looked = 0, groups = groups, quiet = groups ~= nil and not Config.get("items.select") }
     ArrangeView.mode = mode
     Config.set("items.select", true)
     window:SetVisible(false)
@@ -269,14 +312,24 @@ local function root()
     return character and character:FindFirstChild("HumanoidRootPart")
 end
 
-local function ghosts(mode)
+local function ghosts(mode, groups)
     local from = root()
     if not from then
         return false, "You have no character right now"
     end
-    local ok, why = begin(mode)
+    local ok, why = begin(mode, groups)
     if not ok then
         return false, why
+    end
+    if groups then -- to begin with flat, or so high that it is not too wide
+        mine.most = 0
+        for _, group in ipairs(groups) do
+            mine.most = math.max(mine.most, group.count)
+        end
+        local layers = mine.most <= 25 and 1 or mine.most <= 100 and 2 or 3
+        local floor = math.ceil(mine.most / layers)
+        mine.wide = math.clamp(math.ceil(math.sqrt(floor)), 1, MOST_BOUGHT)
+        mine.long = math.clamp(math.ceil(floor / mine.wide), 1, MOST_BOUGHT)
     end
     mine.at = before(from, START)
     rebuild()
@@ -292,6 +345,14 @@ end
 
 function ArrangeView.grid()
     return ghosts("grid")
+end
+
+function ArrangeView.spot(groups, done)
+    local ok, why = ghosts("buy", groups)
+    if ok then
+        mine.done = done
+    end
+    return ok, why
 end
 
 -- Next to the player, straight ahead if there is room.
@@ -391,7 +452,17 @@ function ArrangeView.place()
     end
     if not free() then
         paint(false)
-        window:Notify("Items", "No room there: something is in the way or the ground is not even", 4)
+        window:Notify("Items", ArrangeView.info.tall and "Too high, they would topple. Make it wider or longer" or "No room there: something is in the way or the ground is not even", 4)
+        return
+    end
+    if mine.groups then
+        local done, base, size, slots = mine.done, frameNow(), mine.plan.size, {}
+        for _, slot in ipairs(mine.plan.slots) do
+            slots[slot.key] = slots[slot.key] or {}
+            table.insert(slots[slot.key], { at = slot.at })
+        end
+        ArrangeView.cancel()
+        done({ base = base, size = size, slots = slots })
         return
     end
     local plan, frame, text = mine.plan, frameNow(), ArrangeView.mode == "teleport" and "Teleporting" or nil
