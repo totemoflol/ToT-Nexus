@@ -35,7 +35,8 @@ if type(globals.ToTLumberCashiers) ~= "table" or globals.ToTLumberCashiers.serve
 end
 local told = globals.ToTLumberCashiers.told
 local link = nil
-local gap, least, lastWord = GAP, GAP_LEAST, -math.huge
+local gap, least = GAP, GAP_LEAST
+local lastWord = {} -- cashier -> when it was told something last: several can be paid at a time
 local ask = ASK
 
 local function remote(name)
@@ -72,14 +73,14 @@ function Cashier.info(store)
 end
 
 local function say(info, word, wait)
-    local left = lastWord + wait - os.clock()
+    local left = (lastWord[info.ID] or -math.huge) + wait - os.clock()
     if left > 0 then
         task.wait(left)
     end
     local ok, answer = pcall(function()
         return remote("PlayerChatted"):InvokeServer(info, word)
     end)
-    lastWord = os.clock()
+    lastWord[info.ID] = os.clock()
     return ok, answer
 end
 

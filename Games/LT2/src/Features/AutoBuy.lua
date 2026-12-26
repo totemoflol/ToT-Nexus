@@ -6,8 +6,9 @@
     until the counter is full, FILL is over or nothing is left to buy. The cashier sells everything that lies there at once (Game/Cashier.lua), then the boxes go
     to the player one after the other. The player walks on as a phantom meanwhile (Features/Phantom.lua).
     Truck Buy (`truck`): the player sits in their truck. It goes upside down from shelf to shelf; everything loose under it is this client's after 0.3 s and stays so
-    for 2 s when the truck is gone (Game/Truck.lua). So it goes round the shelves first, then all of it is put on the counter in one moment, and while the
-    cashier is paid the truck already gets the next load. The paid boxes go home in one moment as well. The truck returns to where it stood.
+    for 2 s when the truck is gone (Game/Truck.lua). So it goes round the shelves of one store, puts all of it on the counter in one moment, and while that cashier
+    is paid it does the same in the next store. Boxes go home the moment they are paid. The truck returns to where it stood. A shelf is full again 0.8 s after its
+    boxes were PAID, not after they were taken (live): the truck waits over it then.
     On foot the real character gets into an empty truck of the player's by itself for that (Truck.find, Phantom.Board) and out again; without one, or when the
     truck cannot get to a shelf, it goes on by hand.
     Boxes that were not paid go back to their place on the shelf: else the next buyer at that counter would be asked to pay them.
@@ -37,7 +38,8 @@ local SWEEP = 0.7 -- s for the goods under the truck to be this client's (0.25 t
 local FIRST = 2 -- s when it gets nothing at all yet: the first time after a long way took over 0.7 (live)
 local MORE = 0.15 -- s without another one, when it has some
 local KEPT = 1.4 -- s of going round the shelves: what the truck got hold of is lost 1.6 to 2.1 s after it left
-local ASIDE = 50 -- studs over the counter that the truck waits while it is paid: right over it the furniture shop's cashier says nothing (live)
+local ASIDE = 50 -- studs over it that the truck waits beside a counter that is paid: right over it the furniture shop's cashier says nothing (live)
+local NEXT_TO = 26 -- studs from a counter that count as right over it
 local REACH = 9 -- studs round the middle of the truck that it is waited for
 local HIGH, TRUCK_HIGH = 5, 9 -- studs of boxes on top of each other on the counter
 local NEAR = 13 -- studs: boxes that near are handed over without going there (granted at 17, refused at 30.6, live)
@@ -373,6 +375,7 @@ end
 
 -- The next box for this store (nil: any store). Nothing: nil, and why: "money", "closed" and that store, or nothing (the shelf is empty).
 local function pick(mine, store, round, budget)
+    local busy = mine.busy or {}
     local now = os.clock()
     local except = {}
     for model, till in pairs(mine.skip) do
@@ -393,6 +396,10 @@ local function pick(mine, store, round, budget)
             why = why or "money"
         elseif want.left > 0 then
             local model, where = Shop.onShelf(want.item.id, except)
+            while model and busy[where.model] do -- its cashier is being paid: goods from there would get mixed up with those on the counter
+                except[model] = true
+                model, where = Shop.onShelf(want.item.id, except)
+            end
             if model and not Shop.isOpen(where) then -- its cashier does not notice anybody then (live)
                 why, shut = "closed", where
             elseif model and (not store or where.model == store.model) then
@@ -541,7 +548,7 @@ local function deliverLoad(mine, store, load)
     end
     for _, entry in ipairs(load) do
         if entry.part.Parent then
-            entry.spot = nextSpot(mine, entry.part.Size)
+            entry.spot = entry.spot or nextSpot(mine, entry.part.Size)
             if Items.held(entry.model) then
                 Items.place(entry.model, entry.spot)
             end
@@ -581,7 +588,7 @@ local function fill(mine)
             ahead(mine, following and Shop.main(model2))
             task.wait(settle)
         else
-            mine.skip[model] = os.clock() + 10
+            mine.skip[model] = os.clock() + 1.5 -- on a slow server the first one after a long way is often refused
             mine.fails += 1
             if mine.fails >= FAILS then
                 finish(mine, "The game does not hand over anything from the shelves")
@@ -660,74 +667,106 @@ local function byHand(mine)
     end
 end
 
+-- Pays one counter and sends home what is paid, while the truck is somewhere else already.
+local function checkout(mine, store, round)
+    local ok, wrong = xpcall(pay, debug.traceback, mine, store, round)
+    if not ok then
+        Logger.error("Auto Buy: " .. tostring(wrong))
+        finish(mine, "Something went wrong, see the log")
+    end
+    markSold(mine, round)
+    local load, waiting, back = {}, {}, {}
+    for _, entry in ipairs(round) do
+        if entry.sold then
+            if entry.model.Parent then
+                table.insert(load, entry)
+            end
+        else
+            entry.want.left += 1
+            if not paid(entry) and entry.part.Parent then
+                table.insert(back, entry)
+            end
+        end
+    end
+    if #load > 0 then
+        tell(mine, #load == 1 and "Teleporting 1 box home" or ("Teleporting %d boxes home"):format(#load))
+    end
+    for _, entry in ipairs(load) do
+        entry.spot = nextSpot(mine, entry.part.Size)
+        if Items.held(entry.model) then
+            Items.place(entry.model, entry.spot)
+            table.insert(mine.brought, entry)
+        else -- the game has taken it back meanwhile: the truck has to get it
+            table.insert(waiting, entry)
+        end
+    end
+    if #waiting > 0 then
+        table.insert(mine.waiting, { store = store, load = waiting })
+    end
+    for _, entry in ipairs(back) do
+        if Items.held(entry.model) then
+            Items.place(entry.model, entry.origin)
+        else
+            table.insert(mine.unpaid, entry)
+        end
+    end
+    quietly(mine, store, #load)
+    for _, entry in ipairs(round) do
+        mine.taken[entry.model] = nil
+        mine.owed -= entry.want.item.price
+    end
+    mine.busy[store.model] = nil
+    mine.active -= 1
+end
+
 local function byTruck(mine)
-    local store, round, why, shut = sweep(mine, 0)
-    while mine.going do
+    mine.busy, mine.taken, mine.waiting, mine.unpaid, mine.owed, mine.active = {}, {}, {}, {}, 0, 0
+    while mine.active > 0 or #mine.waiting > 0 or mine.going and not mine.blocked do
         if not mine.body.Alive() then
             finish(mine, "You are not in the truck any more")
             break
-        elseif mine.blocked and #round == 0 then
-            break
-        end
-        if #round > 0 then
-            layDown(mine, store, round)
-        end
-        if #round == 0 then
-            if why == "empty" and mine.over then
-                steer(mine, mine.over) -- there already when the shelf fills up
-            end
-            idle(mine, why, shut)
-            if mine.empty and pick(mine, nil, round, money()) then
-                task.wait(0.08) -- the rest of the shelf comes in the same moment
-            end
-            if mine.going then
-                store, round, why, shut = sweep(mine, 0)
-            end
-            continue
-        end
-        mine.empty = nil
-        steer(mine, store.counter.Position + Vector3.new(0, ASIDE, 0))
-        local paying, owed = true, 0
-        mine.taken = {}
-        for _, entry in ipairs(round) do
-            mine.taken[entry.model] = true
-            owed += entry.want.item.price
-        end
-        task.spawn(function()
-            local ok, wrong = xpcall(pay, debug.traceback, mine, store, round)
-            if not ok then
-                Logger.error("Auto Buy: " .. tostring(wrong))
-                finish(mine, "Something went wrong, see the log")
-            end
-            paying = false
-        end)
-        task.wait(settle) -- they have to arrive before the truck gets hold of something else
-        local store2, round2, why2, shut2 = sweep(mine, owed) -- the next load meanwhile
-        while paying do
+        elseif #mine.waiting > 0 then
+            local one = table.remove(mine.waiting, 1)
+            deliverLoad(mine, one.store, one.load)
+        elseif not mine.going or mine.blocked then
             task.wait()
-        end
-        markSold(mine, round)
-        giveBack(mine, round)
-        local load = {}
-        for _, entry in ipairs(round) do
-            if entry.sold and entry.model.Parent then
-                table.insert(load, entry)
-            elseif not entry.sold then
-                entry.want.left += 1
+        else
+            local store, round, why, shut = sweep(mine, mine.owed)
+            if #round > 0 then
+                layDown(mine, store, round)
+            end
+            if #round > 0 then
+                mine.empty = nil
+                mine.busy[store.model] = true
+                mine.active += 1
+                for _, entry in ipairs(round) do
+                    mine.taken[entry.model] = true
+                    mine.owed += entry.want.item.price
+                end
+                local at = mine.pilot.At()
+                if at and ((at - store.counter.Position) * Vector3.new(1, 0, 1)).Magnitude < NEXT_TO then -- the cashier would say nothing
+                    steer(mine, at + Vector3.new(0, ASIDE, 0))
+                end
+                task.spawn(checkout, mine, store, round)
+                task.wait(settle)
+            elseif mine.active > 0 then
+                if mine.over then
+                    steer(mine, mine.over + Vector3.new(0, ASIDE, 0)) -- near for when the shelf fills up, but not in the cashier's way
+                end
+                task.wait()
+            else
+                if why == "empty" and mine.over then
+                    steer(mine, mine.over)
+                end
+                idle(mine, why, shut)
+                if mine.empty and pick(mine, nil, round, money()) then
+                    task.wait(0.08) -- the rest of the shelf comes in the same moment
+                end
             end
         end
-        if #load > 0 and mine.body.Alive() then
-            deliverLoad(mine, store, load)
-        end
-        quietly(mine, store, #load)
-        mine.taken = nil
-        if not mine.going then
-            for _, entry in ipairs(round2) do
-                entry.want.left += 1
-            end
-        end
-        store, round, why, shut = store2, round2, why2, shut2
     end
+    giveBack(mine, mine.unpaid)
+    mine.busy, mine.taken = {}, {}
     mine.pilot.Home()
     task.wait(mine.auto and 0 or Items.late()) -- what went astray shows then
 end
