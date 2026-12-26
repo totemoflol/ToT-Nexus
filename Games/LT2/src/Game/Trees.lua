@@ -288,7 +288,7 @@ function Trees.axe(name, part, carried)
         if damage > 0 then
             local time = cooldown / damage
             if left then
-                time = math.ceil(left / damage - 0.03) * cooldown + (axe.tool and axe.tool.Parent ~= character and SWITCH or 0)
+                time = math.max(math.ceil(left / damage - 0.03), 1) * cooldown + (axe.tool and axe.tool.Parent ~= character and SWITCH or 0)
             end
             if time < least then
                 best, least = { tool = axe.tool, damage = damage, cooldown = cooldown, title = axe.title, time = time }, time
