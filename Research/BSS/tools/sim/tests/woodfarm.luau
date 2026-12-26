@@ -231,6 +231,13 @@ SIM.run(1)
 root.CFrame = CFrame.new(0, 3, 0)
 local old = cutLog("Generic", { { id = 1, parent = -1, size = Vector3.new(1, 6, 1), frame = CFrame.new(20, 1, 20) } }) -- cut before: not the farm's business
 local leftover = cutLog("Generic", { { id = 1, parent = -1, size = Vector3.new(1, 6, 1), frame = CFrame.new(FURNACE + Vector3.new(0, 1, 15)) } })
+local nobodys = {} -- a while ago cut and left: the game took the owner off. They lie in the entrance, one with wood in a model of its own
+for index = 1, 6 do
+    nobodys[index] = cutLog("Generic", { { id = 1, parent = -1, size = Vector3.new(1, 6, 1), frame = CFrame.new(FURNACE + Vector3.new(index * 3 - 10, 3, 12 + index % 3 * 5)) } })
+    nobodys[index].Owner.Value = nil
+    nobodys[index].WoodSection.Anchored = false
+end
+section(mk("Model", { Name = "Model" }, nobodys[1]), 2, 1, Vector3.new(0.4, 3, 0.4), CFrame.new(FURNACE + Vector3.new(0, 3, 18)), true)
 SIM.run(0.5)
 task.spawn(assert(loadstring(SIM.http["https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/LT2/Main.lua"], "=LT2")))
 SIM.runUntil(function()

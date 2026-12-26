@@ -13,6 +13,7 @@
         Trees.ready                     os.clock() from which the axe may swing again, whichever feature swung it last
         Trees.logs() -> the folder where cut wood lies
         Trees.mine() -> the player's own logs in it      Trees.isMine(model)     Trees.nameOf(model) -> "Oak"
+        Trees.isNobodys(model)          cut wood without an owner
         Trees.planks() -> the player's own planks      Trees.isPlank(model)     they lie with the items, one WoodSection each
 
     Read live 2026-12-26: a tree is a model in workspace.TreeRegion (sixteen of that name) with TreeClass, Owner, CutEvent and WoodSection parts (ID,
@@ -77,6 +78,13 @@ function Trees.mine()
         end
     end
     return list
+end
+
+-- Cut wood that is nobody's: the game takes the owner off after a few minutes (live).
+function Trees.isNobodys(model)
+    local owner = model:FindFirstChild("Owner")
+    return model:IsA("Model") and model.Parent ~= nil and model.Parent == Trees.logs() and owner ~= nil and owner.Value == nil
+        and model:FindFirstChild("TreeClass") ~= nil and model:FindFirstChild("WoodSection") ~= nil
 end
 
 -- Not what a blueprint was filled with, nor the sign of the land, which are wood as well.

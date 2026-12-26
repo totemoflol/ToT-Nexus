@@ -66,17 +66,22 @@ function WoodSeller.stop()
     end
 end
 
--- The middle of a furnace of the wood dropoff.
-function WoodSeller.furnace()
+-- The middle of each furnace of the wood dropoff.
+function WoodSeller.furnaces()
+    local list = {}
     local stores = Workspace:FindFirstChild("Stores")
     local store = stores and stores:FindFirstChild("WoodRUs")
     for _, model in ipairs(store and store:GetChildren() or {}) do
         local a, b = model:FindFirstChild("BoundsA"), model:FindFirstChild("BoundsB")
         if model.Name == "Furnace" and a and b then
-            return (a.Position + b.Position) / 2
+            table.insert(list, (a.Position + b.Position) / 2)
         end
     end
-    return nil
+    return list
+end
+
+function WoodSeller.furnace()
+    return WoodSeller.furnaces()[1]
 end
 
 local function heaviest(model, part)

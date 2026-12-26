@@ -244,8 +244,10 @@ local function adopt(mine)
     for index = #mine.cut, 1, -1 do
         local entry = mine.cut[index]
         local model = entry.model
-        if Trees.isMine(model) then
-            mine.logs[model] = mine.logs[model] or { tries = 0 }
+        local part = model:FindFirstChild("WoodSection")
+        local mines = Trees.isMine(model)
+        if mines or part and Trees.isNobodys(model) and (part.Position - mine.furnace).Magnitude < NEAR then
+            mine.logs[model] = mine.logs[model] or { tries = 0, free = not mines }
             table.remove(mine.cut, index)
         elseif os.clock() - entry.at > 2 or not model.Parent then
             table.remove(mine.cut, index)
@@ -265,7 +267,7 @@ local function feed(mine)
             local at = part.Position - mine.furnace
             local there = math.abs(at.X) < INSIDE.X and math.abs(at.Y) < INSIDE.Y and math.abs(at.Z) < INSIDE.Z
             local branchy = info.pieces > BRANCHY
-            if info.wood > TWIG then
+            if info.wood > TWIG and not info.free then
                 left += 1
                 wood += info.wood
             else
@@ -362,6 +364,12 @@ local function bring(mine)
     end
     mine.lifted = true
     local ok, what = mine.pilot.Over(mine.furnace + ENTRANCE)
+    for _, other in ipairs(not ok and WoodSeller.furnaces() or {}) do -- somebody else's wood lies there: the one beside it
+        if not ok and other ~= mine.furnace then
+            ok = mine.pilot.Over(other + ENTRANCE)
+            mine.furnace = ok and other or mine.furnace
+        end
+    end
     if not ok then -- it keeps hold of the tree for a moment, so from higher up as well
         mine.state.blocked = what and what:GetFullName()
         mine.pilot.To(Truck.above(mine.truck, mine.furnace + ENTRANCE + Vector3.new(0, OVERHEAD, 0)))
@@ -452,7 +460,7 @@ end
 local function withTruck(mine)
     local state, job = mine.state, nil
     local own = setmetatable({}, { __index = function(_, model) -- also what has just snapped off and is not in the list yet
-        return mine.logs[model] or not mine.before[model] and Trees.isMine(model)
+        return mine.logs[model] or not mine.before[model] and Trees.isMine(model) or Trees.isNobodys(model)
     end })
     mine.pilot = Truck.pilot(mine.body, mine.truck, { Mine = own, Wait = function(seconds)
         pause(mine, seconds)
@@ -564,11 +572,11 @@ function WoodFarm.start()
     end
     local state = { text = "Farming wood", doing = "Getting ready", done = 0, total = 0, spent = 0, count = "0 trees", share = 0 }
     local mine = { going = true, body = body, home = body.Home, state = state, furnace = furnace, logs = {}, cut = {}, fresh = {}, before = {}, skip = {}, minutes = {}, slot = 0, moved = 0, began = os.clock() }
-    for _, model in ipairs(Trees.mine()) do
-        local part = Trees.lowest(model)
-        if part and (part.Position - furnace).Magnitude < NEAR then -- left over from last time
-            mine.logs[model] = { tries = 0 }
-        else
+    for _, model in ipairs(Trees.logs():GetChildren()) do
+        local own, part = Trees.isMine(model), model:FindFirstChild("WoodSection")
+        if part and (part.Position - furnace).Magnitude < NEAR and (own or Trees.isNobodys(model)) then -- left over from last time
+            mine.logs[model] = { tries = 0, free = not own }
+        elseif own then
             mine.before[model] = true
         end
     end

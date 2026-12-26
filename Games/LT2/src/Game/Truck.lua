@@ -141,7 +141,11 @@ local function clearIn(frame, size, ignore, mine)
     for _, part in ipairs(Workspace:GetPartBoundsInBox(frame, size, look)) do
         if not part.Anchored then
             if logs and part:IsDescendantOf(logs) then
-                if not (mine and mine[part.Parent]) then
+                local log = part.Parent
+                while log.Parent ~= logs do -- a spruce keeps some of its wood in models of their own
+                    log = log.Parent
+                end
+                if not (mine and mine[log]) then
                     return false, part
                 end
             elseif items and part:IsDescendantOf(items) then
