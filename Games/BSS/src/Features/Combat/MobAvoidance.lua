@@ -19,8 +19,9 @@
     Experimental (test build only, Configuration/Beta; owner 2026-12-26: "sometimes the mobs get stuck, reenter field after
     20s if the mobs dont die ... or just check if its getting hit"):
       Re-enter When A Mob Is Stuck (combat.unstickmobs): a fight that is UNSTICK_AFTER old while no bug lost health for
-        NO_HITS (it is not being hit, so it is not a slow kill of a weak hive) flies out of the field, OUT studs beyond its edge
-        on the far side from the bug, and back to the middle (MobAvoidance.reenter), at most UNSTICK_TRIES times a fight;
+        NO_HITS (it is not being hit, so it is not a slow kill of a weak hive) and none came within REACH for as long (one
+        that comes at the player is not stuck) flies out of the field, OUT studs beyond its edge
+        on the far side from the bug, and back to the middle (MobAvoidance.reenter), at most UNSTICK_TRIES times for that bug in all (`trips`);
         only then does the old rule leave a bug that cannot reach the player alone.
       Stay For Drops (combat.staydrops): after the fight the tokens lying where the bugs went are picked up (Features/Combat/Loot).
 ]]
@@ -63,6 +64,7 @@ local OUT = 45 -- studs beyond the edge of the field
 local OUT_WAIT = 3 -- s out there, for the bug to go back or away
 
 local tooStrong = {} -- monster name -> { untilTime, bees }
+local trips = {} -- monster name -> { count, untilTime }: trips out and back in for it; a stuck bug gets UNSTICK_TRIES in all, not a fight
 local lastCheck, lastField, lastAnswer = -math.huge, nil, false
 
 local function isFieldBug(monster)
@@ -282,7 +284,18 @@ local function fightIn(field, continue)
     local cornered = false -- nowhere safer to go: keep fighting
     local last = threats[1] and threats[1].Name or "the bug"
     local unstick = Config.get("combat.unstickmobs") == true -- experimental: off in the normal build
-    local tries, roundStart, lastHit = 0, os.clock(), os.clock() -- this round of the fight, the last time a bug lost health
+    local roundStart, lastHit = os.clock(), os.clock() -- this round of the fight, the last time a bug lost health
+    local function tripsSoFar(list)
+        local most = 0
+        for _, monster in ipairs(list) do
+            local entry = trips[monster.Name]
+            if entry and os.clock() < entry.untilTime then
+                most = math.max(most, entry.count)
+            end
+        end
+        return most
+    end
+    local tries = tripsSoFar(threats)
     local hitAtAll = false -- a bug that only went away (never hit) left nothing to pick up
     local seenAt = {} -- bug -> where it was last seen: the drops lie there
     local function remember(list)
@@ -302,8 +315,12 @@ local function fightIn(field, continue)
                 return
             end
             cornered = true
-        elseif unstick and tries < UNSTICK_TRIES and os.clock() - roundStart >= UNSTICK_AFTER and os.clock() - lastHit >= NO_HITS then
+        elseif unstick and tries < UNSTICK_TRIES and os.clock() - roundStart >= UNSTICK_AFTER and os.clock() - lastHit >= NO_HITS
+            and os.clock() - lastReach >= NO_HITS then -- one that comes at the player is not stuck
             tries += 1
+            for _, monster in ipairs(threats) do
+                trips[monster.Name] = { count = tries, untilTime = os.clock() + TOO_STRONG_SECONDS }
+            end
             Dodge.stop(state)
             Logger.info(("Field mobs: %s has not died in %d s and took no hit for %d s: out of %s and back in (%d of %d)"):format(
                 last, UNSTICK_AFTER, NO_HITS, field, tries, UNSTICK_TRIES))
@@ -331,13 +348,14 @@ local function fightIn(field, continue)
                 lastReach = lastLook
             end
             local now = healthOf(threats)
+            tries = math.max(tries, tripsSoFar(threats))
             if now < health or #threats ~= count then
                 lastProgress = lastLook
             end
             if now < health or #threats < count then
                 lastHit = lastLook
             end
-            if now < health then
+            if now < health and #threats == count then -- the same bugs, less health: a hit (not one that only left)
                 hitAtAll = true
             end
             health, count = now, #threats

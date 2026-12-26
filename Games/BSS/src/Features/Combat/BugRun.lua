@@ -26,7 +26,8 @@
 
     Experimental (test build only, Configuration/Beta; owner 2026-12-26):
       Re-enter When A Mob Is Stuck (combat.unstickmobs): when the mob is there but has not died after UNSTICK_AFTER and lost no
-        health for NO_HITS (so it is not a weak hive's slow kill), the character flies out of the field and back
+        health for NO_HITS (so it is not a weak hive's slow kill) and did not come within NEAR of the player for as long
+        (one that comes at the player is not stuck), the character flies out of the field and back
         (MobAvoidance.reenter), at most UNSTICK_TRIES times; if it still takes no hits after that the spawner waits RETRY_AFTER.
       Stay For Drops (combat.staydrops): after every kill, whatever Collect Drops says, it stays until the drops are picked up
         (Features/Combat/Loot, Loot.STAY).
@@ -65,6 +66,7 @@ local LOOT_APPEAR = 1.5 -- the drops take a moment to show
 local UNSTICK_AFTER = 20 -- s of a fight with the mob there and not dead...
 local NO_HITS = 6 -- ...and this long without it losing health: stuck, out of the field and back in
 local UNSTICK_TRIES = 2
+local NEAR = 22 -- studs (flat): a mob this close to the player is coming at it, not stuck
 local retryAt = {} -- spawner name -> os.clock()
 local tooStrong = {} -- spawner name -> bees the hive had when its mob won
 local kills = {} -- type -> mobs killed this session
@@ -292,6 +294,7 @@ local function hunt(job)
     local seenAt, wakes, noShow = started, 0, false
     local unstick = field ~= nil and Config.get("combat.unstickmobs") == true -- experimental: off in the normal build
     local tries, roundStart, lastHit, lastHealth, stuck = 0, started, started, nil, false
+    local lastNear = started
     local area = field and Dodge.centreArea(field) or Dodge.circleArea(spawner.Position, 30)
     local state = {}
     FarmState.setNoConvert("bugrun", true) -- a full bag waits: the mob despawns when the player leaves (BugRun.run ends it)
@@ -305,7 +308,12 @@ local function hunt(job)
             end
         end
         lastHealth = health or lastHealth
-        if at and unstick and os.clock() - roundStart >= UNSTICK_AFTER and os.clock() - lastHit >= NO_HITS then
+        local me = Player.position()
+        if at and me and Vector3.new(at.X - me.X, 0, at.Z - me.Z).Magnitude <= NEAR then
+            lastNear = os.clock()
+        end
+        if at and unstick and os.clock() - roundStart >= UNSTICK_AFTER and os.clock() - lastHit >= NO_HITS
+            and os.clock() - lastNear >= NO_HITS then -- one that comes at the player is not stuck
             if tries >= UNSTICK_TRIES then
                 stuck = true
                 break
@@ -315,7 +323,7 @@ local function hunt(job)
             Logger.info(("Monsters: %s has not died in %d s and took no hit for %d s: out of %s and back in (%d of %d)"):format(
                 typeName, UNSTICK_AFTER, NO_HITS, field, tries, UNSTICK_TRIES))
             MobAvoidance.reenter(field, { at }, continue)
-            roundStart, lastHit, seenAt = os.clock(), os.clock(), os.clock()
+            roundStart, lastHit, seenAt, lastNear = os.clock(), os.clock(), os.clock(), os.clock()
             mob, at = mobOf(typeName, spawner)
             threats = dangers(at)
             lastHealth = healthOf(mob)

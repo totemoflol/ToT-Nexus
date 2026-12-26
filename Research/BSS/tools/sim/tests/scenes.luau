@@ -253,7 +253,7 @@ function SCENES.standoff()
     local flights, digRate = 0, world.digRate
     world.digRate = 0 -- a full bag may not be what ends the fight
     world.stats.Pollen = 0
-    SIM.settings("combat.avoidmobs=true")
+    SIM.settings("combat.avoidmobs=true;combat.unstickmobs=false") -- the old rule; the trips out and back in: scene stuckmob
     play(30)
     world.digRate = digRate
     SIM.check("the fight is given up", SIM.logged("cannot reach you") ~= nil)
@@ -298,15 +298,22 @@ function SCENES.stuckmob()
         SIM.check(("the character really left the field (%.0f studs from the middle)"):format(farthest), farthest > 60)
         SIM.check("then it is left alone as before", SIM.logged("cannot reach you") ~= nil)
         SIM.check("not before the 20 s", out1 == nil or out1.t - 120 >= 19)
+        local trips = 0
+        for _, entry in ipairs(LOGS) do
+            if tostring(entry.text):find("back in (", 1, true) then
+                trips += 1
+            end
+        end
+        SIM.check(("two trips in all for the stuck one, not two a fight (%d)"):format(trips), trips == 2)
     else
         SIM.check("the normal build does not go out and back in", out1 == nil)
         SIM.check("and leaves it alone as before", SIM.logged("cannot reach you") ~= nil)
     end
-    -- slow but being hit: a weak hive's kill that takes a minute (the bees take 25 a second); the stuck one wanders off first
+    -- slow but being hit: a weak hive's kill that takes most of a minute (the bees take 25 a second); the stuck one wanders off first
     wolf.root.p.CFrame = CFrame.new(5000, 5, 5000)
     play(5)
     local kills = world.kills or 0
-    local bug = world.monster("Ladybug (Lvl 1)", middle + Vector3.new(-12, 0, 6), { hp = 1500, speed = 6, hit = 2 })
+    local bug = world.monster("Ladybug (Lvl 1)", middle + Vector3.new(-12, 0, 6), { hp = 1200, speed = 6, hit = 2 }) -- about 50 s: under the 60 s after which a chaser counts as winning
     for _ = 1, 9 do
         play(10)
         if DEBUG_SCENE then

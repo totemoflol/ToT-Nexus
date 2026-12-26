@@ -2240,13 +2240,15 @@ Stuck mobs and drops, 2026-12-26 (owner: "sometimes the mobs get stuck, reenter 
 bees ... or just check if its getting hit, also after a kill on the mobs the script should always make the user stay for awhile to grab the tokens"), the first
 two experimental features (test build 1.1.21, "(EXP)"; off in the normal build): Re-enter When A Mob Is Stuck (`combat.unstickmobs`) and Stay For Drops
 (`combat.staydrops`), both in the mini windows of Fight Field Mobs and Hunt Field Mobs. A fight 20 s old in which no mob lost health for 6 s (so not a weak
-hive's slow kill: "is it getting hit" is the test, not a guess from the bee levels) flies out of the field, 45 studs past its edge on the far side from the
-mob, waits 3 s and flies back to the middle (`MobAvoidance.reenter`), twice a fight at most; then the old rules (Fight Field Mobs: left alone for 10 min;
+hive's slow kill: "is it getting hit" is the test, not a guess from the bee levels) and none came within 22 studs of the player for as long (a mob
+that comes at the player is not stuck) flies out of the field, 45 studs past its edge on the far side from the
+mob, waits 3 s and flies back to the middle (`MobAvoidance.reenter`), twice in all for that mob (not twice a fight); then the old rules (Fight Field Mobs: left alone for 10 min;
 Hunt: the spawner waits 90 s). After a kill (Fight Field Mobs: only when a mob was hit at all) `Features/Combat/Loot.lua` picks up the tokens round where the
 mobs were: it waits up to 3 s for them, keeps on until none is left for 1 s, 15 s at most (Hunt picks them up whatever Collect Drops says). Found on the way:
 resetting the "last in reach" clock after a trip made the lost-fight rule fly off to another field; it is left alone now. Offline scene `stuckmob` (both
-builds): a still Werewolf at the edge gets two trips and is then left alone, a Ladybug that takes a minute to kill is never sent out, its drops are picked
-up; normal build unchanged. NOT seen in the game.
+builds): a still Werewolf at the edge gets two trips and is then left alone, a Ladybug that takes 50 s to kill is never sent out, its drops are picked
+up; normal build unchanged. A kill that takes over 60 s still ends with the old "a chaser alive 60 s is winning" flight, before this rule could matter.
+NOT seen in the game.
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".

@@ -2807,7 +2807,7 @@ BUNDLED_MODULES["Configuration/Version"] = function(...)
     The number of the normal build (dist/ToTHub.lua); the test build's is in Games/BSS/Test/Version.lua.
     Copies that are running read their file on GitHub and restart into a new version
     (Loading/Updater.lua), so it goes to the main branch together with its bundle.
-    Build: 30c2c46c51eb62cb
+    Build: 4b87afab84e02e80
 ]]
 
 return "1.1.21"
@@ -4581,7 +4581,8 @@ BUNDLED_MODULES["Features/Combat/BugRun"] = function(...)
 
     Experimental (test build only, Configuration/Beta; owner 2026-12-26):
       Re-enter When A Mob Is Stuck (combat.unstickmobs): when the mob is there but has not died after UNSTICK_AFTER and lost no
-        health for NO_HITS (so it is not a weak hive's slow kill), the character flies out of the field and back
+        health for NO_HITS (so it is not a weak hive's slow kill) and did not come within NEAR of the player for as long
+        (one that comes at the player is not stuck), the character flies out of the field and back
         (MobAvoidance.reenter), at most UNSTICK_TRIES times; if it still takes no hits after that the spawner waits RETRY_AFTER.
       Stay For Drops (combat.staydrops): after every kill, whatever Collect Drops says, it stays until the drops are picked up
         (Features/Combat/Loot, Loot.STAY).
@@ -4620,6 +4621,7 @@ local LOOT_APPEAR = 1.5 -- the drops take a moment to show
 local UNSTICK_AFTER = 20 -- s of a fight with the mob there and not dead...
 local NO_HITS = 6 -- ...and this long without it losing health: stuck, out of the field and back in
 local UNSTICK_TRIES = 2
+local NEAR = 22 -- studs (flat): a mob this close to the player is coming at it, not stuck
 local retryAt = {} -- spawner name -> os.clock()
 local tooStrong = {} -- spawner name -> bees the hive had when its mob won
 local kills = {} -- type -> mobs killed this session
@@ -4847,6 +4849,7 @@ local function hunt(job)
     local seenAt, wakes, noShow = started, 0, false
     local unstick = field ~= nil and Config.get("combat.unstickmobs") == true -- experimental: off in the normal build
     local tries, roundStart, lastHit, lastHealth, stuck = 0, started, started, nil, false
+    local lastNear = started
     local area = field and Dodge.centreArea(field) or Dodge.circleArea(spawner.Position, 30)
     local state = {}
     FarmState.setNoConvert("bugrun", true) -- a full bag waits: the mob despawns when the player leaves (BugRun.run ends it)
@@ -4860,7 +4863,12 @@ local function hunt(job)
             end
         end
         lastHealth = health or lastHealth
-        if at and unstick and os.clock() - roundStart >= UNSTICK_AFTER and os.clock() - lastHit >= NO_HITS then
+        local me = Player.position()
+        if at and me and Vector3.new(at.X - me.X, 0, at.Z - me.Z).Magnitude <= NEAR then
+            lastNear = os.clock()
+        end
+        if at and unstick and os.clock() - roundStart >= UNSTICK_AFTER and os.clock() - lastHit >= NO_HITS
+            and os.clock() - lastNear >= NO_HITS then -- one that comes at the player is not stuck
             if tries >= UNSTICK_TRIES then
                 stuck = true
                 break
@@ -4870,7 +4878,7 @@ local function hunt(job)
             Logger.info(("Monsters: %s has not died in %d s and took no hit for %d s: out of %s and back in (%d of %d)"):format(
                 typeName, UNSTICK_AFTER, NO_HITS, field, tries, UNSTICK_TRIES))
             MobAvoidance.reenter(field, { at }, continue)
-            roundStart, lastHit, seenAt = os.clock(), os.clock(), os.clock()
+            roundStart, lastHit, seenAt, lastNear = os.clock(), os.clock(), os.clock(), os.clock()
             mob, at = mobOf(typeName, spawner)
             threats = dangers(at)
             lastHealth = healthOf(mob)
@@ -5502,8 +5510,9 @@ BUNDLED_MODULES["Features/Combat/MobAvoidance"] = function(...)
     Experimental (test build only, Configuration/Beta; owner 2026-12-26: "sometimes the mobs get stuck, reenter field after
     20s if the mobs dont die ... or just check if its getting hit"):
       Re-enter When A Mob Is Stuck (combat.unstickmobs): a fight that is UNSTICK_AFTER old while no bug lost health for
-        NO_HITS (it is not being hit, so it is not a slow kill of a weak hive) flies out of the field, OUT studs beyond its edge
-        on the far side from the bug, and back to the middle (MobAvoidance.reenter), at most UNSTICK_TRIES times a fight;
+        NO_HITS (it is not being hit, so it is not a slow kill of a weak hive) and none came within REACH for as long (one
+        that comes at the player is not stuck) flies out of the field, OUT studs beyond its edge
+        on the far side from the bug, and back to the middle (MobAvoidance.reenter), at most UNSTICK_TRIES times for that bug in all (`trips`);
         only then does the old rule leave a bug that cannot reach the player alone.
       Stay For Drops (combat.staydrops): after the fight the tokens lying where the bugs went are picked up (Features/Combat/Loot).
 ]]
@@ -5546,6 +5555,7 @@ local OUT = 45 -- studs beyond the edge of the field
 local OUT_WAIT = 3 -- s out there, for the bug to go back or away
 
 local tooStrong = {} -- monster name -> { untilTime, bees }
+local trips = {} -- monster name -> { count, untilTime }: trips out and back in for it; a stuck bug gets UNSTICK_TRIES in all, not a fight
 local lastCheck, lastField, lastAnswer = -math.huge, nil, false
 
 local function isFieldBug(monster)
@@ -5765,7 +5775,18 @@ local function fightIn(field, continue)
     local cornered = false -- nowhere safer to go: keep fighting
     local last = threats[1] and threats[1].Name or "the bug"
     local unstick = Config.get("combat.unstickmobs") == true -- experimental: off in the normal build
-    local tries, roundStart, lastHit = 0, os.clock(), os.clock() -- this round of the fight, the last time a bug lost health
+    local roundStart, lastHit = os.clock(), os.clock() -- this round of the fight, the last time a bug lost health
+    local function tripsSoFar(list)
+        local most = 0
+        for _, monster in ipairs(list) do
+            local entry = trips[monster.Name]
+            if entry and os.clock() < entry.untilTime then
+                most = math.max(most, entry.count)
+            end
+        end
+        return most
+    end
+    local tries = tripsSoFar(threats)
     local hitAtAll = false -- a bug that only went away (never hit) left nothing to pick up
     local seenAt = {} -- bug -> where it was last seen: the drops lie there
     local function remember(list)
@@ -5785,8 +5806,12 @@ local function fightIn(field, continue)
                 return
             end
             cornered = true
-        elseif unstick and tries < UNSTICK_TRIES and os.clock() - roundStart >= UNSTICK_AFTER and os.clock() - lastHit >= NO_HITS then
+        elseif unstick and tries < UNSTICK_TRIES and os.clock() - roundStart >= UNSTICK_AFTER and os.clock() - lastHit >= NO_HITS
+            and os.clock() - lastReach >= NO_HITS then -- one that comes at the player is not stuck
             tries += 1
+            for _, monster in ipairs(threats) do
+                trips[monster.Name] = { count = tries, untilTime = os.clock() + TOO_STRONG_SECONDS }
+            end
             Dodge.stop(state)
             Logger.info(("Field mobs: %s has not died in %d s and took no hit for %d s: out of %s and back in (%d of %d)"):format(
                 last, UNSTICK_AFTER, NO_HITS, field, tries, UNSTICK_TRIES))
@@ -5814,13 +5839,14 @@ local function fightIn(field, continue)
                 lastReach = lastLook
             end
             local now = healthOf(threats)
+            tries = math.max(tries, tripsSoFar(threats))
             if now < health or #threats ~= count then
                 lastProgress = lastLook
             end
             if now < health or #threats < count then
                 lastHit = lastLook
             end
-            if now < health then
+            if now < health and #threats == count then -- the same bugs, less health: a hit (not one that only left)
                 hitAtAll = true
             end
             health, count = now, #threats
