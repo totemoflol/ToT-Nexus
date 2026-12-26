@@ -77,6 +77,7 @@ function TruckCarry.run(body, truck, slots, pool, watch)
     for _, entry in ipairs(open) do
         wanted[entry.model] = true
     end
+    local all = table.clone(open) -- also those that are in place already: they may lie under its next spot
     -- Nothing loose but the selected things in that space.
     local function clear(least, most)
         for _, part in ipairs(Workspace:GetPartBoundsInBox(CFrame.new((least + most) / 2), most - least, look)) do
@@ -108,7 +109,7 @@ function TruckCarry.run(body, truck, slots, pool, watch)
     -- Where it would hover over that spot, or nil when something else is in the way.
     local function above(x, z)
         local top, lowest = nil, nil
-        for _, other in ipairs(open) do
+        for _, other in ipairs(all) do
             local p = other.part.Position
             if other.part.Parent and math.abs(p.X - x) < half.X + 2 and math.abs(p.Z - z) < half.Z + 2 then
                 top = math.max(top or p.Y, p.Y + other.size.Magnitude / 2)

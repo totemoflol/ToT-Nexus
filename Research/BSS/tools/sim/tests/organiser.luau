@@ -196,7 +196,12 @@ if HAUL then -- only this: a pile to an empty place with the truck the player si
             local now = mine:GetPivot().Position
             if ((now - was) * Vector3.new(1, 0, 1)).Magnitude > 1 then
                 corners += 1
-                low += math.min(now.Y, was.Y) < 60 and 1 or 0
+                local beside = false
+                for _, other in ipairs({ A, B, C, parked }) do
+                    local gap = ((other:GetPivot().Position - now) * Vector3.new(1, 0, 1)).Magnitude
+                    beside = beside or gap < 18
+                end
+                low += math.min(now.Y, was.Y) < 60 and (beside or ((now - was) * Vector3.new(1, 0, 1)).Magnitude > 32) and 1 or 0
             end
             was = now
             local middle = mine:GetPivot() * Vector3.new(0, 0, 8)
