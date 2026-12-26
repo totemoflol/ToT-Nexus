@@ -9,7 +9,7 @@
     Seen live 2026-12-26: the dropoff burns what is held in one of its two furnaces (the box between BoundsA and BoundsB of Stores.WoodRUs.Furnace),
     about once a second, and pays at once. A tree goes in pieces: what does not burn at once snaps off and lies beside the furnace as logs of its own (up to
     half the wood), so those are thrown in as well before a tree counts as sold.
-    Everything in the fire burns at the same moment, one every 1.3 s. The furnace is 10 studs wide with rollers on its floor along Z: whatever lies on them lengthwise is burnt about a second later without being held; laid
+    The furnace is 10 studs wide with rollers on its floor along Z: whatever lies on them lengthwise is burnt about a second later without being held; laid
     across, a branch of 13 studs rests on the walls and rolls off. A piece with branches of its own pressed down there is pushed out through the floor and gone:
     those are held in the middle like the tree. No talking to anybody is needed.
 ]]
@@ -29,7 +29,6 @@ local Workspace = game:GetService("Workspace")
 local HOLD = 0.1 -- s between two looks
 local LENGTHWISE = CFrame.Angles(math.pi / 2, 0, 0) -- a piece of a tree is long along its own Y
 local FLOOR = -2.4 -- studs from the middle of the furnace to where a piece lies on the rollers
-local DEEP = -2 -- studs towards the back, away from the opening
 local LANES = { -2.5, 0, 2.5 } -- studs to the side: pieces beside each other, not in each other
 local BURN = 1.6 -- s a piece is held in the furnace; the game hands it over for 1.75
 local LONGEST = 45 -- s for one tree
@@ -37,7 +36,6 @@ local REFUSED = 3 -- times in a row that nothing is handed over
 local TOSS = 0.12 -- s a snapped off piece is held in the furnace; it burns by itself afterwards
 local BESIDE = 45 -- studs round the furnace where such pieces lie
 local LOST = -60 -- height below which a piece is gone
-local UNDER = 7 -- studs under the middle of the furnace: that is below its floor
 local TWIGS = 3 -- pieces that hang together and may be thrown in; more are held
 local AGAIN = 1.4 -- s until a piece that was thrown in is asked for again: it burns within about 1.2
 local GIVE_UP = 4 -- times that nothing is handed over
@@ -60,18 +58,17 @@ function WoodSeller.stop()
     end
 end
 
--- The middle of the furnaces of the wood dropoff (it has two beside each other).
-function WoodSeller.furnaces()
-    local list = {}
+-- The middle of a furnace of the wood dropoff.
+function WoodSeller.furnace()
     local stores = Workspace:FindFirstChild("Stores")
     local store = stores and stores:FindFirstChild("WoodRUs")
     for _, model in ipairs(store and store:GetChildren() or {}) do
         local a, b = model:FindFirstChild("BoundsA"), model:FindFirstChild("BoundsB")
         if model.Name == "Furnace" and a and b then
-            table.insert(list, (a.Position + b.Position) / 2)
+            return (a.Position + b.Position) / 2
         end
     end
-    return list
+    return nil
 end
 
 local function heaviest(model, part)
@@ -89,40 +86,12 @@ local function gone(model)
     return not model.Parent or #Trees.sections(model) == 0
 end
 
--- The player's logs beside the furnace that were not there when the sale began.
-local function scraps(mine)
-    local list = {}
-    for _, model in ipairs(Trees.mine()) do
-        local at = Trees.sections(model)[1].Position
-        if not mine.before[model] and at.Y > LOST and (at - mine.furnace).Magnitude < BESIDE then
-            table.insert(list, model)
-        end
-    end
-    return list
-end
-
--- What snapped off under the floor falls out of the world within a second or two: it goes before everything else.
-local function rescue(mine)
-    for _, model in ipairs(scraps(mine)) do
-        local part = Trees.sections(model)[1]
-        if part.Position.Y < mine.furnace.Y - UNDER and not mine.rescued[model] then
-            mine.rescued[model] = true
-            part = mine.carry.Take(model, 1)
-            if part then
-                mine.carry.Keep(heaviest(model, part), CFrame.new(mine.furnace) * LENGTHWISE, TOSS)
-            end
-            return true
-        end
-    end
-    return false
-end
-
 -- In the middle of the furnace until that piece is burnt or the game takes it back.
 local function hold(mine, part)
     local goal, since = CFrame.new(mine.furnace) * LENGTHWISE, os.clock()
     local there = (part.Position - mine.furnace).Magnitude < 40 or mine.carry.Fly(part, goal, HOLD)
     while there and mine.going and os.clock() - since < BURN do
-        there = mine.carry.Keep(part, goal, HOLD) -- not broken off for what falls: that lost less wood, but took twice as long (live)
+        there = mine.carry.Keep(part, goal, HOLD)
     end
 end
 
@@ -138,6 +107,18 @@ local function sell(mine, model)
         end
     end
     return gone(model)
+end
+
+-- The player's logs beside the furnace that were not there when the sale began.
+local function scraps(mine)
+    local list = {}
+    for _, model in ipairs(Trees.mine()) do
+        local at = Trees.sections(model)[1].Position
+        if not mine.before[model] and at.Y > LOST and (at - mine.furnace).Magnitude < BESIDE then
+            table.insert(list, model)
+        end
+    end
+    return list
 end
 
 local function sweep(mine)
@@ -157,16 +138,13 @@ local function sweep(mine)
         if not waiting then
             break
         end
-        if rescue(mine) then
-            continue
-        elseif best then
+        if best then
             mine.carry.Travel(CFrame.new(mine.furnace + Vector3.new(0, OVER, 0)))
             local twigs = #Trees.sections(best) <= TWIGS
             local part = mine.carry.Take(best, TRIES)
             if part and twigs then
-                lane += 1 -- one furnace after the other, side by side in each: crowded they push each other out at the front
-                local into = mine.furnaces[lane % #mine.furnaces + 1]
-                mine.carry.Keep(part, CFrame.new(into + Vector3.new(LANES[lane // #mine.furnaces % #LANES + 1], FLOOR, DEEP)) * LENGTHWISE, TOSS)
+                lane = lane % #LANES + 1
+                mine.carry.Keep(part, CFrame.new(mine.furnace + Vector3.new(LANES[lane], FLOOR, 0)) * LENGTHWISE, TOSS)
             elseif part then
                 hold(mine, heaviest(best, part))
             else
@@ -206,14 +184,14 @@ function WoodSeller.start(models)
             table.insert(list, model)
         end
     end
-    local furnaces = WoodSeller.furnaces()
+    local furnace = WoodSeller.furnace()
     if run then
         return false, "Still selling"
     elseif #list == 0 then
         return false, "Select a tree first"
     elseif Config.get("opener.enabled") then
         return false, "Switch the Gift Opener off first, both need your character"
-    elseif #furnaces == 0 then
+    elseif not furnace then
         return false, "The wood dropoff is not there"
     end
     Config.set("fly.enabled", false)
@@ -227,7 +205,7 @@ function WoodSeller.start(models)
     end)
     local money = Stats.money() or 0
     local state = { text = "Selling trees", doing = "Getting ready", done = 0, total = #list, spent = 0 }
-    local mine = { going = true, body = body, models = list, state = state, left = 0, furnace = furnaces[1], furnaces = furnaces, before = {}, rescued = {} }
+    local mine = { going = true, body = body, models = list, state = state, left = 0, furnace = furnace, before = {} }
     for _, model in ipairs(Trees.mine()) do
         mine.before[model] = true
     end

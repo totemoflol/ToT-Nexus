@@ -46,6 +46,7 @@ local VersionWatch = require("Loading/VersionWatch")
 local Water = require("Features/Water")
 local WoodPanel = require("UI/WoodPanel")
 local WoodSeller = require("Features/WoodSeller")
+local WoodWorker = require("Features/WoodWorker")
 local Woodcutter = require("Features/Woodcutter")
 local World = require("Features/World")
 
@@ -130,6 +131,8 @@ return function(launcher)
             return "your trees are here"
         elseif WoodSeller.running() then
             return "your trees are sold"
+        elseif WoodWorker.running() then
+            return "your wood is cut"
         elseif (Config.get("items.select") and (Selection.count() > 0 or ArrangeView.mode) or Config.get("wood.select") and TreeSelect.count() > 0) and os.clock() - touched < SELECTED then
             return "you are done with the items you selected"
         end
@@ -171,6 +174,7 @@ return function(launcher)
         Organiser.unload()
         Woodcutter.unload()
         WoodSeller.unload()
+        WoodWorker.unload()
         TreeSelect.unload()
         Selection.unload()
         Cashier.stop()
@@ -302,6 +306,10 @@ return function(launcher)
     WoodSeller.OnEnd = function(state, text)
         window:Notify("Wood", ("%d of %d sold for $%s%s"):format(state.done, state.total, Shop.commas(state.spent), text ~= "Done" and ". " .. text or ""), 7)
     end
+    WoodWorker.OnEnd = function(state, text)
+        local did = state.mode == "Dismember" and "%d cuts made" or "%d pieces sawn into planks"
+        window:Notify("Wood", did:format(state.done) .. (text ~= "Done" and ". " .. text or ""), 7)
+    end
     Organiser.OnEnd = function(state, text)
         window:Notify("Items", text == "Done" and state.done .. " in place" or text, 5)
     end
@@ -351,6 +359,7 @@ return function(launcher)
         Selection = Selection,
         Woodcutter = Woodcutter,
         WoodSeller = WoodSeller,
+        WoodWorker = WoodWorker,
         TreeSelect = TreeSelect,
         Opener = Opener,
         Stats = Stats,

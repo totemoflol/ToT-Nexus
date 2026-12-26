@@ -1,0 +1,354 @@
+--[[
+    Features/WoodWorker.lua
+    Dismembers cut trees at their joints, puts pieces into a sawmill, or both. The real character does it, the player walks on as a phantom.
+
+        WoodWorker.start(models, mode, mill) -> true, or false and why      mode: "Dismember", "Saw", "Both"; mill: one of Game/Sawmills
+        WoodWorker.running()    WoodWorker.stop()    WoodWorker.state = { text, doing, done, total, mode }
+        WoodWorker.OnEnd = function(state, text)     WoodWorker.unload()
+
+    A branch is cut off at its lower end, where it hangs on another piece; that leaves a stub of 0.3 studs on the other one (the game cuts no lower). What
+    is longer than the sawmill takes is cut to length. With "Both" the joints are cut while the mill is busy. The axe swings at its own pace and damage.
+    Seen live 2026-12-26: an Elm of 13 pieces in 23 s with the Many Axe (one swing a joint), a piece takes 2 to 7 s in the Fair Sawmill.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Phantom = require("Features/Phantom")
+local Sawmills = require("Game/Sawmills")
+local TreeSelect = require("Features/TreeSelect")
+local Trees = require("Game/Trees")
+local WoodCarry = require("Features/WoodCarry")
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local STUB = 0.5 -- studs: shorter is what a cut left behind
+local SPARE = 0.3 -- studs shorter than the sawmill allows
+local OVER = 7 -- studs over the joint
+local ARRIVE = 0.12 -- s until the server knows that the character is there
+local DRAW = 0.25 -- s until a drawn axe cuts
+local SETTLE = 0.1 -- s until the cut off piece is there
+local LONGEST = 40 -- s for one joint
+local AROUND = 60 -- studs round a cut where its pieces lie
+local HOLD = 0.25 -- s a piece is held on the rollers
+local GRACE, SLOW = 10, 0.6 -- s that a piece may take in the mill, and more for each cubic stud
+local HURT = 40 -- health
+
+local WoodWorker = { state = { text = "", doing = "", done = 0, total = 0 } }
+local TITLES = { Dismember = "Dismembering", Saw = "Sawing", Both = "Dismembering and sawing" }
+local run = nil
+
+function WoodWorker.running()
+    return run ~= nil
+end
+
+function WoodWorker.stop()
+    if run then
+        run.going = false
+        run.state.text, run.state.doing = "Stopping", "On my way back"
+    end
+end
+
+local function going(mine)
+    return mine.going and mine.body.Alive()
+end
+
+local function pieces(model)
+    local list = {}
+    for _, part in ipairs(Trees.sections(model)) do
+        if part.Size.Y > STUB then
+            table.insert(list, part)
+        end
+    end
+    return list
+end
+
+-- The next cut on that tree: a piece and the height on it, or nil when there is none left.
+local function cutOf(mine, model)
+    local list, byId = pieces(model), {}
+    for _, part in ipairs(Trees.sections(model)) do
+        byId[part.ID.Value] = part
+    end
+    for _, part in ipairs(list) do
+        local parent = byId[part.ParentID.Value]
+        if parent and parent ~= part and parent.Size.Y > STUB then
+            return part, nil
+        end
+    end
+    for _, part in ipairs(list) do
+        if mine.length and part.Size.Y > mine.length then
+            return part, math.min(mine.length - SPARE, part.Size.Y / 2)
+        end
+    end
+    return nil
+end
+
+local function human()
+    local character = Players.LocalPlayer.Character
+    return character and character:FindFirstChildOfClass("Humanoid")
+end
+
+local function putAway(mine)
+    if mine.drawn then -- an axe that stays in the hand while wood is carried cuts nothing any more
+        human():UnequipTools()
+        mine.drawn = false
+    end
+end
+
+local function adopt(mine, at)
+    for _, model in ipairs(Trees.mine()) do
+        if not mine.known[model] and (Trees.sections(model)[1].Position - at).Magnitude < AROUND then
+            mine.known[model] = true
+            table.insert(mine.family, model)
+        end
+    end
+end
+
+local function nextCut(mine)
+    for _, model in ipairs(mine.family) do
+        if model.Parent and not mine.stuck[model] then
+            local part, height = cutOf(mine, model)
+            if part then
+                return model, part, height
+            end
+        end
+    end
+    return nil
+end
+
+local function chop(mine, model, part, height)
+    local state = mine.state
+    state.doing = height and "Cutting to length" or "Cutting at the joints"
+    local foot = (part.CFrame * CFrame.new(0, (height or 0) - part.Size.Y / 2, 0)).Position
+    mine.carry.Travel(CFrame.new(foot + Vector3.new(0, OVER, 0)))
+    local long, began = part.Size.Y, os.clock()
+    while going(mine) and os.clock() - began < LONGEST do
+        local axe = Trees.axe(Trees.nameOf(model))
+        if not axe then
+            mine.going, mine.why = false, "You have no axe with you"
+            return
+        elseif axe.tool.Parent ~= Players.LocalPlayer.Character then
+            human():EquipTool(axe.tool)
+            mine.drawn = true
+            task.wait(DRAW)
+        end
+        task.wait(math.max(ARRIVE, mine.swung - os.clock()))
+        if not going(mine) or not part.Parent then
+            return
+        end
+        Trees.cut({ model = model, section = part }, axe, height)
+        mine.swung = os.clock() + axe.cooldown
+        repeat
+            RunService.Heartbeat:Wait()
+            if not part.Parent or part.Parent ~= model or part.Size.Y < long - 0.1 then
+                mine.cuts += 1
+                task.wait(SETTLE)
+                adopt(mine, foot)
+                return
+            elseif human().Health < HURT then
+                mine.going, mine.why = false, "It hurts there, so I came back"
+                return
+            end
+        until os.clock() >= mine.swung or not going(mine)
+    end
+    mine.stuck[model] = true
+end
+
+-- Whether the mill takes that log as it is; else why not.
+local function fits(mine, model)
+    local list = pieces(model)
+    if #list ~= 1 then
+        return nil, "branches"
+    elseif list[1].Size.Y > mine.mill.length then
+        return nil, "long"
+    elseif list[1].Size.X > mine.mill.thick then
+        return nil, "thick"
+    end
+    return list[1]
+end
+
+local function busy(mine)
+    local now = mine.inside
+    if now and (not now.part.Parent or not now.model.Parent) then
+        mine.inside, mine.sawn, mine.blocked = nil, mine.sawn + 1, 0
+    elseif now and os.clock() > now.over then -- it lies there or fell off
+        mine.inside, mine.blocked = nil, mine.blocked + 1
+        mine.skipped[now.model] = "stuck"
+    end
+    if mine.blocked >= 2 then
+        mine.going, mine.why = false, "The sawmill is blocked"
+    end
+    return mine.inside ~= nil
+end
+
+local function feed(mine)
+    for _, model in ipairs(mine.family) do
+        if model.Parent and not mine.skipped[model] then
+            local part, why = fits(mine, model)
+            if part then
+                mine.state.doing = "Into the sawmill"
+                putAway(mine)
+                if mine.carry.Take(model) then
+                    local size = part.Size
+                    if mine.carry.Fly(part, Sawmills.entry(mine.mill, part), HOLD) or not part.Parent then
+                        mine.inside = { model = model, part = part, over = os.clock() + GRACE + size.X * size.Y * size.Z * SLOW }
+                        return true
+                    end
+                end
+                mine.skipped[model] = "stuck"
+            elseif why == "thick" or mine.mode == "Saw" or mine.stuck[model] then
+                mine.skipped[model] = why
+            end
+        end
+    end
+    return false
+end
+
+local function count(mine)
+    local state, joints, whole = mine.state, 0, 0
+    for _, model in ipairs(mine.family) do
+        if model.Parent then
+            local list = pieces(model)
+            joints += #list - 1
+            whole += #list
+            for _, part in ipairs(list) do
+                if mine.length and part.Size.Y > mine.length then
+                    joints += 1
+                    whole += 1
+                end
+            end
+        end
+    end
+    if mine.mode == "Dismember" then
+        state.done, state.total = mine.cuts, mine.cuts + joints
+    else
+        local left = 0
+        for model in pairs(mine.skipped) do
+            left += model.Parent and #pieces(model) or 0
+        end
+        state.done, state.total = mine.sawn, math.max(mine.sawn + whole - left, 1)
+    end
+end
+
+local function work(mine)
+    local cuts, saws = mine.mode ~= "Saw", mine.mode ~= "Dismember"
+    while going(mine) do
+        local sawing = saws and busy(mine)
+        count(mine)
+        if not going(mine) then
+            break
+        elseif not (saws and not sawing and feed(mine)) then
+            local model, part, height
+            if cuts then
+                model, part, height = nextCut(mine)
+            end
+            if model then
+                chop(mine, model, part, height)
+            elseif mine.inside then
+                mine.state.doing = "The sawmill is working"
+                task.wait(0.05)
+            elseif not sawing then
+                break
+            end
+        end
+    end
+    count(mine)
+end
+
+local REASONS = {
+    { "branches", "%d still have branches, dismember them first" },
+    { "long", "%d too long for this sawmill" },
+    { "thick", "%d too thick for this sawmill" },
+    { "stuck", "%d would not go in" },
+}
+
+local function rest(mine)
+    local list = {}
+    for _, reason in ipairs(REASONS) do
+        local number = 0
+        for _, why in pairs(mine.skipped) do
+            number += why == reason[1] and 1 or 0
+        end
+        if number > 0 then
+            table.insert(list, (reason[2]):format(number))
+        end
+    end
+    return #list > 0 and table.concat(list, ", ") or nil
+end
+
+function WoodWorker.start(models, mode, mill)
+    local list = {}
+    for _, model in ipairs(models) do
+        if model.Parent and Trees.isMine(model) then
+            table.insert(list, model)
+        end
+    end
+    if run then
+        return false, "Still working"
+    elseif #list == 0 then
+        return false, "Select a tree first"
+    elseif mode ~= "Dismember" and not mill then
+        return false, "You have no sawmill"
+    elseif mode ~= "Saw" and not Trees.axe(Trees.nameOf(list[1])) then
+        return false, "You have no axe with you"
+    elseif Config.get("opener.enabled") then
+        return false, "Switch the Gift Opener off first, both need your character"
+    end
+    Config.set("fly.enabled", false)
+    local body, why = Phantom.start()
+    if not body then
+        return false, why == "Get out of the vehicle first, or switch Truck Buy on" and "Get out of the vehicle first" or why
+    end
+    local state = { text = TITLES[mode], doing = "Getting ready", done = 0, total = 0, mode = mode }
+    local mine = {
+        going = true, body = body, mode = mode, mill = mill, state = state, family = list, known = {}, stuck = {}, skipped = {},
+        length = mill and mill.length, cuts = 0, sawn = 0, swung = 0, blocked = 0,
+    }
+    for _, model in ipairs(Trees.mine()) do
+        mine.known[model] = true
+    end
+    mine.carry = WoodCarry.new(body, function()
+        return going(mine)
+    end)
+    run, WoodWorker.state = mine, state
+    count(mine)
+    task.spawn(function()
+        local ok, wrong = xpcall(work, debug.traceback, mine)
+        if not ok then
+            Logger.error("Wood: " .. tostring(wrong))
+        end
+        local alive = body.Alive()
+        if alive then
+            putAway(mine)
+            mine.carry.Travel(body.Home)
+        end
+        body.Stop()
+        run = nil
+        local left = {}
+        for _, model in ipairs(mine.family) do
+            if model.Parent and #Trees.sections(model) > 0 then
+                table.insert(left, model)
+            end
+        end
+        TreeSelect.add(left) -- the pieces are what the next press is about
+        local result = not ok and "Something went wrong, see the log" or not alive and "Your character died" or mine.why or not mine.going and "Stopped"
+            or rest(mine) or "Done"
+        state.text, state.doing = result, result
+        if WoodWorker.OnEnd then
+            WoodWorker.OnEnd(state, result)
+        end
+    end)
+    return true
+end
+
+function WoodWorker.unload()
+    WoodWorker.OnEnd = nil
+    if run then
+        run.going = false
+        run.body.Stop()
+    end
+end
+
+return WoodWorker

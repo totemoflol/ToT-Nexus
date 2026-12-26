@@ -65,6 +65,7 @@ local DEFAULTS = {
     ["wood.select"] = false, -- choosing trees to sell; off at every start
     ["wood.mode"] = "Single", -- Single, Group
     ["wood.panelplace"] = {},
+    ["wood.mill"] = "", -- title of the sawmill; "": the first
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)

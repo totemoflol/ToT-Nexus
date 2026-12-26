@@ -7,7 +7,7 @@
         Trees.sections(model) -> parts          Trees.lowest(model) -> the piece with ID 1
         Trees.box(model, section) -> size, middle       the box round all of its wood, in the frame of that piece
         Trees.axe(name) -> { tool, damage, cooldown, title } or nil     the player's axe that cuts this kind fastest
-        Trees.cut(tree, axe)            one swing, as the game's own axe sends it
+        Trees.cut(tree, axe, height)    one swing, as the game's own axe sends it; without a height as low as the game allows
         Trees.logs() -> the folder where cut wood lies
         Trees.mine() -> the player's own logs in it      Trees.isMine(model)     Trees.nameOf(model) -> "Oak"
 
@@ -179,7 +179,7 @@ function Trees.cutHeight()
     return LOWEST_CUT
 end
 
-function Trees.cut(tree, axe)
+function Trees.cut(tree, axe, height)
     local ping = 0.05
     pcall(function()
         ping = Players.LocalPlayer:GetNetworkPing()
@@ -187,7 +187,7 @@ function Trees.cut(tree, axe)
     ReplicatedStorage.Interaction.RemoteProxy:FireServer(tree.model.CutEvent, {
         sectionId = tree.section.ID.Value,
         faceVector = Vector3.new(1, 0, 0),
-        height = LOWEST_CUT,
+        height = height or LOWEST_CUT,
         hitPoints = axe.damage,
         cooldown = 0.65 * axe.cooldown - ping,
         cuttingClass = "Axe",

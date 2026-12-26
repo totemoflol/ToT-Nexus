@@ -1,6 +1,7 @@
 --[[
     UI/WoodPanel.lua
-    The small panel on the screen while trees are chosen to sell (Wood tab): Single / Group, Sell, Deselect; while they are sold Stop.
+    The small panel on the screen while trees are chosen to sell (Wood tab): Single / Group, Sell, Deselect, and Dismember / Saw / Both for the sawmill; while something
+    runs Stop.
 
         WoodPanel.build(window)
 ]]
@@ -8,16 +9,26 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Config = require("Configuration/ConfigManager")
+local Sawmills = require("Game/Sawmills")
 local ScreenPanel = require("UI/ScreenPanel")
 local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local TreeSelect = require("Features/TreeSelect")
 local WoodSeller = require("Features/WoodSeller")
+local WoodWorker = require("Features/WoodWorker")
 
 local WoodPanel = { MODES = { "Single", "Group" } }
 
 function WoodPanel.sell(window)
     local ok, why = WoodSeller.start(TreeSelect.list())
+    if not ok then
+        window:Notify("Wood", why, 4)
+    end
+end
+
+function WoodPanel.work(window, mode)
+    local mill = Sawmills.find(Config.get("wood.mill"))
+    local ok, why = WoodWorker.start(TreeSelect.list(), mode, mill)
     if not ok then
         window:Notify("Wood", why, 4)
     end
@@ -47,10 +58,25 @@ function WoodPanel.build(window)
         end },
         { name = "Deselect", text = "Deselect All", tapped = TreeSelect.clear },
     })
-    panel.Row(panel.Page("Selling"), { { name = "Stop", text = "Stop", kind = "primary", tapped = WoodSeller.stop } })
+    panel.Row(choosing, {
+        { name = "Dismember", text = "Dismember", share = 1.25, tapped = function()
+            WoodPanel.work(window, "Dismember")
+        end },
+        { name = "Saw", text = "Saw", tapped = function()
+            WoodPanel.work(window, "Saw")
+        end },
+        { name = "Both", text = "Both", tapped = function()
+            WoodPanel.work(window, "Both")
+        end },
+    })
+    panel.Row(panel.Page("Selling"), { { name = "Stop", text = "Stop", kind = "primary", tapped = function()
+        WoodSeller.stop()
+        WoodWorker.stop()
+    end } })
 
     local function refresh()
-        local selling = WoodSeller.running()
+        local selling = WoodSeller.running() or WoodWorker.running()
+        local state = WoodWorker.running() and WoodWorker.state or WoodSeller.state
         panel.Frame.Visible = (Config.get("wood.select") or selling) and not window.Visible
         if not panel.Frame.Visible then
             return
@@ -58,7 +84,7 @@ function WoodPanel.build(window)
         panel.Show(selling and "Selling" or "Choose")
         panel.Cross.Visible = not selling
         local count = TreeSelect.count()
-        panel.Title.Text = selling and ("%s  %d / %d"):format(WoodSeller.state.text, WoodSeller.state.done, WoodSeller.state.total)
+        panel.Title.Text = selling and ("%s  %d / %d"):format(state.text, state.done, state.total)
             or count == 0 and "Press your cut trees" or count == 1 and "1 tree selected" or count .. " trees selected"
     end
     local links = { Config.watch("wood.mode", function()

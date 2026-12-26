@@ -21,6 +21,7 @@ local Organiser = require("Features/Organiser")
 local Selection = require("Features/Selection")
 local TreeSelect = require("Features/TreeSelect")
 local WoodSeller = require("Features/WoodSeller")
+local WoodWorker = require("Features/WoodWorker")
 local Woodcutter = require("Features/Woodcutter")
 
 local ON = { -- setting -> its name while nothing else is going on
@@ -41,11 +42,12 @@ local DID = {
     [Organiser] = { "item", "moved" },
     [Woodcutter] = { "tree", "brought" },
     [WoodSeller] = { "tree", "sold" },
+    [WoodWorker] = { "piece", "cut" },
 }
 
 function Activity.job()
     return AutoBuy.running() and AutoBuy or Organiser.running() and Organiser or Woodcutter.running() and Woodcutter
-        or WoodSeller.running() and WoodSeller or nil
+        or WoodSeller.running() and WoodSeller or WoodWorker.running() and WoodWorker or nil
 end
 
 function Activity.ended(job)
@@ -86,8 +88,8 @@ function Activity.now()
         what, more = ("Buying %d / %d"):format(AutoBuy.state.done, AutoBuy.state.total), AutoBuy.state.doing or AutoBuy.state.text
     elseif Organiser.running() then
         what, more = ("Moving %d / %d"):format(Organiser.state.done, Organiser.state.total), Organiser.state.text
-    elseif Woodcutter.running() or WoodSeller.running() then
-        local state = Woodcutter.running() and Woodcutter.state or WoodSeller.state
+    elseif Woodcutter.running() or WoodSeller.running() or WoodWorker.running() then
+        local state = Activity.job().state
         what, more = ("%s %d / %d"):format(state.text, state.done, state.total), state.doing
     elseif ExpandView.isOpen() then
         what, more = "Expanding land", "Press a square"

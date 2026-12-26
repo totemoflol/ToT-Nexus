@@ -74,6 +74,9 @@ local last = -9
 local carried = nil
 SIM.invoke.RemoteProxy = function(event, cut)
     local model = event and event.Parent
+    if model and model.Parent == logs then
+        return SIM.joint(model, cut)
+    end
     if not (model and health[model]) or taken[model] then
         return
     end
@@ -107,6 +110,7 @@ SIM.invoke.RemoteProxy = function(event, cut)
         local log = mk("Model", { Name = "Loose_" .. model.TreeClass.Value })
         mk("StringValue", { Name = "TreeClass", Value = model.TreeClass.Value }, log)
         mk("ObjectValue", { Name = "Owner", Value = SIM.player }, log)
+        mk("BindableEvent", { Name = "CutEvent" }, log)
         for _, part in ipairs(model:GetChildren()) do
             if part:IsA("BasePart") then
                 section(log, part.ID.Value, part.ParentID.Value, part.Size, part.CFrame)
@@ -334,7 +338,7 @@ local function trade()
     SIM.run(0.2)
     SIM.check("Deselect All", select.count() == 0)
     press(b)
-    local before, pieces = money.Value, #a:GetChildren() + #b:GetChildren() - 4
+    local before, pieces = money.Value, #a:GetChildren() + #b:GetChildren() - 6
     SIM.press(panel.Choose.Sell, TOUCH)
     SIM.run(0.5)
     SIM.check("selling, with a Stop: " .. panel.Title.Text, hub.WoodSeller.running() and panel.Selling.Visible and workspace:FindFirstChild("ToTPhantom") ~= nil)
@@ -363,6 +367,196 @@ local function trade()
     SIM.run(1)
 end
 trade()
+
+-- dismembering and the sawmill
+local function lumber()
+    local made, joints, wrong = 0, 0, 0
+    local function log(from, list)
+        local model = mk("Model", { Name = from.Name })
+        mk("StringValue", { Name = "TreeClass", Value = from.TreeClass.Value }, model)
+        mk("ObjectValue", { Name = "Owner", Value = SIM.player }, model)
+        mk("BindableEvent", { Name = "CutEvent" }, model)
+        for _, part in ipairs(list) do
+            part.Parent = model
+        end
+        model.Parent = logs
+        return model
+    end
+    function SIM.joint(model, cut) -- one hit is enough; the piece keeps its lower end, what is over the cut comes off with all that hangs on it
+        local numbers = AXES[cut.tool.ToolName.Value]
+        if cut.tool.Parent ~= SIM.player.Character or carried == cut.tool then
+            wrong += 1
+            return
+        end
+        if os.clock() - last < numbers.SwingCooldown - 0.05 then
+            count.fast += 1
+        end
+        last = os.clock()
+        local byId, hit = {}, nil
+        for _, part in ipairs(model:GetChildren()) do
+            if part:IsA("BasePart") then
+                byId[part.ID.Value] = part
+                hit = part.ID.Value == cut.sectionId and part or hit
+            end
+        end
+        if not hit or cut.height < 0.3 or (root.Position - (hit.CFrame * CFrame.new(0, cut.height - hit.Size.Y / 2, 0)).Position).Magnitude > numbers.Range then
+            wrong += 1
+            return
+        end
+        joints += 1
+        task.delay(0.05, function()
+            local long, frame = hit.Size.Y, hit.CFrame
+            local upper = section(model, hit.ID.Value, hit.ParentID.Value, Vector3.new(hit.Size.X, long - cut.height, hit.Size.Z), frame * CFrame.new(0, cut.height / 2, 0))
+            hit.Size = Vector3.new(hit.Size.X, cut.height, hit.Size.Z)
+            hit.CFrame = frame * CFrame.new(0, (cut.height - long) / 2, 0)
+            local off = { upper }
+            for id, part in pairs(byId) do
+                local above = part.ParentID.Value
+                while byId[above] and above ~= hit.ID.Value do
+                    above = byId[above].ParentID.Value
+                end
+                if part ~= hit and above == hit.ID.Value then
+                    table.insert(off, part)
+                end
+            end
+            log(model, off)
+        end)
+    end
+    local function mill(id, at, length, thick)
+        local model = mk("Model", { Name = id })
+        mk("StringValue", { Name = "ItemName", Value = id }, model)
+        mk("StringValue", { Name = "Type", Value = "Structure" }, model)
+        mk("ObjectValue", { Name = "Owner", Value = SIM.player }, model)
+        local main = mk("Part", { Name = "Main", Size = Vector3.new(16, 0.2, 8), Position = at, Anchored = true }, model)
+        local gui = mk("SurfaceGui", {}, mk("Part", { Name = "Info", Position = at, Anchored = true }, model))
+        mk("TextLabel", { Name = "MaxLength", Text = tostring(length) }, gui)
+        mk("TextLabel", { Name = "MaxThick", Text = tostring(thick) }, gui)
+        local rollers = mk("Model", { Name = "Conveyor" }, model)
+        for x = -7.7, 7.8, 0.5 do
+            mk("Part", { Name = "Conveyor", Size = Vector3.new(0.4, 6.4, 0.4), Position = at + Vector3.new(x, 1.7, 0), Anchored = true }, rollers)
+        end
+        model.Parent = workspace.PlayerModels
+        mk("StringValue", { Name = "ItemName", Value = id == "Sawmill2" and "Fair Sawmill" or "Sawmax 02" }, mk("Folder", { Name = id }, info))
+        local inside, since = nil, 0
+        task.spawn(function()
+            while model.Parent do
+                task.wait(0.1)
+                for _, piece in ipairs(logs:GetChildren()) do
+                    local real, number = nil, 0
+                    for _, part in ipairs(piece:GetChildren()) do
+                        if part:IsA("BasePart") and part.Size.Y > 0.5 then
+                            real, number = part, number + 1
+                        end
+                    end
+                    local off = real and real.Position - main.Position
+                    if off and math.abs(off.X) < 7 and math.abs(off.Z) < 2 and math.abs(off.Y) < 5 then
+                        if inside ~= piece then
+                            wrong += inside and inside.Parent and 1 or 0
+                            inside, since = piece, os.clock()
+                        elseif os.clock() - since > 2 then
+                            if number == 1 and real.Size.Y <= length and real.Size.X <= thick and math.abs(real.CFrame.UpVector.X) > 0.99 then
+                                made += 1
+                                piece:Destroy()
+                            else
+                                wrong += 1
+                            end
+                            inside = nil
+                        end
+                    end
+                end
+            end
+        end)
+        return model
+    end
+    mill("Sawmill4", Vector3.new(-200, 0, 60), 10, 2.6)
+    mill("Sawmill2", Vector3.new(-200, 0, 100), 10, 1.6)
+    local function cutTree(at) -- a trunk of 14 studs with three branches, one of them with two twigs
+        local model = mk("Model", { Name = "Loose_Oak" })
+        mk("StringValue", { Name = "TreeClass", Value = "Oak" }, model)
+        mk("ObjectValue", { Name = "Owner", Value = SIM.player }, model)
+        mk("BindableEvent", { Name = "CutEvent" }, model)
+        section(model, 1, -1, Vector3.new(2, 14, 2), CFrame.new(at) * CFrame.Angles(0, 0, math.pi / 2))
+        for index = 2, 4 do
+            section(model, index, 1, Vector3.new(1.2, 8, 1.2), CFrame.new(at + Vector3.new(-11, 0, (index - 3) * 5)) * CFrame.Angles(0, 0, math.pi / 2))
+        end
+        for index = 5, 6 do
+            section(model, index, 3, Vector3.new(0.8, 6, 0.8), CFrame.new(at + Vector3.new(-18, 0, (index - 5.5) * 5)) * CFrame.Angles(0, 0, math.pi / 2))
+        end
+        model.Parent = logs
+        return model
+    end
+    local function own()
+        local real, most, long = 0, 0, 0
+        for _, model in ipairs(logs:GetChildren()) do
+            if model.Owner.Value == SIM.player then
+                local here = 0
+                for _, part in ipairs(model:GetChildren()) do
+                    if part:IsA("BasePart") and part.Size.Y > 0.5 then
+                        here += 1
+                        long = math.max(long, part.Size.Y)
+                    end
+                end
+                real += here
+                most = math.max(most, here)
+            end
+        end
+        return real, most, long
+    end
+    local function wait()
+        local began = os.clock()
+        SIM.runUntil(function()
+            return not hub.WoodWorker.running()
+        end, 90)
+        return os.clock() - began
+    end
+    for _, model in ipairs(logs:GetChildren()) do
+        if model.Owner.Value == SIM.player then
+            model:Destroy()
+        end
+    end
+    SIM.run(5)
+    SIM.check("both sawmills are offered, one is chosen: " .. hub.Config.get("wood.mill"), hub.Config.get("wood.mill") == "Fair Sawmill" and label("Takes pieces up to 10 long and 1.6 thick") ~= nil)
+    if PICTURE then
+        SIM.snap("sawmill")
+    end
+    hub.TreeSelect.add({ cutTree(Vector3.new(60, 2, 0)) })
+    set("wood.select", true)
+    SIM.run(0.4)
+    local panel = hub.Window.Hud:FindFirstChild("WoodPanel", true)
+    if PICTURE then
+        SIM.snap("woodpanel")
+    end
+    SIM.press(panel.Choose.Saw, TOUCH)
+    SIM.run(1)
+    wait()
+    SIM.check("a whole tree does not go into the sawmill: " .. hub.WoodWorker.state.text, made == 0 and hub.WoodWorker.state.text:find("branches") ~= nil and (own()) == 6)
+    SIM.press(panel.Choose.Dismember, TOUCH)
+    SIM.run(1)
+    SIM.check("dismembering, with a Stop: " .. panel.Title.Text, panel.Selling.Visible and hub.WoodWorker.running())
+    local took = wait()
+    local real, most, long = own()
+    SIM.check(("dismembered in %.1f s: %d cuts, %d pieces, %d together at most, %.1f long at most; %s"):format(took, joints, real, most, long, hub.WoodWorker.state.text),
+        joints == 6 and real == 7 and most == 1 and long <= 10 and hub.WoodWorker.state.text == "Done" and hub.WoodWorker.state.done == 6)
+    SIM.check("its pieces are selected (" .. hub.TreeSelect.count() .. ")", hub.TreeSelect.count() == 7)
+    SIM.press(panel.Choose.Saw, TOUCH)
+    SIM.run(0.5)
+    took = wait()
+    SIM.check(("sawn in %.1f s: %d pieces, the trunk stays: %s"):format(took, made, hub.WoodWorker.state.text), made == 5 and (own()) == 2 and hub.WoodWorker.state.text:find("2 too thick") ~= nil)
+    set("wood.mill", "Sawmax 02")
+    hub.TreeSelect.add({ cutTree(Vector3.new(60, 2, 0)) })
+    SIM.press(panel.Choose.Both, TOUCH)
+    SIM.run(0.5)
+    took = wait()
+    SIM.check(("both at once in %.1f s: %d pieces, %s"):format(took, made, hub.WoodWorker.state.text), made == 14 and (own()) == 0 and hub.WoodWorker.state.text == "Done" and hub.WoodWorker.state.done == 9)
+    SIM.check("nothing wrong on the way (" .. wrong .. "), never faster than the axe (" .. count.fast .. ")", wrong == 0 and count.fast == 0)
+    SIM.run(1.5) -- here the two bodies stand on each other for a moment
+    SIM.check("the character is back at " .. tostring(root.Position) .. ", in its hands " .. tostring(SIM.player.Character:FindFirstChildOfClass("Tool")), (root.Position - Vector3.new(0, 3, 0)).Magnitude < 4 and not SIM.player.Character:FindFirstChildOfClass("Tool"))
+    set("wood.select", false)
+    hub.Window:SetVisible(true)
+    tab:Select()
+    SIM.run(1)
+end
+lumber()
 
 -- stopping, and too little room
 set("wood.tree", "Gold")

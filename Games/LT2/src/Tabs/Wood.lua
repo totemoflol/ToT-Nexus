@@ -1,8 +1,8 @@
 --[[
     Tabs/Wood.lua
     left   Trees: which kind, a small turning picture of it, how many stand in the game and which axe cuts them; how many to get, Get Tree / Stop, a bar
-    right  Sell Trees: Select Trees (single or a whole kind, UI/WoodPanel.lua on the screen), Sell Selected / Stop, a bar. There is room left on purpose
-           (owner: more comes there)
+    right  Cut Trees: Select Trees (single or a whole kind, UI/WoodPanel.lua on the screen), Sell Selected / Stop, a bar
+           Sawmill: which one, Dismember, Saw Into Planks, Dismember And Saw, a bar; all of them for the selected trees
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -12,10 +12,12 @@ local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
 local Trees = require("Game/Trees")
 local TreeView = require("UI/TreeView")
+local Sawmills = require("Game/Sawmills")
 local Shop = require("Game/Shop")
 local TreeSelect = require("Features/TreeSelect")
 local WoodPanel = require("UI/WoodPanel")
 local WoodSeller = require("Features/WoodSeller")
+local WoodWorker = require("Features/WoodWorker")
 local Woodcutter = require("Features/Woodcutter")
 
 local MOST = 20
@@ -49,7 +51,7 @@ return function(window)
     })
     local bar = Bar.new(card.Box, Create.nextOrder(), 60)
 
-    local shop = tab:AddCard("Sell Trees", true)
+    local shop = tab:AddCard("Cut Trees", true)
     shop:AddSwitch({
         Text = "Select Trees",
         Flag = "wood.select",
@@ -72,6 +74,60 @@ return function(window)
     })
     shop:AddButton({ Text = "Deselect All", Callback = TreeSelect.clear })
     local income = Bar.new(shop.Box, Create.nextOrder(), 90)
+
+    local mills = tab:AddCard("Sawmill", true)
+    local NONE = "You have no sawmill"
+    local which = mills:AddDropdown({ Text = "Sawmill", Flag = "wood.mill", Options = { NONE }, Wide = true })
+    local limits = mills:AddLabel({ Text = "", Sub = true })
+    local doing = {}
+    for _, entry in ipairs({
+        { "Dismember", "Dismember", "Cuts the selected trees apart at their joints, one straight piece for each branch, and to the length your sawmill takes. The pieces stay where they fall and stay selected" },
+        { "Saw", "Saw Into Planks", "Puts the selected pieces into the sawmill, one after the other. Whole trees do not go in: dismember them first" },
+        { "Both", "Dismember And Saw", "Both in one go: cuts the selected trees apart and feeds the sawmill meanwhile" },
+    }) do
+        local mode, text = entry[1], entry[2]
+        doing[mode] = { text = text, button = mills:AddButton({
+            Text = text,
+            Kind = mode == "Both" and "primary" or nil,
+            Tooltip = entry[3],
+            Callback = function()
+                if WoodWorker.running() then
+                    WoodWorker.stop()
+                else
+                    WoodPanel.work(window, mode)
+                end
+            end,
+        }) }
+    end
+    local progress = Bar.new(mills.Box, Create.nextOrder(), 60)
+    local offered, asked = "", -math.huge
+    local function refreshMill()
+        if os.clock() - asked > LOOK then
+            asked = os.clock()
+            local titles = {}
+            for _, mill in ipairs(Sawmills.list()) do
+                table.insert(titles, mill.title)
+            end
+            local joined = table.concat(titles, "|")
+            if joined ~= offered then
+                offered = joined
+                which:SetOptions(#titles > 0 and titles or { NONE })
+            end
+            if #titles > 0 and not table.find(titles, Config.get("wood.mill")) then
+                Config.set("wood.mill", titles[1])
+            end
+        end
+        local mill = offered ~= "" and Sawmills.find(Config.get("wood.mill"))
+        limits:Set(mill and ("Takes pieces up to %g long and %g thick"):format(mill.length, mill.thick) or "Put one on your land, then it shows up here")
+        local running, state = WoodWorker.running(), WoodWorker.state
+        for mode, entry in pairs(doing) do
+            entry.button:SetText(running and state.mode == mode and "Stop" or entry.text)
+        end
+        progress.Frame.Visible = running or state.total > 0
+        if state.total > 0 then
+            progress:Set(running and state.doing or state.text, ("%d / %d"):format(state.done, state.total), math.min(state.done / state.total, 1), not running and state.done >= state.total)
+        end
+    end
 
     local shown, looked = nil, -math.huge
     local function look(name)
@@ -113,6 +169,7 @@ return function(window)
     end
     refresh()
     refreshSale()
+    refreshMill()
     Config.watch("wood.tree", function(name)
         if tab.Frame.Visible then
             look(name)
@@ -121,5 +178,6 @@ return function(window)
     tab:Loop("wood.state", 0.2, function()
         refresh()
         refreshSale()
+        refreshMill()
     end)
 end
