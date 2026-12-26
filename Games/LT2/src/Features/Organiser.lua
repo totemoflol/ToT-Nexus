@@ -2,8 +2,8 @@
     Features/Organiser.lua
     Puts what is selected (Features/Selection.lua) into neat rows on the ground, or into a truck.
 
-        Organiser.plan(models, wide, long) -> plan          { slots, size, pool }: rows on the ground (Game/Pack.lua)
-        Organiser.place(plan, frame) -> true, or false and why      frame: the middle of the area on the ground
+        Organiser.plan(models, wide, long) -> plan          { slots, size, pool }: rows on the ground (Game/Pack.lua); without wide and long one heap
+        Organiser.place(plan, frame, text) -> true, or false and why      frame: the middle of the area on the ground; text: what the bar says
         Organiser.load(models, vehicle) -> true, or false and why
         Organiser.running()    Organiser.stop()    Organiser.state = { text, doing, done, total }
         Organiser.OnEnd = function(state, text)
@@ -87,7 +87,12 @@ end
 
 function Organiser.plan(models, wide, long)
     local groups, pool = sortOut(models)
-    local slots, size = Pack.grid(groups, wide, long)
+    local slots, size
+    if wide then
+        slots, size = Pack.grid(groups, wide, long)
+    else
+        slots, size = Pack.heap(groups)
+    end
     return { groups = groups, pool = pool, slots = slots, size = size }
 end
 
@@ -167,10 +172,10 @@ local function start(slots, pool, text, ended)
     return true
 end
 
-function Organiser.place(plan, frame)
+function Organiser.place(plan, frame, text)
     return start(finishSlots(plan.slots, plan.groups, function()
         return frame
-    end), plan.pool, "Putting them in rows")
+    end), plan.pool, text or "Putting them in rows")
 end
 
 function Organiser.load(models, vehicle)

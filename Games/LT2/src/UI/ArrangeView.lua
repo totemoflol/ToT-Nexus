@@ -1,17 +1,20 @@
 --[[
     UI/ArrangeView.lua
-    Where the selected things go: rows on the ground as see-through ghosts, or a truck to fill (Items tab).
+    Where the selected things go, as see-through ghosts (Items tab): rows on the ground, one heap that is teleported, or a truck to fill.
 
         ArrangeView.build(window)
-        ArrangeView.grid() / .truck() -> true, or false and why     begins it; ArrangeView.cancel()
-        ArrangeView.mode            nil, "grid" or "truck"
+        ArrangeView.grid() / .teleport() / .truck() -> true, or false and why     begins it; ArrangeView.cancel()
+            teleport: with the setting items.tome the things come to the player at once, no ghosts
+        ArrangeView.mode            nil, "grid", "teleport" or "truck"
+        ArrangeView.ghosts()        true while there are ghosts to move
         ArrangeView.wider(by) / .longer(by)      1 x 2, 1 x 3 ... and from the most back to 1; settings items.wide and items.long
         ArrangeView.turn()          an eighth of a turn
-        ArrangeView.place()         puts them where the ghosts are
+        ArrangeView.nudge(offset)   moves the ghosts by that much along the ground (UI/MoveStick.lua)
+        ArrangeView.place()         "Done": puts the things where the ghosts are
         ArrangeView.info            { wide, long, high, count, free }
         ArrangeView.onChanged(fn)
 
-    With a mouse the ghosts follow it and a click places them. With a finger a press says where, and Place does it.
+    A press, with a mouse or a finger, says where; the stick moves them a little; Done does it.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -35,6 +38,8 @@ local FAR = 600 -- studs
 local START = 14 -- studs before the player
 local LOOK = 0.1 -- s
 local UNEVEN = 0.4 -- studs
+local BESIDE = 3 -- studs between the player and what comes to them
+local ROUND = { 0, 45, -45, 90, -90, 135, -135, 180 } -- degrees from straight ahead
 
 local ArrangeView = { mode = nil, info = { wide = 1, long = 1, high = 1, count = 0, free = true } }
 ArrangeView.MOST = MOST
@@ -111,8 +116,7 @@ local function paint(free)
 end
 
 -- Nothing else there, and the ground even.
-local function free()
-    local base, size = frameNow(), mine.plan.size
+local function freeAt(base, size)
     local look = OverlapParams.new()
     look.FilterDescendantsInstances = skip()
     if #Workspace:GetPartBoundsInBox(base * CFrame.new(0, size.Y / 2 + 0.35, 0), Vector3.new(size.X, math.max(size.Y - 0.3, 0.2), size.Z), look) > 0 then
@@ -120,11 +124,21 @@ local function free()
     end
     for _, corner in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do
         local hit = ground((base * CFrame.new(corner[1] * (size.X / 2 - 0.1), 0, corner[2] * (size.Z / 2 - 0.1))).Position)
-        if not hit or math.abs(hit.Position.Y - mine.at.Y) > UNEVEN then
+        if not hit or math.abs(hit.Position.Y - base.Position.Y) > UNEVEN then
             return false
         end
     end
     return true
+end
+
+local function free()
+    return freeAt(frameNow(), mine.plan.size)
+end
+
+local function move(position)
+    mine.at = position
+    show()
+    paint(free())
 end
 
 local function rebuild()
@@ -132,7 +146,8 @@ local function rebuild()
         entry.part:Destroy()
     end
     mine.ghosts = {}
-    local plan = Organiser.plan(mine.models, Config.get("items.wide"), Config.get("items.long"))
+    local asked = ArrangeView.mode == "grid"
+    local plan = Organiser.plan(mine.models, asked and Config.get("items.wide") or nil, asked and Config.get("items.long") or nil)
     mine.plan = plan
     local most = 0
     for _, group in ipairs(plan.groups) do
@@ -149,7 +164,7 @@ local function rebuild()
         table.insert(mine.ghosts, { part = ghost(plan.size, mine.folder), at = CFrame.new(0, plan.size.Y / 2, 0) })
     end
     show()
-    paint(mine.at == nil or free())
+    paint(free())
     changed()
 end
 
@@ -172,9 +187,34 @@ function ArrangeView.longer(by)
 end
 
 function ArrangeView.turn()
-    if ArrangeView.mode == "grid" then
+    if ArrangeView.ghosts() then
         mine.yaw += math.rad(45)
         show()
+        paint(free())
+    end
+end
+
+function ArrangeView.ghosts()
+    return ArrangeView.mode == "grid" or ArrangeView.mode == "teleport"
+end
+
+function ArrangeView.nudge(offset)
+    if not ArrangeView.ghosts() then
+        return
+    end
+    local wanted = mine.at + offset
+    local hit = ground(wanted)
+    mine.at = hit and hit.Position or wanted
+    show()
+    if os.clock() - mine.looked > LOOK then
+        mine.looked = os.clock()
+        paint(free())
+    end
+end
+
+-- Whether they fit there, looked at once more when the stick has been let go.
+function ArrangeView.settle()
+    if ArrangeView.ghosts() then
         paint(free())
     end
 end
@@ -183,7 +223,9 @@ function ArrangeView.cancel()
     local old = mine
     mine, ArrangeView.mode, Selection.Intercept = nil, nil, nil
     if old then
-        old.link:Disconnect()
+        if old.link then
+            old.link:Disconnect()
+        end
         old.folder:Destroy()
         changed()
     end
@@ -213,55 +255,85 @@ local function begin(mode)
     return true
 end
 
-local function pointed()
-    local at = UserInputService:GetMouseLocation()
-    local from = Workspace.CurrentCamera:ViewportPointToRay(at.X, at.Y)
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = skip()
-    return Workspace:Raycast(from.Origin, from.Direction * FAR, params)
+-- The ground straight before the player, and which way they look.
+local function before(root, far)
+    local ahead = root.CFrame.LookVector * Vector3.new(1, 0, 1)
+    ahead = ahead.Magnitude > 0.1 and ahead.Unit or -Vector3.zAxis
+    local spot = root.Position + ahead * far
+    local hit = ground(spot)
+    return hit and hit.Position or spot - Vector3.new(0, 3, 0), ahead
 end
 
-function ArrangeView.grid()
-    local ok, why = begin("grid")
+local function root()
+    local character = Players.LocalPlayer.Character
+    return character and character:FindFirstChild("HumanoidRootPart")
+end
+
+local function ghosts(mode)
+    local from = root()
+    if not from then
+        return false, "You have no character right now"
+    end
+    local ok, why = begin(mode)
     if not ok then
         return false, why
     end
-    local root = Players.LocalPlayer.Character and Players.LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    if root then
-        local ahead = root.CFrame.LookVector * Vector3.new(1, 0, 1)
-        local spot = root.Position + (ahead.Magnitude > 0.1 and ahead.Unit or Vector3.zAxis) * START
-        local hit = ground(spot)
-        mine.at = hit and hit.Position or spot - Vector3.new(0, 3, 0)
-    end
+    mine.at = before(from, START)
     rebuild()
     Selection.Intercept = function(_, position)
-        if finger() then
-            if position then
-                mine.at = position
-                show()
-                paint(free())
-            end
-        else
-            ArrangeView.place()
+        if position then
+            local hit = ground(position) -- a press on one of the things themselves means the ground under it
+            move(hit and hit.Position or position)
         end
     end
-    mine.link = RunService.RenderStepped:Connect(function()
-        if finger() then
-            return
-        end
-        local hit = pointed()
-        if hit and (not mine.at or (hit.Position - mine.at).Magnitude > 0.02) then
-            mine.at = hit.Position
-            show()
-        end
-        if mine.at and os.clock() - mine.looked > LOOK then
-            mine.looked = os.clock()
-            paint(free())
-        end
-    end)
     Selection.showSheet()
     return true
+end
+
+function ArrangeView.grid()
+    return ghosts("grid")
+end
+
+-- Next to the player, straight ahead if there is room.
+local function toMe()
+    local from = root()
+    if not from then
+        return false, "You have no character right now"
+    end
+    local ok, why = begin("teleport")
+    if not ok then
+        return false, why
+    end
+    local plan = Organiser.plan(mine.models)
+    local _, ahead = before(from, 0)
+    local reach = math.max(plan.size.X, plan.size.Z) / 2 + BESIDE
+    local spot = nil
+    for _, far in ipairs({ reach, reach + 6, reach + 14 }) do
+        for _, angle in ipairs(ROUND) do
+            local way = CFrame.Angles(0, math.rad(angle), 0) * ahead
+            local hit = ground(from.Position + way * far)
+            local base = hit and CFrame.lookAt(hit.Position, hit.Position + way)
+            if base and freeAt(base, plan.size) then
+                spot = base
+                break
+            end
+        end
+        if spot then
+            break
+        end
+    end
+    ArrangeView.cancel()
+    if not spot then
+        return false, "No room round you for that many. Stand on open ground, or switch Teleport To Me off"
+    end
+    return Organiser.place(plan, spot, "Teleporting")
+end
+
+function ArrangeView.teleport()
+    if Config.get("items.tome") then
+        return toMe()
+    end
+    return ghosts("teleport")
 end
 
 local function truckAt(model)
@@ -314,7 +386,7 @@ function ArrangeView.truck()
 end
 
 function ArrangeView.place()
-    if ArrangeView.mode ~= "grid" or not mine.at then
+    if not ArrangeView.ghosts() then
         return
     end
     if not free() then
@@ -322,9 +394,9 @@ function ArrangeView.place()
         window:Notify("Items", "No room there: something is in the way or the ground is not even", 4)
         return
     end
-    local plan, frame = mine.plan, frameNow()
+    local plan, frame, text = mine.plan, frameNow(), ArrangeView.mode == "teleport" and "Teleporting" or nil
     ArrangeView.cancel()
-    local ok, why = Organiser.place(plan, frame)
+    local ok, why = Organiser.place(plan, frame, text)
     if not ok then
         window:Notify("Items", why, 4)
     end

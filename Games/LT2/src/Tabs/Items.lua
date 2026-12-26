@@ -1,7 +1,7 @@
 --[[
     Tabs/Items.lua
     left   Select: on / off, the way of selecting, how far a frame reaches, loaded trucks left alone, Deselect All
-    right  Organisers: rows on the ground (width and length), a truck; Keys (with a keyboard)
+    right  Teleport; Organisers: rows on the ground (width and length), a truck; Keys (with a keyboard)
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -38,13 +38,28 @@ return function(window)
     local count = card:AddLabel({ Text = "Nothing selected" })
     card:AddButton({ Text = "Deselect All", Callback = Selection.clear })
 
+    local teleport = tab:AddCard("Teleport", true)
+    teleport:AddButton({
+        Text = "Teleport Selected",
+        Kind = "primary",
+        Tooltip = "Shows a shadow of them. Press where it should go, move it a little with the stick at the lower right, then press Done",
+        Callback = function()
+            say(ArrangeView.teleport())
+        end,
+    })
+    teleport:AddSwitch({
+        Text = "Teleport To Me",
+        Flag = "items.tome",
+        Tooltip = "On: they come right next to you, without a shadow and without asking",
+    })
+
     local organise = tab:AddCard("Organisers", true)
     organise:AddSlider({ Text = "Width", Flag = "items.wide", Min = 1, Max = ArrangeView.MOST, Step = 1 })
     organise:AddSlider({ Text = "Length", Flag = "items.long", Min = 1, Max = ArrangeView.MOST, Step = 1 })
     organise:AddButton({
         Text = "Organise Selected",
         Kind = "primary",
-        Tooltip = "Shows where they go. With a mouse: click to place. With a finger: press the spot, then Place. More than width x length are stacked",
+        Tooltip = "Shows a shadow of them. Press where it should go, move it a little with the stick at the lower right, then press Done. More than width x length are stacked",
         Callback = function()
             say(ArrangeView.grid())
         end,
@@ -77,6 +92,7 @@ return function(window)
         keys:AddKeybind({ Text = "Width", Flag = "items.widekey", Clearable = true, Tooltip = hint })
         keys:AddKeybind({ Text = "Length", Flag = "items.longkey", Clearable = true, Tooltip = hint })
         keys:AddKeybind({ Text = "Turn", Flag = "items.turnkey", Clearable = true })
+        keys:AddKeybind({ Text = "Done", Flag = "items.donekey", Clearable = true })
         keys:AddKeybind({ Text = "Deselect All", Flag = "items.deselectkey", Clearable = true })
         keys:AddKeybind({ Text = "Select On / Off", Flag = "items.selectkey", Clearable = true })
     end

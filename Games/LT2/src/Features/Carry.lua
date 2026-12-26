@@ -10,10 +10,10 @@
     Taken from the top of a pile first, so that nothing falls over. A thing that lies where another has to go is used there itself, or parked on free
     ground until its turn.
 
-    The pace, measured live 2026-12-26 (2 x 24 boxes a try, 21 ms ping): the game hands over one thing at a time, 45 ms after the ask, and a move arrives
-    only when this client's next message about it goes out before the next ask takes it back. Waiting until that is certain takes 0.17 s a thing. So it does
-    not wait: the next one is asked for at once, the few that jumped back are done again. A thing is drawn at its place while it is asked for, so that its
-    first message already has it there (of 72 then 17 jumped back, else 47). Layer by layer: the next one begins when the one below lies.
+    The pace, measured live 2026-12-26 (450 moves of small boxes, 21 ms ping): the game hands over one thing at a time, 45 ms after the ask, and a move
+    arrives only when this client's next message about it goes out before the next ask takes it back. Kept for 0.1 s every one arrives (0.16 s a thing), for
+    0.065 s nine of ten (0.12 s), for 0.01 s four of ten. So it is 0.065 s, and the few that jumped back are done again. A thing is drawn at its
+    place while it is asked for, so that its first message already has it there. What stands on another one waits until that one is known to be there.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -26,12 +26,12 @@ local RunService = game:GetService("RunService")
 -- The character stays that high over the things. The game hands them over from 17 studs away (live), and three studs over a truck's load the server sat it
 -- down in the cabin: its weight rolled the truck half a stud.
 local ABOVE = Vector3.new(0, 9, 0)
-local BESIDE, LOWEST, HIGHEST = 6, 7.5, 12 -- studs from it, across and up, that need no hop
+local BESIDE, LOWEST, HIGHEST = 11, 7.5, 12 -- studs from it, across and up, that need no hop
 local HOP = 0.05 -- s until the server knows where the character is
 local GRAB = 1.2 -- s
 local SURE = 0.1 -- s for a move to arrive for certain
-local HOLD, HOLD_STEP, HOLD_MOST = 0.012, 0.014, 0.1 -- s a thing is kept before the next one is asked for; longer while too many jump back
-local MANY = 0.5 -- share of them that is too many
+local HOLD, HOLD_STEP, HOLD_MOST = 0.06, 0.015, 0.15 -- s a thing is kept before the next one is asked for; longer while too many jump back
+local MANY = 0.3 -- share of them that is too many
 local KNOWN_LEAST, KNOWN_MOST, KNOWN_PINGS = 0.2, 0.7, 5 -- s after which one that jumped back is seen to have done so
 local THERE = 0.12 -- studs: it lies there already
 local LOST = 1 -- studs from its place: once more
@@ -58,23 +58,21 @@ local function known()
 end
 Carry.known = known
 
--- Slots by layer: a slot comes one after what it stands on.
-local function layers(slots)
-    local list, level = {}, {}
+-- What every slot stands on: slot -> { slots }.
+local function supports(slots)
+    local under = {}
     for index, slot in ipairs(slots) do
-        local own = 1
+        local list = {}
         local p, a = slot.at.Position, slot.size
         for before = 1, index - 1 do
             local q, b = slots[before].at.Position, slots[before].size
-            if level[before] >= own and q.Y + b.Y / 2 < p.Y - a.Y / 2 + 0.1 and math.abs(p.X - q.X) < (a.X + b.X) / 2 and math.abs(p.Z - q.Z) < (a.Z + b.Z) / 2 then
-                own = level[before] + 1
+            if q.Y + b.Y / 2 < p.Y - a.Y / 2 + 0.1 and math.abs(p.X - q.X) < (a.X + b.X) / 2 and math.abs(p.Z - q.Z) < (a.Z + b.Z) / 2 then
+                table.insert(list, slots[before])
             end
         end
-        level[index] = own
-        list[own] = list[own] or {}
-        table.insert(list[own], slot)
+        under[slot] = list
     end
-    return list
+    return under
 end
 
 function Carry.run(body, slots, pool, watch)
@@ -86,6 +84,7 @@ function Carry.run(body, slots, pool, watch)
         end
     end
     local filled, inPlace = {}, 0 -- slot -> entry
+    local lies, under = {}, supports(slots) -- slot -> true: it is known to be there
     local tries, badly = {}, 0
 
     local function going()
@@ -149,7 +148,24 @@ function Carry.run(body, slots, pool, watch)
         return best, blocking
     end
 
-    local function layer(queue)
+    local given = {} -- slots that nothing can be got for: what would stand on them does not wait
+    local function nextOf(queue)
+        for index, slot in ipairs(queue) do
+            local free = true
+            for _, below in ipairs(under[slot]) do
+                if not lies[below] and not given[below] then
+                    free = false
+                    break
+                end
+            end
+            if free then
+                return table.remove(queue, index)
+            end
+        end
+        return nil
+    end
+
+    local function work(queue)
         local sent, late = {}, known() -- on their way: { slot, entry, from, at }
         while going() and (#queue > 0 or #sent > 0) do
             for index = #sent, 1, -1 do
@@ -163,6 +179,7 @@ function Carry.run(body, slots, pool, watch)
                         hold, badly = math.min(hold + HOLD_STEP, HOLD_MOST), MANY / 2
                     end
                     if not lost then
+                        lies[one.slot] = true
                         inPlace += 1
                         watch.done(inPlace)
                     else
@@ -170,13 +187,17 @@ function Carry.run(body, slots, pool, watch)
                         table.insert(open, one.entry)
                         tries[one.slot] = (tries[one.slot] or 0) + 1
                         if tries[one.slot] < TRIES then
-                            table.insert(queue, one.slot)
+                            table.insert(queue, 1, one.slot)
+                        else
+                            given[one.slot] = true
                         end
                     end
                 end
             end
-            local slot = table.remove(queue, 1)
-            if not slot then
+            local slot = nextOf(queue)
+            if not slot and #sent == 0 then
+                break
+            elseif not slot then
                 RunService.Heartbeat:Wait()
                 continue
             end
@@ -184,11 +205,12 @@ function Carry.run(body, slots, pool, watch)
                 local frame = slot.frame()
                 local entry, blocking = choose(slot, frame)
                 if not entry then
+                    given[slot] = true
                     break
                 end
-                local lies = middle(entry)
-                local still = (lies.Position - frame.Position).Magnitude < THERE and math.abs(lies.UpVector:Dot(frame.UpVector)) > 0.995
-                    and math.max(math.abs(lies.LookVector:Dot(frame.LookVector)), math.abs(lies.LookVector:Dot(frame.RightVector))) > 0.995
+                local now = middle(entry)
+                local still = (now.Position - frame.Position).Magnitude < THERE and math.abs(now.UpVector:Dot(frame.UpVector)) > 0.995
+                    and math.max(math.abs(now.LookVector:Dot(frame.LookVector)), math.abs(now.LookVector:Dot(frame.RightVector))) > 0.995
                 for _, other in ipairs(blocking) do
                     if other ~= entry and going() and take(other) then
                         local spot = watch.park(other.size)
@@ -200,7 +222,7 @@ function Carry.run(body, slots, pool, watch)
                 end
                 if still then
                     drop(entry)
-                    filled[slot] = entry
+                    filled[slot], lies[slot] = entry, true
                     inPlace += 1
                     watch.done(inPlace)
                     break
@@ -218,26 +240,24 @@ function Carry.run(body, slots, pool, watch)
                         go(ahead)
                     end
                     keep(entry, slot, hold)
-                    table.insert(sent, { slot = slot, entry = entry, from = lies.Position, at = os.clock() })
+                    table.insert(sent, { slot = slot, entry = entry, from = now.Position, at = os.clock() })
                     break
                 elseif entry.model.Parent then -- the game does not hand it over: another one takes its place
                     entry.model:PivotTo(was)
                 end
             end
         end
-        return #sent
     end
 
     for round = 1, ROUNDS do
-        for _, list in ipairs(layers(slots)) do
-            local queue = {}
-            for _, slot in ipairs(list) do
-                if not filled[slot] then
-                    table.insert(queue, slot)
-                end
+        local queue = {}
+        for _, slot in ipairs(slots) do
+            if not filled[slot] then
+                table.insert(queue, slot)
             end
-            layer(queue)
         end
+        table.clear(given)
+        work(queue)
         if not going() then
             task.wait(SURE) -- the last one still has to arrive
             break
@@ -246,10 +266,10 @@ function Carry.run(body, slots, pool, watch)
         local lost = 0
         for slot, entry in pairs(filled) do
             if not entry.part.Parent then
-                filled[slot] = nil
+                filled[slot], lies[slot] = nil, nil
                 inPlace -= 1
             elseif (middle(entry).Position - slot.frame().Position).Magnitude > LOST then -- it fell
-                filled[slot] = nil
+                filled[slot], lies[slot] = nil, nil
                 table.insert(open, entry)
                 inPlace -= 1
                 lost += 1

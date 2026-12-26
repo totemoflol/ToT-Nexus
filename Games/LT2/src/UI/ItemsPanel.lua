@@ -1,7 +1,7 @@
 --[[
     UI/ItemsPanel.lua
-    The small panel on the screen while things are selected (Items tab): the way of selecting, Deselect, Organise, Load Truck; while something is placed its
-    width and length, Turn, Place; while a truck is chosen Double Layer; while things are moved Stop. Every button is big enough for a finger, with a keyboard it names its key. It can be dragged
+    The small panel on the screen while things are selected (Items tab): the way of selecting, Deselect, Organise, Load Truck, Teleport; while something is placed its
+    width and length, Turn, Done; while a truck is chosen Double Layer; while things are moved Stop. Every button is big enough for a finger, with a keyboard it names its key. It can be dragged
     by any part of it and stays where it was put.
 
         ItemsPanel.build(window)
@@ -139,6 +139,9 @@ function ItemsPanel.build(window)
             say(ArrangeView.truck())
         end },
     })
+    row(choosing, { { name = "Teleport", text = "Teleport", kind = "primary", tapped = function()
+        say(ArrangeView.teleport())
+    end } })
     local deselect = row(choosing, { { name = "Deselect", text = "Deselect All", tapped = Selection.clear } })
 
     local grid = page("Grid")
@@ -164,7 +167,12 @@ function ItemsPanel.build(window)
     })
     local last = row(grid, {
         { name = "Turn", text = "Turn", tapped = ArrangeView.turn },
-        { name = "Place", text = "Place", kind = "primary", tapped = ArrangeView.place },
+        { name = "Done", text = "Done", kind = "primary", tapped = ArrangeView.place },
+        { name = "Cancel", text = "Cancel", tapped = ArrangeView.cancel },
+    })
+    local heap = row(page("Teleport"), {
+        { name = "Turn", text = "Turn", tapped = ArrangeView.turn },
+        { name = "Done", text = "Done", kind = "primary", tapped = ArrangeView.place },
         { name = "Cancel", text = "Cancel", tapped = ArrangeView.cancel },
     })
     local truck = page("Truck")
@@ -208,7 +216,7 @@ function ItemsPanel.build(window)
     end
     local shown = nil
     local function refresh()
-        local now = Organiser.running() and "Moving" or ArrangeView.mode == "grid" and "Grid" or ArrangeView.mode == "truck" and "Truck" or "Choose"
+        local now = Organiser.running() and "Moving" or ArrangeView.mode == "grid" and "Grid" or ArrangeView.mode == "teleport" and "Teleport" or ArrangeView.mode == "truck" and "Truck" or "Choose"
         frame.Visible = (Config.get("items.select") or Organiser.running()) and not window.Visible
         if not frame.Visible then
             return
@@ -233,6 +241,11 @@ function ItemsPanel.build(window)
             set(wide.Wide, tostring(info.wide))
             set(long.Long, tostring(info.long))
             set(last.Turn, "Turn" .. key("items.turnkey"))
+            set(last.Done, "Done" .. key("items.donekey"))
+        elseif now == "Teleport" then
+            title.Text = ArrangeView.info.count .. (ArrangeView.info.free and " items: press where to" or " items: no room there")
+            set(heap.Turn, "Turn" .. key("items.turnkey"))
+            set(heap.Done, "Done" .. key("items.donekey"))
         elseif now == "Truck" then
             title.Text = "Press the truck to fill"
             set(layers.Double, Config.get("items.double") and "Double Layer: On" or "Double Layer: Off")

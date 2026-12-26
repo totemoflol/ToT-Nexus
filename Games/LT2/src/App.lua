@@ -31,6 +31,7 @@ local Logger = require("Core/Logger")
 local Movement = require("Features/Movement")
 local Notify = require("UI/Notify")
 local Opener = require("Features/Opener")
+local MoveStick = require("UI/MoveStick")
 local Organiser = require("Features/Organiser")
 local Pacer = require("Loading/Pacer")
 local RangeView = require("Features/RangeView")
@@ -212,8 +213,10 @@ return function(launcher)
             ArrangeView.wider(by)
         elseif ArrangeView.mode == "grid" and pressed("items.longkey") then
             ArrangeView.longer(by)
-        elseif ArrangeView.mode == "grid" and pressed("items.turnkey") then
+        elseif ArrangeView.ghosts() and pressed("items.turnkey") then
             ArrangeView.turn()
+        elseif ArrangeView.ghosts() and pressed("items.donekey") then
+            ArrangeView.place()
         elseif Config.get("items.select") and not ArrangeView.mode and pressed("items.deselectkey") then
             Selection.clear()
         elseif pressed("items.selectkey") then
@@ -246,6 +249,7 @@ return function(launcher)
         window.Pill:SetEnabled(on)
     end)
     ItemsPanel.build(window)
+    MoveStick.build(window)
     Config.watch("items.select", function(on)
         if on then
             window:SetVisible(false) -- the things are behind it

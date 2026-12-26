@@ -298,12 +298,16 @@ SIM.press(panel.Grid.LongMore, TOUCH)
 SIM.run(0.2)
 local function aim(position)
     local x, y = onScreen(position)
-    if TOUCH then
-        SIM.click(x, y, true)
-    else
-        SIM.move(x, y)
-    end
+    SIM.click(x, y, TOUCH)
     SIM.run(0.4)
+end
+local function middleOf() -- of the ghosts
+    local sum = Vector3.zero
+    local list = workspace.ToTGhosts:GetChildren()
+    for _, part in ipairs(list) do
+        sum += part.Position / #list
+    end
+    return sum
 end
 aim(greens[1].Main.Position)
 SIM.check("not where something lies", not view.info.free)
@@ -313,12 +317,44 @@ SIM.check("free ground", view.info.free)
 if PICTURE then
     SIM.snap("ghosts")
 end
-if TOUCH then
-    SIM.press(panel.Grid.Place, true)
-else
-    SIM.click(onScreen(spot))
+SIM.check("a press alone does not start it", not organiser.running() and (middleOf() * Vector3.new(1, 0, 1) - spot).Magnitude < 1)
+if not TOUCH then
+    SIM.move(200, 300)
+    SIM.run(0.3)
+    SIM.check("and the ghosts stay when the mouse goes away", (middleOf() * Vector3.new(1, 0, 1) - spot).Magnitude < 1)
 end
+-- the stick
+local stick = hub.Window.Hud:FindFirstChild("MoveStick", true)
+local center = stick.AbsolutePosition + stick.AbsoluteSize / 2
+SIM.check("the stick is on the right", stick.Visible and center.X > hub.Window.Hud.AbsoluteSize.X * 0.8)
+local cameraWas, from = camera.CFrame, middleOf()
+SIM.down(center.X, center.Y, TOUCH)
+SIM.step()
+SIM.move(center.X + 12, center.Y)
 SIM.run(0.5)
+local little = middleOf() - from
+SIM.move(center.X, center.Y - 60)
+SIM.run(0.25)
+local far = middleOf() - from - little
+SIM.up()
+SIM.run(0.2)
+local rest = middleOf()
+SIM.run(0.3)
+local right = camera.CFrame.RightVector
+SIM.check(("a small push moves them a little to the right (%.2f), a big one a lot forward (%.1f)"):format(little:Dot(right), -far.Z * (camera.CFrame.UpVector.Z < 0 and 1 or -1)),
+    little:Dot(right) > 0.1 and little:Dot(right) < 1.5 and far.Magnitude > 3 and far:Dot(camera.CFrame.UpVector) > 0 and (middleOf() - rest).Magnitude < 0.001)
+SIM.check("the camera stays, nothing gets chosen or started", camera.CFrame == cameraWas and not organiser.running() and view.mode == "grid")
+aim(spot)
+if PICTURE then
+    SIM.snap("stick")
+end
+if TOUCH then
+    SIM.press(panel.Grid.Done, true)
+else
+    SIM.key("G")
+end
+SIM.run(0.3)
+SIM.check("no stick any more", not stick.Visible)
 SIM.check("they are being moved: " .. panel.Title.Text, organiser.running() and panel.Moving.Visible and view.mode == nil and workspace:FindFirstChild("ToTGhosts") == nil)
 local began = os.clock()
 SIM.runUntil(function()
@@ -357,6 +393,64 @@ SIM.check("nothing else was touched", (function()
     end
     return true
 end)())
+
+-- teleport: a heap where the ghosts are, then one next to the player
+do
+    selection.clear()
+    look(Vector3.new(TOUCH and 16 or 0, 70, -40), Vector3.new(TOUCH and 16 or 0, 0, -42))
+    mode("Single")
+    for index = 1, 6 do
+        press(greens[index].Main.Position)
+    end
+    SIM.check("six chosen to teleport", selection.count() == 6)
+    SIM.press(panel.Choose.Teleport, TOUCH)
+    SIM.run(0.4)
+    SIM.check("Teleport shows a shadow: " .. panel.Title.Text, view.mode == "teleport" and panel.Teleport.Visible and #workspace.ToTGhosts:GetChildren() == 6 and not organiser.running())
+    aim(Vector3.new(TOUCH and 10 or -10, 0, -30))
+    if PICTURE then
+        SIM.snap("teleport")
+    end
+    local aimed = middleOf()
+    SIM.press(panel.Teleport.Done, TOUCH)
+    local began = os.clock()
+    SIM.runUntil(function()
+        return organiser.running()
+    end, 2)
+    SIM.runUntil(function()
+        return not organiser.running()
+    end, 30)
+    local seconds = os.clock() - began
+    SIM.run(0.6)
+    local worst, sum = 0, Vector3.zero
+    for _, model in ipairs(greens) do
+        sum += at(model) / 6
+        worst = math.max(worst, (at(model) - aimed).Magnitude)
+    end
+    SIM.check(("there in %.1f s, %.2f from the shadow, none more than %.1f from its middle"):format(seconds, (sum - aimed).Magnitude, worst), (sum - aimed).Magnitude < 0.2 and worst < 5)
+    set("items.tome", true)
+    local me = SIM.player.Character.HumanoidRootPart.Position
+    SIM.press(panel.Choose.Teleport, TOUCH)
+    SIM.run(0.2)
+    SIM.check("Teleport To Me asks nothing", organiser.running() and workspace:FindFirstChild("ToTGhosts") == nil)
+    SIM.runUntil(function()
+        return not organiser.running()
+    end, 30)
+    SIM.run(0.6)
+    local least, most = 99, 0
+    for _, model in ipairs(greens) do
+        local away = ((at(model) - me) * Vector3.new(1, 0, 1)).Magnitude
+        least, most = math.min(least, away), math.max(most, away)
+    end
+    SIM.check(("they lie next to the player: %.1f to %.1f studs"):format(least, most), least > 2.5 and most < 14)
+    -- back, for what follows
+    mode("Group")
+    set("items.tome", false)
+    organiser.place(organiser.plan(greens, 3, 2), CFrame.new(TOUCH and 14 or 12, 0, -42))
+    SIM.runUntil(function()
+        return not organiser.running()
+    end, 30)
+    SIM.run(0.6)
+end
 
 -- a truck
 local before = {}
