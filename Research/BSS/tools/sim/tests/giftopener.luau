@@ -4,12 +4,15 @@
 --         = "cooldown"   one open per GAP seconds, presses in between are dropped
 --         = "reset"      the same, but every dropped press starts the wait again (spam keeps it locked)
 --         = "queue"      every press waits in a line, an open takes GAP seconds, a press for a gift already gone DUP seconds
+--   The real one is "cooldown" with GAP = 0.5, gifts and boxes apart (live, 2026-12-26); reset and queue are kept for comparison only.
 --   GAP = 0.4            SHARED = true: gifts and boxes wait for each other (one limit for both)
 --   REACH = 9            the server takes presses only within that many studs of the head (nil: no check); CONSUME = true:
 --                        a press turned down for distance still uses up the turn
 --   GIFTS = 24 within the game's reach, FAR = 0 more 10 to 14 studs away, RANGE = the circle (opener.range)
 --   WHITE = 3            the gifts have no button at first; it comes after that many seconds (the 2026 white gifts)
 --   BUILD = "main"       or a commit of an older build, for comparison (run.py adds the older builds it knows)
+--   FEED = 0.7           gifts keep coming into reach, one every that many seconds, as when the player walks along a pile (the live
+--                        case of 2026-12-26: 2.0.109 took "one taken after another" for a line and stopped pressing what was dropped)
 --   SMART = false        Smart Pacing off (everything pressed again every 0.15 s, as before 1.0.5)
 -- Says nothing about the real server: only how the opener behaves against each kind of server.
 MODEL = MODEL or "parallel"
@@ -312,6 +315,21 @@ local function done()
         end
     end
     return balls
+end
+if FEED then
+    local feeding = #gifts
+    task.spawn(function()
+        for index = 1, 30 do
+            task.wait(FEED)
+            local angle = index * 2.4
+            addGift(Vector3.new(math.cos(angle) * (3 + index % 4), 0.75 + index % 3, math.sin(angle) * (3 + index % 4)), true)
+        end
+        feeding = nil
+    end)
+    near += 30
+    SIM.runUntil(function()
+        return feeding == nil
+    end, LIMIT, 1 / 60)
 end
 SIM.runUntil(function()
     return done() >= near
