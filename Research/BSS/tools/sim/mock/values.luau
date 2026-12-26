@@ -661,11 +661,21 @@ local BCMT = valueType("BrickColor", {}, {}, {
         return a.Name
     end,
 })
-BrickColor = {
-    new = function(n)
-        return setmetatable({ Name = tostring(n), Color = RGB(163, 162, 165), Number = 1 }, BCMT)
-    end,
-}
+do
+    local PAINTS = { ["Brick yellow"] = 5, ["Earth orange"] = 25, ["Dark grey"] = 27, ["Earth yellow"] = 108, Silver = 131, ["Dark grey metallic"] = 148, ["Sand green"] = 151, ["Sand red"] = 153,
+        ["Dark red"] = 154, ["Medium stone grey"] = 194, ["Faded green"] = 210, ["Really black"] = 1003, ["Hot pink"] = 1032 }
+    BrickColor = {
+        new = function(n)
+            local name, number = tostring(n), PAINTS[n] or 1
+            for paint, value in pairs(PAINTS) do
+                if value == n then
+                    name, number = paint, value
+                end
+            end
+            return setmetatable({ Name = name, Color = RGB(163, 162, 165), Number = number }, BCMT)
+        end,
+    }
+end
 
 -- sequences / ranges -------------------------------------------------------------
 local NKMT = valueType("NumberSequenceKeypoint", {}, {}, {})
@@ -765,6 +775,12 @@ local function NR(a, b)
     return setmetatable({ Min = a, Max = b or a }, NRMT)
 end
 NumberRange = { new = NR }
+do -- the programs share 200 locals
+    local PPMT = valueType("PhysicalProperties", {}, {}, {})
+    PhysicalProperties = { new = function(density, friction, elasticity, frictionWeight, elasticityWeight)
+        return setmetatable({ Density = density, Friction = friction or 0.3, Elasticity = elasticity or 0.5, FrictionWeight = frictionWeight or 1, ElasticityWeight = elasticityWeight or 1 }, PPMT)
+    end }
+end
 local function NS(...)
     local a, l = { ... }, {}
     for i = 1, #a, 3 do

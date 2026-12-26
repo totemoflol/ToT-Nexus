@@ -16,6 +16,12 @@ G("Position", function(rec)
         return true, cfOf(rec).Position
     end
 end)
+G("CurrentPhysicalProperties", function(rec)
+    return true, rec.p.CustomPhysicalProperties or PhysicalProperties.new(0.7, 0.3, 0.5, 1, 1)
+end)
+G("AssemblyCenterOfMass", function(rec)
+    return true, cfOf(rec).Position
+end)
 G("Orientation", function(rec)
     if isPart(rec) then
         local x, y, z = cfMethods.ToOrientation(cfOf(rec))
@@ -98,19 +104,29 @@ M("GetPivot", function(self)
     local c = (a + b) / 2
     return CF(c.X, c.Y, c.Z)
 end)
+do -- the programs share 200 locals
+local function square(frame) -- else the rounding doubles with every move
+    local right = frame.XVector.Unit
+    return CFrame.fromMatrix(frame.Position, right, (frame.YVector - right * frame.YVector:Dot(right)).Unit)
+end
 M("PivotTo", function(self, cf)
     local rec = R(self, "PivotTo")
     if isPart(rec) then
         self.CFrame = cf
         return
     end
-    local d = cf.Position - METHODS.GetPivot(self).Position
+    cf = square(cf)
+    local move = cf * METHODS.GetPivot(self):Inverse()
     for _, x in ipairs(descendantsOf(rec, {})) do
         if isPart(x) then
-            x.p.CFrame = cfOf(x) + d
+            x.p.CFrame = square(move * cfOf(x))
         end
     end
+    if rec.p.PrimaryPart then -- exactly, else the rounding of a model that is moved every frame doubles each time
+        recOf(rec.p.PrimaryPart).p.CFrame = cf
+    end
 end)
+end
 M("GetExtentsSize", function(self)
     local a, b = modelBounds(R(self, "GetExtentsSize"))
     return b - a
@@ -122,6 +138,15 @@ M("GetBoundingBox", function(self)
 end)
 M("GetConnectedParts", function(self) -- nothing is welded here
     return { self }
+end)
+M("GetJoints", function(self)
+    local list = {}
+    for _, object in ipairs(workspace:GetDescendants()) do
+        if object:IsA("JointInstance") and (object.Part0 == self or object.Part1 == self) then
+            table.insert(list, object)
+        end
+    end
+    return list
 end)
 M("GetTouchingParts", function()
     return {}
@@ -263,7 +288,20 @@ M("Spherecast", function(self, p, r, d, params)
 end)
 local function boxQuery(cf, size, params)
     local out = {}
-    local h = size / 2
+    -- a turned box: the box round it, and then its own three axes as well
+    local x, y, z = cf.XVector * size.X / 2, cf.YVector * size.Y / 2, cf.ZVector * size.Z / 2
+    local h = V3(mathabs(x.X) + mathabs(y.X) + mathabs(z.X), mathabs(x.Y) + mathabs(y.Y) + mathabs(z.Y), mathabs(x.Z) + mathabs(y.Z) + mathabs(z.Z))
+    local function apart(x1, y1, z1, x2, y2, z2)
+        local mx, my, mz = (x1 + x2) / 2 - cf.X, (y1 + y2) / 2 - cf.Y, (z1 + z2) / 2 - cf.Z
+        local wx, wy, wz = (x2 - x1) / 2, (y2 - y1) / 2, (z2 - z1) / 2
+        for _, axis in ipairs({ { cf.XVector, size.X }, { cf.YVector, size.Y }, { cf.ZVector, size.Z } }) do
+            local a = axis[1]
+            if mathabs(mx * a.X + my * a.Y + mz * a.Z) >= axis[2] / 2 + wx * mathabs(a.X) + wy * mathabs(a.Y) + wz * mathabs(a.Z) then
+                return true
+            end
+        end
+        return false
+    end
     for _, rec in ipairs(solids()) do
         if passes(rec, params) then
             local x1, y1, z1, x2, y2, z2 = boxOf(rec)
@@ -274,6 +312,7 @@ local function boxQuery(cf, size, params)
                 and y1 < cf.Y + h.Y
                 and z2 > cf.Z - h.Z
                 and z1 < cf.Z + h.Z
+                and not apart(x1, y1, z1, x2, y2, z2)
             then
                 table.insert(out, rec.i)
                 local mx = params and rawget(params, "_v").MaxParts or 0
@@ -715,8 +754,21 @@ M("GetState", function(self)
     local ch = charOf(R(self, "GetState"))
     return Enum.HumanoidStateType[ch and ch.state or "Running"]
 end)
+M("Sit", function(self, human) -- the character goes along with the seat only in tests that move it
+    local seat, rec = R(self, "Sit"), recOf(human)
+    task.delay(0.1, function()
+        if rec.p.SeatPart == nil and seat.p.Occupant == nil then
+            rec.p.SeatPart, seat.p.Occupant = self, human
+        end
+    end)
+end)
 M("ChangeState", function(self, s)
-    local ch = charOf(R(self, "ChangeState"))
+    local human = R(self, "ChangeState")
+    if s == Enum.HumanoidStateType.Jumping and human.p.SeatPart then
+        recOf(human.p.SeatPart).p.Occupant = nil
+        human.p.SeatPart = nil
+    end
+    local ch = charOf(human)
     if typeof(s) ~= "EnumItem" then
         error("ChangeState: EnumItem expected", 2)
     end
@@ -724,10 +776,30 @@ M("ChangeState", function(self, s)
         setState(ch, s.Name)
     end
 end)
-M("SetStateEnabled", function() end)
-M("GetStateEnabled", function()
-    return true
-end)
+do
+    local shutStates = setmetatable({}, { __mode = "k" }) -- humanoid -> { [state's name] = true }
+    M("SetStateEnabled", function(self, state, on)
+        local rec = R(self, "SetStateEnabled")
+        shutStates[rec] = shutStates[rec] or {}
+        shutStates[rec][state.Name] = not on or nil
+    end)
+    M("EquipTool", function(self, tool)
+        self:UnequipTools()
+        tool.Parent = self.Parent
+    end)
+    M("UnequipTools", function(self)
+        local bag = SIM.player:FindFirstChildOfClass("Backpack")
+        for _, tool in ipairs(self.Parent:GetChildren()) do
+            if tool:IsA("Tool") and bag then
+                tool.Parent = bag
+            end
+        end
+    end)
+    M("GetStateEnabled", function(self, state)
+        local rec = R(self, "GetStateEnabled")
+        return not (shutStates[rec] and shutStates[rec][state.Name])
+    end)
+end
 M("TakeDamage", function(self, n)
     local r = R(self, "TakeDamage")
     self.Health = mathmax(0, P(r, "Health") - n)

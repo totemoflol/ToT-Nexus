@@ -1,6 +1,6 @@
 --[[
     Tabs/Buy.lua
-    left   Auto Buy: what (a mini window by group, UI/ItemPicker), how many of each (slider and box, the same number), Purchase / Stop Purchasing, a progress bar
+    left   Auto Buy: what (a mini window by group, UI/ItemPicker), how many of each (slider and box, the same number) or a budget, Purchase / Stop Purchasing, a progress bar
     right  Options: Open Boxes, Truck Buy; Extras: Buy All Blueprints
 ]]
 
@@ -11,9 +11,11 @@ local Bar = require("UI/Bar")
 local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
 local ItemPicker = require("UI/ItemPicker")
+local Organiser = require("Features/Organiser")
+local Phantom = require("Features/Phantom")
 local Shop = require("Game/Shop")
 
-local MOST = 200 -- of each
+local MOST = 1000 -- of each; with a budget there is no limit
 
 return function(window)
     local tab = window:AddTab({ Name = "Auto Buy", Split = true })
@@ -40,8 +42,13 @@ return function(window)
     Config.watch("buy.items", function()
         card:RefreshDetails()
     end)
-    card:AddSlider({ Text = "Amount Of Each", Flag = "buy.amount", Min = 1, Max = MOST, Step = 1 })
-    card:AddTextbox({ Text = "Amount", Flag = "buy.amount", Numeric = true, Min = 1, Max = MOST, Wide = true })
+    card:AddSwitch({ Text = "Use A Budget", Flag = "buy.bybudget", Tooltip = "Buys as many as your budget pays for, also more than 1,000. With several items chosen it buys the same number of each, and what is left over goes to the cheapest. Never more than the money you have" })
+    local slider = card:AddSlider({ Text = "Amount Of Each", Flag = "buy.amount", Min = 1, Max = MOST, Step = 1 })
+    local amount = card:AddTextbox({ Text = "Amount", Flag = "buy.amount", Numeric = true, Min = 1, Max = MOST, Wide = true })
+    local budget = card:AddTextbox({ Text = "Budget $", Flag = "buy.budget", Numeric = true, Short = true, Min = 0, Max = 1e9, Wide = true, Placeholder = "100k" })
+    Config.watch("buy.bybudget", function(on)
+        slider.Frame.Visible, amount.Frame.Visible, budget.Frame.Visible = not on, not on, on
+    end)
 
     local function chosen()
         local list = {}
@@ -56,13 +63,24 @@ return function(window)
         end)
         return list
     end
+    local function counts()
+        return Config.get("buy.bybudget") and AutoBuy.share(chosen(), Config.get("buy.budget")) or Config.get("buy.amount")
+    end
     local function begin(items, amount, open)
         if Config.get("opener.enabled") then
             window:Notify("Auto Buy", "Switch the Gift Opener off first, both need your character", 5)
             return
         end
+        if Phantom.busy() and not AutoBuy.running() and not Organiser.running() then
+            window:Notify("Auto Buy", "Your character is busy with something else", 4)
+            return
+        end
+        if Organiser.running() then
+            window:Notify("Auto Buy", "Your items are still being organised", 4)
+            return
+        end
         Config.set("fly.enabled", false)
-        local ok, why = AutoBuy.start(items, amount, { open = open, truck = Config.get("buy.truck") })
+        local ok, why = AutoBuy.start(items, amount, { open = open, truck = Config.get("buy.fast") })
         if not ok then
             window:Notify("Auto Buy", why, 4)
         end
@@ -77,7 +95,7 @@ return function(window)
                 AutoBuy.stop()
                 return
             end
-            begin(chosen(), Config.get("buy.amount"), Config.get("buy.open"))
+            begin(chosen(), counts(), Config.get("buy.open"))
         end,
     })
     local bar = Bar.new(card.Box, Create.nextOrder(), 74)
@@ -93,8 +111,8 @@ return function(window)
     })
     options:AddSwitch({
         Text = "Truck Buy",
-        Flag = "buy.truck",
-        Tooltip = "Sit in the driver's seat of your own empty truck, then press Purchase. The truck empties the whole shelf at once instead of box after box and comes back to where it stood. The boxes land on the nearest free ground",
+        Flag = "buy.fast",
+        Tooltip = "Much faster for 4 things and more. Your character gets into an empty truck of yours by itself, empties whole shelves at once, parks it exactly where it stood and gets out. You walk on meanwhile. Without a free truck it goes by hand. You can also sit in one yourself",
     })
 
     local extras = tab:AddCard("Extras", true)
@@ -115,6 +133,11 @@ return function(window)
     local blueprints = extras:AddLabel({ Text = "", Sub = true })
 
     local function sum()
+        if Config.get("buy.bybudget") then
+            local items = chosen()
+            local _, count, cost = AutoBuy.share(items, Config.get("buy.budget"))
+            return #items == 0 and "Nothing chosen" or ("%s %s for $%s"):format(Shop.commas(count), count == 1 and "item" or "items", Shop.commas(cost))
+        end
         local count, cost, kinds = 0, 0, 0
         for _, item in ipairs(chosen()) do
             local each = Config.get("buy.amount")

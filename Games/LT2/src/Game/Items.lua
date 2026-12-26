@@ -26,6 +26,7 @@ local BLIND = 0.12 -- s to wait for it when the executor cannot tell
 local ASK_AGAIN = 0.15 -- s: one ask is nearly always enough; every 0.03 s was no faster and took the ping from 25 to 90 ms (live)
 local SETTLE = 0.1 -- s after the PivotTo before anything else is asked for
 local TRIES = 2
+local LATE, LATE_PINGS = 0.25, 3 -- s, and so many pings more
 local SLICE = 400 -- items looked at before a frame goes by
 
 local Items = {}
@@ -172,7 +173,8 @@ function Items.take(model)
 end
 
 -- Like take, but asks again and again: right after a long jump the server does not know yet where the character is (3 asks, 0.43 s, live).
-function Items.grab(model, seconds)
+-- meanwhile() runs before every frame that is waited.
+function Items.grab(model, seconds, meanwhile)
     local drag, part = remote(), Items.part(model)
     if not (drag and part) then
         return false
@@ -186,6 +188,9 @@ function Items.grab(model, seconds)
         drag:FireServer(model)
         local again = os.clock() + ASK_AGAIN
         repeat
+            if meanwhile then
+                meanwhile()
+            end
             task.wait()
             if part.Parent and isnetworkowner(part) then
                 return true
@@ -193,6 +198,28 @@ function Items.grab(model, seconds)
         until os.clock() > again
     until os.clock() > deadline or not part.Parent
     return false
+end
+
+-- Asks for it without waiting for the answer. False when there is no way to tell whether it came.
+function Items.ask(model)
+    local drag = remote()
+    if not drag or type(isnetworkowner) ~= "function" then
+        return false
+    end
+    drag:FireServer(model)
+    return true
+end
+
+-- s after a thing was let go until it is certain that it stayed: one whose move the server never got jumps back, later on a slow server (live: 0.3 s at 40 ms).
+function Items.late()
+    local slow = 0.05
+    pcall(function()
+        slow = math.max(slow, Players.LocalPlayer:GetNetworkPing())
+    end)
+    pcall(function() -- counts in how late the server gets to answering
+        slow = math.max(slow, game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() / 1000)
+    end)
+    return LATE + math.min(slow, 0.5) * LATE_PINGS
 end
 
 -- Whether this client may still move it.

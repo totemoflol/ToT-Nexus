@@ -174,8 +174,8 @@ function BuyView.build(window)
         end
         card.Visible = not covers(window, card)
         set(title, state.text)
-        set(count, ("%d / %d   $%s"):format(state.done, state.total, Shop.commas(state.spent)))
-        local share = state.total > 0 and math.clamp(state.done / state.total, 0, 1) or 0
+        set(count, (state.count or ("%d / %d"):format(state.done, state.total)) .. (state.spent and "   $" .. Shop.commas(state.spent) or ""))
+        local share = state.share or state.total > 0 and math.clamp(state.done / state.total, 0, 1) or 0
         if view.Share ~= share then
             view.Share = share
             Animate.tween(fill, { Size = UDim2.fromScale(share, 1) }, 0.2)

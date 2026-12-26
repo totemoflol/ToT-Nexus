@@ -26,8 +26,8 @@ return function(window)
     fly:AddSwitch({
         Text = "Fly",
         Flag = "fly.enabled",
-        Tooltip = mobile and "Flies where you look: steer with the stick, the jump button goes up. Not while you sit in a vehicle"
-            or "Flies where you look: W A S D, Space goes up, Left Ctrl down. Not while you sit in a vehicle",
+        Tooltip = mobile and "Flies where you look, also up and down, and your character points there too: steer with the stick, the jump button goes up. Not while you sit in a vehicle"
+            or "Flies where you look, also up and down, and your character points there too: W A S D, Space goes up, Left Ctrl down. Not while you sit in a vehicle",
     })
     fly:AddSlider({ Text = "Fly Speed", Flag = "fly.speed", Min = FlyPanel.MIN, Max = FlyPanel.MAX, Step = FlyPanel.STEP })
     if mobile then

@@ -35,14 +35,58 @@ local DEFAULTS = {
     ["game.day"] = false,
     ["game.night"] = false,
     ["game.nofog"] = false,
+    ["game.fullbright"] = false,
     ["game.waterwalk"] = false,
     ["game.nowater"] = false,
     -- Auto Buy tab (Features/AutoBuy.lua)
     ["buy.items"] = {}, -- { [label] = true }
     ["buy.amount"] = 1,
+    ["buy.bybudget"] = false, -- as many as buy.budget pays for instead of buy.amount
+    ["buy.budget"] = 10000,
     ["buy.open"] = false,
-    ["buy.truck"] = false,
+    ["buy.fast"] = true, -- with a truck (was buy.truck, for which the player had to sit in one)
+    -- Items tab (Features/Selection.lua, UI/ArrangeView.lua, UI/ItemsPanel.lua)
+    ["items.select"] = false, -- off at every start
+    ["items.mode"] = "Single", -- Single, Group, Smart, Drag
+    ["items.reach"] = 150, -- studs
+    ["items.skiptrucks"] = true,
+    ["items.wide"] = 5,
+    ["items.long"] = 5,
+    ["items.tome"] = false, -- Teleport brings them to the player at once, without asking where
+    ["items.fast"] = true, -- Teleport, Organise and Load Truck with a truck (was items.truck)
+    ["items.double"] = true, -- a truck is loaded in two layers, off: one
+    ["items.higher"] = 0, -- studs above a truck's walls; more than 0: as many layers as fit up to there
+    ["items.widekey"] = "Z", -- free in the game (it uses W A S D Q E R T F L B, the arrows, Shift and Backspace)
+    ["items.longkey"] = "X",
+    ["items.turnkey"] = "C",
+    ["items.deselectkey"] = "V",
+    ["items.donekey"] = "G",
+    ["items.selectkey"] = "None",
+    ["items.panelplace"] = {},
+    -- Wood tab (Features/Woodcutter.lua)
+    ["wood.tree"] = "Oak",
+    ["wood.amount"] = 1,
+    ["wood.select"] = false, -- choosing trees to sell; off at every start
+    ["wood.mode"] = "Single", -- Single, Group
+    ["wood.panelplace"] = {},
+    ["wood.mill"] = "All, by size", -- or the title of one sawmill
+    -- Autofarm tab (Features/WoodFarm.lua)
+    ["farm.tree"] = "Best Money", -- or one kind (Game/Trees.NAMES)
+    ["farm.fast"] = true, -- with a truck
+    ["farm.axes"] = true, -- Features/AxeRack.lua: better axes that lie on the land
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
+    -- Vehicle tab (Features/Driving.lua, Features/Repainter.lua)
+    ["vehicle.fast"] = false,
+    ["vehicle.speed"] = 2, -- times the vehicle's own
+    ["vehicle.drift"] = false,
+    ["vehicle.driftangle"] = 45, -- degrees
+    ["vehicle.flipkey"] = "H",
+    ["vehicle.driftkey"] = "None",
+    ["vehicle.select"] = false, -- choosing spawn pads; off at every start
+    ["vehicle.colour"] = "Hot pink",
+    ["vehicle.budget"] = 10000, -- $ in one go at most
+    ["vehicle.panelplace"] = {},
+    ["vehicle.flipplace"] = {},
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)
     ["opener.enabled"] = false, -- off at every start
@@ -51,7 +95,7 @@ local DEFAULTS = {
     ["opener.showrange"] = true,
     ["opener.persecond"] = 250, -- presses a second at most
     ["opener.boxes"] = true, -- also the box a gift turns into
-    ["opener.smart"] = true, -- Features/OpenPace.lua
+    ["opener.smart"] = true,
     ["opener.shared"] = false, -- also gifts of players who gave this one the Interact permission
     ["opener.gifts"] = "All Gifts",
     ["dice.deleteplain"] = false, -- Features/DiceCleaner.lua; off at every start

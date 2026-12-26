@@ -173,10 +173,15 @@ def whole_round():
         'other', 'other" BETA = "yes')]
     jobs += [('cloneobby', 'UPDATE = true', False), ('idlepotato', '', False)]
     jobs += [('giftopener', case, False) for case in (  # Lumber Tycoon's Gift Opener against each kind of server it may meet
-        'MODEL = "parallel"', 'MODEL = "cooldown"', 'MODEL = "reset"', 'MODEL = "queue"', 'MODEL = "queue" SHARED = true',
-        'MODEL = "reset" SHARED = true', 'MODEL = "cooldown" REACH = 9 CONSUME = true FAR = 16 RANGE = 15', 'MODEL = "cooldown" WHITE = 3', 'MODEL = "parallel" REACH = 9', 'MODEL = "parallel" REACH = 9 BUTTON = "near"')]
-    jobs += [('shopping', case, False) for case in ('', 'OPEN = true', 'MANY = true', 'PACE = 0.4', 'TRUCK = true',
+        'MODEL = "parallel"', 'MODEL = "cooldown"', 'MODEL = "cooldown" GAP = 0.5 FEED = 0.7 GIFTS = 12', 'MODEL = "cooldown" SHARED = true',
+        'MODEL = "cooldown" REACH = 9 CONSUME = true FAR = 16 RANGE = 15', 'MODEL = "cooldown" WHITE = 3', 'MODEL = "parallel" REACH = 9', 'MODEL = "parallel" REACH = 9 BUTTON = "near"')]
+    jobs += [('shopping', case, False) for case in ('', 'OPEN = true', 'MANY = true', 'MANY, REFILL, HUNDREDS = true, 0.8, 300', 'MANY, REFILL, HUNDREDS, BIG = true, 0.8, 60, true', 'PACE = 0.4', 'TRUCK = true',
                                                  'TOUCH, VIEWX, VIEWY = true, 844, 390')]
+    jobs += [('organiser', '', False), ('organiser', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False),
+             ('organiser', 'HAUL = true', False), ('organiser', 'HAUL, AUTO = true, true', False), ('organiser', 'LAG = 0.35', False),
+             ('woodfarm', '', False), ('woodfarm', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False), ('woodfarm', 'FOOT = true', False), ('woodfarm', 'QUICK = true', False)]
+    jobs += [('woodcutter', '', False), ('woodcutter', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False)]
+    jobs += [('vehicle', '', False), ('vehicle', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False)]
     jobs += [('lumber', '', False), ('lumber', 'BLIND = true', False),
              ('lumber', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False)]
     jobs += [('upgrade', '', True), ('upgrade', 'BETA = true', True)]

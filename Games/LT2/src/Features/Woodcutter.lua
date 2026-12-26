@@ -1,0 +1,282 @@
+--[[
+    Features/Woodcutter.lua
+    Gets whole trees: the real character flies to a tree, cuts it at the root and brings it to where Get Tree was pressed; the player walks on as a phantom.
+
+        Woodcutter.start(name, amount) -> true, or false and why       name: Game/Trees.NAMES
+        Woodcutter.running()    Woodcutter.stop()    Woodcutter.state = { text, doing, done, total }
+        Woodcutter.OnEnd = function(state, text)     Woodcutter.unload()
+
+    The biggest tree that finds room round the player goes first: before anything is cut there has to be free ground for all of it, lying down, with nothing
+    of anybody's under or beside it. Both the character and the wood go up, across and down: the server moves things along the straight line, and that line
+    may lead through parked trucks.
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local AutoBuy = require("Features/AutoBuy")
+local Config = require("Configuration/ConfigManager")
+local Logger = require("Core/Logger")
+local Organiser = require("Features/Organiser")
+local Ground = require("Game/Ground")
+local Phantom = require("Features/Phantom")
+local Trees = require("Game/Trees")
+local WoodCarry = require("Features/WoodCarry")
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local BESIDE, OVER = 3.6, 2 -- studs: where the character stands, from the cut
+local SIDES = 8
+local ARRIVE = 0.35
+local LONGEST = 240 -- s at one tree
+local HURT = 45 -- health
+local BRINGS = 4 -- tries
+local HOLD = 0.2 -- s the wood is kept at its place
+local LIES = 0.5 -- s until it is seen whether it stayed
+local OFF = 25 -- studs it may roll or tip and still count
+
+local Woodcutter = { state = { text = "", doing = "", done = 0, total = 0 } }
+local run = nil
+
+function Woodcutter.running()
+    return run ~= nil
+end
+
+function Woodcutter.stop()
+    if run then
+        run.going = false
+        run.state.text, run.state.doing = "Stopping", "On my way back"
+    end
+end
+
+local function going(mine)
+    return mine.going and mine.body.Alive()
+end
+
+local function pause(mine, seconds)
+    if seconds <= 0 then
+        return
+    end
+    local over = os.clock() + seconds
+    repeat
+        RunService.Heartbeat:Wait()
+    until os.clock() >= over or not going(mine)
+end
+
+-- Free ground for a tree lying down, the nearest to the player: the frame its lowest piece has to get, or nil.
+local function room(mine, tree)
+    local size, middle = Trees.box(tree.model, tree.section)
+    local base = Ground.free(mine.home, size, { Players.LocalPlayer.Character, mine.body.Copy }, function()
+        return going(mine)
+    end)
+    return base and base * CFrame.new(-middle)
+end
+
+local function pick(mine)
+    for _, tree in ipairs(Trees.standing(mine.name)) do
+        if not mine.skip[tree.model] then
+            local goal = room(mine, tree)
+            if goal then
+                return tree, goal
+            elseif not going(mine) then
+                return nil
+            end
+            mine.tight, mine.skip[tree.model] = true, true -- there will not be more room later on
+        end
+    end
+    return nil
+end
+
+-- Beside the root, where nothing is in the way of the axe.
+local function stand(tree)
+    local section = tree.section
+    local cut = (section.CFrame * CFrame.new(0, -section.Size.Y / 2 + Trees.cutHeight(), 0)).Position
+    local cast = RaycastParams.new()
+    cast.FilterType = Enum.RaycastFilterType.Exclude
+    cast.FilterDescendantsInstances = { tree.model, Players.LocalPlayer.Character }
+    local away = BESIDE + math.max(section.Size.X, section.Size.Z) / 2
+    local best = nil
+    for side = 0, SIDES - 1 do
+        local angle = side / SIDES * math.pi * 2
+        local spot = cut + Vector3.new(math.cos(angle) * away, OVER, math.sin(angle) * away)
+        local frame = CFrame.lookAt(spot, Vector3.new(cut.X, spot.Y, cut.Z))
+        best = best or frame
+        if not Workspace:Raycast(cut + Vector3.new(0, 1, 0), spot - cut - Vector3.new(0, 1, 0), cast) then
+            return frame
+        end
+    end
+    return best
+end
+
+local function newLog(mine, tree)
+    for index = #mine.fresh, 1, -1 do
+        local model = mine.fresh[index]
+        local owner, kind = model:FindFirstChild("Owner"), model:FindFirstChild("TreeClass")
+        if owner and owner.Value == Players.LocalPlayer and kind and kind.Value == Trees.className(mine.name) and Trees.lowest(model) then
+            table.remove(mine.fresh, index)
+            if (Trees.lowest(model).Position - tree.section.Position).Magnitude < math.max(tree.section.Size.Y, 20) * 2 then
+                return model
+            end
+        end
+    end
+    return nil
+end
+
+local function chop(mine, tree)
+    mine.carry.Travel(stand(tree))
+    pause(mine, ARRIVE)
+    local began, health = os.clock(), nil
+    local human = Players.LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    while going(mine) and os.clock() - began < LONGEST do
+        local axe = Trees.axe(mine.name, tree.section)
+        if not axe then
+            mine.going, mine.why = false, "You have no axe any more"
+            return nil
+        elseif axe.tool.Parent ~= human.Parent then
+            human:EquipTool(axe.tool)
+            pause(mine, 0.2)
+        end
+        if not tree.model.Parent or not tree.model:FindFirstChild("CutEvent") then
+            return nil
+        end
+        pause(mine, Trees.rest(axe) - os.clock()) -- also from one tree to the next: never faster than the axe
+        if not going(mine) then
+            return nil
+        end
+        Trees.cut(tree, axe)
+        local over = os.clock() + axe.cooldown
+        repeat
+            RunService.Heartbeat:Wait()
+            local model = newLog(mine, tree)
+            if model then
+                Trees.through(mine.name, tree.section)
+                human:UnequipTools() -- drawn anew at every tree: an axe that stayed in the hand while wood was carried cut nothing any more (live)
+                return model
+            end
+            health = human.Health
+            if health < HURT then
+                mine.going, mine.why = false, "It hurts there, so I came back"
+                return nil
+            end
+        until os.clock() >= over or not going(mine)
+    end
+    return nil
+end
+
+local function bring(mine, model, goal)
+    for _ = 1, BRINGS do
+        local part = mine.carry.Take(model)
+        if not part then
+            return false
+        end
+        mine.carry.Fly(part, goal, HOLD)
+        task.wait(LIES)
+        if part.Parent and (part.Position - goal.Position).Magnitude < OFF then
+            return true
+        end
+    end
+    return false
+end
+
+local function work(mine)
+    local state = mine.state
+    while going(mine) and state.done < state.total do
+        state.text, state.doing = ("Getting %s"):format(mine.name), "Looking for a tree"
+        local tree, goal = pick(mine)
+        if not tree then
+            if going(mine) then
+                mine.why = mine.tight and "No free ground round you for the trees that are left" or state.done > 0 and "No more of them are standing" or "None of them is standing right now"
+            end
+            break
+        end
+        mine.skip[tree.model] = true
+        state.doing = "Chopping " .. mine.name
+        local model = chop(mine, tree)
+        if model then
+            state.doing = "Bringing it to you"
+            if bring(mine, model, goal) then
+                state.done += 1
+            else
+                mine.lost += 1
+            end
+        end
+    end
+end
+
+-- For Features/WoodFarm.lua: cuts that tree down on foot. mine: going, body, carry, name, fresh.
+Woodcutter.fell = chop
+
+function Woodcutter.start(name, amount)
+    if run then
+        return false, "Still getting trees"
+    elseif AutoBuy.running() then
+        return false, "Auto Buy is still buying"
+    elseif Organiser.running() then
+        return false, "Your items are still being moved"
+    elseif Config.get("opener.enabled") then
+        return false, "Switch the Gift Opener off first, both need your character"
+    elseif not Trees.className(name) then
+        return false, "Choose a tree first"
+    elseif not Trees.axe(name) then
+        return false, "You need an axe for that"
+    elseif #Trees.standing(name) == 0 then
+        return false, "None of them is standing right now"
+    end
+    Config.set("fly.enabled", false)
+    local character = Players.LocalPlayer.Character
+    local inHand = character and character:FindFirstChildOfClass("Tool")
+    local body, why = Phantom.start()
+    if not body then
+        return false, why == "Get out of the vehicle first, or switch Truck Buy on" and "Get out of the vehicle first" or why
+    end
+    local state = { text = "Getting " .. name, doing = "Getting ready", done = 0, total = math.max(1, math.floor(amount)) }
+    local mine = { going = true, name = name, body = body, home = body.Home, state = state, skip = {}, fresh = {}, lost = 0 }
+    mine.carry = WoodCarry.new(body, function()
+        return going(mine)
+    end)
+    run, Woodcutter.state = mine, state
+    local folder = Trees.logs()
+    local link = folder and folder.ChildAdded:Connect(function(model)
+        if model:IsA("Model") then
+            table.insert(mine.fresh, model)
+        end
+    end)
+    task.spawn(function()
+        local ok, wrong = xpcall(work, debug.traceback, mine)
+        if not ok then
+            Logger.error("Get Tree: " .. tostring(wrong))
+        end
+        if link then
+            link:Disconnect()
+        end
+        local alive = body.Alive()
+        if alive then
+            mine.carry.Travel(mine.home)
+            local human = character:FindFirstChildOfClass("Humanoid")
+            human:UnequipTools()
+            if inHand and inHand.Parent == Players.LocalPlayer:FindFirstChildOfClass("Backpack") then
+                human:EquipTool(inHand)
+            end
+        end
+        body.Stop()
+        run = nil
+        local result = not ok and "Something went wrong, see the log" or not alive and "Your character died" or mine.why
+            or not mine.going and "Stopped" or mine.lost > 0 and ("%d would not come along, it lies where it was cut"):format(mine.lost) or "Done"
+        state.text, state.doing = result, result
+        if Woodcutter.OnEnd then
+            Woodcutter.OnEnd(state, result)
+        end
+    end)
+    return true
+end
+
+function Woodcutter.unload()
+    Woodcutter.OnEnd = nil
+    if run then
+        run.going = false
+        run.body.Stop()
+    end
+end
+
+return Woodcutter
