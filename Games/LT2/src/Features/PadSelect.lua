@@ -90,7 +90,10 @@ end
 
 function PadSelect.empty()
     local found = 0
-    for _, pad in ipairs(Vehicles.pads()) do
+    for index, pad in ipairs(Vehicles.pads()) do
+        if index % 3 == 0 then
+            task.wait() -- 12 ms a pad with 1,000 things on the land
+        end
         local vehicle = Vehicles.ofPad(pad)
         if not vehicle or not Vehicles.occupied(vehicle) and Vehicles.loaded(vehicle) == 0 then
             set(pad, true)

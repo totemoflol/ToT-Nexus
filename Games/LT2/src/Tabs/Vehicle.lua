@@ -49,7 +49,7 @@ return function(window)
     })
     local picked = roll:AddLabel({ Text = "Nothing selected", Sub = true })
     roll:AddDropdown({ Text = "Colour", Flag = "vehicle.colour", Options = Vehicles.COLOURS, Wide = true })
-    roll:AddSlider({ Text = "Spend Limit", Flag = "vehicle.budget", Min = 1000, Max = 250000, Step = 1000, Tooltip = "It stops before one run costs more than this many dollars. Every spawn costs money, the price is on the pad" })
+    roll:AddSlider({ Text = "Spend Limit ($)", Flag = "vehicle.budget", Min = 1000, Max = 250000, Step = 1000, Tooltip = "It stops before one run costs more than this many dollars. Every spawn costs money, the price is on the pad" })
     local start = roll:AddButton({
         Text = "Start",
         Kind = "primary",
