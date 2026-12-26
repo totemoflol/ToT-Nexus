@@ -377,6 +377,12 @@ SIM.check("Load Truck asks for the truck: " .. panel.Title.Text, view.mode == "t
 look(Vector3.new(90, 50, 7), Vector3.new(90, 0, 6))
 press((C.Main.CFrame * CFrame.new(0, 1, 10)).Position)
 SIM.check("it is being loaded", organiser.running())
+local nearest = 1e9 -- to any seat, as the server sees it
+local watching = game:GetService("RunService").Heartbeat:Connect(function()
+    for _, vehicle in ipairs({ A, B, C }) do
+        nearest = math.min(nearest, (vehicle.DriveSeat.Position - SIM.player.Character.HumanoidRootPart.Position).Magnitude)
+    end
+end)
 SIM.run(0.3)
 local touchedOnce = SIM.player.Character.HumanoidRootPart.CanTouch or SIM.player.Character:FindFirstChildOfClass("Humanoid"):GetStateEnabled(Enum.HumanoidStateType.Seated)
 began = os.clock()
@@ -418,7 +424,9 @@ for model, position in pairs(before) do
     same = same and (at(model) - position).Magnitude < 0.01
 end
 SIM.check("the other trucks still have theirs", same)
+SIM.check(("the character never came near a cabin (%.1f studs)"):format(nearest), nearest > 5)
 SIM.check("nothing is selected any more", selection.count() == 0)
+watching:Disconnect()
 
 -- how much goes in, and what happens with a full one
 local packed = 0

@@ -15,7 +15,10 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Items = require("Game/Items")
 
-local ABOVE = Vector3.new(0, 3, 0) -- the character over the thing; it goes through everything (Phantom)
+-- The character stays that high over the things. The game hands them over from 17 studs away (live), and three studs over a truck's load the server sat it
+-- down in the cabin: its weight rolled the truck half a stud.
+local ABOVE = Vector3.new(0, 9, 0)
+local BESIDE, LOWEST, HIGHEST = 6, 7.5, 12 -- studs from it, across and up, that need no hop
 local HOP = 0.05 -- s until the server knows where the character is
 local GRAB = 1.2 -- s
 local SETTLE, SLOWER, SETTLE_MOST = 0.08, 0.025, 0.16
@@ -47,7 +50,8 @@ function Carry.run(body, slots, pool, watch)
 
     local function go(entry)
         local over = entry.part.Position + ABOVE
-        if not at or (at - over).Magnitude > 1 then
+        local away = at and at - entry.part.Position
+        if not away or (away * Vector3.new(1, 0, 1)).Magnitude > BESIDE or away.Y < LOWEST or away.Y > HIGHEST then
             body.Put(CFrame.new(over))
             at, since = over, os.clock()
         end
