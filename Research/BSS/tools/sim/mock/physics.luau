@@ -104,10 +104,10 @@ M("PivotTo", function(self, cf)
         self.CFrame = cf
         return
     end
-    local d = cf.Position - METHODS.GetPivot(self).Position
+    local move = cf * METHODS.GetPivot(self):Inverse()
     for _, x in ipairs(descendantsOf(rec, {})) do
         if isPart(x) then
-            x.p.CFrame = cfOf(x) + d
+            x.p.CFrame = move * cfOf(x)
         end
     end
 end)

@@ -1,0 +1,447 @@
+-- The Items tab of the Lumber Tycoon 2 script: selecting with a mouse or a finger, rows on the ground, filling a truck. The truck is the game's pickup, part
+-- for part as read live on 2026-12-26; the server hands over one thing at a time, near the character only, as measured there.
+--   TOUCH = true     a finger: the panel's buttons, and a press to say where
+--   PICTURE = true   snapshots
+local mk = SIM.w.mk
+SIM.lens = true
+recOf(game).p.PlaceId = 13822889
+recOf(game:GetService("Lighting")).p.ClockTime = 14.5
+for _, object in ipairs(workspace:GetChildren()) do -- the bees' map is hilly
+    if (object:IsA("Folder") or object:IsA("Model") or object:IsA("BasePart")) and object ~= SIM.player.Character and not object:IsA("Terrain") then
+        object:Destroy()
+    end
+end
+mk("Part", { Name = "Flat", Size = Vector3.new(1000, 4, 1000), Position = Vector3.new(0, -2, 0), Anchored = true }, workspace)
+local models = mk("Folder", { Name = "PlayerModels" }, workspace)
+local interaction = mk("Folder", { Name = "Interaction" }, game:GetService("ReplicatedStorage"))
+mk("RemoteEvent", { Name = "ClientIsDragging" }, interaction)
+local stats = SIM.player:FindFirstChild("leaderstats") or mk("Folder", { Name = "leaderstats" }, SIM.player)
+mk("IntValue", { Name = "Money", Value = 20 }, stats)
+
+local PICKUP = { -- size, place and turn (degrees) of its solid parts, round its main part
+    { 2, 1, 2, 1.9, 1, 0.1, 0, 0, 0 }, { 8.2, 1, 5, 0, 0, 0, 0, 0, 0 }, { 2, 1, 2, -1.9, 1, 0.1, 0, 0, 0 }, { 2.6, 3.2, 3.2, -4.3, -0.2, 14.9, 0, 0, -179 }, { 2.6, 3.2, 3.2, 4.3, -0.2, 14.9, 0, 179, 179 },
+    { 5.4, 1.2, 1, 0, 1.1, -6.8, 0, 0, 0 }, { 8.2, 2.2, 0.2, 0, 0.6, -7.4, 0, 0, 0 }, { 0.4, 2.2, 0.2, 3.9, 0.6, -7.6, 0, 0, 0 }, { 0.4, 2.2, 0.2, -3.9, 0.6, -7.6, 0, 0, 0 }, { 7.4, 0.4, 0.2, 0, -0.3, -7.6, 0, 0, 0 },
+    { 7.4, 0.4, 0.2, 0, 1.5, -7.6, 0, 0, 0 }, { 0.2, 1.4, 0.2, 1.8, 0.6, -7.6, 0, 0, 0 }, { 0.2, 1.4, 0.2, -2, 0.6, -7.6, 0, 0, 0 }, { 3.6, 0.4, 2.4, 4.9, 1.7, 14.9, -90, 89, 0 }, { 8.2, 0.4, 0.6, 0, 2.3, -2, 0, 0, 0 },
+    { 0.2, 0.4, 5, -4.2, 0.3, 0, 0, 0, 0 }, { 0.2, 0.4, 5, 4.2, 0.3, 0, 0, 0, 0 }, { 8.2, 5.4, 0.4, 0, 3.2, 2.3, 0, 0, 0 }, { 2, 1.4, 5.4, -3.4, 1.5, -5, 0, 179, 90 }, { 5.4, 0.8, 5.4, 0, 2.1, -5, 0, 0, 0 },
+    { 2, 1.4, 5.4, 3.4, 1.5, -5, 0, 179, 90 }, { 0.2, 2.4, 11, -4.8, 1.7, 7.6, 0, 0, 0 }, { 0.4, 5.4, 0.4, 3.9, 3.2, 1.9, 0, 0, 0 }, { 0.2, 1.6, 0.6, -4, 1.3, -2, 0, 0, 0 }, { 0.2, 1.6, 0.6, 4, 1.3, -2, 0, 0, 0 },
+    { 0.4, 5.4, 0.4, -3.9, 3.2, 1.9, 0, 0, 0 }, { 0.6, 2.4, 0.4, -4.4, 1.7, 2.3, 0, 0, 0 }, { 0.2, 2.4, 3.6, -4.8, 1.7, 18.5, 0, 0, 0 }, { 0.2, 2.4, 11, 4.8, 1.7, 7.6, 0, 0, 0 }, { 0.2, 2.4, 3.6, 4.8, 1.7, 18.5, 0, 0, 0 },
+    { 11, 0.2, 2.4, -5, 1.7, 7.6, -90, 89, 0 }, { 3.6, 0.2, 2.4, -5, 1.7, 18.5, -90, 89, 0 }, { 3.6, 0.2, 2.4, 5, 1.7, 18.5, -90, -90, 0 }, { 11, 0.2, 2.4, 5, 1.7, 7.6, -90, -90, 0 }, { 0.6, 2.4, 0.4, 4.4, 1.7, 2.3, 0, 0, 0 },
+    { 2, 0.2, 3.4, 4, 1.5, 0, 0, 0, -90 }, { 3, 0.2, 3.4, 4, 4, 0, 0, 179, 90 }, { 3.6, 0.4, 2.4, -4.9, 1.7, 14.9, -90, -90, 0 }, { 9.4, 2.2, 0.2, 0, 1.6, 20.4, 0, 0, 0 }, { 9.4, 0.2, 0.2, 0, 2.8, 20.4, 0, 0, 0 },
+    { 2, 0.2, 3.4, -5.7, 1.5, -1.7, 0, -89, -90 }, { 3, 0.2, 3.4, -5.7, 4, -1.7, 0, 90, 90 }, { 0.4, 0.4, 2.4, 4.9, 1.7, 20.5, -90, -90, 0 }, { 0.4, 0.4, 2.4, -4.9, 1.7, 20.5, -90, 179, 0 }, { 0.5, 0.5, 0.5, 0, -0.2, 21.1, 0, 0, 0 },
+    { 1.6, 3.2, 3.2, 4.3, -0.3, -4.4, 0, 179, 179 }, { 1.6, 3.2, 3.2, -4.3, -0.3, -4.4, 0, 0, -179 }, { 0.3, 0.2, 0.3, 0, -0.4, 21.1, 0, 0, 0 }, { 0.6, 1.2, 0.4, 0, -0.7, 20.7, -90, 179, 0 }, { 5.4, 1.2, 17.6, 0, 0.1, 11.3, 0, 0, 0 },
+    { 2, 0.2, 10.6, 3.7, 0.6, 7.8, 0, 0, 0 }, { 5.4, 0.2, 0.2, 0, 0.6, 20.2, 0, 0, 0 }, { 1, 0.2, 1, 2.8, 0.6, -7.6, -90, 0, 0 }, { 8.2, 1, 1, 0, 0, -6.8, 0, 179, 0 }, { 1.2, 0.2, 1, -2.9, 0.6, -7.6, -90, 0, 0 },
+    { 2, 0.2, 10.6, -3.7, 0.6, 7.8, 0, 0, 0 }, { 2, 0.2, 3.6, -3.7, 0.6, 18.5, 0, 0, 0 }, { 2, 0.2, 3.6, 3.7, 0.6, 18.5, 0, 0, 0 }, { 3.8, 2.3, 1.3, 3.8, 1.4, 14.9, -90, 89, 0 }, { 9.4, 0.2, 1.2, 0, 0.4, 19.7, 0, 0, 0 },
+    { 3.6, 1.4, 0.2, -0.1, 0.6, -7.6, 0, 0, 0 }, { 3.8, 2.3, 1.3, -3.7, 1.4, 14.9, -90, -90, 0 }, { 3.4, 0.4, 1, 0, -0.7, 19.6, 0, 0, 0 }, { 9.4, 0.2, 0.2, 0, 0.4, 20.4, -90, 179, 0 },
+}
+local function owned(model, owner)
+    mk("ObjectValue", { Name = "Owner", Value = owner }, model)
+end
+local function truck(name, at)
+    local model = mk("Model", { Name = name })
+    for index, row in ipairs(PICKUP) do
+        local main = row[1] == 8.2 and row[2] == 1 and row[3] == 5
+        local part = mk("Part", { Name = main and "Main" or "Part" .. index, Size = Vector3.new(row[1], row[2], row[3]), Anchored = false }, model)
+        part.CFrame = at * CFrame.new(row[4], row[5], row[6]) * CFrame.fromOrientation(math.rad(row[7]), math.rad(row[8]), math.rad(row[9]))
+        if main then
+            model.PrimaryPart = part
+        end
+    end
+    mk("VehicleSeat", { Name = "DriveSeat", Size = Vector3.new(2, 1, 2), CFrame = at * CFrame.new(-1.9, 1, 0.1) }, model)
+    mk("StringValue", { Name = "Type", Value = "Vehicle" }, model)
+    owned(model, SIM.player)
+    model.Parent = models
+    return model
+end
+local real = {} -- where the server has it
+local function item(name, size, frame, owner)
+    local model = mk("Model", { Name = name })
+    model.PrimaryPart = mk("Part", { Name = "Main", CFrame = frame, Size = size, Anchored = false }, model)
+    mk("StringValue", { Name = "Type", Value = "Gift" }, model)
+    mk("StringValue", { Name = "ItemName", Value = name }, model)
+    owned(model, owner or SIM.player)
+    model.Parent = models
+    real[model] = frame
+    return model
+end
+local SMALL, BIG, AXE = Vector3.one * 1.5, Vector3.one * 3, Vector3.new(0.8, 2.6, 1.4)
+local dice = Random.new(7)
+local function messy(name, size, from, to, many)
+    local list = {}
+    for index = 1, many do
+        local at = Vector3.new(dice:NextNumber(from.X, to.X), size.Y / 2 + 0.05, dice:NextNumber(from.Z, to.Z))
+        list[index] = item(name, size, CFrame.new(at) * CFrame.Angles(0, dice:NextNumber(0, 3), 0))
+    end
+    return list
+end
+local A = truck("Pickup1_Vehicle", CFrame.new(60, 2, 0))
+local B = truck("Pickup1_Vehicle", CFrame.new(75, 2, 0))
+local C = truck("Pickup1_Vehicle", CFrame.new(90, 2, 0) * CFrame.Angles(0, math.rad(30), 0))
+local inA, inB, ballsA = {}, {}, {}
+for index = 0, 9 do
+    table.insert(inA, item("White", SMALL, A.Main.CFrame * CFrame.new(-3 + index % 5 * 1.55, 1.5, 4 + index // 5 * 1.6)))
+    table.insert(inB, item("White", SMALL, B.Main.CFrame * CFrame.new(-3 + index % 5 * 1.55, 1.5, 4 + index // 5 * 1.6)))
+end
+for index = 0, 3 do
+    table.insert(ballsA, item("Ball", Vector3.one * 1.4, A.Main.CFrame * CFrame.new(-3 + index * 1.55, 1.5, 9)))
+end
+local whites = messy("White", SMALL, Vector3.new(-14, 0, -60), Vector3.new(14, 0, -36), 30)
+local greens = messy("Green", BIG, Vector3.new(20, 0, -60), Vector3.new(34, 0, -40), 6)
+local axes = messy("Axe", AXE, Vector3.new(-34, 0, -60), Vector3.new(-24, 0, -40), 3)
+local theirs = item("White", SMALL, CFrame.new(0, 0.8, -30), nil)
+theirs.Owner.Value = nil
+
+-- the server
+local holder, asked, refused = nil, 0, 0
+SIM.invoke.ClientIsDragging = function(model)
+    asked += 1
+    task.delay(0.04, function()
+        if holder and holder ~= model then -- handed back: only what had arrived counts
+            holder:PivotTo(real[holder])
+        end
+        local root = SIM.player.Character.HumanoidRootPart
+        local near = (root.Position - real[model].Position).Magnitude < 17
+        refused += near and 0 or 1
+        holder = near and model or nil
+        local mine = holder
+        task.spawn(function()
+            while mine and holder == mine do
+                local at = mine.Main.CFrame
+                task.delay(0.05, function()
+                    if holder == mine then
+                        real[mine] = at
+                    end
+                end)
+                task.wait()
+            end
+        end)
+    end)
+end
+getgenv().isnetworkowner = function(part)
+    return holder ~= nil and part:IsDescendantOf(holder)
+end
+
+FILESYS["ToTHub/lumber-tycoon.json"] = game:GetService("HttpService"):JSONEncode({ ["ui.autoupdate"] = false, ["items.select"] = true, ["items.wide"] = 1, ["items.long"] = 1 })
+SIM.run(1)
+SIM.player.Character.HumanoidRootPart.CFrame = CFrame.new(0, 3, 10)
+SIM.run(0.5)
+task.spawn(assert(loadstring(SIM.http["https://raw.githubusercontent.com/totemoflol/ToT-Nexus/main/Games/LT2/Main.lua"], "=LT2")))
+SIM.runUntil(function()
+    return getgenv().ToTLumber ~= nil or #ERRORS > 0
+end, 30)
+local hub = getgenv().ToTLumber
+SIM.check("it starts", hub ~= nil)
+if not hub then
+    SIM.printLogs(1, 30)
+    SIM.report()
+    return
+end
+local selection, view, organiser, get, set = hub.Selection, hub.ArrangeView, hub.Organiser, hub.Config.get, hub.Config.set
+SIM.check("selecting is off at the start", not get("items.select"))
+local tab = hub.Window.TabsByName.Items
+tab:Select()
+SIM.run(0.6)
+if PICTURE then
+    SIM.snap("tab")
+end
+for _, object in ipairs(tab.Frame:GetDescendants()) do
+    if object:IsA("TextLabel") and object.Text ~= "" and not object.TextFits and not object.TextWrapped then
+        SIM.check("cut off: " .. object.Text, false)
+    end
+end
+local function button(root, wanted)
+    for _, object in ipairs(root:GetDescendants()) do
+        if object:IsA("TextButton") and (object.Name == wanted or object:FindFirstChild("Label") and object.Label.Text == wanted) then
+            return object
+        end
+    end
+    error("no button " .. wanted)
+end
+local camera = workspace.CurrentCamera
+camera.CameraType = Enum.CameraType.Scriptable
+local function look(from, to)
+    camera.CFrame = CFrame.lookAt(from, to)
+    SIM.run(0.1)
+end
+set("items.select", true)
+SIM.run(0.5)
+local panel = hub.Window.Hud:FindFirstChild("ItemsPanel", true)
+SIM.check("the window makes room, the panel is there", not hub.Window.Visible and panel.Visible)
+SIM.check("the game's own dragging is off meanwhile", SIM.player:GetMouse().TargetFilter == models)
+local function mode(name)
+    SIM.press(panel.Choose[name], TOUCH)
+    SIM.run(0.2)
+    return get("items.mode") == name
+end
+local function onScreen(position)
+    local at, seen = camera:WorldToScreenPoint(position)
+    if not seen then
+        error("not on the screen: " .. tostring(position))
+    end
+    return at.X, at.Y
+end
+local function press(position)
+    local x, y = onScreen(position)
+    SIM.click(x, y, TOUCH)
+    SIM.run(0.3)
+end
+local function picked(list)
+    local set_, n = {}, 0
+    for _, model in ipairs(selection.list()) do
+        set_[model] = true
+    end
+    for _, model in ipairs(list) do
+        n += set_[model] and 1 or 0
+    end
+    return n
+end
+
+-- one by one
+look(Vector3.new(TOUCH and 16 or 0, TOUCH and 62 or 45, TOUCH and -12 or -5), Vector3.new(TOUCH and 16 or 0, 0, -44))
+if PICTURE then
+    SIM.snap("panel")
+end
+press(greens[1].Main.Position)
+press(axes[1].Main.Position)
+SIM.check("Single: two pressed, two chosen", selection.count() == 2 and picked({ greens[1], axes[1] }) == 2 and panel.Title.Text == "2 selected")
+press(greens[1].Main.Position)
+SIM.check("pressed again: not any more", selection.count() == 1 and picked({ axes[1] }) == 1)
+press(theirs.Main.Position)
+SIM.check("nobody else's", selection.count() == 1)
+SIM.press(panel.Choose.Deselect, TOUCH)
+SIM.run(0.2)
+SIM.check("Deselect All", selection.count() == 0 and panel.Title.Text == "Nothing selected")
+
+-- a group
+SIM.check("Group", mode("Group"))
+press(whites[1].Main.Position)
+SIM.check(("Group: all of that kind on the ground (%d of 30), none from the trucks"):format(picked(whites)), picked(whites) == 30 and selection.count() == 30)
+selection.clear()
+
+-- a truck's load
+mode("Smart")
+press(whites[1].Main.Position)
+SIM.check("Smart wants a truck", selection.count() == 0)
+look(Vector3.new(60, 40, 7), Vector3.new(60, 0, 6))
+press(inA[3].Main.Position)
+SIM.check(("Smart: that kind in that truck only (%d)"):format(selection.count()), picked(inA) == 10 and selection.count() == 10)
+if PICTURE then
+    SIM.snap("smart")
+end
+selection.clear()
+
+-- a frame
+SIM.check("Drag", mode("Drag"))
+look(Vector3.new(0, 60, -47), Vector3.new(0, 0, -48))
+local x1, y1 = onScreen(Vector3.new(-16, 0, -62))
+local x2, y2 = onScreen(Vector3.new(16, 0, -34))
+if PICTURE then
+    SIM.down(x1, y1, TOUCH)
+    SIM.step()
+    SIM.move((x1 + x2) / 2, (y1 + y2) / 2)
+    SIM.run(0.1)
+    SIM.move(x2, y2)
+    SIM.run(0.2)
+    SIM.snap("frame")
+    SIM.up()
+else
+    SIM.drag(x1, y1, x2, y2, 10, TOUCH)
+end
+SIM.run(0.3)
+SIM.check(("Drag: what was in the frame (%d of 30)"):format(picked(whites)), picked(whites) == 30 and selection.count() == 30)
+SIM.check("the frame has gone", not hub.Window.Hud:FindFirstChild("SelectFrame", true).Visible)
+look(Vector3.new(68, 70, 7), Vector3.new(68, 0, 6))
+SIM.drag(260, 40, VIEWX and VIEWX - 290 or 950, (VIEWY or 720) - 30, 10, TOUCH)
+SIM.run(0.3)
+SIM.check("Drag over loaded trucks adds nothing", selection.count() == 30)
+set("items.skiptrucks", false)
+SIM.drag(260, 40, VIEWX and VIEWX - 290 or 950, (VIEWY or 720) - 30, 10, TOUCH)
+SIM.run(0.3)
+SIM.check(("unless that is wanted (%d)"):format(selection.count()), selection.count() > 40)
+set("items.skiptrucks", true)
+if not TOUCH then
+    SIM.key("V")
+    SIM.run(0.2)
+    SIM.check("the key deselects", selection.count() == 0)
+end
+selection.clear()
+
+-- rows on the ground
+look(Vector3.new(TOUCH and 16 or 0, TOUCH and 62 or 45, TOUCH and -12 or -5), Vector3.new(TOUCH and 16 or 0, 0, -44))
+mode("Group")
+press(whites[2].Main.Position)
+SIM.press(panel.Choose.Organise, TOUCH)
+SIM.run(0.4)
+SIM.check("Organise shows where they go: " .. panel.Title.Text, view.mode == "grid" and panel.Grid.Visible and #workspace.ToTGhosts:GetChildren() == 30 and view.info.wide == 1 and view.info.long == 1)
+local function more(key, name)
+    if TOUCH then
+        SIM.press(panel.Grid[name], true)
+    else
+        SIM.key(key)
+    end
+    SIM.run(0.15)
+end
+more("X", "LongMore")
+SIM.check("1 x 2", view.info.wide == 1 and view.info.long == 2 and panel.Title.Text:find("1 x 2", 1, true) == 1)
+more("X", "LongMore")
+SIM.check("again: 1 x 3", view.info.wide == 1 and view.info.long == 3)
+for _ = 1, 4 do
+    more("Z", "WideMore")
+end
+more("X", "LongMore")
+more("X", "LongMore")
+SIM.check("5 x 5, two high: " .. panel.Title.Text, view.info.wide == 5 and view.info.long == 5 and view.info.high == 2)
+SIM.press(panel.Grid.LongLess, TOUCH)
+SIM.run(0.2)
+SIM.check("one less with the button", view.info.long == 4)
+SIM.press(panel.Grid.LongMore, TOUCH)
+SIM.run(0.2)
+local function aim(position)
+    local x, y = onScreen(position)
+    if TOUCH then
+        SIM.click(x, y, true)
+    else
+        SIM.move(x, y)
+    end
+    SIM.run(0.4)
+end
+aim(greens[1].Main.Position)
+SIM.check("not where something lies", not view.info.free)
+local spot = Vector3.new(0, 0, -22)
+aim(spot)
+SIM.check("free ground", view.info.free)
+if PICTURE then
+    SIM.snap("ghosts")
+end
+if TOUCH then
+    SIM.press(panel.Grid.Place, true)
+else
+    SIM.click(onScreen(spot))
+end
+SIM.run(0.5)
+SIM.check("they are being moved: " .. panel.Title.Text, organiser.running() and panel.Moving.Visible and view.mode == nil and workspace:FindFirstChild("ToTGhosts") == nil)
+local began = os.clock()
+SIM.runUntil(function()
+    return not organiser.running()
+end, 60)
+local took = os.clock() - began
+SIM.run(1)
+local function at(model)
+    return real[model].Position
+end
+local spots, level, straight = {}, {}, 0
+for _, model in ipairs(whites) do
+    local p = at(model)
+    spots[("%.1f %.1f %.1f"):format(p.X, p.Y, p.Z)] = true
+    level[math.floor(p.Y * 2 + 0.5)] = (level[math.floor(p.Y * 2 + 0.5)] or 0) + 1
+    straight += math.abs(real[model].LookVector.Z) > 0.99 and 1 or 0
+end
+local n = 0
+for _ in pairs(spots) do
+    n += 1
+end
+SIM.check(("rows: %d places of their own, %d straight, in %.1f s, %d asks refused"):format(n, straight, took, refused), n == 30 and straight == 30)
+local low, high = 0, 0
+for _, model in ipairs(whites) do
+    low += at(model).Y < 1 and 1 or 0
+    high += at(model).Y > 2 and at(model).Y < 2.6 and 1 or 0
+end
+SIM.check(("25 below, 5 on them (%d, %d)"):format(low, high), low == 25 and high == 5)
+SIM.check("nothing else was touched", (function()
+    for _, list in ipairs({ greens, axes, inA, inB, ballsA }) do
+        for _, model in ipairs(list) do
+            if (model.Main.CFrame.Position - at(model)).Magnitude > 0.01 then
+                return false
+            end
+        end
+    end
+    return true
+end)())
+
+-- a truck
+local before = {}
+for _, list in ipairs({ inA, inB, ballsA }) do
+    for _, model in ipairs(list) do
+        before[model] = at(model)
+    end
+end
+selection.clear()
+look(Vector3.new(TOUCH and 16 or 0, 70, -40), Vector3.new(TOUCH and 16 or 0, 0, -42))
+press(whites[3].Main.Position)
+SIM.check(("chosen for the truck: %d"):format(selection.count()), selection.count() == 30)
+mode("Single")
+press(greens[2].Main.Position)
+press(axes[2].Main.Position)
+SIM.press(panel.Choose.Load, TOUCH)
+SIM.run(0.3)
+SIM.check("Load Truck asks for the truck: " .. panel.Title.Text, view.mode == "truck" and panel.Truck.Visible)
+look(Vector3.new(90, 50, 7), Vector3.new(90, 0, 6))
+press((C.Main.CFrame * CFrame.new(0, 1, 10)).Position)
+SIM.check("it is being loaded", organiser.running())
+began = os.clock()
+SIM.runUntil(function()
+    return not organiser.running()
+end, 60)
+took = os.clock() - began
+SIM.run(1)
+local bed = C.Main.CFrame
+local function boxesApart(list)
+    local worst = 9
+    for i, a in ipairs(list) do
+        for j = i + 1, #list do
+            local b = list[j]
+            local p, q = bed:PointToObjectSpace(at(a)), bed:PointToObjectSpace(at(b))
+            local sa, sb = a.Main.Size, b.Main.Size
+            if a.Name ~= "Axe" and b.Name ~= "Axe" then
+                local gap = math.max(math.abs(p.X - q.X) - (sa.X + sb.X) / 2, math.abs(p.Y - q.Y) - (sa.Y + sb.Y) / 2, math.abs(p.Z - q.Z) - (sa.Z + sb.Z) / 2)
+                worst = math.min(worst, gap)
+            end
+        end
+    end
+    return worst
+end
+local load = { greens[2], axes[2] }
+for _, model in ipairs(whites) do
+    table.insert(load, model)
+end
+local inside = 0
+for _, model in ipairs(load) do
+    local p = bed:PointToObjectSpace(at(model))
+    inside += math.abs(p.X) < 4.7 and p.Z > 2.5 and p.Z < 20.2 and p.Y > 0.7 and p.Y < 5 and 1 or 0
+end
+SIM.check(("in the truck: %d of 32, closest %.2f apart, in %.1f s"):format(inside, boxesApart(load), took), inside == 32 and boxesApart(load) > -0.01)
+local same = true
+for model, position in pairs(before) do
+    same = same and (at(model) - position).Magnitude < 0.01
+end
+SIM.check("the other trucks still have theirs", same)
+SIM.check("nothing is selected any more", selection.count() == 0)
+
+-- how much goes in, and what happens with a full one
+local packed = 0
+do
+    local many = {}
+    for index = 1, 170 do
+        many[index] = item("Extra", SMALL, CFrame.new(-60 - index % 13 * 2, 0.8, index // 13 * 2))
+    end
+    set("items.select", true)
+    selection.clear()
+    local ok, why = organiser.load(many, A)
+    SIM.check("more than fits: " .. tostring(why), ok and why ~= nil and why:find("fit", 1, true) ~= nil)
+    packed = organiser.state.total
+    SIM.run(4)
+    organiser.stop()
+    SIM.runUntil(function()
+        return not organiser.running()
+    end, 10)
+    SIM.check(("stopped after %d of %d"):format(organiser.state.done, packed), not organiser.running() and organiser.state.done > 5 and organiser.state.done < packed)
+    SIM.check("the load that was there stayed", (at(inA[1]) - before[inA[1]]).Magnitude < 0.01)
+end
+SIM.run(1)
+set("items.select", false)
+SIM.run(0.3)
+SIM.check("off: no panel, the game may drag again", not panel.Visible and SIM.player:GetMouse().TargetFilter == nil)
+hub.Stop()
+SIM.run(0.5)
+SIM.check("closing leaves nothing", workspace:FindFirstChild("ToTSelection") == nil and workspace:FindFirstChild("ToTGhosts") == nil and workspace:FindFirstChild("ToTPhantom") == nil)
+SIM.print("RESULT", ("asks %d, refused %d, a pickup with 14 things in it takes %d more"):format(asked, refused, packed))
+SIM.report()

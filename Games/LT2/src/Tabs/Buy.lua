@@ -11,6 +11,7 @@ local Bar = require("UI/Bar")
 local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
 local ItemPicker = require("UI/ItemPicker")
+local Organiser = require("Features/Organiser")
 local Shop = require("Game/Shop")
 
 local MOST = 200 -- of each
@@ -59,6 +60,10 @@ return function(window)
     local function begin(items, amount, open)
         if Config.get("opener.enabled") then
             window:Notify("Auto Buy", "Switch the Gift Opener off first, both need your character", 5)
+            return
+        end
+        if Organiser.running() then
+            window:Notify("Auto Buy", "Your items are still being organised", 4)
             return
         end
         Config.set("fly.enabled", false)

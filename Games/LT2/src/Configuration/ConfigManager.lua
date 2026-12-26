@@ -42,6 +42,20 @@ local DEFAULTS = {
     ["buy.amount"] = 1,
     ["buy.open"] = false,
     ["buy.truck"] = false,
+    -- Items tab (Features/Selection.lua, UI/ArrangeView.lua, UI/ItemsPanel.lua)
+    ["items.select"] = false, -- off at every start
+    ["items.mode"] = "Single", -- Single, Group, Smart, Drag
+    ["items.reach"] = 150, -- studs
+    ["items.skiptrucks"] = true,
+    ["items.wide"] = 5,
+    ["items.long"] = 5,
+    ["items.higher"] = 0, -- studs above a truck's walls
+    ["items.widekey"] = "Z", -- free in the game (it uses W A S D Q E R T F L B, the arrows, Shift and Backspace)
+    ["items.longkey"] = "X",
+    ["items.turnkey"] = "C",
+    ["items.deselectkey"] = "V",
+    ["items.selectkey"] = "None",
+    ["items.panelplace"] = {},
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)

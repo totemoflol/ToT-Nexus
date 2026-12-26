@@ -9,6 +9,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local AntiAfk = require("Features/AntiAfk")
+local ArrangeView = require("UI/ArrangeView")
 local AutoBuy = require("Features/AutoBuy")
 local BTools = require("Features/BTools")
 local Body = require("Features/Body")
@@ -24,13 +25,16 @@ local FlyPanel = require("UI/FlyPanel")
 local HardDragger = require("Features/HardDragger")
 local Info = require("Configuration/Info")
 local Items = require("Game/Items")
+local ItemsPanel = require("UI/ItemsPanel")
 local Library = require("UI/Library")
 local Logger = require("Core/Logger")
 local Movement = require("Features/Movement")
 local Notify = require("UI/Notify")
 local Opener = require("Features/Opener")
+local Organiser = require("Features/Organiser")
 local Pacer = require("Loading/Pacer")
 local RangeView = require("Features/RangeView")
+local Selection = require("Features/Selection")
 local Stats = require("Features/Stats")
 local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
@@ -40,7 +44,7 @@ local Water = require("Features/Water")
 local World = require("Features/World")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Player", "Game", "Property", "Buy", "Gifts", "Settings" }
+local TABS = { "Home", "Player", "Game", "Property", "Buy", "Items", "Gifts", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local State = {}
@@ -71,6 +75,8 @@ end
 local function status()
     if AutoBuy.running() then
         return ("Buying %d / %d"):format(AutoBuy.state.done, AutoBuy.state.total), "run"
+    elseif Organiser.running() then
+        return ("Moving %d / %d"):format(Organiser.state.done, Organiser.state.total), "run"
     end
     local money = Stats.money()
     return money and "$" .. Util.formatNumber(money) or "Ready", "idle"
@@ -81,6 +87,7 @@ return function(launcher)
     Config.load()
     Config.set("fly.enabled", false)
     Config.set("land.expand", false)
+    Config.set("items.select", false)
     if not update.From then
         Config.set("dice.deleteplain", false)
         Config.set("opener.everywhere", false)
@@ -117,7 +124,7 @@ return function(launcher)
             if app.updateNow then
                 return true
             end
-            return not Config.get("fly.enabled") and not ExpandView.isOpen() and not AutoBuy.running() -- always on otherwise (owner: no switch for it)
+            return not Config.get("fly.enabled") and not ExpandView.isOpen() and not AutoBuy.running() and not Organiser.running() and not Config.get("items.select") -- always on otherwise (owner: no switch for it)
         end,
         Handover = function()
             return { Hidden = not window.Visible, Minimized = window.Minimized }
@@ -134,6 +141,9 @@ return function(launcher)
         closed = true
         ExpandView.close()
         AutoBuy.unload()
+        ArrangeView.cancel()
+        Organiser.unload()
+        Selection.unload()
         Cashier.stop()
         AntiAfk.setEnabled(false)
         Fly.setEnabled(false)
@@ -156,6 +166,8 @@ return function(launcher)
 
     Stats.start()
     Cashier.start()
+    Selection.build(window)
+    ArrangeView.build(window)
     for _, name in ipairs(TABS) do
         local ok, wrong = xpcall(require("Tabs/" .. name), debug.traceback, window, app)
         if not ok then
@@ -189,6 +201,24 @@ return function(launcher)
         if not taken and not window.Capturing and key ~= "None" and input.KeyCode.Name == key then
             Config.set("fly.enabled", not Config.get("fly.enabled"))
         end
+        if taken or window.Capturing or input.KeyCode == Enum.KeyCode.Unknown then
+            return
+        end
+        local function pressed(flag)
+            return Config.get(flag) == input.KeyCode.Name
+        end
+        local by = game:GetService("UserInputService"):IsKeyDown(Enum.KeyCode.LeftShift) and -1 or 1
+        if ArrangeView.mode == "grid" and pressed("items.widekey") then
+            ArrangeView.wider(by)
+        elseif ArrangeView.mode == "grid" and pressed("items.longkey") then
+            ArrangeView.longer(by)
+        elseif ArrangeView.mode == "grid" and pressed("items.turnkey") then
+            ArrangeView.turn()
+        elseif Config.get("items.select") and not ArrangeView.mode and pressed("items.deselectkey") then
+            Selection.clear()
+        elseif pressed("items.selectkey") then
+            Config.set("items.select", not Config.get("items.select"))
+        end
     end))
     if Device.mobile() then
         local panel = FlyPanel.build(window)
@@ -215,9 +245,26 @@ return function(launcher)
     Config.watch("ui.ministatus", function(on)
         window.Pill:SetEnabled(on)
     end)
-    local buying = BuyView.build(window)
+    ItemsPanel.build(window)
+    Config.watch("items.select", function(on)
+        if on then
+            window:SetVisible(false) -- the things are behind it
+        else
+            ArrangeView.cancel()
+        end
+        Selection.setEnabled(on)
+    end)
+    Organiser.OnEnd = function(state, text)
+        window:Notify("Items", text == "Done" and state.done .. " in place" or text, 5)
+    end
+    local buying, organising = BuyView.build(window), false
     TaskManager:Loop("buy.view", 0.1, function()
-        buying.Update(AutoBuy.running(), AutoBuy.state)
+        if Organiser.running() then
+            organising = true
+        elseif AutoBuy.running() then
+            organising = false
+        end
+        buying.Update(AutoBuy.running() or Organiser.running(), organising and Organiser.state or AutoBuy.state)
     end)
     TaskManager:Loop("ui.status", 0.5, function()
         window:SetStatus(status())
@@ -242,6 +289,9 @@ return function(launcher)
         ExpandView = ExpandView,
         Fly = Fly,
         Items = Items,
+        Organiser = Organiser,
+        ArrangeView = ArrangeView,
+        Selection = Selection,
         Opener = Opener,
         Stats = Stats,
         Stop = app.unload,

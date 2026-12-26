@@ -79,11 +79,39 @@ do
     M("GetServerTimeNow", function()
         return EPOCH + NOW
     end)
-    M("ViewportPointToRay ScreenPointToRay", function(_, x, y)
-        return { Origin = V3(0, 0, 0), Direction = V3(0, 0, -1) }
+    -- a real perspective once a test says SIM.lens = true; without it everything is in the middle, as the older tests expect.
+    -- Screen...: from below the 36 px at the top, as presses are told; Viewport...: from the very top
+    local function lens()
+        return camRec.p.CFrame, math.tan(math.rad(P(camRec, "FieldOfView") / 2)), VIEW.X / VIEW.Y
+    end
+    local function rayAt(x, y)
+        if not SIM.lens then
+            return { Origin = V3(0, 0, 0), Direction = V3(0, 0, -1) }
+        end
+        local frame, tan, aspect = lens()
+        return { Origin = frame.Position, Direction = (frame.LookVector + frame.RightVector * ((x / VIEW.X * 2 - 1) * tan * aspect) + frame.UpVector * ((1 - y / VIEW.Y * 2) * tan)).Unit }
+    end
+    local function seenAt(p, inset)
+        if not SIM.lens then
+            return V3(VIEW.X / 2, VIEW.Y / 2, 10), true
+        end
+        local frame, tan, aspect = lens()
+        local at = frame:PointToObjectSpace(p)
+        local far = math.max(math.abs(at.Z), 1e-6)
+        local x, y = (at.X / far / tan / aspect + 1) / 2 * VIEW.X, (1 - at.Y / far / tan) / 2 * VIEW.Y
+        return V3(x, y - inset, -at.Z), at.Z < 0 and x >= 0 and x <= VIEW.X and y >= 0 and y <= VIEW.Y
+    end
+    M("ViewportPointToRay", function(_, x, y)
+        return rayAt(x, y)
     end)
-    M("WorldToViewportPoint WorldToScreenPoint", function(_, p)
-        return V3(VIEW.X / 2, VIEW.Y / 2, 10), true
+    M("ScreenPointToRay", function(_, x, y)
+        return rayAt(x, y + 36)
+    end)
+    M("WorldToViewportPoint", function(_, p)
+        return seenAt(p, 0)
+    end)
+    M("WorldToScreenPoint", function(_, p)
+        return seenAt(p, 36)
     end)
 
     -- players -------------------------------------------------------------------
@@ -456,7 +484,7 @@ do
         return SIM.focused and SIM.focused.i
     end)
     M("GetLastInputType", function()
-        return Enum.UserInputType.MouseMovement
+        return TOUCH and Enum.UserInputType.Touch or Enum.UserInputType.MouseMovement
     end)
 
     local function intersect(a, x, y, w, h)

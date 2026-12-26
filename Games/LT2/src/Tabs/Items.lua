@@ -1,0 +1,83 @@
+--[[
+    Tabs/Items.lua
+    left   Select: on / off, the way of selecting, how far a frame reaches, loaded trucks left alone, Deselect All
+    right  Organisers: rows on the ground (width and length), a truck; Keys (with a keyboard)
+]]
+
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
+
+local ArrangeView = require("UI/ArrangeView")
+local Config = require("Configuration/ConfigManager")
+local ItemsPanel = require("UI/ItemsPanel")
+local Selection = require("Features/Selection")
+
+local UserInputService = game:GetService("UserInputService")
+
+return function(window)
+    local tab = window:AddTab({ Name = "Items", Split = true })
+    local function say(ok, why)
+        if not ok and why then
+            window:Notify("Items", why, 4)
+        end
+    end
+
+    local card = tab:AddCard("Select")
+    card:AddSwitch({
+        Text = "Select Items",
+        Flag = "items.select",
+        Tooltip = "Closes this window and puts a small panel on the screen. Then press your items in the world. Off again with the cross on the panel",
+    })
+    card:AddChoice({ Text = "How", Options = ItemsPanel.MODES, Flag = "items.mode" })
+    local help = card:AddLabel({ Text = "", Sub = true })
+    card:AddSwitch({
+        Text = "Skip Loaded Trucks",
+        Flag = "items.skiptrucks",
+        Tooltip = "Drag leaves out what lies in your trucks. Group always does. Single and Smart can still pick from them",
+    })
+    card:AddSlider({ Text = "Drag Reach", Flag = "items.reach", Min = 20, Max = 500, Step = 10, Tooltip = "How far away, in studs, a frame still picks things up" })
+    local count = card:AddLabel({ Text = "Nothing selected" })
+    card:AddButton({ Text = "Deselect All", Callback = Selection.clear })
+
+    local organise = tab:AddCard("Organisers", true)
+    organise:AddSlider({ Text = "Width", Flag = "items.wide", Min = 1, Max = ArrangeView.MOST, Step = 1 })
+    organise:AddSlider({ Text = "Length", Flag = "items.long", Min = 1, Max = ArrangeView.MOST, Step = 1 })
+    organise:AddButton({
+        Text = "Organise Selected",
+        Kind = "primary",
+        Tooltip = "Shows where they go. With a mouse: click to place. With a finger: press the spot, then Place. More than width x length are stacked",
+        Callback = function()
+            say(ArrangeView.grid())
+        end,
+    })
+    organise:AddButton({
+        Text = "Load Truck",
+        Kind = "primary",
+        Tooltip = "Then press one of your trucks: it is filled with what you selected, from the cabin backwards. Nothing else is touched, not in this truck and not in others",
+        Callback = function()
+            say(ArrangeView.truck())
+        end,
+    })
+    organise:AddSlider({ Text = "Stack Above Walls", Flag = "items.higher", Min = 0, Max = 8, Step = 0.5, Tooltip = "Studs above the walls of the truck that may be filled as well. It holds while parked, but falls off when you drive wildly" })
+
+    if UserInputService.KeyboardEnabled then
+        local keys = tab:AddCard("Keys", true)
+        local hint = "One more with every press, with Shift one less. After the most it starts at 1 again"
+        keys:AddKeybind({ Text = "Width", Flag = "items.widekey", Clearable = true, Tooltip = hint })
+        keys:AddKeybind({ Text = "Length", Flag = "items.longkey", Clearable = true, Tooltip = hint })
+        keys:AddKeybind({ Text = "Turn", Flag = "items.turnkey", Clearable = true })
+        keys:AddKeybind({ Text = "Deselect All", Flag = "items.deselectkey", Clearable = true })
+        keys:AddKeybind({ Text = "Select On / Off", Flag = "items.selectkey", Clearable = true })
+    end
+
+    local HELP = {
+        Single = "Press an item to pick it, again to drop it",
+        Group = "Press one: every one like it that lies around. Loads in trucks stay out",
+        Smart = "Press an item in a truck: every one like it in that truck only",
+        Drag = "Pull a frame over them, like on a desktop",
+    }
+    tab:Loop("items.state", 0.3, function()
+        local number = Selection.count()
+        count:Set(number == 0 and "Nothing selected" or number .. " selected")
+        help:Set(HELP[Config.get("items.mode")] or "")
+    end)
+end
