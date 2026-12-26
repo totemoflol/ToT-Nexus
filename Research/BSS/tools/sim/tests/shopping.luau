@@ -9,6 +9,7 @@
 --   MANY = true     full shelves       HUNDREDS = 300   only one big order of that many hatchets (BIG = true: in boxes 7 studs high, which take several heaps), REFILL s until a shelf is full again
 --   PLACE = true    only Purchase And Place and Use All My Money (also with TOUCH, OPEN)
 --   UNBOX = true    gifts, which unbox themselves when they are paid (live 2026-12-26), a pile left behind by an earlier run; with TRUCK by truck
+--   HOLES = true    with UNBOX, TRUCK: big gifts in several layers, every fifth goes back to the shop, somebody's truck stands over the shelf for a while
 --   MENDS = true    only what goes wrong: things an earlier run left on the counter, a shop that hands over nothing for a while
 --   Says nothing about the real server beyond that.
 local mk = SIM.w.mk
@@ -52,7 +53,7 @@ local GOODS = { -- id, name, price, type, size, shelf spots, seconds to refill
     { "Car", "Hauler", 90000, "Vehicle", Vector3.new(4, 4, 4), 1, 30 },
 }
 if UNBOX then
-    table.insert(GOODS, { "2026CGift_Dice", "Pentagonal Present", 55, "Gift", Vector3.new(1.9, 1.6, 1.9), 6, 0.8 })
+    table.insert(GOODS, { "2026CGift_Dice", "Pentagonal Present", 55, "Gift", HOLES and Vector3.new(3.6, 3, 3.6) or Vector3.new(1.9, 1.6, 1.9), 6, 0.8 })
 end
 local info = mk("Folder", { Name = "ClientItemInfo" }, storage)
 for _, good in ipairs(GOODS) do
@@ -170,10 +171,86 @@ count.unbox = function(box) -- in the same frame: the box is gone, a new model i
     gift.Parent = models
     box:Destroy()
     task.delay(0.1, function()
-        mk("Part", { Name = "Main", CFrame = at, Size = Vector3.new(1.9, 1.6, 1.9) }, gift)
+        mk("Part", { Name = "Main", CFrame = at, Size = HOLES and Vector3.new(3.6, 3, 3.6) or Vector3.new(1.9, 1.6, 1.9) }, gift)
         mk("StringValue", { Name = "ItemName", Value = "2026CGift_Dice" }, gift)
         mk("ObjectValue", { Name = "Owner", Value = SIM.player }, gift)
     end)
+end
+count.holes = function(ready, seated, owns, since, set, button)
+    local hub, home, wanted = getgenv().ToTLumber, Vector3.new(40, 0, 40), 40
+    ready()
+    isnetworkowner = owns
+    getgenv().isnetworkowner = owns
+    money.Value = 10000
+    set("buy.items", { ["Pentagonal Present  $55"] = true })
+    set("buy.amount", wanted)
+    SIM.run(3)
+    local seen, came, back, bad, high, theirs, freed, satAfter, hand = {}, 0, 0, 0, 0, nil, nil, false, 0
+    local watch = game:GetService("RunService").Heartbeat:Connect(function()
+        for _, box in ipairs(shelves[1]:GetChildren()) do
+            touched[box] = touched[box] or 0
+        end
+        local here = {}
+        for _, gift in ipairs(models:GetChildren()) do
+            local part = gift:FindFirstChild("ItemName") and gift.ItemName.Value == "2026CGift_Dice" and gift:FindFirstChild("Main")
+            if part and (part.Position - home).Magnitude < 100 then
+                table.insert(here, part.Position)
+                if not seen[gift] then
+                    seen[gift] = true
+                    came += 1
+                    if came % 5 == 0 then -- the server never got this move
+                        back += 1
+                        task.delay(0.3, function()
+                            if holder == gift then
+                                holder = nil
+                            end
+                            since[gift] = nil
+                            part.CFrame = CFrame.new(wood.counter.Position + Vector3.new(back % 4 * 4 - 6, 1.8, 8))
+                        end)
+                    end
+                end
+            end
+        end
+        for _, at in ipairs(here) do
+            high = math.max(high, at.Y)
+            local held = at.Y < 2
+            for _, other in ipairs(here) do
+                held = held or ((other - at) * Vector3.new(1, 0, 1)).Magnitude < 0.6 and at.Y - other.Y > 2.5 and at.Y - other.Y < 3.5
+            end
+            bad += held and 0 or 1
+        end
+        if not theirs and hub.AutoBuy.state.done >= 12 and hub.AutoBuy.running() then
+            theirs = mk("Model", { Name = "Theirs" }, models)
+            mk("Part", { Name = "Main", Position = Vector3.new(327, 9, 42), Size = Vector3.new(30, 1, 8) }, theirs)
+            mk("VehicleSeat", { Name = "DriveSeat", Position = Vector3.new(327, 11, 42), Size = Vector3.new(2, 1, 2) }, theirs)
+            task.delay(5, function()
+                theirs:Destroy()
+                freed = os.clock()
+            end)
+        end
+        hand += theirs and not freed and not seated() and 1 or 0
+        satAfter = satAfter or freed ~= nil and seated()
+    end)
+    local began, sold = os.clock(), count.sold
+    SIM.press(button("Purchase"), TOUCH)
+    SIM.runUntil(function()
+        return not hub.AutoBuy.running()
+    end, 200)
+    watch:Disconnect()
+    local state, near, places = hub.AutoBuy.state, 0, {}
+    for gift in pairs(seen) do
+        near += gift.Parent and (gift.Main.Position - home).Magnitude < 100 and 1 or 0
+        places[tostring(gift.Main.Position)] = true
+    end
+    local slots = 0
+    for _ in pairs(places) do
+        slots += 1
+    end
+    SIM.print(("RESULT holes: %d of %d in %.1f s, %d went back to the shop, %d here, highest %.1f: %s"):format(state.done, state.total, os.clock() - began, back, near, high, state.text))
+    SIM.check("all of them here in the end, each in a place of its own", state.done == wanted and count.sold - sold == wanted and near == wanted and slots == wanted and back >= 8)
+    SIM.check(("several layers, never one over a hole (%d)"):format(bad), high > 4 and bad == 0)
+    SIM.check("their truck in the way: by hand meanwhile, then by truck again", hand > 0 and satAfter)
+    SIM.check("nothing was logged as an error", not SIM.logged("[Error]"))
 end
 SIM.invoke.PlayerChatted = function(who, word)
     if type(who) ~= "table" or who.ID == nil then
@@ -444,6 +521,21 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
                 end
             end
         end)
+        if HOLES then
+            count.holes(function()
+                ONFOOT = true
+                truck:PivotTo(CFrame.new(0, 2, 0))
+                root.CFrame = CFrame.new(40, 3, 40)
+                recOf(human).p.SeatPart, recOf(seat).p.Occupant = nil, nil
+            end, function()
+                return recOf(human).p.SeatPart == seat
+            end, function(part)
+                return part == main and recOf(human).p.SeatPart == seat or since[part.Parent] ~= nil and os.clock() - since[part.Parent] > 0.28 or holder ~= nil and part.Parent == holder and os.clock() < heldTill
+            end, since, set, button)
+            SIM.check("the truck is back where it stood", (truck:GetPivot().Position - Vector3.new(0, 2, 0)).Magnitude < 0.01 and recOf(human).p.SeatPart == nil)
+            SIM.report()
+            return
+        end
         local before, began = money.Value, os.clock()
         SIM.press(button("Purchase"), TOUCH)
         SIM.run(0.3)

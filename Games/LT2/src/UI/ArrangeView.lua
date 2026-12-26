@@ -490,7 +490,7 @@ function ArrangeView.place()
         local done, base, size, slots = mine.done, frameNow(), mine.plan.size, {}
         for _, slot in ipairs(mine.plan.slots) do
             slots[slot.key] = slots[slot.key] or {}
-            table.insert(slots[slot.key], { at = slot.at })
+            table.insert(slots[slot.key], { at = slot.at, size = slot.size })
         end
         ArrangeView.cancel()
         done({ base = base, size = size, slots = slots })

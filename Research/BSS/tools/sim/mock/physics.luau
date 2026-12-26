@@ -291,13 +291,22 @@ local function boxQuery(cf, size, params)
     -- a turned box: the box round it, and then its own three axes as well
     local x, y, z = cf.XVector * size.X / 2, cf.YVector * size.Y / 2, cf.ZVector * size.Z / 2
     local h = V3(mathabs(x.X) + mathabs(y.X) + mathabs(z.X), mathabs(x.Y) + mathabs(y.Y) + mathabs(z.Y), mathabs(x.Z) + mathabs(y.Z) + mathabs(z.Z))
-    local function apart(x1, y1, z1, x2, y2, z2)
-        local mx, my, mz = (x1 + x2) / 2 - cf.X, (y1 + y2) / 2 - cf.Y, (z1 + z2) / 2 - cf.Z
-        local wx, wy, wz = (x2 - x1) / 2, (y2 - y1) / 2, (z2 - z1) / 2
-        for _, axis in ipairs({ { cf.XVector, size.X }, { cf.YVector, size.Y }, { cf.ZVector, size.Z } }) do
-            local a = axis[1]
-            if mathabs(mx * a.X + my * a.Y + mz * a.Z) >= axis[2] / 2 + wx * mathabs(a.X) + wy * mathabs(a.Y) + wz * mathabs(a.Z) then
-                return true
+    local mine = { { cf.XVector, size.X / 2 }, { cf.YVector, size.Y / 2 }, { cf.ZVector, size.Z / 2 } }
+    local function apart(rec) -- a turned part counts as it lies, not as the box round it
+        local at, whole = cfOf(rec), rec.i.Size
+        local its = { { at.XVector, whole.X / 2 }, { at.YVector, whole.Y / 2 }, { at.ZVector, whole.Z / 2 } }
+        local away = at.Position - cf.Position
+        for _, axes in ipairs({ mine, its }) do
+            for _, axis in ipairs(axes) do
+                local reach = 0
+                for _, box in ipairs({ mine, its }) do
+                    for _, side in ipairs(box) do
+                        reach += side[2] * mathabs(side[1]:Dot(axis[1]))
+                    end
+                end
+                if mathabs(away:Dot(axis[1])) >= reach then
+                    return true
+                end
             end
         end
         return false
@@ -312,7 +321,7 @@ local function boxQuery(cf, size, params)
                 and y1 < cf.Y + h.Y
                 and z2 > cf.Z - h.Z
                 and z1 < cf.Z + h.Z
-                and not apart(x1, y1, z1, x2, y2, z2)
+                and not apart(rec)
             then
                 table.insert(out, rec.i)
                 local mx = params and rawget(params, "_v").MaxParts or 0
