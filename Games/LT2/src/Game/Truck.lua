@@ -4,8 +4,8 @@
 
     Read and tried live 2026-12-25 (Pickup1_Vehicle): a truck is a model in PlayerModels (Owner, Main, DriveSeat). Its driver's client moves it: PivotTo
     stays, however far (the game's own teleport does the same, Util.PhysicsUtil). isnetworkowner tells it for the assembly's root part only.
-    Whatever loose lies close to it is this client's as well after 0.4 to 0.9 s, everything at once, shop goods too, and stays so for a moment
-    when the truck is somewhere else. 7 studs above the goods it was all of them within its length, 14 above nothing.
+    Whatever loose lies close to it is this client's as well after 0.25 to 0.35 s, everything at once, shop goods too, and stays so for 1.6 to 2.1 s
+    when the truck is somewhere else (a character alone, without a truck, gets nothing). 7 studs above the goods it was all of them within its length, 14 above nothing.
 
         Truck.current() -> truck, or nil and why      truck = { model, seat, top, middle, home }
         Truck.settle(truck)     back exactly as it stood, at rest

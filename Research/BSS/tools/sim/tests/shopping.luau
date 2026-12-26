@@ -314,7 +314,7 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
                         if (away * Vector3.new(1, 0, 1)).Magnitude < 12 and math.abs(away.Y) < 10 then
                             since[box] = since[box] or os.clock()
                             last[box] = os.clock()
-                        elseif last[box] and os.clock() - last[box] > 1 then
+                        elseif last[box] and os.clock() - last[box] > 1.7 then
                             since[box] = nil
                         end
                     end
@@ -322,7 +322,7 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
             end
         end)
         isnetworkowner = function(part)
-            return part == main or since[part.Parent] ~= nil and os.clock() - since[part.Parent] > 0.5
+            return part == main or since[part.Parent] ~= nil and os.clock() - since[part.Parent] > 0.28
         end
         getgenv().isnetworkowner = isnetworkowner
         for _, folder in ipairs(shelves) do -- the cashier does not ask who put it there

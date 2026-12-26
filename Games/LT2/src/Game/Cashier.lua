@@ -28,7 +28,12 @@ local FASTER, SLOWER = 0.02, 0.05
 local ASK, ASK_MORE, ASK_MAX = 0.04, 0.04, 0.6 -- s before asking again; a little longer each time nothing comes
 
 local Cashier = {}
-local told = {} -- cashier's model -> what the game told
+-- cashier's model -> what the game told; kept over a restart of the script, never into another server (the numbers are that server's)
+local globals = type(getgenv) == "function" and getgenv() or _G
+if type(globals.ToTLumberCashiers) ~= "table" or globals.ToTLumberCashiers.server ~= game.JobId then
+    globals.ToTLumberCashiers = { server = game.JobId, told = {} }
+end
+local told = globals.ToTLumberCashiers.told
 local link = nil
 local gap, least, lastWord = GAP, GAP_LEAST, -math.huge
 local ask = ASK

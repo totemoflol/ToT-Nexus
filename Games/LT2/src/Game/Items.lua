@@ -23,7 +23,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local NEAR = 15 -- studs: from farther away the character goes to the item first
 local GRANT = 0.4 -- s to get the item (30 to 65 ms were measured)
 local BLIND = 0.12 -- s to wait for it when the executor cannot tell
-local ASK_AGAIN = 0.12 -- s
+local ASK_AGAIN = 0.03 -- s: with 0.12 and a wait before it a box took twice as long (live)
 local SETTLE = 0.1 -- s after the PivotTo before anything else is asked for
 local TRIES = 2
 local SLICE = 400 -- items looked at before a frame goes by
@@ -193,27 +193,6 @@ function Items.grab(model, seconds)
         until os.clock() > again
     until os.clock() > deadline or not part.Parent
     return false
-end
-
--- One drag call for each: the game notes the player as their Owner. Shop goods without one are taken back 2.2 s after they left the shelf, with
--- one they stay (live). The hands of a truck's driver are full again after some 0.4 s. Waits for both, `seconds` at most.
-function Items.claim(models, seconds)
-    local drag = remote()
-    if not drag then
-        return
-    end
-    for _, model in ipairs(models) do
-        drag:FireServer(model)
-    end
-    local deadline = os.clock() + seconds
-    local missing
-    repeat
-        task.wait()
-        missing = false
-        for _, model in ipairs(models) do
-            missing = missing or model.Parent ~= nil and not (Items.mine(model) and Items.held(model))
-        end
-    until not missing or os.clock() > deadline
 end
 
 -- Whether this client may still move it.
