@@ -68,6 +68,18 @@ local DEFAULTS = {
     ["wood.panelplace"] = {},
     ["wood.mill"] = "All, by size", -- or the title of one sawmill
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
+    -- Vehicle tab (Features/Driving.lua, Features/Repainter.lua)
+    ["vehicle.fast"] = false,
+    ["vehicle.speed"] = 2, -- times the vehicle's own
+    ["vehicle.drift"] = false,
+    ["vehicle.driftangle"] = 45, -- degrees
+    ["vehicle.flipkey"] = "H",
+    ["vehicle.driftkey"] = "None",
+    ["vehicle.select"] = false, -- choosing spawn pads; off at every start
+    ["vehicle.colour"] = "Hot pink",
+    ["vehicle.budget"] = 10000, -- $ in one go at most
+    ["vehicle.panelplace"] = {},
+    ["vehicle.flipplace"] = {},
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)
     ["opener.enabled"] = false, -- off at every start
