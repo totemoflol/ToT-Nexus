@@ -1,7 +1,7 @@
 --[[
     Tabs/Wood.lua
     left   Trees: which kind, a small turning picture of it, how many stand in the game and which axe cuts them; how many to get, Get Tree / Stop, a bar
-    right  Cut Trees: Select Trees (single or a whole kind, UI/WoodPanel.lua on the screen), Sell Selected / Stop, a bar
+    right  Sell Wood: Select Wood (trees and planks, single or a whole kind, UI/WoodPanel.lua on the screen), Sell Selected / Stop, Sell All Planks, a bar
            Sawmill: which one, Dismember, Saw Into Planks, Dismember And Saw, a bar; all of them for the selected trees
 ]]
 
@@ -51,11 +51,11 @@ return function(window)
     })
     local bar = Bar.new(card.Box, Create.nextOrder(), 60)
 
-    local shop = tab:AddCard("Cut Trees", true)
+    local shop = tab:AddCard("Sell Wood", true)
     shop:AddSwitch({
-        Text = "Select Trees",
+        Text = "Select Wood",
         Flag = "wood.select",
-        Tooltip = "Closes this window and puts a small panel on the screen. Then press your cut trees in the world. Off again with the cross on the panel",
+        Tooltip = "Closes this window and puts a small panel on the screen. Then press your cut trees or planks in the world. Off again with the cross on the panel",
     })
     shop:AddChoice({ Text = "How", Options = WoodPanel.MODES, Flag = "wood.mode" })
     local help = shop:AddLabel({ Text = "", Sub = true })
@@ -69,6 +69,19 @@ return function(window)
                 WoodSeller.stop()
             else
                 WoodPanel.sell(window)
+            end
+        end,
+    })
+    shop:AddButton({
+        Text = "Sell All Planks",
+        Confirm = "Press again to sell them all",
+        Tooltip = "Every plank of yours that lies around, wherever it is. Planks in your trucks and in things you built stay",
+        Callback = function()
+            local planks = TreeSelect.loosePlanks()
+            if #planks == 0 then
+                window:Notify("Wood", "You have no planks lying around", 4)
+            else
+                WoodPanel.sell(window, planks)
             end
         end,
     })
@@ -163,9 +176,9 @@ return function(window)
         end
     end
     local function refreshSale()
-        local running, state, number = WoodSeller.running(), WoodSeller.state, TreeSelect.count()
-        help:Set(Config.get("wood.mode") == "Group" and "Press one: every one of that kind you have" or "Press a tree to pick it, again to drop it")
-        picked:Set(number == 0 and "Nothing selected" or number == 1 and "1 tree selected" or number .. " trees selected")
+        local running, state = WoodSeller.running(), WoodSeller.state
+        help:Set(Config.get("wood.mode") == "Group" and "Press one: all your trees or planks of that kind" or "Press a tree or plank to pick it, again to drop it")
+        picked:Set(TreeSelect.words())
         sell:SetText(running and "Stop" or "Sell Selected")
         income.Frame.Visible = running or state.total > 0
         if state.total > 0 then

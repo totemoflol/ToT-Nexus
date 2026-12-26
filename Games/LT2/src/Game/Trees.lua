@@ -11,6 +11,7 @@
         Trees.ready                     os.clock() from which the axe may swing again, whichever feature swung it last
         Trees.logs() -> the folder where cut wood lies
         Trees.mine() -> the player's own logs in it      Trees.isMine(model)     Trees.nameOf(model) -> "Oak"
+        Trees.planks() -> the player's own planks      Trees.isPlank(model)     they lie with the items, one WoodSection each
 
     Read live 2026-12-26: a tree is a model in workspace.TreeRegion (sixteen of that name) with TreeClass, Owner, CutEvent and WoodSection parts (ID,
     ParentID); the lowest has ID 1. The axe's client sends Interaction.RemoteProxy(tree.CutEvent, { sectionId, faceVector, height, hitPoints, cooldown,
@@ -24,6 +25,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Env = require("Core/Env")
+local Items = require("Game/Items")
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -60,6 +62,22 @@ function Trees.mine()
     local list, folder = {}, Trees.logs()
     for _, model in ipairs(folder and folder:GetChildren() or {}) do
         if Trees.isMine(model) then
+            table.insert(list, model)
+        end
+    end
+    return list
+end
+
+-- Not what a blueprint was filled with, nor the sign of the land, which are wood as well.
+function Trees.isPlank(model)
+    return model.Name == "Plank" and model:IsA("Model") and model.Parent ~= nil and model.Parent == Items.folder() and Items.mine(model)
+        and model:FindFirstChild("TreeClass") ~= nil and model:FindFirstChild("WoodSection") ~= nil and Items.loose(model)
+end
+
+function Trees.planks()
+    local list, folder = {}, Items.folder()
+    for _, model in ipairs(folder and folder:GetChildren() or {}) do
+        if Trees.isPlank(model) then
             table.insert(list, model)
         end
     end

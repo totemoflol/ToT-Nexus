@@ -1,19 +1,24 @@
 --[[
     Features/TreeSelect.lua
-    Choosing the player's cut trees in the world, with a mouse or a finger (Wood tab).
+    Choosing the player's cut trees and planks in the world, with a mouse or a finger (Wood tab).
 
         TreeSelect.build(window)        once
-        TreeSelect.setEnabled(on)       switch wood.select; the way is the setting wood.mode: "Single" (one, again: not any more) or "Group" (all of that kind)
+        TreeSelect.setEnabled(on)       switch wood.select; the way is the setting wood.mode: "Single" (one, again: not any more) or "Group" (all of that kind: trees, or planks
+                                        that do not lie in a truck)
         TreeSelect.list() -> models     TreeSelect.count()      TreeSelect.clear()      TreeSelect.remove(model)     TreeSelect.add(models)
+        TreeSelect.words() -> "2 trees, 5 planks selected"        TreeSelect.loosePlanks() -> planks that lie in no truck
         TreeSelect.onChanged(fn)        TreeSelect.unload()
 
-    Only the player's own wood in workspace.LogModels. The game starts dragging wood on every click; it leaves out what Mouse.TargetFilter names.
+    Only the player's own wood in workspace.LogModels and planks in PlayerModels. The game starts dragging on every click; it leaves out what Mouse.TargetFilter
+    names, which is one thing only: all of workspace here.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Trees = require("Game/Trees")
 local Config = require("Configuration/ConfigManager")
+local Items = require("Game/Items")
+local Things = require("Game/Things")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -42,6 +47,30 @@ end
 
 function TreeSelect.count()
     return count
+end
+
+function TreeSelect.words()
+    local planks = 0
+    for model in pairs(chosen) do
+        planks += model.Name == "Plank" and 1 or 0
+    end
+    local parts = {}
+    for _, entry in ipairs({ { count - planks, "tree" }, { planks, "plank" } }) do
+        if entry[1] > 0 then
+            table.insert(parts, entry[1] .. " " .. entry[2] .. (entry[1] == 1 and "" or "s"))
+        end
+    end
+    return #parts > 0 and table.concat(parts, ", ") .. " selected" or "Nothing selected"
+end
+
+function TreeSelect.loosePlanks()
+    local list, vehicles = {}, Things.vehicles()
+    for _, plank in ipairs(Trees.planks()) do
+        if not Things.vehicleOf(plank, vehicles) then
+            table.insert(list, plank)
+        end
+    end
+    return list
 end
 
 function TreeSelect.list()
@@ -100,7 +129,7 @@ function TreeSelect.clear()
 end
 
 local function under(position, touch)
-    local camera, logs = Workspace.CurrentCamera, Trees.logs()
+    local camera, logs, items = Workspace.CurrentCamera, Trees.logs(), Items.folder()
     local from = camera:ScreenPointToRay(position.X, position.Y)
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
@@ -116,8 +145,16 @@ local function under(position, touch)
     if model then
         return model
     end
+    local item = hit and items and hit.Instance:IsDescendantOf(items) and Things.fromPart(hit.Instance)
+    if item and item.Name == "Plank" then
+        return item
+    end
     local best, least = nil, touch and FINGER or MOUSE -- thin branches are hard to hit
-    for _, log in ipairs(Trees.mine()) do
+    local near = Trees.mine()
+    for _, plank in ipairs(not item and Trees.planks() or {}) do -- not when something else was hit squarely
+        table.insert(near, plank)
+    end
+    for _, log in ipairs(near) do
         for _, part in ipairs(Trees.sections(log)) do
             local at, seen = camera:WorldToScreenPoint(part.Position)
             local away = (Vector2.new(at.X, at.Y) - position).Magnitude
@@ -133,16 +170,17 @@ local function pressed(position, touch)
     local model = under(position, touch)
     if not model then
         return
-    elseif not Trees.isMine(model) then
-        window:Notify("Wood", "That is not yours", 3)
+    elseif not Trees.isMine(model) and not Trees.isPlank(model) then
+        window:Notify("Wood", Items.mine(model) and "That one is fixed to something" or "That is not yours", 3)
         return
     end
     if Config.get("wood.mode") == "Group" then
-        for _, log in ipairs(Trees.mine()) do
+        for _, log in ipairs(Trees.isPlank(model) and TreeSelect.loosePlanks() or Trees.mine()) do
             if log.TreeClass.Value == model.TreeClass.Value then
                 set(log, true)
             end
         end
+        set(model, true)
     else
         set(model, chosen[model] == nil)
     end
@@ -160,7 +198,7 @@ function TreeSelect.setEnabled(on)
     links, press = {}, nil
     local mouse = Players.LocalPlayer:GetMouse()
     if not on then
-        if mouse.TargetFilter == Trees.logs() then
+        if mouse.TargetFilter == Workspace then
             mouse.TargetFilter = nil
         end
         return
@@ -183,9 +221,8 @@ function TreeSelect.setEnabled(on)
             end
         end),
         RunService.RenderStepped:Connect(function()
-            local logs = Trees.logs()
-            if logs and mouse.TargetFilter ~= logs then
-                mouse.TargetFilter = logs
+            if mouse.TargetFilter ~= Workspace then
+                mouse.TargetFilter = Workspace
             end
             if os.clock() - looked > CHECK then
                 looked = os.clock()

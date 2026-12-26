@@ -1,6 +1,6 @@
 --[[
     Features/WoodSeller.lua
-    Sells cut trees at Wood R Us: the real character brings one after the other to the wood dropoff, the player walks on as a phantom.
+    Sells cut trees and planks at Wood R Us: the real character brings one after the other to the wood dropoff, the player walks on as a phantom.
 
         WoodSeller.start(models) -> true, or false and why      only the player's own
         WoodSeller.running()    WoodSeller.stop()    WoodSeller.state = { text, doing, done, total, spent }     spent: the money that came in
@@ -12,6 +12,8 @@
     The furnace is 10 studs wide with rollers on its floor along Z: whatever lies on them lengthwise is burnt about a second later without being held; laid
     across, a branch of 13 studs rests on the walls and rolls off. A piece with branches of its own pressed down there is pushed out through the floor and gone:
     those are held in the middle like the tree. No talking to anybody is needed.
+    Planks (live the same day): they go whole. One that is let go in the furnace burns within 0.4 to 1.9 s, also when several are in it, and it may be put there while the
+    character stays at the pile. Elm planks pay $10 for a cubic stud.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -42,6 +44,12 @@ local GIVE_UP = 4 -- times that nothing is handed over
 local SWEEP = 90 -- s for the pieces of one tree
 local TRIES = 2 -- asks for one piece before the next one
 local OVER = 10 -- studs over the furnace, where the character waits meanwhile
+local PLANK = 0.1 -- s a plank is held in the furnace before the next one is taken
+local LAYER = 2.2 -- studs between the two layers of planks
+local CROWD = 9 -- planks in the furnace at a time
+local LONG = 9 -- studs: longer ones are held until they burn
+local SLOW, BACK = 3, 0.6 -- s until one that is still in the furnace, or that is not there any more, is taken again
+local PLANK_TRIES = 4
 local PAID = 1.2 -- s until the last money is there
 
 local WoodSeller = { state = { text = "", doing = "", done = 0, total = 0 } }
@@ -158,8 +166,68 @@ local function sweep(mine)
     return #scraps(mine) == 0
 end
 
+local function sellPlanks(mine)
+    local state, open, inside, tries, slot = mine.state, mine.planks, {}, {}, 0
+    local last = mine.body.Home.Position
+    state.doing = "Selling planks"
+    while mine.going and mine.body.Alive() and (#open > 0 or next(inside)) do
+        local crowd = 0
+        for plank, since in pairs(table.clone(inside)) do
+            local part, after = plank:FindFirstChild("WoodSection"), os.clock() - since
+            if gone(plank) or not part then
+                inside[plank] = nil
+                state.done += 1
+                TreeSelect.remove(plank)
+            elseif after > SLOW or after > BACK and (part.Position - mine.furnace).Magnitude > BESIDE then
+                inside[plank] = nil
+                table.insert(open, plank)
+            else
+                crowd += 1
+            end
+        end
+        local best, least = nil, math.huge
+        for index = #open, 1, -1 do
+            local part = open[index]:FindFirstChild("WoodSection")
+            if not part or not open[index].Parent then -- somebody took it, or it burnt after all
+                TreeSelect.remove(table.remove(open, index))
+                state.done += 1
+            elseif (part.Position - last).Magnitude < least then
+                best, least = index, (part.Position - last).Magnitude
+            end
+        end
+        if best and crowd < CROWD then
+            local plank = table.remove(open, best)
+            last = plank.WoodSection.Position
+            tries[plank] = (tries[plank] or 0) + 1
+            local part = mine.carry.Take(plank, TRIES + 1)
+            if part then
+                slot = slot % (#LANES * 2) + 1
+                local size = part.Size
+                if math.max(size.X, size.Y, size.Z) > LONG then
+                    hold(mine, part)
+                else
+                    local place = Vector3.new(LANES[(slot - 1) % #LANES + 1], FLOOR + (slot > #LANES and LAYER or 0), 0)
+                    mine.carry.Keep(part, CFrame.new(mine.furnace + place) * LENGTHWISE, PLANK)
+                end
+                inside[plank] = os.clock()
+            elseif tries[plank] < PLANK_TRIES then
+                table.insert(open, plank)
+            else
+                mine.left += 1
+            end
+            if inside[plank] and tries[plank] > PLANK_TRIES then
+                inside[plank] = nil
+                mine.left += 1
+            end
+        else
+            task.wait()
+        end
+    end
+end
+
 local function work(mine)
     local state = mine.state
+    sellPlanks(mine)
     for _, model in ipairs(mine.models) do
         if not mine.going or not mine.body.Alive() then
             break
@@ -178,17 +246,19 @@ local function work(mine)
 end
 
 function WoodSeller.start(models)
-    local list = {}
+    local list, planks = {}, {}
     for _, model in ipairs(models) do
         if model.Parent and Trees.isMine(model) then
             table.insert(list, model)
+        elseif Trees.isPlank(model) then
+            table.insert(planks, model)
         end
     end
     local furnace = WoodSeller.furnace()
     if run then
         return false, "Still selling"
-    elseif #list == 0 then
-        return false, "Select a tree first"
+    elseif #list + #planks == 0 then
+        return false, "Select trees or planks first"
     elseif Config.get("opener.enabled") then
         return false, "Switch the Gift Opener off first, both need your character"
     elseif not furnace then
@@ -204,8 +274,8 @@ function WoodSeller.start(models)
         return (Trees.lowest(a).Position - from).Magnitude < (Trees.lowest(b).Position - from).Magnitude
     end)
     local money = Stats.money() or 0
-    local state = { text = "Selling trees", doing = "Getting ready", done = 0, total = #list, spent = 0 }
-    local mine = { going = true, body = body, models = list, state = state, left = 0, furnace = furnace, before = {} }
+    local state = { text = "Selling wood", doing = "Getting ready", done = 0, total = #list + #planks, spent = 0 }
+    local mine = { going = true, body = body, models = list, planks = planks, state = state, left = 0, furnace = furnace, before = {} }
     for _, model in ipairs(Trees.mine()) do
         mine.before[model] = true
     end
@@ -225,7 +295,7 @@ function WoodSeller.start(models)
     task.spawn(function()
         local ok, wrong = xpcall(work, debug.traceback, mine)
         if not ok then
-            Logger.error("Selling trees: " .. tostring(wrong))
+            Logger.error("Selling wood: " .. tostring(wrong))
         end
         TreeSelect.add(scraps(mine)) -- stopped halfway: pressing Sell again sells the rest
         local alive = body.Alive()

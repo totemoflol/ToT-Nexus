@@ -1,6 +1,6 @@
 --[[
     UI/WoodPanel.lua
-    The small panel on the screen while trees are chosen to sell (Wood tab): Single / Group, Sell, Deselect, and Dismember / Saw / Both for the sawmill; while something
+    The small panel on the screen while trees and planks are chosen to sell (Wood tab): Single / Group, Sell, Deselect, and Dismember / Saw / Both for the sawmill; while something
     runs Stop.
 
         WoodPanel.build(window)
@@ -19,8 +19,8 @@ local WoodWorker = require("Features/WoodWorker")
 
 local WoodPanel = { MODES = { "Single", "Group" } }
 
-function WoodPanel.sell(window)
-    local ok, why = WoodSeller.start(TreeSelect.list())
+function WoodPanel.sell(window, models)
+    local ok, why = WoodSeller.start(models or TreeSelect.list())
     if not ok then
         window:Notify("Wood", why, 4)
     end
@@ -84,7 +84,7 @@ function WoodPanel.build(window)
         panel.Cross.Visible = not selling
         local count = TreeSelect.count()
         panel.Title.Text = selling and ("%s  %d / %d"):format(state.text, state.done, state.total)
-            or count == 0 and "Press your cut trees" or count == 1 and "1 tree selected" or count .. " trees selected"
+            or count == 0 and "Press your trees or planks" or TreeSelect.words()
     end
     local links = { Config.watch("wood.mode", function()
         for _, entry in pairs(modes) do

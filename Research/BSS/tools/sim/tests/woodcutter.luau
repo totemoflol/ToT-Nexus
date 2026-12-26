@@ -153,9 +153,22 @@ local furnace = mk("Model", { Name = "Furnace" }, store)
 mk("Part", { Name = "BoundsA", Size = Vector3.one, Position = Vector3.new(-505, 4.7, 88), Anchored = true }, furnace)
 mk("Part", { Name = "BoundsB", Size = Vector3.one, Position = Vector3.new(-495, -4.3, 79), Anchored = true }, furnace)
 local burnt = {}
+local STUCK = 0 -- times that a plank does not burn
 task.spawn(function()
     while true do
         task.wait(0.8)
+        for _, plank in ipairs(workspace.PlayerModels:GetChildren()) do -- planks go whole, $10 a cubic stud
+            local part = plank.Name == "Plank" and plank:FindFirstChild("WoodSection")
+            if part and math.abs(part.Position.X + 500) < 5 and math.abs(part.Position.Z - 83.5) < 5 and math.abs(part.Position.Y - 0.2) < 4.5 then
+                if STUCK > 0 then
+                    STUCK -= 1
+                    part.CFrame = CFrame.new(-512, 1, 78)
+                else
+                    money.Value += math.floor(part.Size.X * part.Size.Y * part.Size.Z * 10)
+                    plank:Destroy()
+                end
+            end
+        end
         for _, log in ipairs(logs:GetChildren()) do
             local fed = 0
             for _, part in ipairs(log:GetChildren()) do
@@ -304,6 +317,76 @@ SIM.check("the character is back, hands empty, no phantom", (root.Position - Vec
 watching:Disconnect()
 
 -- selling
+local function boards()
+    local models, theirs2, mine = workspace.PlayerModels, mk("Player", { Name = "Else" }), {}
+    local function wood(name, at, size, owner, fixed, class)
+        local model = mk("Model", { Name = name })
+        section(model, 1, -1, size, CFrame.new(at)).Anchored = fixed == true
+        mk("StringValue", { Name = "TreeClass", Value = class or "Generic" }, model)
+        mk("ObjectValue", { Name = "Owner", Value = owner }, model)
+        model.Parent = models
+        return model
+    end
+    for index = 0, 13 do
+        mine[index + 1] = wood("Plank", Vector3.new(30 + index % 7 * 5, 0.8, 30 + index // 7 * 9), Vector3.new(2.4, 3 + index % 3, 1.6), SIM.player)
+    end
+    local birch = wood("Plank", Vector3.new(80, 0.8, 30), Vector3.new(2, 12, 1), SIM.player, false, "Birch") -- longer than the furnace
+    local other = wood("Plank", Vector3.new(90, 0.8, 30), Vector3.new(2, 4, 1), theirs2)
+    local sign = wood("PropertySoldSign", Vector3.new(95, 0.8, 30), Vector3.new(2, 4, 1), SIM.player, false, "Sign")
+    local wall = wood("Plank", Vector3.new(100, 0.8, 30), Vector3.new(2, 4, 1), SIM.player, true)
+    local camera, select, seller = workspace.CurrentCamera, hub.TreeSelect, hub.WoodSeller
+    local function press(model)
+        local part = model.WoodSection
+        camera.CFrame = CFrame.lookAt(part.Position + Vector3.new(0, 60, 1), part.Position)
+        SIM.run(0.1)
+        local at = camera:WorldToScreenPoint(part.Position)
+        SIM.click(at.X, at.Y, TOUCH)
+        SIM.run(0.4)
+    end
+    camera.CameraType = Enum.CameraType.Scriptable
+    set("wood.select", true)
+    set("wood.mode", "Single")
+    SIM.run(0.4)
+    local panel = hub.Window.Hud:FindFirstChild("WoodPanel", true)
+    press(other)
+    press(sign)
+    press(wall)
+    SIM.check("not somebody else's, not the sign, not a wall", select.count() == 0)
+    press(mine[1])
+    SIM.check("a plank is picked: " .. panel.Title.Text, select.count() == 1 and panel.Title.Text == "1 plank selected")
+    set("wood.mode", "Group")
+    press(mine[2])
+    SIM.check("Group: the planks of that wood: " .. panel.Title.Text, select.count() == 14 and panel.Title.TextFits)
+    local before, began = money.Value, os.clock()
+    STUCK = 1
+    SIM.press(panel.Choose.Sell, TOUCH)
+    SIM.runUntil(function()
+        return not seller.running()
+    end, 60)
+    local state = seller.state
+    SIM.print(("RESULT planks: %d of %d in %.1f s for $%d: %s"):format(state.done, state.total, os.clock() - began, state.spent, state.text))
+    SIM.check("all sold, the one that missed as well", state.done == 14 and state.text == "Done" and state.spent == money.Value - before and math.abs(state.spent - 2.4 * 1.6 * 10 * (3 * 5 + 4 * 5 + 5 * 4)) < 14)
+    SIM.check("quickly", os.clock() - began < 9)
+    SIM.check("birch and the others stay", birch.Parent and other.Parent and sign.Parent and wall.Parent and select.count() == 0)
+    set("wood.select", false)
+    hub.Window:SetVisible(true)
+    SIM.run(0.5)
+    local all = button("Sell All Planks")
+        SIM.press(all, TOUCH)
+    SIM.run(0.5)
+    SIM.check("one press sells nothing", not seller.running() and birch.Parent == models)
+    SIM.press(button("Press again to sell them all") or all, TOUCH)
+    SIM.runUntil(function()
+        return not seller.running() and not birch.Parent
+    end, 20)
+    SIM.check("the second does, a long one too: " .. seller.state.text, not birch.Parent and other.Parent == models and wall.Parent == models and sign.Parent == models)
+    set("wood.mode", "Single")
+    for _, model in ipairs({ other, wall, sign }) do
+        model:Destroy()
+    end
+end
+boards()
+
 local function trade()
     local somebodys = logs:GetChildren()[1]:Clone()
     somebodys.Owner.Value = theirs.Owner.Value
@@ -322,7 +405,7 @@ local function trade()
     set("wood.select", true)
     SIM.run(0.4)
     local panel = hub.Window.Hud:FindFirstChild("WoodPanel", true)
-    SIM.check("Select Trees closes the window and shows the panel: " .. panel.Title.Text, panel.Visible and not hub.Window.Visible and SIM.player:GetMouse().TargetFilter == logs)
+    SIM.check("Select Trees closes the window and shows the panel: " .. panel.Title.Text, panel.Visible and not hub.Window.Visible and SIM.player:GetMouse().TargetFilter == workspace)
     press(a)
     SIM.check("one pressed: " .. panel.Title.Text, select.count() == 1 and select.list()[1] == a)
     if PICTURE then

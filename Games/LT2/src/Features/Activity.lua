@@ -44,7 +44,7 @@ local DID = {
     [AutoBuy] = { "item", "bought" },
     [Organiser] = { "item", "moved" },
     [Woodcutter] = { "tree", "brought" },
-    [WoodSeller] = { "tree", "sold" },
+    [WoodSeller] = { "piece", "sold" },
     [WoodWorker] = { "piece", "cut" },
     [Repainter] = { "vehicle", "in your colour" },
 }
@@ -100,8 +100,7 @@ function Activity.now()
     elseif Config.get("items.select") then
         what, more = choosing()
     elseif Config.get("wood.select") then
-        local count = TreeSelect.count()
-        what, more = "Selecting trees", (count == 0 and "Nothing yet" or count .. " selected") .. ", " .. Config.get("wood.mode")
+        what, more = "Selecting wood", TreeSelect.words()
     elseif Config.get("vehicle.select") then
         local count = PadSelect.count()
         what, more = "Selecting spawn pads", count == 0 and "Nothing yet" or count .. " selected"
