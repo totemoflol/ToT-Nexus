@@ -2394,7 +2394,11 @@ writes a full config for them"), both experimental (test build 1.1.22):
   bees, Anti AFK, Auto Rejoin, Lite Mode under 25 FPS. Speeds, window, keys, the hive plan and everything that spends Royal Jelly on bees, tickets or rolls
   stay as they are. A dialog lists it all: Save And Use / Only Save / Cancel; saved as "Checked <day> <time>". About 90 s offline.
 - `Beta.Skipped` is the null object for a left-out control (Section and now Row buttons follow the experimental rule; UI/Search records like Section).
-Offline: scenes `hivedesigner` and `accountcheck` (both builds; the normal build has neither). NOT seen in the game: the bridge answered 502 at the time.
+Offline: scenes `hivedesigner` and `accountcheck` (both builds; the normal build has neither).
+Live (BJDHC1, Delta, 1.1.22 BETA, 890 x 500): it updated itself 8 s after the push; Design My Hive opened through its button: 50 cells (22 red, 2 yellow for the
+two planned bees, 26 plain, 28 bee signs), the honey scene, 38 FPS while open; Done closed it, window, round button and camera back, farming went on. The
+normal build has neither button (offline only). NOT tried live: tapping cells and bees with a finger or the mouse, a blue cell, Check My Account (it moves
+the character for about two minutes and was left for the owner to start).
 
 Farm Precise stays off (asked for three times on 2026-12-24): the kick is a `Player:Kick` by the server, a decision and no error, and every try of ours to do without it was about being noticed later (speed, pace, fewer
 touches). Claude does not tune it further, runs no kick tests and builds no rejoin round it. `misc.autorejoin` is for any disconnect; it is on in "Red Main".
