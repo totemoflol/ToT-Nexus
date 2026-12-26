@@ -79,6 +79,7 @@ local CELL = 16 -- studs: Open Boxes with a chosen place goes from one such squa
 local SHOP = 120 -- studs round a counter that count as that shop
 local LEFT, HOME_FAR = 45, 100 -- studs round a counter where the player's own things were left behind, when what is bought goes at least that far from there
 local BY_HAND = 12 -- so few that may have jumped back are fetched by hand: sooner done than waiting for them with the truck
+local RESTOCK = 1.7 -- s after a payment that a shelf is given to fill up again: a round takes 2 s, for one gift as for eight (live)
 local LAST = 20 -- s at most of looking after what jumped back, before the truck is left
 local BORN = 1.5 -- s for the new model of something that unboxes itself
 local LOOK = 400 -- things looked at before a frame goes by
@@ -1082,6 +1083,9 @@ local function checkout(mine, store, round)
             table.insert(mine.unpaid, entry)
         end
     end
+    if sold > 0 then
+        mine.paidAt = os.clock()
+    end
     quietly(mine, store, sold)
     for _, entry in ipairs(round) do
         mine.taken[entry.model] = nil
@@ -1089,6 +1093,26 @@ local function checkout(mine, store, round)
     end
     mine.busy[store.model] = nil
     mine.active -= 1
+end
+
+-- Whether it is worth waiting: there is less than the shelves have held, and they are filling up.
+local function restocking(mine)
+    if not mine.paidAt or os.clock() - mine.paidAt > RESTOCK then
+        return false
+    end
+    local there, wanted = {}, 0
+    for _, model in ipairs(Shop.goods()) do
+        local id, part, owner = Shop.idOf(model), Shop.main(model), model:FindFirstChild("Owner")
+        if id and mine.ids[id] and part and not part.Anchored and not mine.taken[model] and (not owner or owner.Value == nil or owner.Value == Players.LocalPlayer) then
+            there[id] = (there[id] or 0) + 1
+        end
+    end
+    for _, want in ipairs(mine.wants) do
+        local id = want.item.id
+        mine.shelf[id] = math.max(mine.shelf[id] or 0, there[id] or 0)
+        wanted += math.max(math.min(mine.shelf[id], want.left) - (there[id] or 0), 0)
+    end
+    return wanted > 0
 end
 
 local function byTruck(mine)
@@ -1110,7 +1134,20 @@ local function byTruck(mine)
             if #back > 0 then -- on the counter it would be in the way of the next ones
                 haul(mine, back, "Going back for %d")
             end
+            if mine.active == 0 and restocking(mine) then
+                if mine.over then
+                    steer(mine, mine.over) -- over the shelf already: what comes is this client's at once
+                end
+                task.wait(0.1)
+                continue
+            end
             local store, round, why, shut = sweep(mine, mine.owed)
+            local count = {}
+            for _, entry in ipairs(round) do
+                local id = entry.want.item.id
+                count[id] = (count[id] or 0) + 1
+                mine.shelf[id] = math.max(mine.shelf[id] or 0, count[id])
+            end
             if #round > 0 then
                 layDown(mine, store, round)
             end
@@ -1356,7 +1393,7 @@ function AutoBuy.start(items, amount, options)
     local mine = {
         going = true, wants = wants, brought = {}, skip = {}, fails = 0, lost = 0, state = state, body = body,
         open = options.open == true, truck = truck, auto = options.truck == true and not seated and total >= FEW, target = start, pack = not place and newPack(WIDE, DEEP, HEAP) or nil, more = more, place = place, visited = {},
-        start = start, laid = setmetatable({}, { __mode = "k" }), born = {}, ids = {}, watch = {}, money = money(), cost = 0,
+        start = start, laid = setmetatable({}, { __mode = "k" }), born = {}, ids = {}, watch = {}, shelf = {}, money = money(), cost = 0,
     }
     for _, want in ipairs(wants) do
         mine.ids[want.item.id] = true
