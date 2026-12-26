@@ -78,6 +78,7 @@ local ASIDE_SHOP = 7 -- studs beside the counter for a box whose shelf is not kn
 local CELL = 16 -- studs: Open Boxes with a chosen place goes from one such square to the next
 local SHOP = 120 -- studs round a counter that count as that shop
 local LEFT, HOME_FAR = 45, 100 -- studs round a counter where the player's own things were left behind, when what is bought goes at least that far from there
+local LAST = 20 -- s at most of looking after what jumped back, before the truck is left
 local BORN = 1.5 -- s for the new model of something that unboxes itself
 local LOOK = 400 -- things looked at before a frame goes by
 local EVEN = 0.6 -- studs that ground may be higher or lower at its corners
@@ -246,6 +247,20 @@ local function giveSpot(mine, entry)
     entry.cell = place.cells[key]
 end
 
+-- To its place, when this client holds it; jumpedBack looks after it.
+local function put(mine, entry)
+    giveSpot(mine, entry)
+    if Items.held(entry.model) then
+        Items.place(entry.model, entry.spot)
+    end
+    entry.at = os.clock()
+    table.insert(mine.watch, entry)
+    if not entry.listed then
+        entry.listed = true
+        table.insert(mine.brought, entry)
+    end
+end
+
 -- While a box settles the character is already on its way to the next one.
 local function ahead(mine, part)
     if part and part.Parent and not mine.truck and not (mine.at and (mine.at - part.Position).Magnitude <= NEAR) then
@@ -339,46 +354,82 @@ local function leftBehind(home)
     return list
 end
 
+-- By truck, pile by pile: over it until its things are this client's, then all of them to their place at once.
+local function haul(mine, list, text)
+    local open = table.clone(list)
+    while #open > 0 and mine.body.Alive() and not mine.blocked do
+        local first, near = open[1], {}
+        local at = first.part.Position
+        local top = at.Y
+        for index = #open, 1, -1 do
+            local entry = open[index]
+            local there = entry.part.Position
+            if entry == first or ((there - at) * Vector3.new(1, 0, 1)).Magnitude < REACH then
+                table.insert(near, entry)
+                table.remove(open, index)
+                top = math.max(top, there.Y)
+            end
+        end
+        tell(mine, text:format(#list - #open))
+        if steer(mine, Vector3.new(at.X, top, at.Z)) then
+            local deadline = os.clock() + FIRST
+            local held, changed = 0, os.clock()
+            repeat
+                task.wait()
+                local now = 0
+                for _, entry in ipairs(near) do
+                    now += Items.held(entry.model) and 1 or 0
+                end
+                if now ~= held then
+                    held, changed = now, os.clock()
+                end
+            until held == #near or held > 0 and os.clock() - changed > MORE or os.clock() > deadline
+        end
+        for _, entry in ipairs(near) do
+            put(mine, entry)
+        end
+        task.wait(settle)
+    end
+end
+
+-- What was put to its place and is back where it came from: the server never got the move (most of 110 taken in 2.4 s, live). Only what this client does not hold any
+-- more shows where it really is.
+local function jumpedBack(mine)
+    local back, now = {}, os.clock()
+    for index = #mine.watch, 1, -1 do
+        local entry = mine.watch[index]
+        local away = entry.model.Parent and (entry.part.Position - entry.spot.Position).Magnitude
+        if away and (Items.held(entry.model) or now - entry.at < Items.late()) then
+            continue
+        end
+        table.remove(mine.watch, index)
+        if away and away > STRAY then
+            table.insert(back, entry)
+        elseif away then
+            astray[entry.model] = nil
+        end
+    end
+    return back
+end
+
+-- Before the truck is left: by hand it would be one after the other.
+local function lastLook(mine)
+    local deadline = os.clock() + LAST
+    while #mine.watch > 0 and mine.body.Alive() and not mine.blocked and os.clock() < deadline do
+        local back = jumpedBack(mine)
+        if #back > 0 then
+            haul(mine, back, "Going back for %d")
+        elseif #mine.watch > 0 then
+            tell(mine, "Making sure everything is there")
+            task.wait(0.05)
+        end
+    end
+end
+
 local function rescue(mine)
     local list = leftBehind(mine.start.Position)
-    if mine.truck then -- pile by pile
-        local open = table.clone(list)
-        while #open > 0 and mine.body.Alive() and not mine.halt and not mine.blocked do
-            local first, near, top = open[1], {}, open[1].part.Position.Y
-            for index = #open, 1, -1 do
-                local entry = open[index]
-                local at = entry.part.Position
-                if entry == first or ((at - first.part.Position) * Vector3.new(1, 0, 1)).Magnitude < REACH then
-                    table.insert(near, entry)
-                    table.remove(open, index)
-                    top = math.max(top, at.Y)
-                end
-            end
-            tell(mine, ("Bringing %d that were left behind"):format(#list - #open))
-            local at = first.part.Position
-            if steer(mine, Vector3.new(at.X, top, at.Z)) then
-                local deadline = os.clock() + FIRST
-                local held, changed = 0, os.clock()
-                repeat
-                    task.wait()
-                    local now = 0
-                    for _, entry in ipairs(near) do
-                        now += Items.held(entry.model) and 1 or 0
-                    end
-                    if now ~= held then
-                        held, changed = now, os.clock()
-                    end
-                until held == #near or held > 0 and os.clock() - changed > MORE or os.clock() > deadline
-            end
-            for _, entry in ipairs(near) do
-                giveSpot(mine, entry)
-                if Items.held(entry.model) then
-                    Items.place(entry.model, entry.spot)
-                end
-                table.insert(mine.brought, entry) -- the others: fetchStrays
-            end
-            task.wait(settle)
-        end
+    if mine.truck then
+        haul(mine, list, "Bringing %d that were left behind")
     end
     for index, entry in ipairs(mine.truck and {} or list) do
         if not mine.body.Alive() or mine.halt then
@@ -853,11 +904,7 @@ local function deliverLoad(mine, store, load)
     end
     for _, entry in ipairs(load) do
         if entry.part.Parent then
-            giveSpot(mine, entry)
-            if Items.held(entry.model) then
-                Items.place(entry.model, entry.spot)
-            end
-            table.insert(mine.brought, entry) -- the others: fetchStrays
+            put(mine, entry)
         end
     end
 end
@@ -1017,10 +1064,8 @@ local function checkout(mine, store, round)
         tell(mine, #load == 1 and "Teleporting 1 box home" or ("Teleporting %d boxes home"):format(#load))
     end
     for _, entry in ipairs(load) do
-        giveSpot(mine, entry)
         if Items.held(entry.model) then
-            Items.place(entry.model, entry.spot)
-            table.insert(mine.brought, entry)
+            put(mine, entry)
         else -- the game has taken it back meanwhile: the truck has to get it
             table.insert(waiting, entry)
         end
@@ -1060,6 +1105,10 @@ local function byTruck(mine)
             if overspent(mine) then
                 continue
             end
+            local back = mine.active == 0 and jumpedBack(mine) or {}
+            if #back > 0 then -- on the counter it would be in the way of the next ones
+                haul(mine, back, "Going back for %d")
+            end
             local store, round, why, shut = sweep(mine, mine.owed)
             if #round > 0 then
                 layDown(mine, store, round)
@@ -1096,6 +1145,7 @@ local function byTruck(mine)
     end
     giveBack(mine, mine.unpaid)
     mine.busy, mine.taken = {}, {}
+    lastLook(mine)
     mine.pilot.Home()
     task.wait(mine.auto and 0 or Items.late()) -- what went astray shows then
 end
@@ -1305,7 +1355,7 @@ function AutoBuy.start(items, amount, options)
     local mine = {
         going = true, wants = wants, brought = {}, skip = {}, fails = 0, lost = 0, state = state, body = body,
         open = options.open == true, truck = truck, auto = options.truck == true and not seated and total >= FEW, target = start, pack = not place and newPack(WIDE, DEEP, HEAP) or nil, more = more, place = place, visited = {},
-        start = start, laid = setmetatable({}, { __mode = "k" }), born = {}, ids = {}, money = money(), cost = 0,
+        start = start, laid = setmetatable({}, { __mode = "k" }), born = {}, ids = {}, watch = {}, money = money(), cost = 0,
     }
     for _, want in ipairs(wants) do
         mine.ids[want.item.id] = true
