@@ -21,7 +21,6 @@ local WIDE, DEEP = 7.5, 8 -- studs from its middle, along X and Z, in which it s
 local PILE = 32 -- studs from where it is: goes on there first
 local FIRST, SWEEP, MORE = 2, 0.8, 0.15 -- s to get hold of the first things at all; of the next ones; without another one
 local KEEP = 0.3 -- s that they are held at their places
-local SHOWN = 0.35 -- s after that until one whose move got lost has jumped back
 local MINE = 2.6 -- s until the server has them back: only then it is certain where they are
 local ROUNDS = 3
 local TRIES = 2 -- for one thing in one round
@@ -228,7 +227,7 @@ function TruckCarry.run(body, truck, slots, pool, watch, leave)
                 waiting = waiting or os.clock() < one.till or one.entry.part.Parent and Items.held(one.entry.model)
             end
         until not waiting or os.clock() > over or not body.Alive()
-        pause(SHOWN)
+        pause(Items.late())
         table.clear(kept)
         for slot, entry in pairs(filled) do
             if entry.part.Parent and Carry.away(entry, slot) > Carry.limit(entry) then

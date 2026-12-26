@@ -26,6 +26,7 @@ local BLIND = 0.12 -- s to wait for it when the executor cannot tell
 local ASK_AGAIN = 0.15 -- s: one ask is nearly always enough; every 0.03 s was no faster and took the ping from 25 to 90 ms (live)
 local SETTLE = 0.1 -- s after the PivotTo before anything else is asked for
 local TRIES = 2
+local LATE, LATE_PINGS = 0.25, 3 -- s, and so many pings more
 local SLICE = 400 -- items looked at before a frame goes by
 
 local Items = {}
@@ -207,6 +208,18 @@ function Items.ask(model)
     end
     drag:FireServer(model)
     return true
+end
+
+-- s after a thing was let go until it is certain that it stayed: one whose move the server never got jumps back, later on a slow server (live: 0.3 s at 40 ms).
+function Items.late()
+    local slow = 0.05
+    pcall(function()
+        slow = math.max(slow, Players.LocalPlayer:GetNetworkPing())
+    end)
+    pcall(function() -- counts in how late the server gets to answering
+        slow = math.max(slow, game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() / 1000)
+    end)
+    return LATE + math.min(slow, 0.5) * LATE_PINGS
 end
 
 -- Whether this client may still move it.

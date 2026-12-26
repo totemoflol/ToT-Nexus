@@ -44,7 +44,6 @@ local NEAR = 13 -- studs: boxes that near are handed over without going there (g
 local GRAB = 2 -- s to be handed a box
 local SETTLE, SLOWER, SETTLE_MOST = 0.08, 0.025, 0.16 -- s for a move to reach the server before anything else is asked for (0 of 12 jumped back at 0.07, 1 at 0.05, live); longer after boxes did
 local STRAY = 40 -- studs from where it was put: it may roll, but not that far
-local AFTER = 0.4 -- s
 local ROLLED = 1 -- studs past the edge of the counter
 local HOP = 0.05 -- s until the server knows where the character is
 local OPENING = 6 -- s for one box to open (2.1 and 2.6 were measured)
@@ -217,7 +216,7 @@ local function fetchStrays(mine)
                 task.wait(settle)
             end
         end
-        task.wait(0.2)
+        task.wait(Items.late())
     end
 end
 
@@ -730,7 +729,7 @@ local function byTruck(mine)
         store, round, why, shut = store2, round2, why2, shut2
     end
     mine.pilot.Home()
-    task.wait(mine.auto and 0 or 0.35) -- what went astray shows then
+    task.wait(mine.auto and 0 or Items.late()) -- what went astray shows then
 end
 
 local function carrier(mine)
@@ -746,7 +745,7 @@ local function carrier(mine)
         if mine.auto then
             mine.body.Leave()
             mine.truck, mine.pilot, mine.at = nil, nil, nil
-            task.wait(#mine.brought > 0 and AFTER or 0) -- the game takes everything back now: what did not arrive shows
+            task.wait(#mine.brought > 0 and Items.late() or 0) -- the game takes everything back now: what did not arrive shows
         end
     end
     if not mine.truck then
