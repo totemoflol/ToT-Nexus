@@ -2,13 +2,14 @@
     Features/WoodWorker.lua
     Dismembers cut trees at their joints, puts pieces into a sawmill, or both. The real character does it, the player walks on as a phantom.
 
-        WoodWorker.start(models, mode, mill) -> true, or false and why      mode: "Dismember", "Saw", "Both"; mill: one of Game/Sawmills
+        WoodWorker.start(models, mode, mills) -> true, or false and why     mode: "Dismember", "Saw", "Both"; mills: a list out of Game/Sawmills
         WoodWorker.running()    WoodWorker.stop()    WoodWorker.state = { text, doing, done, total, mode }
         WoodWorker.OnEnd = function(state, text)     WoodWorker.unload()
 
     A branch is cut off at its lower end, where it hangs on another piece; that leaves a stub of 0.3 studs on the other one (the game cuts no lower). What
     is longer than the sawmill takes is cut to length. With "Both" the joints are cut while the mill is busy. The axe swings at its own pace and damage.
-    Planks that come to rest at the mouth of the mill are stacked beside the player: three of them jam it (live). What a conveyor takes away is left alone.
+    With several sawmills every piece goes to the smallest that takes it, and they run at the same time.
+    Planks that come to rest at the mouth of a mill are stacked beside the player: three of them jam it (live). What a conveyor takes away is left alone.
     Seen live 2026-12-26: an Elm of 13 pieces in 23 s with the Many Axe (one swing a joint), a piece takes 2 to 7 s in the Fair Sawmill.
 ]]
 
@@ -86,8 +87,9 @@ local function cutOf(mine, model)
         end
     end
     for _, part in ipairs(list) do
-        if mine.length and part.Size.Y > mine.length then
-            return part, math.min(mine.length - SPARE, part.Size.Y / 2)
+        local reach = Sawmills.reach(mine.mills, part.Size.X)
+        if reach and part.Size.Y > reach then
+            return part, math.min(reach - SPARE, part.Size.Y / 2)
         end
     end
     return nil
@@ -164,48 +166,65 @@ local function chop(mine, model, part, height)
     mine.stuck[model] = true
 end
 
--- Whether the mill takes that log as it is; else why not.
-local function fits(mine, model)
-    local list = pieces(model)
-    if #list ~= 1 then
-        return nil, "branches"
-    elseif list[1].Size.Y > mine.mill.length then
-        return nil, "long"
-    elseif list[1].Size.X > mine.mill.thick then
-        return nil, "thick"
-    end
-    return list[1]
-end
-
+-- What was put into the sawmills: gone means sawn. Whether one of them still works.
 local function busy(mine)
-    local now = mine.inside
-    if now and (not now.part.Parent or not now.model.Parent) then
-        mine.inside, mine.sawn, mine.blocked = nil, mine.sawn + 1, 0
-    elseif now and os.clock() > now.over then -- it lies there or fell off
-        mine.inside, mine.blocked = nil, mine.blocked + 1
-        mine.skipped[now.model] = "stuck"
+    local working, blocked = false, 0
+    for _, mill in ipairs(mine.mills) do
+        local now = mine.inside[mill]
+        if now and (not now.part.Parent or not now.model.Parent) then
+            mine.inside[mill], mine.sawn, mine.blocked[mill] = nil, mine.sawn + 1, 0
+        elseif now and os.clock() > now.over then -- it lies there or fell off
+            mine.inside[mill], mine.blocked[mill] = nil, (mine.blocked[mill] or 0) + 1
+            mine.skipped[now.model] = "stuck"
+        end
+        working = working or mine.inside[mill] ~= nil
+        blocked += (mine.blocked[mill] or 0) >= 2 and 1 or 0
     end
-    if mine.blocked >= 2 then
+    if blocked == #mine.mills and blocked > 0 then
         mine.going, mine.why = false, "The sawmill is blocked"
     end
-    return mine.inside ~= nil
+    return working
+end
+
+local function free(mine, suited)
+    for _, mill in ipairs(suited) do
+        if not mine.inside[mill] and (mine.blocked[mill] or 0) < 2 then
+            return mill
+        end
+    end
+    return nil
 end
 
 local function feed(mine)
     for _, model in ipairs(mine.family) do
-        if model.Parent and not mine.skipped[model] then
-            local part, why = fits(mine, model)
+        if model.Parent and not mine.skipped[model] and not mine.running[model] then
+            local list = pieces(model)
+            local part = #list == 1 and list[1]
+            local why, suited = "branches", nil
             if part then
-                mine.state.doing = "Into the sawmill"
+                why, suited = Sawmills.best(mine.mills, part)
+            end
+            local mill = suited and free(mine, suited)
+            if mill then
+                mine.state.doing = #mine.mills > 1 and "Into the " .. mill.title or "Into the sawmill"
                 putAway(mine)
                 if mine.carry.Take(model) then
                     local size = part.Size
-                    if mine.carry.Fly(part, Sawmills.entry(mine.mill, part), HOLD) or not part.Parent then
-                        mine.inside = { model = model, part = part, over = os.clock() + GRACE + size.X * size.Y * size.Z * SLOW }
+                    if mine.carry.Fly(part, Sawmills.entry(mill, part), HOLD) or not part.Parent then
+                        mine.running[model] = true
+                        mine.inside[mill] = { model = model, part = part, over = os.clock() + GRACE + size.X * size.Y * size.Z * SLOW }
                         return true
                     end
                 end
                 mine.skipped[model] = "stuck"
+            elseif suited then
+                local any = false
+                for _, other in ipairs(suited) do
+                    any = any or (mine.blocked[other] or 0) < 2
+                end
+                if not any then
+                    mine.skipped[model] = "stuck"
+                end
             elseif why == "thick" or mine.mode == "Saw" or mine.stuck[model] then
                 mine.skipped[model] = why
             end
@@ -216,17 +235,21 @@ end
 
 -- Planks of this run that lie still behind the mill, and older ones in its mouth.
 local function plank(mine)
-    local frame, half = mine.mill.model.Main.CFrame, mine.mill.model.Main.Size.X / 2
     for model, entry in pairs(mine.planks) do
         local part = model.Parent and model:FindFirstChild("WoodSection")
         if not part or entry.done then
             mine.planks[model] = nil
         elseif Items.mine(model) then
-            local at = frame:PointToObjectSpace(part.Position)
             if (part.Position - (entry.at or Vector3.zero)).Magnitude > 0.1 then
                 entry.at, entry.since = part.Position, os.clock()
-            elseif os.clock() - entry.since > REST and at.X > 0 and at.X < half + 25 then
-                return model, part
+            elseif os.clock() - entry.since > REST then
+                for _, mill in ipairs(mine.mills) do
+                    local main = mill.model.Main
+                    local at = main.CFrame:PointToObjectSpace(part.Position)
+                    if at.X > 0 and at.X < main.Size.X / 2 + 25 and math.abs(at.Z) < 20 then
+                        return model, part
+                    end
+                end
             end
         end
     end
@@ -289,7 +312,8 @@ local function count(mine)
             joints += #list - 1
             whole += #list
             for _, part in ipairs(list) do
-                if mine.length and part.Size.Y > mine.length then
+                local reach = Sawmills.reach(mine.mills, part.Size.X)
+                if reach and part.Size.Y > reach then
                     joints += 1
                     whole += 1
                 end
@@ -314,17 +338,17 @@ local function work(mine)
         count(mine)
         if not going(mine) then
             break
-        elseif not (saws and not sawing and feed(mine)) and not (saws and stack(mine)) then
+        elseif not (saws and feed(mine)) and not (saws and stack(mine)) then
             local model, part, height
             if cuts then
                 model, part, height = nextCut(mine)
             end
             if model then
                 chop(mine, model, part, height)
-            elseif mine.inside then
-                mine.state.doing = "The sawmill is working"
+            elseif sawing then
+                mine.state.doing = #mine.mills > 1 and "The sawmills are working" or "The sawmill is working"
                 task.wait(0.05)
-            elseif not sawing then
+            else
                 mine.ending = mine.ending or os.clock()
                 if not saws or next(mine.planks) == nil or os.clock() - mine.ending > LAST then
                     break
@@ -338,8 +362,8 @@ end
 
 local REASONS = {
     { "branches", "%d still have branches, dismember them first" },
-    { "long", "%d too long for this sawmill" },
-    { "thick", "%d too thick for this sawmill" },
+    { "long", "%d too long for the sawmill" },
+    { "thick", "%d too thick for the sawmill" },
     { "stuck", "%d would not go in" },
 }
 
@@ -357,7 +381,7 @@ local function rest(mine)
     return #list > 0 and table.concat(list, ", ") or nil
 end
 
-function WoodWorker.start(models, mode, mill)
+function WoodWorker.start(models, mode, mills)
     local list = {}
     for _, model in ipairs(models) do
         if model.Parent and Trees.isMine(model) then
@@ -368,7 +392,7 @@ function WoodWorker.start(models, mode, mill)
         return false, "Still working"
     elseif #list == 0 then
         return false, "Select a tree first"
-    elseif mode ~= "Dismember" and not mill then
+    elseif mode ~= "Dismember" and #mills == 0 then
         return false, "You have no sawmill"
     elseif mode ~= "Saw" and not Trees.axe(Trees.nameOf(list[1])) then
         return false, "You have no axe with you"
@@ -382,8 +406,8 @@ function WoodWorker.start(models, mode, mill)
     end
     local state = { text = TITLES[mode], doing = "Getting ready", done = 0, total = 0, mode = mode }
     local mine = {
-        going = true, body = body, mode = mode, mill = mill, state = state, family = list, known = {}, stuck = {}, skipped = {},
-        length = mill and mill.length, cuts = 0, sawn = 0, swung = 0, blocked = 0, planks = {},
+        going = true, body = body, mode = mode, mills = mills, state = state, family = list, known = {}, stuck = {}, skipped = {},
+        cuts = 0, sawn = 0, swung = 0, inside = {}, running = {}, blocked = {}, planks = {},
     }
     for _, model in ipairs(Trees.mine()) do
         mine.known[model] = true
@@ -395,12 +419,14 @@ function WoodWorker.start(models, mode, mill)
     count(mine)
     local folder, link = Items.folder(), nil
     if mode ~= "Dismember" then
-        local main = mill.model.Main
         for _, model in ipairs(folder:GetChildren()) do
             local part = model.Name == "Plank" and Items.mine(model) and model:FindFirstChild("WoodSection")
-            local at = part and main.CFrame:PointToObjectSpace(part.Position)
-            if at and at.X > 0 and at.X < main.Size.X / 2 + MOUTH and math.abs(at.Z) < main.Size.Z / 2 and at.Y < 8 then
-                mine.planks[model] = {}
+            for _, mill in ipairs(part and mills or {}) do
+                local main = mill.model.Main
+                local at = main.CFrame:PointToObjectSpace(part.Position)
+                if at.X > 0 and at.X < main.Size.X / 2 + MOUTH and math.abs(at.Z) < main.Size.Z / 2 and at.Y < 8 then
+                    mine.planks[model] = {}
+                end
             end
         end
         link = folder.ChildAdded:Connect(function(model)

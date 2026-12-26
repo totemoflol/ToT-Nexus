@@ -64,6 +64,7 @@ local gold = tree("GoldSwampy", Vector3.new(300, 0, 300), 14, 2, 3)
 local stump = tree("Oak", Vector3.new(60, 0, 60), 0.3, 2, 0)
 local theirs = tree("Oak", Vector3.new(80, 0, 200), 60, 5, 9)
 theirs.Owner.Value = mk("Folder", { Name = "Somebody" }, storage)
+mk("Part", { Name = "Roof", Size = Vector3.new(14, 4.6, 7), Position = Vector3.new(0, 2.3, -12), Anchored = true }, mk("Model", { Name = "Mill" }, workspace.PlayerModels))
 -- somebody's things beside the player: nothing may come down on them
 mk("Part", { Name = "Parked", Size = Vector3.new(20, 2, 60), Position = Vector3.new(0, 1, -45), Anchored = false }, mk("Model", { Name = "Theirs" }, workspace.PlayerModels))
 
@@ -422,7 +423,7 @@ local function lumber()
             log(model, off)
         end)
     end
-    SIM.mouths = {}
+    SIM.mouths, SIM.fed = {}, {}
     local function mill(id, at, length, thick)
         local model = mk("Model", { Name = id })
         mk("StringValue", { Name = "ItemName", Value = id }, model)
@@ -470,6 +471,7 @@ local function lumber()
                         elseif os.clock() - since > 2 then
                             if number == 1 and real.Size.Y <= length and real.Size.X <= thick and math.abs(real.CFrame.UpVector.X) > 0.99 then
                                 made += 1
+                                SIM.fed[id] = (SIM.fed[id] or 0) + 1
                                 local plank = mk("Model", { Name = "Plank" })
                                 mk("ObjectValue", { Name = "Owner", Value = SIM.player }, plank)
                                 mk("Part", { Name = "WoodSection", Size = Vector3.new(2.4, real.Size.Y * 0.6, 1.6), CFrame = CFrame.new(at + Vector3.new(11, 2, 0)), Anchored = true }, plank)
@@ -533,7 +535,10 @@ local function lumber()
         end
     end
     SIM.run(5)
-    SIM.check("both sawmills are offered, one is chosen: " .. hub.Config.get("wood.mill"), hub.Config.get("wood.mill") == "Fair Sawmill" and label("Takes pieces up to 10 long and 1.6 thick") ~= nil)
+    SIM.check("all sawmills are chosen at first: " .. hub.Config.get("wood.mill"), hub.Config.get("wood.mill") == "All, by size" and label("2 at once, each piece in the smallest that takes it") ~= nil)
+    set("wood.mill", "Fair Sawmill")
+    SIM.run(0.5)
+    SIM.check("one of them", label("Takes pieces up to 10 long and 1.6 thick") ~= nil)
     if PICTURE then
         SIM.snap("sawmill")
     end
@@ -560,12 +565,13 @@ local function lumber()
     SIM.run(0.5)
     took = wait()
     SIM.check(("sawn in %.1f s: %d pieces, the trunk stays: %s"):format(took, made, hub.WoodWorker.state.text), made == 5 and (own()) == 2 and hub.WoodWorker.state.text:find("2 too thick") ~= nil)
-    set("wood.mill", "Sawmax 02")
+    set("wood.mill", "All, by size")
     hub.TreeSelect.add({ cutTree(Vector3.new(60, 2, 0)) })
     SIM.press(panel.Choose.Both, TOUCH)
     SIM.run(0.5)
     took = wait()
     SIM.check(("both at once in %.1f s: %d pieces, %s"):format(took, made, hub.WoodWorker.state.text), made == 14 and (own()) == 0 and hub.WoodWorker.state.text == "Done" and hub.WoodWorker.state.done == 9)
+    SIM.check(("thin pieces in the small one (%d), the trunks in the big one (%d)"):format(SIM.fed.Sawmill2, SIM.fed.Sawmill4 or 0), SIM.fed.Sawmill2 == 10 and SIM.fed.Sawmill4 == 4)
     local boxes, near, crossing = {}, 0, 0
     for _, plank in ipairs(workspace.PlayerModels:GetChildren()) do
         if plank.Name == "Plank" then

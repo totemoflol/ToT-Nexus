@@ -81,9 +81,9 @@ return function(window)
     local limits = mills:AddLabel({ Text = "", Sub = true })
     local doing = {}
     for _, entry in ipairs({
-        { "Dismember", "Dismember", "Cuts the selected trees apart at their joints, one straight piece for each branch, and to the length your sawmill takes. The pieces stay where they fall and stay selected" },
-        { "Saw", "Saw Into Planks", "Puts the selected pieces into the sawmill, one after the other. Whole trees do not go in: dismember them first" },
-        { "Both", "Dismember And Saw", "Both in one go: cuts the selected trees apart and feeds the sawmill meanwhile" },
+        { "Dismember", "Dismember", "Cuts the selected trees apart at their joints, one straight piece for each branch, and to the length your sawmills take. The pieces stay where they fall and stay selected" },
+        { "Saw", "Saw Into Planks", "Puts the selected pieces into your sawmills and stacks the planks beside you. Whole trees do not go in: dismember them first" },
+        { "Both", "Dismember And Saw", "Both in one go: cuts the selected trees apart and feeds the sawmills meanwhile" },
     }) do
         local mode, text = entry[1], entry[2]
         doing[mode] = { text = text, button = mills:AddButton({
@@ -101,24 +101,29 @@ return function(window)
     end
     local progress = Bar.new(mills.Box, Create.nextOrder(), 60)
     local offered, asked = "", -math.huge
+    local seen, chosen = nil, {}
     local function refreshMill()
         if os.clock() - asked > LOOK then
-            asked = os.clock()
-            local titles = {}
+            asked, seen = os.clock(), nil
+            local titles = { Sawmills.ALL }
             for _, mill in ipairs(Sawmills.list()) do
                 table.insert(titles, mill.title)
             end
             local joined = table.concat(titles, "|")
             if joined ~= offered then
                 offered = joined
-                which:SetOptions(#titles > 0 and titles or { NONE })
+                which:SetOptions(#titles > 1 and titles or { NONE })
             end
-            if #titles > 0 and not table.find(titles, Config.get("wood.mill")) then
+            if #titles > 1 and not table.find(titles, Config.get("wood.mill")) then
                 Config.set("wood.mill", titles[1])
             end
         end
-        local mill = offered ~= "" and Sawmills.find(Config.get("wood.mill"))
-        limits:Set(mill and ("Takes pieces up to %g long and %g thick"):format(mill.length, mill.thick) or "Put one on your land, then it shows up here")
+        local title = Config.get("wood.mill")
+        if title ~= seen then
+            seen, chosen = title, Sawmills.chosen(title) -- looks through everything on the land: not at every refresh
+        end
+        limits:Set(#chosen == 0 and "Put one on your land, then it shows up here" or #chosen > 1 and #chosen .. " at once, each piece in the smallest that takes it"
+            or ("Takes pieces up to %g long and %g thick"):format(chosen[1].length, chosen[1].thick))
         local running, state = WoodWorker.running(), WoodWorker.state
         for mode, entry in pairs(doing) do
             entry.button:SetText(running and state.mode == mode and "Stop" or entry.text)

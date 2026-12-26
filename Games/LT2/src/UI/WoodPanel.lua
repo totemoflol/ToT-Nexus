@@ -27,8 +27,7 @@ function WoodPanel.sell(window)
 end
 
 function WoodPanel.work(window, mode)
-    local mill = Sawmills.find(Config.get("wood.mill"))
-    local ok, why = WoodWorker.start(TreeSelect.list(), mode, mill)
+    local ok, why = WoodWorker.start(TreeSelect.list(), mode, Sawmills.chosen(Config.get("wood.mill")))
     if not ok then
         window:Notify("Wood", why, 4)
     end

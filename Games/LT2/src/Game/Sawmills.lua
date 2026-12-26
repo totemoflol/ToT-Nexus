@@ -3,7 +3,10 @@
     The player's own sawmills.
 
         Sawmills.list() -> { { model, title, length, thick }, ... }     title: "Fair Sawmill", with a number when there are more of a kind
-        Sawmills.find(title) -> that one, or the first, or nil
+        Sawmills.ALL        the choice "every one at once"
+        Sawmills.chosen(title) -> list      that one, or all of them for ALL (also when it is gone)
+        Sawmills.best(mills, part) -> title of none ("long", "thick"), or nil and those that suit it best
+        Sawmills.reach(mills, thickness) -> how long a piece that thick may be, or nil
         Sawmills.entry(mill, part) -> cframe        where a piece of a tree has to lie to be drawn in
 
     Read live 2026-12-26: a sawmill is a structure in PlayerModels with Main, Settings (DimX, DimZ: the plank), Conveyor and an Info sign that names the
@@ -20,7 +23,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local INSIDE = 2.7 -- studs from the first roller to the middle of the piece
 local ON_TOP = 0.3 -- studs from the middle of the rollers to where wood lies
 
-local Sawmills = {}
+local Sawmills = { ALL = "All, by size" }
 
 local function sign(model, name)
     local info = model:FindFirstChild("Info")
@@ -63,14 +66,49 @@ function Sawmills.list()
     return list
 end
 
-function Sawmills.find(title)
+function Sawmills.chosen(title)
     local list = Sawmills.list()
     for _, mill in ipairs(list) do
         if mill.title == title then
-            return mill
+            return { mill }
         end
     end
-    return list[1]
+    return list
+end
+
+-- The smallest that takes it: thin wood hardly works in the big ones (owner; live: a twig of 0.8 took 2.6 s in the Fair Sawmill,
+-- 10 s in the Sawmax 02 and got stuck in the Sawmax 02L). Several of that size share the work.
+function Sawmills.best(mills, part)
+    local thick, long, suited = false, false, {}
+    local least = math.huge
+    for _, mill in ipairs(mills) do
+        if part.Size.X > mill.thick then
+            thick = true
+        elseif part.Size.Y > mill.length then
+            long = true
+        elseif mill.thick <= least then
+            if mill.thick < least then
+                suited, least = {}, mill.thick
+            end
+            table.insert(suited, mill)
+        end
+    end
+    if #suited == 0 then
+        return long and "long" or thick and "thick" or "none"
+    end
+    return nil, suited
+end
+
+-- How long a piece that thick may be for the mills that would get it, or nil when none takes it.
+function Sawmills.reach(mills, thickness)
+    local least, reach = math.huge, nil
+    for _, mill in ipairs(mills) do
+        if thickness <= mill.thick and mill.thick <= least then
+            reach = mill.thick < least and mill.length or math.max(reach or 0, mill.length)
+            least = mill.thick
+        end
+    end
+    return reach
 end
 
 function Sawmills.entry(mill, part)

@@ -19,6 +19,7 @@ local EYES, DEEP = 4, 14 -- studs over and under the player where ground is look
 local PAD = 3 -- studs beside it
 local UNDER = 0.5 -- studs over the ground that do not count: the ground itself
 local LOOSE = 5 -- studs under the wood where nothing loose may lie
+local INSET, EVEN = 0.5, 0.6 -- studs from its edge to where the corners are looked at; how much higher or lower they may be
 local SLICE = 0.006 -- s of looking in one frame
 
 local Ground = {}
@@ -41,6 +42,17 @@ function Ground.free(home, size, ignored, going)
         end
         return false
     end
+    -- The corners as well: the middle alone took the roof of a sawmill for ground (live).
+    local function level(base, height, eyes)
+        for _, corner in ipairs({ { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }) do
+            local at = (base * CFrame.new(0, corner[1] * (size.Y / 2 - INSET), corner[2] * (size.Z / 2 - INSET))).Position
+            local hit = Workspace:Raycast(Vector3.new(at.X, eyes, at.Z), Vector3.new(0, -EYES - DEEP, 0), cast)
+            if not hit or math.abs(hit.Position.Y - height) > EVEN then
+                return false
+            end
+        end
+        return true
+    end
     local from, since = home.Position, os.clock()
     for ring = FIRST, LAST, STEP do
         for step = 0, ANGLES - 1 do
@@ -51,7 +63,7 @@ function Ground.free(home, size, ignored, going)
                 -- its X goes up, its Y (the trunk) points away from the player
                 local base = CFrame.fromMatrix(ground.Position + Vector3.new(0, size.X / 2 + 0.2, 0), Vector3.yAxis, way)
                 local box = Vector3.new(size.X - UNDER, size.Y + PAD * 2, size.Z + PAD * 2)
-                if #Workspace:GetPartBoundsInBox(base * CFrame.new(UNDER / 2, 0, 0), box, look) == 0 and not loose(base) then
+                if #Workspace:GetPartBoundsInBox(base * CFrame.new(UNDER / 2, 0, 0), box, look) == 0 and not loose(base) and level(base, ground.Position.Y, from.Y + EYES) then
                     return base
                 end
             end
