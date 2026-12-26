@@ -172,7 +172,8 @@ function Items.take(model)
 end
 
 -- Like take, but asks again and again: right after a long jump the server does not know yet where the character is (3 asks, 0.43 s, live).
-function Items.grab(model, seconds)
+-- meanwhile() runs before every frame that is waited.
+function Items.grab(model, seconds, meanwhile)
     local drag, part = remote(), Items.part(model)
     if not (drag and part) then
         return false
@@ -186,6 +187,9 @@ function Items.grab(model, seconds)
         drag:FireServer(model)
         local again = os.clock() + ASK_AGAIN
         repeat
+            if meanwhile then
+                meanwhile()
+            end
             task.wait()
             if part.Parent and isnetworkowner(part) then
                 return true

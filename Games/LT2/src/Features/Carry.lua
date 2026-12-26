@@ -3,17 +3,25 @@
     Takes things to their places one after the other, while the player walks on as a phantom (Features/Phantom.lua).
 
         Carry.run(body, slots, pool, watch) -> how many are in place
-            slots = { { key, frame = function() -> CFrame of the middle, raw = Vector3 (its box along that frame) }, ... } the lowest first
+            slots = { { key, frame = function() -> CFrame of the middle, raw = Vector3 (its box along that frame), at, size (Game/Pack.lua) }, ... } the lowest first
             pool = { [key] = { { model, part, size, offset }, ... } }    see Things.box; things of one key are interchangeable
             watch = { going = function() -> bool, done = function(count), park = function(size) -> CFrame or nil }
 
     Taken from the top of a pile first, so that nothing falls over. A thing that lies where another has to go is used there itself, or parked on free
-    ground until its turn. The pace is that of Auto Buy, measured live: 0.15 s a thing, 0.08 s for a move to arrive.
+    ground until its turn.
+
+    The pace, measured live 2026-12-26 (2 x 24 boxes a try, 21 ms ping): the game hands over one thing at a time, 45 ms after the ask, and a move arrives
+    only when this client's next message about it goes out before the next ask takes it back. Waiting until that is certain takes 0.17 s a thing. So it does
+    not wait: the next one is asked for at once, the few that jumped back are done again. A thing is drawn at its place while it is asked for, so that its
+    first message already has it there (of 72 then 17 jumped back, else 47). Layer by layer: the next one begins when the one below lies.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Items = require("Game/Items")
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 
 -- The character stays that high over the things. The game hands them over from 17 studs away (live), and three studs over a truck's load the server sat it
 -- down in the cabin: its weight rolled the truck half a stud.
@@ -21,33 +29,68 @@ local ABOVE = Vector3.new(0, 9, 0)
 local BESIDE, LOWEST, HIGHEST = 6, 7.5, 12 -- studs from it, across and up, that need no hop
 local HOP = 0.05 -- s until the server knows where the character is
 local GRAB = 1.2 -- s
-local SETTLE, SLOWER, SETTLE_MOST = 0.08, 0.025, 0.16
+local SURE = 0.1 -- s for a move to arrive for certain
+local HOLD, HOLD_STEP, HOLD_MOST = 0.012, 0.014, 0.1 -- s a thing is kept before the next one is asked for; longer while too many jump back
+local MANY = 0.5 -- share of them that is too many
+local KNOWN_LEAST, KNOWN_MOST, KNOWN_PINGS = 0.2, 0.7, 5 -- s after which one that jumped back is seen to have done so
 local THERE = 0.12 -- studs: it lies there already
-local LOST = 1.5 -- studs from its place: once more
+local LOST = 1 -- studs from its place: once more
+local TRIES = 14 -- for one place
 local ROUNDS = 3
-local REST = 0.35 -- s until everything lies still
+local REST = 0.3 -- s until everything lies still
 
 local Carry = {}
 
 local function middle(entry)
-    return entry.part.CFrame * entry.offset
+    return entry.part.CFrame * CFrame.new(entry.offset)
 end
 
 local function placeAt(entry, frame)
     Items.place(entry.model, frame * CFrame.new(-entry.offset))
 end
+Carry.placeAt, Carry.middle = placeAt, middle
+
+local function known()
+    local ok, ping = pcall(function()
+        return Players.LocalPlayer:GetNetworkPing()
+    end)
+    return math.clamp(0.1 + (ok and ping or 0.1) * KNOWN_PINGS, KNOWN_LEAST, KNOWN_MOST)
+end
+Carry.known = known
+
+-- Slots by layer: a slot comes one after what it stands on.
+local function layers(slots)
+    local list, level = {}, {}
+    for index, slot in ipairs(slots) do
+        local own = 1
+        local p, a = slot.at.Position, slot.size
+        for before = 1, index - 1 do
+            local q, b = slots[before].at.Position, slots[before].size
+            if level[before] >= own and q.Y + b.Y / 2 < p.Y - a.Y / 2 + 0.1 and math.abs(p.X - q.X) < (a.X + b.X) / 2 and math.abs(p.Z - q.Z) < (a.Z + b.Z) / 2 then
+                own = level[before] + 1
+            end
+        end
+        level[index] = own
+        list[own] = list[own] or {}
+        table.insert(list[own], slot)
+    end
+    return list
+end
 
 function Carry.run(body, slots, pool, watch)
-    local settle, at, since = SETTLE, nil, 0
+    local hold, at, since = HOLD, nil, 0
     local open = {} -- not in place yet
     for _, list in pairs(pool) do
         for _, entry in ipairs(list) do
             table.insert(open, entry)
         end
     end
-    local filled = {} -- slot -> entry
-    local inPlace = 0
+    local filled, inPlace = {}, 0 -- slot -> entry
+    local tries, badly = {}, 0
 
+    local function going()
+        return watch.going() and body.Alive()
+    end
     local function go(entry)
         local over = entry.part.Position + ABOVE
         local away = at and at - entry.part.Position
@@ -56,10 +99,10 @@ function Carry.run(body, slots, pool, watch)
             at, since = over, os.clock()
         end
     end
-    local function take(entry)
+    local function take(entry, meanwhile)
         go(entry)
         task.wait(math.max(0, since + HOP - os.clock()))
-        return Items.grab(entry.model, GRAB)
+        return Items.loose(entry.model) and Items.grab(entry.model, GRAB, meanwhile)
     end
     local function drop(entry)
         local index = table.find(open, entry)
@@ -67,17 +110,26 @@ function Carry.run(body, slots, pool, watch)
             table.remove(open, index)
         end
     end
+    local function keep(entry, slot, seconds)
+        local over = os.clock() + seconds
+        repeat
+            RunService.Heartbeat:Wait()
+            if slot and entry.part.Parent and Items.held(entry.model) then
+                placeAt(entry, slot.frame())
+            end
+        until os.clock() >= over
+    end
 
     -- Which thing goes there: one that is in the way already, else the highest and then the nearest. And what else is in the way.
     local function choose(slot, frame)
         local best, score, blocking = nil, -math.huge, {}
         for index = #open, 1, -1 do
             local entry = open[index]
-            if not entry.part.Parent or not Items.loose(entry.model) then
+            if not entry.part.Parent then
                 table.remove(open, index)
                 continue
             end
-            local position = middle(entry)
+            local position = middle(entry).Position
             local away = frame:PointToObjectSpace(position)
             local half = math.min(entry.size.X, entry.size.Y, entry.size.Z) / 2 - 0.1
             local blocks = math.abs(away.X) < slot.raw.X / 2 + half and math.abs(away.Y) < slot.raw.Y / 2 + half and math.abs(away.Z) < slot.raw.Z / 2 + half
@@ -97,49 +149,98 @@ function Carry.run(body, slots, pool, watch)
         return best, blocking
     end
 
-    for round = 1, ROUNDS do
-        for index, slot in ipairs(slots) do
-            if filled[slot] then
+    local function layer(queue)
+        local sent, late = {}, known() -- on their way: { slot, entry, from, at }
+        while going() and (#queue > 0 or #sent > 0) do
+            for index = #sent, 1, -1 do
+                local one = sent[index]
+                if os.clock() - one.at > late then
+                    table.remove(sent, index)
+                    local goal = one.slot.frame().Position
+                    local lost = one.entry.part.Parent and (middle(one.entry).Position - goal).Magnitude > math.min(LOST, (one.from - goal).Magnitude / 2)
+                    badly = badly * 0.85 + (lost and 0.15 or 0)
+                    if badly > MANY then
+                        hold, badly = math.min(hold + HOLD_STEP, HOLD_MOST), MANY / 2
+                    end
+                    if not lost then
+                        inPlace += 1
+                        watch.done(inPlace)
+                    else
+                        filled[one.slot] = nil
+                        table.insert(open, one.entry)
+                        tries[one.slot] = (tries[one.slot] or 0) + 1
+                        if tries[one.slot] < TRIES then
+                            table.insert(queue, one.slot)
+                        end
+                    end
+                end
+            end
+            local slot = table.remove(queue, 1)
+            if not slot then
+                RunService.Heartbeat:Wait()
                 continue
             end
-            while watch.going() and body.Alive() do
+            while going() do
                 local frame = slot.frame()
                 local entry, blocking = choose(slot, frame)
                 if not entry then
                     break
                 end
-                local lies = entry.part.CFrame * CFrame.new(entry.offset)
+                local lies = middle(entry)
                 local still = (lies.Position - frame.Position).Magnitude < THERE and math.abs(lies.UpVector:Dot(frame.UpVector)) > 0.995
                     and math.max(math.abs(lies.LookVector:Dot(frame.LookVector)), math.abs(lies.LookVector:Dot(frame.RightVector))) > 0.995
                 for _, other in ipairs(blocking) do
-                    if other ~= entry and watch.going() and take(other) then
+                    if other ~= entry and going() and take(other) then
                         local spot = watch.park(other.size)
                         if spot then
                             placeAt(other, spot)
-                            task.wait(settle)
+                            task.wait(SURE)
                         end
                     end
                 end
-                if still or take(entry) then
-                    if not still then
-                        placeAt(entry, slot.frame())
-                    end
+                if still then
                     drop(entry)
                     filled[slot] = entry
                     inPlace += 1
                     watch.done(inPlace)
-                    if not still then
-                        local following = slots[index + 1]
-                        local ahead = following and not filled[following] and choose(following, following.frame())
-                        if ahead then
-                            go(ahead)
-                        end
-                        task.wait(settle)
-                    end
                     break
                 end
-                drop(entry) -- the game does not hand it over: another one takes its place
+                local was = entry.model:GetPivot()
+                local got = take(entry, function()
+                    placeAt(entry, slot.frame())
+                end)
+                drop(entry)
+                if got then
+                    placeAt(entry, slot.frame())
+                    filled[slot] = entry
+                    local ahead = queue[1] and choose(queue[1], queue[1].frame())
+                    if ahead then
+                        go(ahead)
+                    end
+                    keep(entry, slot, hold)
+                    table.insert(sent, { slot = slot, entry = entry, from = lies.Position, at = os.clock() })
+                    break
+                elseif entry.model.Parent then -- the game does not hand it over: another one takes its place
+                    entry.model:PivotTo(was)
+                end
             end
+        end
+        return #sent
+    end
+
+    for round = 1, ROUNDS do
+        for _, list in ipairs(layers(slots)) do
+            local queue = {}
+            for _, slot in ipairs(list) do
+                if not filled[slot] then
+                    table.insert(queue, slot)
+                end
+            end
+            layer(queue)
+        end
+        if not going() then
+            task.wait(SURE) -- the last one still has to arrive
+            break
         end
         task.wait(REST)
         local lost = 0
@@ -147,7 +248,7 @@ function Carry.run(body, slots, pool, watch)
             if not entry.part.Parent then
                 filled[slot] = nil
                 inPlace -= 1
-            elseif (middle(entry) - slot.frame().Position).Magnitude > LOST then -- it jumped back, or fell
+            elseif (middle(entry).Position - slot.frame().Position).Magnitude > LOST then -- it fell
                 filled[slot] = nil
                 table.insert(open, entry)
                 inPlace -= 1
@@ -155,10 +256,10 @@ function Carry.run(body, slots, pool, watch)
             end
         end
         watch.done(inPlace)
-        if lost == 0 or round == ROUNDS or not watch.going() or not body.Alive() then
+        if lost == 0 or round == ROUNDS then
             break
         end
-        settle = math.min(settle + SLOWER, SETTLE_MOST)
+        table.clear(tries)
         at = nil
     end
     return inPlace
