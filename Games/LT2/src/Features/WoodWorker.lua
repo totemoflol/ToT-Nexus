@@ -137,9 +137,9 @@ local function chop(mine, model, part, height)
     state.doing = height and "Cutting to length" or "Cutting at the joints"
     local foot = (part.CFrame * CFrame.new(0, (height or 0) - part.Size.Y / 2, 0)).Position
     mine.carry.Travel(CFrame.new(foot + Vector3.new(0, OVER, 0)))
-    local long, began = part.Size.Y, os.clock()
+    local long, began, name = part.Size.Y, os.clock(), Trees.nameOf(model)
     while going(mine) and os.clock() - began < LONGEST do
-        local axe = Trees.axe(Trees.nameOf(model))
+        local axe = Trees.axe(name, part)
         if not axe then
             mine.going, mine.why = false, "You have no axe with you"
             return
@@ -148,7 +148,7 @@ local function chop(mine, model, part, height)
             mine.drawn = true
             task.wait(DRAW)
         end
-        task.wait(math.max(ARRIVE, Trees.ready - os.clock()))
+        task.wait(math.max(ARRIVE, Trees.rest(axe) - os.clock()))
         if not going(mine) or not part.Parent then
             return
         end
@@ -158,6 +158,7 @@ local function chop(mine, model, part, height)
             RunService.Heartbeat:Wait()
             if not part.Parent or part.Parent ~= model or part.Size.Y < long - 0.1 then
                 mine.cuts += 1
+                Trees.through(name, part)
                 task.wait(SETTLE)
                 adopt(mine, foot)
                 return

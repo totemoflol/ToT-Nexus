@@ -23,10 +23,17 @@ local interaction = mk("Folder", { Name = "Interaction" }, storage)
 mk("RemoteEvent", { Name = "RemoteProxy" }, interaction)
 mk("RemoteEvent", { Name = "ClientIsDragging" }, interaction)
 local NUMBERS = QUICK and { Damage = 2, SwingCooldown = 0.6, Range = 10 } or { Damage = 10.2, SwingCooldown = 1.9, Range = 16 }
-SIM.module(mk("Folder", { Name = "AxeClasses" }, storage), "AxeClass_Many", { new = function()
-    return NUMBERS
-end })
-mk("Folder", { Name = "ClientItemInfo" }, storage)
+local ICE = { Damage = 0.36, SwingCooldown = 0.4, Range = 9.2, SpecialTrees = { Frost = { Damage = 6, SwingCooldown = 0.31 } } }
+local HATCHET = { Damage = 0.2, SwingCooldown = 0.65, Range = 10 }
+local AXES = { Many = NUMBERS, IceAxe = ICE, BasicHatchet = HATCHET }
+local classes = mk("Folder", { Name = "AxeClasses" }, storage)
+for id, numbers in pairs(AXES) do
+    SIM.module(classes, "AxeClass_" .. id, { new = function()
+        return numbers
+    end })
+end
+mk("StringValue", { Name = "ItemName", Value = "Frost Axe" }, mk("Folder", { Name = "IceAxe" }, mk("Folder", { Name = "ClientItemInfo" }, storage)))
+mk("RemoteEvent", { Name = "ClientInteracted" }, interaction)
 local me, root = SIM.player, SIM.player.Character.HumanoidRootPart
 local human = me.Character:FindFirstChildOfClass("Humanoid")
 local backpack = me:FindFirstChildOfClass("Backpack") or mk("Backpack", { Name = "Backpack" }, me)
@@ -43,7 +50,7 @@ local function section(model, id, parent, size, frame, fixed)
     mk("IntValue", { Name = "ParentID", Value = parent }, part)
     return part
 end
-local HARD = { Oak = 6, Koa = 5.5, Pine = 5, Generic = 4 }
+local HARD = { Frost = 12, Oak = 6, Koa = 5.5, Pine = 5, Generic = 4 }
 local health, felled = {}, {}
 local function tree(class, at, high, thick, branches)
     local model = mk("Model", { Name = "Model" })
@@ -64,6 +71,7 @@ local pine = tree("Pine", Vector3.new(-300, 0, -500), 24, 2.6, 3)
 local elm = tree("Generic", Vector3.new(200, 0, 600), 10, 1.5, 6)
 local theirs = tree("Koa", Vector3.new(700, 0, 0), 30, 4, 50)
 theirs.Owner.Value = mk("Folder", { Name = "Somebody" }, storage)
+local frost = tree("Frost", Vector3.new(-900, 0, -900), 8, 1.4, 5)
 local blocked = tree("Koa", Vector3.new(0, 0, 900), 30, 3.2, 60) -- things of others all round it
 for index = 0, 11 do
     local at = CFrame.new(0, 1, 900) * CFrame.Angles(0, index / 12 * math.pi * 2, 0) * CFrame.new(0, 0, 9)
@@ -119,7 +127,7 @@ game:GetService("RunService").Heartbeat:Connect(function()
 end)
 SIM.invoke.ClientIsDragging = function(model)
     task.delay(0.04, function()
-        local part = model:FindFirstChild("WoodSection")
+        local part = model:FindFirstChild("WoodSection") or model:FindFirstChild("Main")
         holder = part and (root.Position - part.Position).Magnitude < 17 and model or nil
         local this = holder
         task.delay(1.75, function()
@@ -136,6 +144,35 @@ isnetworkowner = function(part)
 end
 getgenv().isnetworkowner = isnetworkowner
 
+-- axes on the land: the game turns them into tools and back
+local function lying(id, frame)
+    local model = mk("Model", { Name = id })
+    model.PrimaryPart = mk("Part", { Name = "Main", Size = Vector3.new(0.8, 2.6, 1.4), CFrame = frame }, model)
+    mk("StringValue", { Name = "ToolName", Value = id }, model)
+    mk("StringValue", { Name = "ItemName", Value = id }, model)
+    mk("ObjectValue", { Name = "Owner", Value = me }, model)
+    model.Parent = models
+    return model
+end
+local ICELIES = CFrame.new(-40, 0.8, 30) * CFrame.Angles(0, 1, 0)
+local iceModel, hatchet = lying("IceAxe", ICELIES), lying("BasicHatchet", CFrame.new(-44, 0.8, 30))
+local fetched, dropped, iceHeld = 0, nil, nil
+SIM.invoke.ClientInteracted = function(what, how, frame)
+    task.delay(0.1, function()
+        if how == "Pick up tool" and what.Parent and (root.Position - what.Main.Position).Magnitude < 14 then
+            fetched += 1
+            local tool = mk("Tool", { Name = "Tool" })
+            mk("BoolValue", { Name = "CuttingTool", Value = true }, tool)
+            mk("StringValue", { Name = "ToolName", Value = what.ToolName.Value }, tool)
+            what:Destroy()
+            tool.Parent = me.Character
+        elseif how == "Drop tool" and what.Parent and (root.Position - frame.Position).Magnitude < 20 then
+            dropped = lying(what.ToolName.Value, frame + Vector3.new(2, 0, 2))
+            dropped.Name = "Model"
+            what:Destroy()
+        end
+    end)
+end
 local count, last = { swings = 0, fast = 0, far = 0, bare = 0 }, -9
 local function cutLog(class, list)
     local log = mk("Model", { Name = "Loose_" .. class })
@@ -154,7 +191,11 @@ SIM.invoke.RemoteProxy = function(event, cut)
         return
     end
     count.swings += 1
-    count.fast += os.clock() - last < NUMBERS.SwingCooldown - 0.05 and 1 or 0
+    local own = AXES[cut.tool.ToolName.Value]
+    local special = own.SpecialTrees and own.SpecialTrees[model.TreeClass.Value] or own
+    count.fast += os.clock() - last < special.SwingCooldown - 0.05 and 1 or 0
+    count.wrong = (count.wrong or 0) + (cut.hitPoints == special.Damage and 0 or 1)
+    count[cut.tool.ToolName.Value .. model.TreeClass.Value] = (count[cut.tool.ToolName.Value .. model.TreeClass.Value] or 0) + 1
     last = os.clock()
     if cut.tool.Parent ~= me.Character then
         count.bare += 1
@@ -162,7 +203,7 @@ SIM.invoke.RemoteProxy = function(event, cut)
     end
     local low = model.WoodSection
     local at = (low.CFrame * CFrame.new(0, -low.Size.Y / 2 + cut.height, 0)).Position
-    if (root.Position - at).Magnitude > NUMBERS.Range then
+    if (root.Position - at).Magnitude > own.Range then
         count.far += 1
         if DEBUG then
             SIM.print("FAR", model.TreeClass.Value, root.Position, at, mine and mine:GetPivot())
@@ -271,7 +312,7 @@ local function fits(when)
 end
 fits("at the start")
 local best = farm.offers()
-SIM.check("the best kinds: " .. (best[1] and best[1].name or "none") .. " first of " .. #best, #best == 4 and best[1].name ~= "Elm")
+SIM.check("the best kinds: " .. (best[1] and best[1].name or "none") .. " first of " .. #best, #best == 5 and best[1].name ~= "Elm")
 if PICTURE then
     SIM.snap("autofarm")
 end
@@ -311,14 +352,16 @@ end
 SIM.runUntil(function()
     return farm.state.doing == "Waiting for trees to grow" or #ERRORS > 0
 end, DEBUG or FOOT and 150 or 90)
-local took, pieces = os.clock() - began, 41 + 26 + 4 + 7 + 1
+local took, pieces = os.clock() - began, 41 + 26 + 4 + 7 + 1 + 6
 SIM.run(0.5)
 local got = 0
 for _, number in pairs(sold) do
     got += number
 end
-SIM.check(("%d trees in %.1f s, %d of %d pieces sold: %s"):format(farm.state.done, took, got, pieces, farm.state.doing), farm.state.done == (FOOT and 5 or 4) and got >= pieces - 2 and took < (FOOT and 150 or QUICK and 75 or 40))
+SIM.check(("%d trees in %.1f s, %d of %d pieces sold: %s"):format(farm.state.done, took, got, pieces, farm.state.doing), farm.state.done == (FOOT and 6 or 5) and got >= pieces - 2 and took < (FOOT and 150 or QUICK and 75 or 40))
 SIM.check(("%d swings, too fast %d, too far %d, without the axe %d"):format(count.swings, count.fast, count.far, count.bare), count.fast + count.far + count.bare == 0)
+SIM.check(("the frost axe is fetched and cuts the frost tree: %d swings, others %d there, and %d elsewhere; the hatchet stays"):format(count.IceAxeFrost or 0, count.ManyFrost or 0, count.IceAxeKoa or 0),
+    fetched == 1 and (count.IceAxeFrost or 0) >= 4 and not count.ManyFrost and not count.IceAxeKoa and count.wrong == 0 and hatchet.Parent == models)
 SIM.check("not somebody else's tree" .. (mine and ", nor the one between other things" or ""), not felled[theirs] and (FOOT or not felled[blocked]))
 SIM.check(("money: %d made, %d counted, %.0f an hour"):format(money.Value - 1000, farm.state.spent, farm.perHour()), farm.state.spent == money.Value - 1000 and farm.state.spent == got * 10)
 SIM.check("old wood stays, what lay at the dropoff is sold", old.Parent == logs and leftover.Parent == nil)
@@ -356,6 +399,7 @@ end, 10)
 SIM.run(2)
 SIM.check("Stop: " .. farm.state.text, not farm.running() and farm.state.text == "Stopped" and not felled[new])
 SIM.check("the character is back at " .. tostring(root.Position) .. ", hands empty, no phantom", (root.Position - Vector3.new(0, 3, 0)).Magnitude < 5 and axe.Parent == backpack and not workspace:FindFirstChild("ToTPhantom") and recOf(human).p.SeatPart == nil)
+SIM.check("the frost axe lies where it lay: " .. tostring(dropped and dropped:GetPivot().Position), dropped ~= nil and dropped.Parent == models and (dropped:GetPivot().Position - ICELIES.Position).Magnitude < 0.05)
 if mine then
     SIM.check("the truck stands as before", (mine:GetPivot().Position - home.Position).Magnitude < 0.01 and mine:GetPivot().UpVector.Y > 0.999)
 end

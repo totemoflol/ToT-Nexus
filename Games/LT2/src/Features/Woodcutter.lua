@@ -129,7 +129,7 @@ local function chop(mine, tree)
     local began, health = os.clock(), nil
     local human = Players.LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
     while going(mine) and os.clock() - began < LONGEST do
-        local axe = Trees.axe(mine.name)
+        local axe = Trees.axe(mine.name, tree.section)
         if not axe then
             mine.going, mine.why = false, "You have no axe any more"
             return nil
@@ -140,7 +140,7 @@ local function chop(mine, tree)
         if not tree.model.Parent or not tree.model:FindFirstChild("CutEvent") then
             return nil
         end
-        pause(mine, Trees.ready - os.clock()) -- also from one tree to the next: never faster than the axe
+        pause(mine, Trees.rest(axe) - os.clock()) -- also from one tree to the next: never faster than the axe
         if not going(mine) then
             return nil
         end
@@ -150,6 +150,7 @@ local function chop(mine, tree)
             RunService.Heartbeat:Wait()
             local model = newLog(mine, tree)
             if model then
+                Trees.through(mine.name, tree.section)
                 human:UnequipTools() -- drawn anew at every tree: an axe that stayed in the hand while wood was carried cut nothing any more (live)
                 return model
             end

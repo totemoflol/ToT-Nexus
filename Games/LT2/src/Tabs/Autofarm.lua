@@ -36,6 +36,12 @@ return function(window)
         Flag = "farm.fast",
         Tooltip = "Much faster. Your character gets into an empty truck of yours that stands free, and with it holds all the wood at once. It goes back to its place at the end. Without one it works on foot",
     })
+    card:AddSwitch({
+        Text = "Use Axes From My Land",
+        Flag = "farm.axes",
+        Tooltip = "Many axes are made for one kind of tree. When one that lies on your land is clearly faster than those you carry, your character fetches it first and lays it back at the end. Axes in your trucks stay there",
+    })
+    local axes = card:AddLabel({ Text = "", Sub = true })
     local button = card:AddButton({
         Text = "Start Farming",
         Kind = "primary",
@@ -96,6 +102,7 @@ return function(window)
                 list = { { Trees.axe("Oak") and "Looking for trees" or "You need an axe", "" } }
             end
             lines:Set(list)
+            axes:Set(WoodFarm.axes())
         end
     end
     tab:Loop("farm.state", 0.2, refresh)

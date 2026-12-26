@@ -70,6 +70,7 @@ local DEFAULTS = {
     -- Autofarm tab (Features/WoodFarm.lua)
     ["farm.tree"] = "Best Money", -- or one kind (Game/Trees.NAMES)
     ["farm.fast"] = true, -- with a truck
+    ["farm.axes"] = true, -- Features/AxeRack.lua: better axes that lie on the land
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
     -- Vehicle tab (Features/Driving.lua, Features/Repainter.lua)
     ["vehicle.fast"] = false,

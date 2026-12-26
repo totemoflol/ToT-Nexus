@@ -8,6 +8,7 @@
         WoodFarm.perHour()    WoodFarm.uptime()  of this run, or of the last one
         WoodFarm.history() -> money made in each of the last BARS minutes, oldest first, the last one still growing
         WoodFarm.offers() -> { { name, worth, seconds }, ... }    the best tree of each kind right now, the most money a second first
+        WoodFarm.axes() -> what it cuts with, in words
         WoodFarm.OnEnd = function(state, text)   WoodFarm.OnFoot = function()      wanted a truck, but none can be used
         WoodFarm.unload()
 
@@ -23,6 +24,7 @@
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local AutoBuy = require("Features/AutoBuy")
+local AxeRack = require("Features/AxeRack")
 local Config = require("Configuration/ConfigManager")
 local Logger = require("Core/Logger")
 local Organiser = require("Features/Organiser")
@@ -62,6 +64,7 @@ local ASIDE = 0.6 -- studs between the truck and the trunk
 local HURT = 45 -- health
 local LOOK = 15 -- s between two looks at the forest
 local MOST = 1.6 -- times the swings it should take
+local SHORT, BRIEF = 6, 1.5 -- s: a tree that is down in less; what selling it costs then, the rest burns while the next one is cut
 local SELLING, PIECE, ONE = 2.5, 0.035, 0.4 -- s that selling a tree takes, and for each piece more; without a truck
 local PAID = 1.2 -- s until the last money is there
 local OTHERS = 30 -- studs round another player whose trees are left alone
@@ -125,19 +128,17 @@ end
 
 -- $ a second, about.
 local function rate(tree, axe, fast)
-    local cut, sold = Trees.swings(tree, axe) * axe.cooldown + 1, SELLING + tree.count * (fast and PIECE or ONE)
-    return Trees.worth(tree) / (fast and axe.cooldown > TRIP and math.max(cut, sold) or cut + sold)
+    local cut, sold = axe.time + 1, SELLING + tree.count * (fast and PIECE or ONE)
+    return Trees.worth(tree) / (fast and axe.cooldown > TRIP and math.max(cut, sold) or fast and cut < SHORT and cut + BRIEF or cut + sold)
 end
 
 local function ranked(name, fast)
-    local axes, list = {}, {}
+    local list, carried = {}, Trees.carried()
     for _, tree in ipairs(forest) do
         if (name == WoodFarm.BEST or tree.name == name) and stands(tree) then
-            if axes[tree.name] == nil then
-                axes[tree.name] = Trees.axe(tree.name) or false
-            end
-            if axes[tree.name] then
-                table.insert(list, { tree = tree, axe = axes[tree.name], rate = rate(tree, axes[tree.name], fast) })
+            local axe = Trees.axe(tree.name, tree.section, carried)
+            if axe then
+                table.insert(list, { tree = tree, axe = axe, rate = rate(tree, axe, fast) })
             end
         end
     end
@@ -145,6 +146,33 @@ local function ranked(name, fast)
         return a.rate > b.rate
     end)
     return list
+end
+
+-- The kinds that may be cut now, each once.
+local function kinds()
+    local name, list, seen = Config.get("farm.tree"), {}, {}
+    for _, tree in ipairs(forest) do
+        if not seen[tree.name] and (name == WoodFarm.BEST or tree.name == name) then
+            seen[tree.name] = true
+            table.insert(list, tree.name)
+        end
+    end
+    return list
+end
+
+-- What it would cut with, in words.
+function WoodFarm.axes()
+    local list = {}
+    for _, axe in ipairs(Trees.carried()) do
+        table.insert(list, axe.title)
+    end
+    local text = #list == 0 and "You carry no axe" or "You carry: " .. table.concat(list, ", ")
+    if Config.get("farm.axes") and not run then
+        for _, one in ipairs(AxeRack.wanted(kinds())) do
+            text ..= (". Fetches your %s for %s"):format(one.title, #one.names > 3 and "most trees" or table.concat(one.names, ", "))
+        end
+    end
+    return text
 end
 
 function WoodFarm.offers()
@@ -195,7 +223,7 @@ local function pick(mine)
                 place = not mine.truck and tree.section.CFrame or stand(mine, tree)
             end
             if place then
-                return { tree = tree, place = place, at = tree.section.Position, quick = one.axe.cooldown <= TRIP, swings = 0, most = math.ceil(Trees.swings(tree, one.axe) * MOST) + 3 }
+                return { tree = tree, place = place, at = tree.section.Position, slow = one.axe.cooldown <= TRIP and one.axe.time > SHORT, swings = 0, most = math.ceil(Trees.swings(tree, one.axe) * MOST) + 3 }
             end
             mine.skip[tree.model] = os.clock() + 60
         end
@@ -426,7 +454,7 @@ local function swing(mine, job)
         mine.at, mine.moved = job, 0
         pause(mine, LAND)
     end
-    local axe = Trees.axe(tree.name)
+    local axe = Trees.axe(tree.name, tree.section)
     if not axe then
         mine.going, mine.why = false, "You have no axe with you"
         return
@@ -434,7 +462,7 @@ local function swing(mine, job)
         body:EquipTool(axe.tool)
         pause(mine, 0.2)
     end
-    while going(mine) and os.clock() < Trees.ready do
+    while going(mine) and os.clock() < Trees.rest(axe) do
         beat(mine)
     end
     if not going(mine) or not stands(tree) then
@@ -480,7 +508,7 @@ local function withTruck(mine)
             mine.clean, left = true, twigs
         end
         local untouched, time = not job or job.swings == 0, Trees.ready - os.clock()
-        if left > 0 and (untouched and (not job or job.quick or mine.much) or time > (mine.at and TRIP or BACK + 0.1)) then
+        if left > 0 and (untouched and (not job or job.slow or mine.much) or time > (mine.at and TRIP or BACK + 0.1)) then
             mine.at = nil
             tend(mine, untouched and math.max(os.clock() + 0.3, Trees.ready - BACK) or Trees.ready - BACK)
         elseif not job then
@@ -499,6 +527,7 @@ local function withTruck(mine)
             until model or os.clock() > over or not going(mine)
             if model then
                 mine.skip[job.tree.model] = os.clock() + 300
+                Trees.through(job.tree.name, job.tree.section)
                 mine.felled = model
                 state.doing = "Off to the furnace"
                 bring(mine)
@@ -558,7 +587,7 @@ function WoodFarm.start()
         return false, "Your items are still being moved"
     elseif Config.get("opener.enabled") then
         return false, "Switch the Gift Opener off first, both need your character"
-    elseif not Trees.axe(name == WoodFarm.BEST and "Oak" or name) then
+    elseif not Trees.axe(name == WoodFarm.BEST and "Oak" or name) and #(Config.get("farm.axes") and AxeRack.wanted({ "Oak" }) or {}) == 0 then
         return false, "You need an axe for that"
     elseif not furnace then
         return false, "The wood dropoff is not there"
@@ -603,6 +632,17 @@ function WoodFarm.start()
     end)
     task.spawn(function()
         local ok, wrong = xpcall(function()
+            if Config.get("farm.axes") then
+                look()
+                local over = os.clock() + 3
+                while looked < 0 and mine.going and os.clock() < over do
+                    task.wait()
+                end
+                state.doing = "Fetching your axes"
+                AxeRack.take(body, AxeRack.wanted(kinds()), function()
+                    return going(mine)
+                end)
+            end
             if Config.get("farm.fast") then
                 local truck = Truck.find(body.Home.Position)
                 if truck and mine.going and body.Board(truck) then
@@ -621,6 +661,10 @@ function WoodFarm.start()
         end
         link:Disconnect()
         local alive = body.Alive()
+        if alive then
+            state.doing = "Putting your axes back"
+            AxeRack.giveBack(body)
+        end
         if alive then
             human():UnequipTools()
             if inHand and inHand.Parent == Players.LocalPlayer:FindFirstChildOfClass("Backpack") then

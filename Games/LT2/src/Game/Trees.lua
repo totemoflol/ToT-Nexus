@@ -8,8 +8,12 @@
         Trees.worth(tree) -> $ for its wood at the dropoff      Trees.swings(tree, axe) -> about how many it takes
         Trees.sections(model) -> parts          Trees.lowest(model) -> the piece with ID 1
         Trees.box(model, section) -> size, middle       the box round all of its wood, in the frame of that piece
-        Trees.axe(name) -> { tool, damage, cooldown, title } or nil     the player's axe that cuts this kind fastest
+        Trees.axe(name, part, carried) -> { tool, damage, cooldown, title, time } or nil     the player's axe that has that piece through first, asked anew before every
+                                        swing; without a piece the one that cuts this kind fastest
+        Trees.through(name, part)       it is through: the next ones of that kind are judged better
+        Trees.carried() -> axes         Trees.axeOf(id) -> axe or nil      { id, title, numbers, tool }        Trees.power(axes, name) -> damage a second
         Trees.cut(tree, axe, height)    one swing, as the game's own axe sends it; without a height as low as the game allows
+        Trees.rest(axe) -> os.clock() from which this one may swing, also after another one
         Trees.ready                     os.clock() from which the axe may swing again, whichever feature swung it last
         Trees.logs() -> the folder where cut wood lies
         Trees.mine() -> the player's own logs in it      Trees.isMine(model)     Trees.nameOf(model) -> "Oak"
@@ -35,6 +39,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local LOWEST_CUT = 0.3 -- studs
+local SWITCH = 0.25 -- s to put one axe away and draw another
 local STUMP = 1 -- studs: a lowest piece shorter than this, with nothing on it
 local BREAKS = { GlassAxe = true } -- not used: it shatters
 
@@ -170,10 +175,6 @@ function Trees.worth(tree)
     return tree.volume * (WORTH[tree.class] or UNKNOWN)[1]
 end
 
-function Trees.swings(tree, axe)
-    local size = tree.section.Size
-    return math.ceil(size.X * size.Z * (WORTH[tree.class] or UNKNOWN)[2] / axe.damage)
-end
 
 function Trees.standing(name)
     local list, class = {}, classOf[name]
@@ -222,34 +223,117 @@ local function numbers(axe)
     return known[axe] or nil
 end
 
-function Trees.axe(name)
-    local player, class = Players.LocalPlayer, classOf[name]
-    local best, most = nil, 0
+-- One kind of axe as this feature knows it: { id, title, numbers }, or nil when it is none that cuts.
+function Trees.axeOf(id)
+    local own = not BREAKS[id] and numbers(id)
+    if not own or (own.Damage or 0) <= 0 then
+        return nil
+    end
+    local info = ReplicatedStorage:FindFirstChild("ClientItemInfo")
+    local item = info and info:FindFirstChild(id)
+    local title = item and item:FindFirstChild("ItemName")
+    return { id = id, title = (string.gsub(title and title.Value or id, "^The ", "")), numbers = own }
+end
+
+function Trees.carried()
+    local player, list = Players.LocalPlayer, {}
     for _, place in ipairs({ player:FindFirstChildOfClass("Backpack") or false, player.Character or false }) do
         for _, tool in ipairs(place and place:GetChildren() or {}) do
             local kind = tool:IsA("Tool") and tool:FindFirstChild("CuttingTool") and tool:FindFirstChild("ToolName")
-            local own = kind and not BREAKS[kind.Value] and numbers(kind.Value)
-            if own then
-                local special = own.SpecialTrees and own.SpecialTrees[class] or {}
-                local damage, cooldown = special.Damage or own.Damage or 0, special.SwingCooldown or own.SwingCooldown or 1
-                if damage / cooldown > most then
-                    local info = ReplicatedStorage:FindFirstChild("ClientItemInfo")
-                    local item = info and info:FindFirstChild(kind.Value)
-                    local title = item and item:FindFirstChild("ItemName")
-                    best, most = { tool = tool, damage = damage, cooldown = cooldown, title = (string.gsub(title and title.Value or kind.Value, "^The ", "")) }, damage / cooldown
-                end
+            local axe = kind and Trees.axeOf(kind.Value)
+            if axe then
+                axe.tool = tool
+                table.insert(list, axe)
+            end
+        end
+    end
+    return list
+end
+
+local function against(axe, class)
+    local special = axe.numbers.SpecialTrees and axe.numbers.SpecialTrees[class] or {}
+    return special.Damage or axe.numbers.Damage or 0, special.SwingCooldown or axe.numbers.SwingCooldown or 1
+end
+
+-- Damage a second of the best of them against that kind.
+function Trees.power(axes, name)
+    local most = 0
+    for _, axe in ipairs(axes) do
+        local damage, cooldown = against(axe, classOf[name])
+        most = math.max(most, damage / cooldown)
+    end
+    return most
+end
+
+-- What was measured, corrected by what the trees of this session took.
+local learned = {}
+local function hardness(class)
+    return learned[class] or (WORTH[class] or UNKNOWN)[2]
+end
+
+local dealt = setmetatable({}, { __mode = "k" }) -- piece -> { all, last, height, area }: what was dealt to it at that height
+
+-- The axe that has the piece through first, counting whole swings: for the last bit a small quick one may be faster than one more swing of a big slow one.
+function Trees.axe(name, part, carried)
+    local class, character = classOf[name], Players.LocalPlayer.Character
+    local best, least = nil, math.huge
+    local left = nil
+    if part then
+        local whole, done = part.Size.X * part.Size.Z * hardness(class), dealt[part]
+        left = whole - (done and done.all or 0)
+        left = left > whole * 0.02 and left or whole * 0.08 -- tougher than thought
+    end
+    for _, axe in ipairs(carried or Trees.carried()) do
+        local damage, cooldown = against(axe, class)
+        if damage > 0 then
+            local time = cooldown / damage
+            if left then
+                time = math.ceil(left / damage - 0.03) * cooldown + (axe.tool and axe.tool.Parent ~= character and SWITCH or 0)
+            end
+            if time < least then
+                best, least = { tool = axe.tool, damage = damage, cooldown = cooldown, title = axe.title, time = time }, time
             end
         end
     end
     return best
 end
 
+-- That piece is through: how tough this kind really is lies between what was dealt before the last swing and after it.
+function Trees.through(name, part)
+    local done, class = dealt[part], classOf[name]
+    if done and class then
+        local usual = (WORTH[class] or UNKNOWN)[2]
+        local value = math.clamp(hardness(class), (done.all - done.last) / done.area, done.all / done.area)
+        learned[class] = math.clamp(value, usual / 2, usual * 2)
+        dealt[part] = nil
+    end
+end
+
+function Trees.swings(tree, axe)
+    local size = tree.section.Size
+    return math.ceil(size.X * size.Z * hardness(tree.class) / axe.damage)
+end
+
 function Trees.cutHeight()
     return LOWEST_CUT
 end
 
+local swung = -math.huge
+-- Until when that axe has to rest: as long as the one before it needs, and never less than it takes itself.
+function Trees.rest(axe)
+    return math.max(Trees.ready, swung + axe.cooldown)
+end
+
 function Trees.cut(tree, axe, height)
-    Trees.ready = os.clock() + axe.cooldown
+    swung = os.clock()
+    Trees.ready = swung + axe.cooldown -- the game counts it for the player, not for the axe
+    local part, at = tree.section, height or LOWEST_CUT
+    local done = dealt[part]
+    if not done or math.abs(done.height - at) > 0.05 then
+        done = { all = 0, height = at, area = part.Size.X * part.Size.Z }
+        dealt[part] = done
+    end
+    done.all, done.last = done.all + axe.damage, axe.damage
     local ping = 0.05
     pcall(function()
         ping = Players.LocalPlayer:GetNetworkPing()
