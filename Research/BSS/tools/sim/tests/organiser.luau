@@ -65,11 +65,12 @@ local function item(name, size, frame, owner)
 end
 local SMALL, BIG, AXE = Vector3.one * 1.5, Vector3.one * 3, Vector3.new(0.8, 2.6, 1.4)
 local dice = Random.new(7)
-local function messy(name, size, from, to, many)
-    local list = {}
-    for index = 1, many do
-        local at = Vector3.new(dice:NextNumber(from.X, to.X), size.Y / 2 + 0.05, dice:NextNumber(from.Z, to.Z))
-        list[index] = item(name, size, CFrame.new(at) * CFrame.Angles(0, dice:NextNumber(0, 3), 0))
+local function messy(name, size, from, to, many) -- here and there, each turned its own way, but none inside another
+    local list, step = {}, math.max(size.X, size.Z) * 1.5
+    local columns = math.max(math.floor((to.X - from.X) / step), 1)
+    for index = 0, many - 1 do
+        local x, z = from.X + (index % columns + 0.5) * step, from.Z + (index // columns + 0.5) * step
+        list[index + 1] = item(name, size, CFrame.new(x + dice:NextNumber(-0.05, 0.05) * step, size.Y / 2 + 0.05, z + dice:NextNumber(-0.05, 0.05) * step) * CFrame.Angles(0, dice:NextNumber(0, 3), 0))
     end
     return list
 end
