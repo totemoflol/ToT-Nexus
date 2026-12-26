@@ -177,6 +177,7 @@ def whole_round():
     jobs += [('shopping', case, False) for case in ('', 'OPEN = true', 'MANY = true', 'PACE = 0.4', 'TRUCK = true',
                                                  'TOUCH, VIEWX, VIEWY = true, 844, 390')]
     jobs += [('organiser', '', False), ('organiser', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False)]
+    jobs += [('woodcutter', '', False), ('woodcutter', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False)]
     jobs += [('lumber', '', False), ('lumber', 'BLIND = true', False),
              ('lumber', 'TOUCH, VIEWX, VIEWY = true, 844, 390', False)]
     jobs += [('upgrade', '', True), ('upgrade', 'BETA = true', True)]

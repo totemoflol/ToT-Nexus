@@ -3,7 +3,8 @@
     What the script is doing, in words: the Mini Status at the round button and the title bar.
 
         Activity.now() -> what, more, kind      "Opening gifts", "12 left, 40 opened", "run" or "idle" (kinds as in UI/TitleBar)
-        Activity.ended(moving, state)           a purchase or a move is over (AutoBuy.state, Organiser.state): named while nothing runs
+        Activity.job() -> what runs that has a progress (AutoBuy, Organiser or Woodcutter), or nil
+        Activity.ended(job)                     it is over: named while nothing runs
 
     The first thing that runs is named; with nothing running, the switches that are on, else the last job.
 ]]
@@ -18,6 +19,7 @@ local ExpandView = require("UI/ExpandView")
 local Opener = require("Features/Opener")
 local Organiser = require("Features/Organiser")
 local Selection = require("Features/Selection")
+local Woodcutter = require("Features/Woodcutter")
 
 local ON = { -- setting -> its name while nothing else is going on
     { "player.noclip", "Noclip" },
@@ -32,9 +34,20 @@ local ON = { -- setting -> its name while nothing else is going on
 local Activity = {}
 local last = nil
 
-function Activity.ended(moving, state)
+local DID = {
+    [AutoBuy] = { "item", "bought" },
+    [Organiser] = { "item", "moved" },
+    [Woodcutter] = { "tree", "brought" },
+}
+
+function Activity.job()
+    return AutoBuy.running() and AutoBuy or Organiser.running() and Organiser or Woodcutter.running() and Woodcutter or nil
+end
+
+function Activity.ended(job)
+    local state, did = job.state, DID[job]
     if state.done > 0 then
-        last = ("Last: %d %s %s"):format(state.done, state.done == 1 and "item" or "items", moving and "moved" or "bought")
+        last = ("Last: %d %s %s"):format(state.done, did[1] .. (state.done == 1 and "" or "s"), did[2])
     else
         last = "Last: " .. state.text
     end
@@ -69,6 +82,9 @@ function Activity.now()
         what, more = ("Buying %d / %d"):format(AutoBuy.state.done, AutoBuy.state.total), AutoBuy.state.doing or AutoBuy.state.text
     elseif Organiser.running() then
         what, more = ("Moving %d / %d"):format(Organiser.state.done, Organiser.state.total), Organiser.state.text
+    elseif Woodcutter.running() then
+        local state = Woodcutter.state
+        what, more = ("%s %d / %d"):format(state.text, state.done, state.total), state.doing
     elseif ExpandView.isOpen() then
         what, more = "Expanding land", "Press a square"
     elseif Config.get("items.select") then

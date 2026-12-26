@@ -42,10 +42,11 @@ local TaskManager = require("Core/TaskManager")
 local Theme = require("UI/Theme")
 local VersionWatch = require("Loading/VersionWatch")
 local Water = require("Features/Water")
+local Woodcutter = require("Features/Woodcutter")
 local World = require("Features/World")
 
 local PLACES = { window = "ui.windowplace", button = "ui.buttonspot" }
-local TABS = { "Home", "Player", "Game", "Property", "Buy", "Items", "Gifts", "Settings" }
+local TABS = { "Home", "Player", "Game", "Property", "Buy", "Items", "Wood", "Gifts", "Settings" }
 
 -- What the window remembers (UI/Library.lua).
 local SELECTED = 120 -- s that a selection nobody touches keeps an update waiting
@@ -120,6 +121,8 @@ return function(launcher)
             return "the buying is done"
         elseif Organiser.running() then
             return "your items are moved"
+        elseif Woodcutter.running() then
+            return "your trees are here"
         elseif Config.get("items.select") and (Selection.count() > 0 or ArrangeView.mode) and os.clock() - touched < SELECTED then
             return "you are done with the items you selected"
         end
@@ -159,6 +162,7 @@ return function(launcher)
         AutoBuy.unload()
         ArrangeView.cancel()
         Organiser.unload()
+        Woodcutter.unload()
         Selection.unload()
         Cashier.stop()
         AntiAfk.setEnabled(false)
@@ -278,18 +282,19 @@ return function(launcher)
     Organiser.OnEnd = function(state, text)
         window:Notify("Items", text == "Done" and state.done .. " in place" or text, 5)
     end
-    local buying, organising = BuyView.build(window), false
-    local working = false
+    Woodcutter.OnEnd = function(state, text)
+        window:Notify("Wood", ("%d of %d %s here%s"):format(state.done, state.total, state.total == 1 and "tree" or "trees", text ~= "Done" and ". " .. text or ""), 7)
+    end
+    local buying, job, working = BuyView.build(window), AutoBuy, false
     TaskManager:Loop("buy.view", 0.1, function()
-        if Organiser.running() then
-            organising, working = true, true
-        elseif AutoBuy.running() then
-            organising, working = false, true
+        local now = Activity.job()
+        if now then
+            job, working = now, true
         elseif working then
             working = false
-            Activity.ended(organising, organising and Organiser.state or AutoBuy.state)
+            Activity.ended(job)
         end
-        buying.Update(AutoBuy.running() or Organiser.running(), organising and Organiser.state or AutoBuy.state)
+        buying.Update(now ~= nil, job.state)
     end)
     TaskManager:Loop("ui.status", 0.5, function()
         local what, _, kind = Activity.now()
@@ -321,6 +326,7 @@ return function(launcher)
         Organiser = Organiser,
         ArrangeView = ArrangeView,
         Selection = Selection,
+        Woodcutter = Woodcutter,
         Opener = Opener,
         Stats = Stats,
         Busy = busy, -- what an update waits for

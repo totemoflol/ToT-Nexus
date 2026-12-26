@@ -12,6 +12,7 @@ local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
 local ItemPicker = require("UI/ItemPicker")
 local Organiser = require("Features/Organiser")
+local Phantom = require("Features/Phantom")
 local Shop = require("Game/Shop")
 
 local MOST = 200 -- of each
@@ -60,6 +61,10 @@ return function(window)
     local function begin(items, amount, open)
         if Config.get("opener.enabled") then
             window:Notify("Auto Buy", "Switch the Gift Opener off first, both need your character", 5)
+            return
+        end
+        if Phantom.busy() and not AutoBuy.running() and not Organiser.running() then
+            window:Notify("Auto Buy", "Your character is busy with something else", 4)
             return
         end
         if Organiser.running() then

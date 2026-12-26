@@ -134,6 +134,9 @@ local function start(slots, pool, text, ended)
     elseif #slots == 0 then
         return false, "Nothing to move"
     end
+    if Phantom.busy() then
+        return false, "Your character is busy with something else"
+    end
     Config.set("fly.enabled", false)
     local body, why = Phantom.start()
     if not body then

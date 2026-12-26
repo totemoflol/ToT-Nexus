@@ -59,6 +59,9 @@ local DEFAULTS = {
     ["items.donekey"] = "G",
     ["items.selectkey"] = "None",
     ["items.panelplace"] = {},
+    -- Wood tab (Features/Woodcutter.lua)
+    ["wood.tree"] = "Oak",
+    ["wood.amount"] = 1,
     ["land.expand"] = false, -- UI/ExpandView.lua; closed at every start
 
     -- Gift Opener tab (Features/Opener.lua, Features/RangeView.lua)

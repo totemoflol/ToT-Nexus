@@ -263,7 +263,20 @@ M("Spherecast", function(self, p, r, d, params)
 end)
 local function boxQuery(cf, size, params)
     local out = {}
-    local h = size / 2
+    -- a turned box: the box round it, and then its own three axes as well
+    local x, y, z = cf.XVector * size.X / 2, cf.YVector * size.Y / 2, cf.ZVector * size.Z / 2
+    local h = V3(mathabs(x.X) + mathabs(y.X) + mathabs(z.X), mathabs(x.Y) + mathabs(y.Y) + mathabs(z.Y), mathabs(x.Z) + mathabs(y.Z) + mathabs(z.Z))
+    local function apart(x1, y1, z1, x2, y2, z2)
+        local mx, my, mz = (x1 + x2) / 2 - cf.X, (y1 + y2) / 2 - cf.Y, (z1 + z2) / 2 - cf.Z
+        local wx, wy, wz = (x2 - x1) / 2, (y2 - y1) / 2, (z2 - z1) / 2
+        for _, axis in ipairs({ { cf.XVector, size.X }, { cf.YVector, size.Y }, { cf.ZVector, size.Z } }) do
+            local a = axis[1]
+            if mathabs(mx * a.X + my * a.Y + mz * a.Z) >= axis[2] / 2 + wx * mathabs(a.X) + wy * mathabs(a.Y) + wz * mathabs(a.Z) then
+                return true
+            end
+        end
+        return false
+    end
     for _, rec in ipairs(solids()) do
         if passes(rec, params) then
             local x1, y1, z1, x2, y2, z2 = boxOf(rec)
@@ -274,6 +287,7 @@ local function boxQuery(cf, size, params)
                 and y1 < cf.Y + h.Y
                 and z2 > cf.Z - h.Z
                 and z1 < cf.Z + h.Z
+                and not apart(x1, y1, z1, x2, y2, z2)
             then
                 table.insert(out, rec.i)
                 local mx = params and rawget(params, "_v").MaxParts or 0
@@ -730,6 +744,18 @@ do
         local rec = R(self, "SetStateEnabled")
         shutStates[rec] = shutStates[rec] or {}
         shutStates[rec][state.Name] = not on or nil
+    end)
+    M("EquipTool", function(self, tool)
+        self:UnequipTools()
+        tool.Parent = self.Parent
+    end)
+    M("UnequipTools", function(self)
+        local bag = SIM.player:FindFirstChildOfClass("Backpack")
+        for _, tool in ipairs(self.Parent:GetChildren()) do
+            if tool:IsA("Tool") and bag then
+                tool.Parent = bag
+            end
+        end
     end)
     M("GetStateEnabled", function(self, state)
         local rec = R(self, "GetStateEnabled")

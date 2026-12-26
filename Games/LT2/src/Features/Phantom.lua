@@ -4,6 +4,7 @@
     on it. It walks and jumps with the usual controls. Others see the real character.
 
         local phantom = Phantom.start()      nil when there is no character, or it sits in a vehicle (and why)
+        Phantom.busy()                       whether one is out: there is only one character
         phantom.Put(cframe)                  where the real character is held from now on
         Phantom.start(truck, beside)         the character stays in that truck (Game/Truck.lua) and Put moves the truck; the phantom starts at `beside`
         phantom.PutBody(cframe)              so that the character is there, also in the truck
@@ -27,6 +28,7 @@ local SEE_THROUGH = 0.45
 local ANIMATIONS = { idle = "idle", walk = "walk", fall = "fall" } -- the values in the character's Animate script
 
 local Phantom = {}
+local active = false
 
 local function double(character)
     local before = character.Archivable
@@ -75,6 +77,10 @@ local function animations(character, human)
     return tracks
 end
 
+function Phantom.busy()
+    return active
+end
+
 function Phantom.start(truck, beside)
     local player = Players.LocalPlayer
     local character = player.Character
@@ -84,7 +90,10 @@ function Phantom.start(truck, beside)
         return nil, "You have no character right now"
     elseif human.SeatPart and not truck then
         return nil, "Get out of the vehicle first, or switch Truck Buy on"
+    elseif active then
+        return nil, "Your character is busy with something else"
     end
+    active = true
     local self = {}
     local held = truck and truck.home or root.CFrame
     local seated = truck and truck.home:ToObjectSpace(root.CFrame) -- the character in the truck
@@ -208,7 +217,7 @@ function Phantom.start(truck, beside)
         for _, link in ipairs(links) do
             link:Disconnect()
         end
-        links = nil
+        links, active = nil, false
         local place = copy and copyRoot.Parent and copyRoot.Position.Y > Workspace.FallenPartsDestroyHeight + 50 and copyRoot.CFrame or self.Home
         if there() and not truck and not human.SeatPart then
             root.CFrame = place -- away from any seat before it can touch again
