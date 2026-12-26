@@ -1,6 +1,6 @@
 --[[
     Tabs/Game.lua
-    left   Sky (day, night, fog), Water
+    left   Sky (day, night, fog, full bright), Water
     right  Teleport: a player, and that player's base
 ]]
 
@@ -16,6 +16,7 @@ return function(window)
     sky:AddSwitch({ Text = "Always Day", Flag = "game.day", Tooltip = "Keeps it midday for you. Others see the game's own time" })
     sky:AddSwitch({ Text = "Always Night", Flag = "game.night", Tooltip = "Keeps it midnight for you. Others see the game's own time" })
     sky:AddSwitch({ Text = "No Fog", Flag = "game.nofog", Tooltip = "Takes the fog away for you, so you see far" })
+    sky:AddSwitch({ Text = "Full Bright", Flag = "game.fullbright", Tooltip = "Nothing is dark any more, not at night and not in caves, and there are no shadows. Only for you. The time of day stays as it is" })
     -- one of the two at a time
     Config.onChanged("game.day", function(on)
         if on then

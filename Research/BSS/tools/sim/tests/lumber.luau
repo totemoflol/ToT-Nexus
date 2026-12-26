@@ -389,6 +389,18 @@ do
     SIM.run(0.3)
     SIM.check("and back", Lighting.FogStart == 100 and Lighting.FogEnd == 900 and math.abs(air.Density - 0.4) < 0.001 and air.Haze == 2)
 
+    Lighting.Ambient, Lighting.Brightness, Lighting.GlobalShadows = Color3.fromRGB(25, 25, 25), 0.8, true
+    Lighting.OutdoorAmbient = Color3.fromRGB(60, 60, 90)
+    set("game.fullbright", true)
+    SIM.run(0.3)
+    local lit = Lighting.Ambient.R > 0.6 and Lighting.OutdoorAmbient.R > 0.6 and not Lighting.GlobalShadows
+    Lighting.OutdoorAmbient = Color3.fromRGB(40, 40, 70) -- the game writes on
+    SIM.run(0.3)
+    SIM.check("full bright, also when the game writes its own light again", lit and Lighting.OutdoorAmbient.R > 0.6 and Lighting.ClockTime == 20)
+    set("game.fullbright", false)
+    SIM.run(0.3)
+    SIM.check("off: the game's light, its latest", math.abs(Lighting.OutdoorAmbient.R - 40 / 255) < 0.01 and math.abs(Lighting.Ambient.R - 25 / 255) < 0.01 and Lighting.GlobalShadows and math.abs(Lighting.Brightness - 0.8) < 0.01)
+
     local friend, record = SIM.newInst("Player")
     record.p.Name = "Friend"
     friend.Parent = game:GetService("Players")
@@ -517,7 +529,14 @@ SIM.check("back goes down", goes(upwards, Vector3.new(0, 0, 1), 0, 0, -half, hal
 SIM.check("sideways stays level", goes(upwards, Vector3.new(1, 0, 0), 0, 1, 0, 0))
 SIM.check("half a stick is half the speed", goes(CFrame.new(), Vector3.new(0, 0, -0.5), 0, 0, 0, -0.5))
 SIM.check("up, and both together are not faster", goes(CFrame.new(), Vector3.zero, 1, 0, 1, 0) and goes(CFrame.new(), Vector3.new(0, 0, -1), 1, 0, half, -half))
+do -- the body points where the screen points, tilted with it
+    local camera, turn = workspace.CurrentCamera, SIM.player.Character.HumanoidRootPart.ToTFlyTurn
+    SIM.run(0.2)
+    SIM.check("the body is turned as the camera is", (turn.CFrame.LookVector - camera.CFrame.LookVector).Magnitude < 0.02 and (turn.CFrame.UpVector - camera.CFrame.UpVector).Magnitude < 0.02)
+end
 set("fly.enabled", false)
+SIM.run(0.1)
+SIM.check("stopped it stands upright", SIM.player.Character.HumanoidRootPart.CFrame.UpVector.Y > 0.99)
 SIM.run(1)
 SIM.check("nothing of it is left on the character", not flying() and SIM.player.Character.HumanoidRootPart:FindFirstChild("ToTFlyTurn") == nil)
 

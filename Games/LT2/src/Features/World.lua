@@ -1,6 +1,6 @@
 --[[
     Features/World.lua
-    Always Day, Always Night, No Fog (Game tab). Only this player's own picture changes. The game goes on writing its values: ours are
+    Always Day, Always Night, No Fog, Full Bright (Game tab). Only this player's own picture changes. The game goes on writing its values: ours are
     written over them every frame, the game's last ones are remembered and come back when a switch goes off.
 
         World.start()    World.stop()    World.clock() -> the game's own time of day, whatever is shown
@@ -15,6 +15,7 @@ local RunService = game:GetService("RunService")
 
 local DAY, NIGHT = 13, 0
 local FAR = 1e6 -- studs
+local BRIGHT = { Ambient = Color3.fromRGB(178, 178, 178), OutdoorAmbient = Color3.fromRGB(178, 178, 178), Brightness = 1, GlobalShadows = false } -- caves and nights too, the time of day stays
 
 local World = {}
 local connection = nil
@@ -31,6 +32,13 @@ local function release(object, property)
     end
 end
 
+local function same(a, b)
+    if type(a) == "number" then
+        return math.abs(a - b) <= 0.001
+    end
+    return a == b
+end
+
 local function hold(object, property, value)
     local own = held[object]
     if not own then
@@ -41,7 +49,7 @@ local function hold(object, property, value)
     if not entry then
         entry = { game = now }
         own[property] = entry
-    elseif math.abs(now - entry.ours) > 0.001 then -- the game wrote again
+    elseif not same(now, entry.ours) then -- the game wrote again
         entry.game = now
     end
     if now ~= value then
@@ -51,7 +59,7 @@ local function hold(object, property, value)
 end
 
 local function choose(object, property, value)
-    if value then
+    if value ~= nil then
         hold(object, property, value)
     else
         release(object, property)
@@ -63,6 +71,14 @@ local function step()
     local clear = Config.get("game.nofog")
     choose(Lighting, "FogStart", clear and FAR or nil)
     choose(Lighting, "FogEnd", clear and FAR or nil)
+    local bright = Config.get("game.fullbright")
+    for property, value in pairs(BRIGHT) do
+        if bright then
+            hold(Lighting, property, value)
+        else
+            release(Lighting, property)
+        end
+    end
     for _, object in ipairs(Lighting:GetChildren()) do
         if object:IsA("Atmosphere") then
             choose(object, "Density", clear and 0 or nil)

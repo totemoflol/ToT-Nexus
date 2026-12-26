@@ -35,6 +35,7 @@ local DEFAULTS = {
     ["game.day"] = false,
     ["game.night"] = false,
     ["game.nofog"] = false,
+    ["game.fullbright"] = false,
     ["game.waterwalk"] = false,
     ["game.nowater"] = false,
     -- Auto Buy tab (Features/AutoBuy.lua)
