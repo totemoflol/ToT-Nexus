@@ -226,6 +226,17 @@ Owner: "remove everything lets redo, but remember the item teleportation functio
     comparison before testing there again. Stop, live on 2.0.37: pressed with 6 boxes on the counter: nothing paid, counter empty 1.2 s after the start, truck back. While the window is hidden the button keeps its old text (the loop rests), it still stops. NOT tried live: the big sawmills, Open Boxes with the truck, other trucks than Pickup1, a phone.
     Deleting, live 2026-12-25 (the 36 test hatchets, owner's wish): `Interaction.DestroyStructure:FireServer(box)` deletes a purchased box, one about every 0.8 s (presses in between do nothing); an opened tool stays, that goes by dragging it under the map
     (Y -60, gone within seconds). Dice were not tried with the button.
+    Faster again, 2026-12-26 (owner: "optimise and speed up purchasing with truck purchase on and off", "speed up tp"). Measured live, 18 to 100 ms ping:
+    - by hand: the character flies to the next box while the last one settles; one drag call is nearly always enough (asking every 0.03 s was no faster and took the ping from 25 to 90 ms). 0.24 -> 0.15 s a
+      box; 0.08 s to settle (0 of 36 lost; at 0.05 s 1 of 12, at 0.03 s 3 of 12), a little longer after boxes jumped back. A shelf of six from start to end 4.1 -> 2.7 s.
+    - truck: goods are ours 0.25 to 0.35 s after it is over them and stay so for 1.6 to 2.1 s after it left, no drag call needed. So: all shelves first (1.4 s at most), everything down at once, the next
+      load while the cashier is paid. A character alone, without the truck, gets nothing.
+    - the cashier can be asked from 0.1 to 0.4 s after the last box; after a "nothing" ask again at once. Its number is kept in `getgenv().ToTLumberCashiers` for that server.
+    - a pile on the counter topples now and then: a box that rolled off is put back (`putBack`), else the script asked the cashier for 6 s about a box that was not there (2.0.37 got stuck at 6 of 12 on that).
+    - do not measure with a loop that looks through the shelves every frame: that alone made a run a second longer.
+    While buying (owner, same day): `UI/BuyView.lua`: progress bar at the top of the screen, and a thought bubble at the round button that says what the real character does and where (`AutoBuy.state.doing`). Both stay
+    away while they would lie on the open window (phones), the title bar says "Buying 5 / 10" then. Blueprints are not in the item list any more: Extras > Buy All Blueprints buys the missing ones, one of each, and
+    opens the boxes. Read live: 79 kinds on the shelves, $5,500 for all; BJDHC1 has them all, so a real purchase with that button is NOT tried live (offline only). Boxes go to the nearest free ground, by hand as well.
   Bans: the client only calls `Interaction.Ban` for unlocking `Region_MazeCave` parts; it kicks for a changed save slot value and when `Interaction.Ban` is removed. Also confirmed there: `workspace.Properties.*.Owner / OriginSquare`, `Player.CurrentSaveSlot`.
 - `Tabs/Gifts.lua` (owner, 2026-12-25: a temporary tab, "auto gift opener, like the previous one"): Gift Opener, the old Ball Opener (`Features/Opener.lua`, `OpenPace.lua`, `RangeView.lua`, `Game/Gifts.lua`). Off at every start except after an
   update. Own gifts; with Friends' Gifts (`opener.shared`, off by default) also those of players who gave the Interact permission: the owner has such a permission and wants it. Only the game's own answer counts:
