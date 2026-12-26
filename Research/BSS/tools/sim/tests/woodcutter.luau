@@ -196,7 +196,8 @@ for _, object in ipairs(tab.Frame:GetDescendants()) do
     end
 end
 
--- two oaks
+-- two oaks. The grip of a tool put away just now is still there
+mk("Weld", { Name = "RightGrip", Part0 = root, Part1 = mk("Part", { Name = "Handle", Size = Vector3.one }, many) }, root)
 local highest = 0
 local watching = game:GetService("RunService").Heartbeat:Connect(function()
     highest = math.max(highest, root.Position.Y)
@@ -205,6 +206,7 @@ SIM.press(button("Get Trees"), TOUCH)
 SIM.run(1)
 SIM.check("it runs, the button stops it", cutter.running() and button("Stop") ~= nil)
 SIM.check("the player walks on as a phantom", workspace:FindFirstChild("ToTPhantom") ~= nil)
+SIM.check("that hangs on nothing of the real character", workspace.ToTPhantom:FindFirstChild("RightGrip", true) == nil)
 local gift = mk("Model", { Name = "White" }, workspace.PlayerModels)
 gift.PrimaryPart = mk("Part", { Name = "Main", Size = Vector3.one, Position = Vector3.new(15, 0.5, 15) }, gift)
 mk("ObjectValue", { Name = "Owner", Value = SIM.player }, gift)

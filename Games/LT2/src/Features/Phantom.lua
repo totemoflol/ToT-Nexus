@@ -48,6 +48,12 @@ local function double(character)
                 object.Transparency = math.max(object.Transparency, SEE_THROUGH)
             end
             object.CanTouch = false -- nothing in the game may take it for a player
+        elseif object:IsA("JointInstance") then
+            -- the grip of a tool that was put away a moment ago still names that tool's handle: with it the phantom hung on the real one's hand (live)
+            local one, other = object.Part0, object.Part1
+            if one and not one:IsDescendantOf(copy) or other and not other:IsDescendantOf(copy) then
+                object:Destroy()
+            end
         end
     end
     local human = copy:FindFirstChildOfClass("Humanoid")
