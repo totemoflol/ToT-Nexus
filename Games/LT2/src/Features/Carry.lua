@@ -13,7 +13,9 @@
     The pace, measured live 2026-12-26 (450 moves of small boxes, 21 ms ping): the game hands over one thing at a time, 45 ms after the ask, and a move
     arrives only when this client's next message about it goes out before the next ask takes it back. Kept for 0.1 s every one arrives (0.16 s a thing), for
     0.065 s nine of ten (0.12 s), for 0.01 s four of ten. So it is 0.065 s, and the few that jumped back are done again. A thing is drawn at its
-    place while it is asked for, so that its first message already has it there. What stands on another one waits until that one is known to be there.
+    place while it is asked for, so that its first message already has it there. What stands on another one waits until that one is known to be there: this client goes on
+    showing a thing where it put it until the server's next word about it (BasePart.ReceiveAge tells), and then lets it glide for a moment. Judged after
+    0.2 s, whole piles were built on things that were not there.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -33,12 +35,13 @@ local SURE = 0.1 -- s for a move to arrive for certain
 local HOLD, HOLD_STEP, HOLD_MOST = 0.065, 0.015, 0.15 -- s a thing is kept before the next one is asked for; longer while too many jump back
 local EARLY = 0.006 -- a frame that ends so little too soon counts, else a whole one more goes by
 local MANY = 0.3 -- share of them that is too many
-local KNOWN_LEAST, KNOWN_MOST, KNOWN_PINGS = 0.2, 0.7, 5 -- s after which one that jumped back is seen to have done so
+local SOON, SILENT, ENDLESS = 0.08, 0.6, 1.5 -- s: nothing is judged before; without a word from the server; still gliding
+local STILL = 0.03 -- studs from one look to the next
 local THERE = 0.12 -- studs: it lies there already
-local LOST = 1 -- studs from its place: once more
+local LOST, LOST_LEAST = 1, 0.35 -- studs from its place: once more; for small things half their height or width
 local TRIES = 14 -- for one place
 local ROUNDS = 3
-local REST = 0.15 -- s until everything lies still
+local REST, REST_MOST = 0.1, 0.8 -- s until everything lies still at the end
 
 local Carry = {}
 
@@ -51,13 +54,38 @@ local function placeAt(entry, frame)
 end
 Carry.placeAt, Carry.middle = placeAt, middle
 
-local function known()
-    local ok, ping = pcall(function()
-        return Players.LocalPlayer:GetNetworkPing()
-    end)
-    return math.clamp(0.1 + (ok and ping or 0.1) * KNOWN_PINGS, KNOWN_LEAST, KNOWN_MOST)
+local function away(entry, slot)
+    return (middle(entry).Position - slot.frame().Position).Magnitude
 end
-Carry.known = known
+
+local function limit(entry)
+    return math.clamp(math.min(entry.size.X, entry.size.Y, entry.size.Z) / 2, LOST_LEAST, LOST)
+end
+
+-- Whether a thing that was let go lies at its place: true, false, or nil while that cannot be told yet.
+local function arrived(one)
+    local entry, gone = one.entry, os.clock() - one.at
+    if not entry.part.Parent then
+        return true -- sold, opened or deleted meanwhile
+    elseif gone < SOON then
+        return nil
+    end
+    local position = middle(entry).Position
+    local gliding = one.last == nil or (position - one.last).Magnitude > STILL
+    one.last = position
+    if gliding and gone < ENDLESS then
+        return nil
+    end
+    local ok, age = pcall(function()
+        return entry.part.ReceiveAge
+    end)
+    local heard = ok and type(age) == "number" and age > 0 and age < gone - 0.02
+    if (not heard or Items.held(entry.model)) and gone < SILENT then
+        return nil
+    end
+    local goal = one.slot.frame().Position
+    return (position - goal).Magnitude <= math.min(limit(entry), (one.from - goal).Magnitude / 2)
+end
 
 -- What every slot stands on: slot -> { slots }.
 local function supports(slots)
@@ -170,14 +198,14 @@ function Carry.run(body, slots, pool, watch)
     end
 
     local function work(queue)
-        local sent, late = {}, known() -- on their way: { slot, entry, from, at }
+        local sent = {} -- on their way: { slot, entry, from, at }
         while going() and (#queue > 0 or #sent > 0) do
             for index = #sent, 1, -1 do
                 local one = sent[index]
-                if os.clock() - one.at > late then
+                local there = arrived(one)
+                if there ~= nil then
+                    local lost = not there
                     table.remove(sent, index)
-                    local goal = one.slot.frame().Position
-                    local lost = one.entry.part.Parent and (middle(one.entry).Position - goal).Magnitude > math.min(LOST, (one.from - goal).Magnitude / 2)
                     badly = badly * 0.85 + (lost and 0.15 or 0)
                     if badly > MANY then
                         hold, badly = math.min(hold + HOLD_STEP, HOLD_MOST), MANY / 2
@@ -266,13 +294,21 @@ function Carry.run(body, slots, pool, watch)
             task.wait(SURE) -- the last one still has to arrive
             break
         end
-        task.wait(REST)
+        local ended = os.clock()
+        local restless = nil
+        repeat
+            task.wait(REST)
+            restless = false
+            for slot, entry in pairs(filled) do
+                restless = restless or entry.part.Parent and away(entry, slot) > limit(entry)
+            end
+        until not restless or os.clock() - ended > REST_MOST
         local lost = 0
         for slot, entry in pairs(filled) do
             if not entry.part.Parent then
                 filled[slot], lies[slot] = nil, nil
                 inPlace -= 1
-            elseif (middle(entry).Position - slot.frame().Position).Magnitude > LOST then -- it fell
+            elseif away(entry, slot) > limit(entry) then -- it fell
                 filled[slot], lies[slot] = nil, nil
                 table.insert(open, entry)
                 inPlace -= 1
