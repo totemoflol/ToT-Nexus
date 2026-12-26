@@ -1,7 +1,7 @@
 --[[
     Tabs/Items.lua
     left   Select: on / off, the way of selecting, how far a frame reaches, loaded trucks left alone, Deselect All
-    right  Teleport; Organisers: rows on the ground (width and length), a truck; Keys (with a keyboard)
+    right  Teleport; Organisers: rows on the ground (X across, Z along, how high follows), a truck; Keys (with a keyboard)
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -59,12 +59,12 @@ return function(window)
     })
 
     local organise = tab:AddCard("Organisers", true)
-    organise:AddSlider({ Text = "Width", Flag = "items.wide", Min = 1, Max = ArrangeView.MOST, Step = 1 })
-    organise:AddSlider({ Text = "Length", Flag = "items.long", Min = 1, Max = ArrangeView.MOST, Step = 1 })
+    organise:AddSlider({ Text = "X (Across)", Flag = "items.wide", Min = 1, Max = ArrangeView.MOST, Step = 1 })
+    organise:AddSlider({ Text = "Z (Along)", Flag = "items.long", Min = 1, Max = ArrangeView.MOST, Step = 1 })
     organise:AddButton({
         Text = "Organise Selected",
         Kind = "primary",
-        Tooltip = "Shows a shadow of them. Press where it should go, move it a little with the stick at the lower right, then press Done. More than width x length are stacked",
+        Tooltip = "Shows a shadow of them. Press where it should go, move it a little with the stick at the lower right, then press Done. What does not fit into X times Z is stacked, and Y on the panel says how high",
         Callback = function()
             say(ArrangeView.grid())
         end,
@@ -94,8 +94,9 @@ return function(window)
     if UserInputService.KeyboardEnabled then
         local keys = tab:AddCard("Keys", true)
         local hint = "One more with every press, with Shift one less. After the most it starts at 1 again"
-        keys:AddKeybind({ Text = "Width", Flag = "items.widekey", Clearable = true, Tooltip = hint })
-        keys:AddKeybind({ Text = "Length", Flag = "items.longkey", Clearable = true, Tooltip = hint })
+        keys:AddKeybind({ Text = "X (Across)", Flag = "items.xkey", Clearable = true, Tooltip = hint })
+        keys:AddKeybind({ Text = "Y (Up)", Flag = "items.ykey", Clearable = true, Tooltip = hint })
+        keys:AddKeybind({ Text = "Z (Along)", Flag = "items.zkey", Clearable = true, Tooltip = hint })
         keys:AddKeybind({ Text = "Turn", Flag = "items.turnkey", Clearable = true })
         keys:AddKeybind({ Text = "Done", Flag = "items.donekey", Clearable = true })
         keys:AddKeybind({ Text = "Deselect All", Flag = "items.deselectkey", Clearable = true })

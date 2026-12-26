@@ -8,6 +8,7 @@
 --   TRUCK = true    only Truck Buy, with a truck
 --   MANY = true     full shelves       HUNDREDS = 300   only one big order of that many hatchets (BIG = true: in boxes of 3.4 studs, which take several heaps), REFILL s until a shelf is full again
 --   PLACE = true    only Purchase And Place and Use All My Money (also with TOUCH, OPEN)
+--   UNBOX = true    gifts, which unbox themselves when they are paid (live 2026-12-26), a pile left behind by an earlier run; with TRUCK by truck
 --   MENDS = true    only what goes wrong: things an earlier run left on the counter, a shop that hands over nothing for a while
 --   Says nothing about the real server beyond that.
 local mk = SIM.w.mk
@@ -50,6 +51,9 @@ local GOODS = { -- id, name, price, type, size, shelf spots, seconds to refill
     { "Door", "Basic Door", 100, "Blueprint", Vector3.new(2, 1, 2), 1, 4 },
     { "Car", "Hauler", 90000, "Vehicle", Vector3.new(4, 4, 4), 1, 30 },
 }
+if UNBOX then
+    table.insert(GOODS, { "2026CGift_Dice", "Pentagonal Present", 55, "Gift", Vector3.new(1.9, 1.6, 1.9), 6, 0.8 })
+end
 local info = mk("Folder", { Name = "ClientItemInfo" }, storage)
 for _, good in ipairs(GOODS) do
     local entry = mk("Folder", { Name = good[1] }, info)
@@ -76,6 +80,9 @@ local function stock(good, spot)
     mk("StringValue", { Name = "BoxItemName", Value = good[1] }, box)
     mk("StringValue", { Name = "Type", Value = good[4] }, box)
     mk("ObjectValue", { Name = "Owner" }, box)
+    if good[4] == "Gift" then
+        mk("Script", { Name = "GiftAutoUnbox" }, box)
+    end
     box.Parent = shelves[car and 2 or 1]
     return box
 end
@@ -157,6 +164,17 @@ local function on(each)
     end
     return #list > 0 and list or nil, cost
 end
+count.unbox = function(box) -- in the same frame: the box is gone, a new model is there, still empty; its things come 0.1 s later
+    local at = box.Main.CFrame
+    local gift = mk("Model", { Name = "Model" })
+    gift.Parent = models
+    box:Destroy()
+    task.delay(0.1, function()
+        mk("Part", { Name = "Main", CFrame = at, Size = Vector3.new(1.9, 1.6, 1.9) }, gift)
+        mk("StringValue", { Name = "ItemName", Value = "2026CGift_Dice" }, gift)
+        mk("ObjectValue", { Name = "Owner", Value = SIM.player }, gift)
+    end)
+end
 SIM.invoke.PlayerChatted = function(who, word)
     if type(who) ~= "table" or who.ID == nil then
         broken = true
@@ -208,6 +226,8 @@ SIM.invoke.PlayerChatted = function(who, word)
         box.Parent = models
         if good[4] == "Blueprint" then
             mk("Folder", { Name = good[1] }, blueprints)
+        elseif good[4] == "Gift" then
+            count.unbox(box)
         end
         task.delay(good[7], function()
             local new = stock(good, spot)
@@ -292,7 +312,7 @@ do -- choosing: a mini window by group
             table.insert(groups, object.Label.Text .. " " .. object.Count.Text)
         end
     end
-    SIM.check("its groups: " .. table.concat(groups, ", "), table.concat(groups, ", ") == (GROUPS and table.concat(groups, ", ") or "Chosen 0, Axes 1, Trucks 1, Conveyors 2"))
+    SIM.check("its groups: " .. table.concat(groups, ", "), table.concat(groups, ", ") == (GROUPS and table.concat(groups, ", ") or "Chosen 0, Axes 1, Trucks 1, Conveyors 2" .. (UNBOX and ", Gifts 1" or "")))
     SIM.check("the first group is open: " .. lines(), lines():find("Basic Hatchet $12", 1, true) == 1 or GROUPS)
     SIM.press(find("Group", "Conveyors"), TOUCH)
     SIM.run(0.3)
@@ -446,6 +466,33 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
         SIM.check(("all near the truck (%d here), none under it or on the loads beside it (%d)"):format(here, under), here == 5 and under == 0)
         SIM.run(0.5)
         SIM.check("the truck is back where it stood", (main.Position - Vector3.new(0, 2, 0)).Magnitude < 1 and main.CFrame.UpVector.Y > 0.99 and workspace.CurrentCamera.CameraSubject == human)
+        if UNBOX then
+            recOf(human).p.SeatPart = seat
+            money.Value = 10000
+            set("buy.items", { ["Pentagonal Present  $55"] = true })
+            set("buy.amount", 20)
+            local watch2 = game:GetService("RunService").Heartbeat:Connect(function()
+                for _, box in ipairs(shelves[1]:GetChildren()) do
+                    touched[box] = touched[box] or 0
+                end
+            end)
+            SIM.run(6)
+            local sold, start = count.sold, os.clock()
+            local had = #models:GetChildren()
+            SIM.press(button("Purchase"), TOUCH)
+            SIM.runUntil(function()
+                return not hub.AutoBuy.running()
+            end, 90)
+            watch2:Disconnect()
+            local state4, near = hub.AutoBuy.state, 0
+            for _, gift in ipairs(models:GetChildren()) do
+                near += gift:FindFirstChild("ItemName") and gift.ItemName.Value == "2026CGift_Dice" and (gift.Main.Position * Vector3.new(1, 0, 1)).Magnitude < 70 and 1 or 0
+            end
+            SIM.print(("RESULT gifts by truck: %d of %d in %.1f s, paid %d, %d here (%d things before): %s"):format(state4.done, state4.total, os.clock() - start, 10000 - money.Value, near, had, state4.text))
+            SIM.check("as many as asked for, all here", state4.done == 20 and count.sold - sold == 20 and 10000 - money.Value == 1100 and near == 20)
+            SIM.report()
+            return
+        end
         -- somebody's truck stands over the shelf: it gets out and goes on by hand
         do
             money.Value = 1000
@@ -546,7 +593,7 @@ SIM.run(0.5)
 SIM.check("the sum: " .. (text(" in all") and text(" in all").Text or "?"), text("3 kinds, 9 in all, $270,276") ~= nil)
 SIM.check("the row says how many", text("3 chosen") ~= nil)
 
-local function lies(kind) -- that good on the counter, and on the shelf
+count.lies = function(kind) -- that good on the counter, and on the shelf
     local counter, shelf = 0, 0
     for _, box in ipairs(shelves[1]:GetChildren()) do
         if goodOf[box][1] == kind then
@@ -556,6 +603,33 @@ local function lies(kind) -- that good on the counter, and on the shelf
         end
     end
     return counter, shelf
+end
+if UNBOX and not TRUCK then
+    for number = 1, 12 do -- left behind round the counter
+        local gift = mk("Model", { Name = "Model" }, models)
+        mk("Part", { Name = "Main", Position = wood.counter.Position + Vector3.new(number % 4 * 3 - 14, -1.2, 6 + number // 4 * 3), Size = Vector3.new(1.9, 1.6, 1.9) }, gift)
+        mk("StringValue", { Name = "ItemName", Value = "2026CGift_Dice" }, gift)
+        mk("ObjectValue", { Name = "Owner", Value = SIM.player }, gift)
+    end
+    set("buy.items", { ["Pentagonal Present  $55"] = true })
+    set("buy.amount", 20)
+    SIM.run(0.4)
+    local before, began = money.Value, os.clock()
+    SIM.press(button("Purchase"), TOUCH)
+    SIM.runUntil(function()
+        return not hub.AutoBuy.running()
+    end, 120)
+    local state, here, all = hub.AutoBuy.state, 0, 0
+    for _, gift in ipairs(models:GetChildren()) do
+        all += 1
+        here += (gift.Main.Position * Vector3.new(1, 0, 1)).Magnitude < 40 and 1 or 0
+    end
+    SIM.print(("RESULT gifts: %d of %d in %.1f s, paid %d, %d of %d here, sold %d: %s"):format(state.done, state.total, os.clock() - began, before - money.Value, here, all, count.sold, state.text))
+    SIM.check("as many as asked for and no more", state.done == 20 and count.sold == 20 and before - money.Value == 20 * 55 and state.spent == 20 * 55)
+    SIM.check("all here, those left behind too", here == 32 and all == 32)
+    SIM.check("nothing was logged as an error", not SIM.logged("[Error]"))
+    SIM.report()
+    return
 end
 if MENDS then
     local function wait(most)
@@ -597,7 +671,7 @@ if MENDS then
     SIM.print(("RESULT leftovers: %d of %d in %.1f s: %s"):format(state.done, state.total, os.clock() - began, state.text))
     SIM.check("bought all the same, nothing else paid", state.done == 3 and before - money.Value == 36)
     SIM.check("the forgotten gifts came along: " .. here, here == 3)
-    SIM.check("the unpaid one is off the counter", (lies("Conveyor")) == 0 and left.Parent == shelves[1])
+    SIM.check("the unpaid one is off the counter", (count.lies("Conveyor")) == 0 and left.Parent == shelves[1])
     SIM.check("somebody else's stays", (alien.Main.Position - wood.counter.Position).Magnitude < 5)
     -- the shop hands over nothing for a while
     SIM.run(5)
@@ -675,6 +749,14 @@ if PLACE then
     local wide = view.info.wide
     SIM.press(panel.Grid.WideMore, TOUCH)
     SIM.run(0.3)
+    do
+        local high = view.info.high
+        SIM.press(panel.Grid.HighMore, TOUCH)
+        SIM.run(0.3)
+        SIM.check(("Y: %d to %d, all %d boxes still in it"):format(high, view.info.high, view.info.count), view.info.high > high and view.info.count == 8 and #ghosts() == 8)
+        SIM.press(panel.Grid.HighLess, TOUCH)
+        SIM.run(0.3)
+    end
     SIM.check(("one wider: %d to %d, the setting of Organise stays"):format(wide, view.info.wide), view.info.wide == wide + 1 and hub.Config.get("items.wide") == 5)
     SIM.press(panel.Grid.Turn, TOUCH)
     SIM.run(0.3)
@@ -715,17 +797,21 @@ if PLACE then
     SIM.run(0.4)
     SIM.press(button("Purchase And Place"), TOUCH)
     SIM.run(0.6)
-    SIM.check(("300 of each: %s"):format(panel.Title.Text), view.info.count == 600 and view.info.high <= 3 and not view.info.tall)
+    SIM.check(("300 of each: %s"):format(panel.Title.Text), view.info.count == 600 and view.info.high <= 4 and view.info.wide * view.info.long * view.info.high >= 300)
     for _ = 1, view.info.wide - 1 do
         view.wider(-1)
     end
     SIM.run(0.4)
-    local paidBefore = money.Value
+    view.nudge(Vector3.new(90, 0, 90)) -- away from what lies there already
+    SIM.run(0.3)
+    view.settle()
     SIM.press(panel.Grid.Done, TOUCH)
     SIM.run(0.4)
-    SIM.check("one wide would be a tower: refused, " .. panel.Title.Text, view.mode == "buy" and not hub.AutoBuy.running() and money.Value == paidBefore and panel.Title.Text:find("Too high", 1, true) ~= nil)
-    SIM.press(panel.Grid.Cancel, TOUCH)
-    SIM.run(0.4)
+    hub.Window:SetVisible(true)
+    SIM.run(0.3)
+    SIM.check("a tower is no reason to refuse it", view.mode == nil and hub.AutoBuy.running())
+    SIM.press(button("Stop Purchasing"), TOUCH)
+    SIM.run(4)
     SIM.check("nothing was logged as an error", not SIM.logged("[Error]"))
     SIM.report()
     return

@@ -268,9 +268,11 @@ return function(launcher)
             return Config.get(flag) == input.KeyCode.Name
         end
         local by = game:GetService("UserInputService"):IsKeyDown(Enum.KeyCode.LeftShift) and -1 or 1
-        if ArrangeView.rows() and pressed("items.widekey") then
+        if ArrangeView.rows() and pressed("items.xkey") then
             ArrangeView.wider(by)
-        elseif ArrangeView.rows() and pressed("items.longkey") then
+        elseif ArrangeView.rows() and pressed("items.ykey") then
+            ArrangeView.higher(by)
+        elseif ArrangeView.rows() and pressed("items.zkey") then
             ArrangeView.longer(by)
         elseif ArrangeView.ghosts() and pressed("items.turnkey") then
             ArrangeView.turn()

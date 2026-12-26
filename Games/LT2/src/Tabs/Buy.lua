@@ -120,7 +120,7 @@ return function(window)
     })
     local placing = card:AddButton({
         Text = "Purchase And Place",
-        Tooltip = "Shows where the boxes will lie before anything is bought. Press the ground to move them, use the stick on the right for small steps, set width and length, then press Buy. Works with a finger too",
+        Tooltip = "Shows where the boxes will lie before anything is bought. Press the ground to move them, use the stick on the right for small steps, set X, Y and Z, then press Buy. Works with a finger too",
         Callback = function()
             if AutoBuy.running() or not free() then
                 return

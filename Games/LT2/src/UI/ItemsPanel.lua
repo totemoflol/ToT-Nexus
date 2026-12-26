@@ -1,7 +1,7 @@
 --[[
     UI/ItemsPanel.lua
     The small panel on the screen while things are selected (Items tab): the way of selecting, Deselect, Organise, Load Truck, Teleport; while something is placed its
-    width and length, Turn, Done; while a truck is chosen Double Layer; while things are moved Stop. Every button is big enough for a finger, with a keyboard it names its key. It can be dragged
+    X (across), Y (up) and Z (along), Turn, Done; while a truck is chosen Double Layer; while things are moved Stop. Every button is big enough for a finger, with a keyboard it names its key. It can be dragged
     by any part of it and stays where it was put.
 
         ItemsPanel.build(window)
@@ -68,28 +68,33 @@ function ItemsPanel.build(window)
     local deselect = row(choosing, { { name = "Deselect", text = "Deselect All", tapped = Selection.clear } })
 
     local grid = page("Grid")
-    local wide = row(grid, {
-        { name = "WideName", text = "Width", align = Enum.TextXAlignment.Left, share = 1.5 },
+    local flat = row(grid, { -- across and along
         { name = "WideLess", text = "-", big = true, tapped = function()
             ArrangeView.wider(-1)
         end },
-        { name = "Wide", text = "1", share = 0.8 },
+        { name = "Wide", text = "X 1" },
         { name = "WideMore", text = "+", big = true, tapped = function()
             ArrangeView.wider(1)
         end },
-    })
-    local long = row(grid, {
-        { name = "LongName", text = "Length", align = Enum.TextXAlignment.Left, share = 1.5 },
         { name = "LongLess", text = "-", big = true, tapped = function()
             ArrangeView.longer(-1)
         end },
-        { name = "Long", text = "1", share = 0.8 },
+        { name = "Long", text = "Z 1" },
         { name = "LongMore", text = "+", big = true, tapped = function()
             ArrangeView.longer(1)
         end },
     })
+    local up = row(grid, { -- on each other
+        { name = "HighLess", text = "-", big = true, tapped = function()
+            ArrangeView.higher(-1)
+        end },
+        { name = "High", text = "Y 1" },
+        { name = "HighMore", text = "+", big = true, tapped = function()
+            ArrangeView.higher(1)
+        end },
+        { name = "Turn", text = "Turn", share = 3.43, tapped = ArrangeView.turn },
+    })
     local last = row(grid, {
-        { name = "Turn", text = "Turn", tapped = ArrangeView.turn },
         { name = "Done", text = "Done", kind = "primary", tapped = ArrangeView.place },
         { name = "Cancel", text = "Cancel", tapped = ArrangeView.back },
     })
@@ -137,12 +142,11 @@ function ItemsPanel.build(window)
         elseif now == "Grid" then
             local info = ArrangeView.info
             local buying = ArrangeView.mode == "buy"
-            title.Text = info.tall and "Too high, make it wider" or ("%d x %d%s, %d %s"):format(info.wide, info.long, info.high > 1 and ", " .. info.high .. " high" or "", info.count, buying and "boxes" or "items")
-            set(wide.WideName, "Width" .. key("items.widekey"))
-            set(long.LongName, "Length" .. key("items.longkey"))
-            set(wide.Wide, tostring(info.wide))
-            set(long.Long, tostring(info.long))
-            set(last.Turn, "Turn" .. key("items.turnkey"))
+            title.Text = ("%d x %d x %d, %d %s"):format(info.wide, info.high, info.long, info.count, buying and "boxes" or "items")
+            set(flat.Wide, "X " .. info.wide)
+            set(up.High, "Y " .. info.high)
+            set(flat.Long, "Z " .. info.long)
+            set(up.Turn, "Turn" .. key("items.turnkey"))
             set(last.Done, (buying and "Buy" or "Done") .. key("items.donekey"))
         elseif now == "Teleport" then
             title.Text = ArrangeView.info.count .. (ArrangeView.info.free and " items: press where to" or " items: no room there")

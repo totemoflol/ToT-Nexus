@@ -13,6 +13,9 @@
     truck cannot get to a shelf, it goes on by hand.
     It puts itself right (owner, 2026-12-26): what an earlier run left behind paid is fetched first (`leftBehind`), what it left unpaid on a counter goes back to the shelf
     (`clearCounter`), a truck with something in its way goes home and the rest is done by hand, and a run that got stuck starts over up to REPAIRS times (`repair`).
+    A gift unboxes itself (its script GiftAutoUnbox, live 2026-12-26): in the frame it is paid its box moves to PlayerModels and is destroyed, a new model comes there at
+    once, still empty, and has its Main, ItemName and Owner 0.1 s later, in the server's hands. So what is sold is told by PlayerModels.ChildAdded (`ledger`): looked at a
+    moment later the box is gone, and 2.0.114 counted nothing and bought more. `reborn` takes the new model for the old one.
     Boxes that were not paid go back to their place on the shelf: else the next buyer at that counter would be asked to pay them.
 
         AutoBuy.money() -> what the player has
@@ -66,7 +69,7 @@ local OPENS = { Tool = true, ["Loose Item"] = true } -- everything else is place
 local FAR = 90 -- studs from the truck that free ground for the boxes is looked for
 local FEW = 4 -- things: fewer are there sooner by hand
 local WIDE, DEEP, GAP = 16, 16, 0.4 -- studs: how the boxes are laid out before the player
-local HEAP = 8 -- studs: a heap is no higher, the next one lies on other free ground (1000 boxes)
+local HEAP = 16 -- studs: a heap is no higher, the next one lies on other free ground (1000 boxes)
 local HEAPS_FAR = 140 -- studs from the player that ground for more heaps is looked for
 local REPAIRS, PAUSE = 3, 2 -- times a run that got stuck starts over, and s before the first of them, longer each time
 local OVER_COUNTER = 14 -- studs above a counter that still count as on it
@@ -74,6 +77,8 @@ local FOREIGN = 1.5 -- s that the cashier may ask for more than ours before the 
 local ASIDE_SHOP = 7 -- studs beside the counter for a box whose shelf is not known any more
 local CELL = 16 -- studs: Open Boxes with a chosen place goes from one such square to the next
 local SHOP = 120 -- studs round a counter that count as that shop
+local LEFT, HOME_FAR = 45, 100 -- studs round a counter where the player's own things were left behind, when what is bought goes at least that far from there
+local BORN = 1.5 -- s for the new model of something that unboxes itself
 local LOOK = 400 -- things looked at before a frame goes by
 local EVEN = 0.6 -- studs that ground may be higher or lower at its corners
 
@@ -117,6 +122,9 @@ end
 
 local function paid(entry)
     local model = entry.model
+    if entry.sold then
+        return true
+    end
     if entry.want.item.kind == "Blueprint" and Shop.hasBlueprint(entry.want.item.id) then
         return true
     end
@@ -306,8 +314,8 @@ local function onCounter(store, position)
     return math.abs(at.X) <= counter.Size.X / 2 + ROLLED and math.abs(at.Z) <= counter.Size.Z / 2 + ROLLED and at.Y > 0 and at.Y < OVER_COUNTER
 end
 
--- Paid things of the player's that an earlier run left: those it knows of, while they are at a shop, and what lies on a counter. Never out of a truck.
-local function leftBehind()
+-- Paid things of the player's that an earlier run left: those it knows of, while they are at a shop, and what lies on a counter or near it. Never out of a truck.
+local function leftBehind(home)
     local list, stores, vehicles = {}, Shop.stores(), nil
     local folder = Items.folder()
     for index, model in ipairs(folder and folder:GetChildren() or {}) do
@@ -317,7 +325,9 @@ local function leftBehind()
         local part = model.Parent and model:IsA("Model") and Items.mine(model) and Items.part(model)
         local found = false
         for _, store in ipairs(part and stores or {}) do
-            found = found or onCounter(store, part.Position) or astray[model] and (part.Position - store.counter.Position).Magnitude < SHOP
+            local away = (part.Position - store.counter.Position).Magnitude
+            found = found or onCounter(store, part.Position) or astray[model] and away < SHOP
+                or away < LEFT and (home - store.counter.Position).Magnitude > HOME_FAR and not model:FindFirstChild("WoodSection")
         end
         if found and Things.usable(model) then
             vehicles = vehicles or Things.vehicles()
@@ -330,10 +340,49 @@ local function leftBehind()
 end
 
 local function rescue(mine)
-    local list = leftBehind()
-    for index, entry in ipairs(list) do
-        if not mine.body.Alive() then
-            return
+    local list = leftBehind(mine.start.Position)
+    if mine.truck then -- pile by pile
+        local open = table.clone(list)
+        while #open > 0 and mine.body.Alive() and not mine.halt and not mine.blocked do
+            local first, near, top = open[1], {}, open[1].part.Position.Y
+            for index = #open, 1, -1 do
+                local entry = open[index]
+                local at = entry.part.Position
+                if entry == first or ((at - first.part.Position) * Vector3.new(1, 0, 1)).Magnitude < REACH then
+                    table.insert(near, entry)
+                    table.remove(open, index)
+                    top = math.max(top, at.Y)
+                end
+            end
+            tell(mine, ("Bringing %d that were left behind"):format(#list - #open))
+            local at = first.part.Position
+            if steer(mine, Vector3.new(at.X, top, at.Z)) then
+                local deadline = os.clock() + FIRST
+                local held, changed = 0, os.clock()
+                repeat
+                    task.wait()
+                    local now = 0
+                    for _, entry in ipairs(near) do
+                        now += Items.held(entry.model) and 1 or 0
+                    end
+                    if now ~= held then
+                        held, changed = now, os.clock()
+                    end
+                until held == #near or held > 0 and os.clock() - changed > MORE or os.clock() > deadline
+            end
+            for _, entry in ipairs(near) do
+                giveSpot(mine, entry)
+                if Items.held(entry.model) then
+                    Items.place(entry.model, entry.spot)
+                end
+                table.insert(mine.brought, entry) -- the others: fetchStrays
+            end
+            task.wait(settle)
+        end
+    end
+    for index, entry in ipairs(mine.truck and {} or list) do
+        if not mine.body.Alive() or mine.halt then
+            break
         end
         deliver(mine, entry, list[index + 1])
     end
@@ -438,16 +487,77 @@ local function closedHint(store)
     return from and not open and (" It is open from %s to %s"):format(from, to) or ""
 end
 
+local function sell(mine, entry)
+    if not entry.sold then
+        entry.sold = true
+        astray[entry.model], origins[entry.model] = true, nil
+        entry.want.got += 1
+        mine.state.done += 1
+        mine.state.spent += entry.want.item.price
+    end
+end
+
+-- Listens to what becomes the player's: the boxes that lie on a counter, and what comes out of those that unbox themselves.
+local function ledger(mine)
+    local folder = Items.folder()
+    return folder and folder.ChildAdded:Connect(function(model)
+        local entry = mine.laid[model]
+        if entry then
+            sell(mine, entry)
+            return
+        end
+        task.spawn(function()
+            local deadline = os.clock() + BORN
+            repeat
+                local part, name, owner = model:FindFirstChild("Main"), model:FindFirstChild("ItemName"), model:FindFirstChild("Owner")
+                if part and name and owner and owner.Value ~= nil then
+                    if owner.Value == Players.LocalPlayer and mine.ids[name.Value] then
+                        table.insert(mine.born, { model = model, part = part, id = name.Value })
+                    end
+                    return
+                end
+                task.wait()
+            until not model.Parent or os.clock() > deadline
+        end)
+    end)
+end
+
+-- For what was paid and is gone: the model that came out of it, the nearest one.
+local function reborn(mine, round)
+    local deadline = os.clock() + BORN
+    repeat
+        local lacking = false
+        for _, entry in ipairs(round) do
+            if entry.sold and entry.unboxes and not entry.born then
+                local best, least = nil, STRAY
+                for index, one in ipairs(mine.born) do
+                    local away = one.id == entry.want.item.id and one.model.Parent and (one.part.Position - entry.frame.Position).Magnitude or math.huge
+                    if away < least then
+                        best, least = index, away
+                    end
+                end
+                if best then
+                    local one = table.remove(mine.born, best)
+                    astray[entry.model] = nil
+                    entry.model, entry.part, entry.born = one.model, one.part, true
+                    astray[one.model] = true
+                else
+                    lacking = true
+                end
+            end
+        end
+        if lacking then
+            task.wait()
+        end
+    until not lacking or os.clock() > deadline or not mine.body.Alive()
+end
+
 -- Marks what has become the player's; returns how many are still unpaid.
 local function markSold(mine, round)
     local left = 0
     for _, entry in ipairs(round) do
         if not entry.sold and paid(entry) then
-            entry.sold = true
-            astray[entry.model], origins[entry.model] = true, nil
-            entry.want.got += 1
-            mine.state.done += 1
-            mine.state.spent += entry.want.item.price
+            sell(mine, entry)
         elseif not entry.sold and not entry.gone and entry.model.Parent then
             left += 1
         end
@@ -697,6 +807,8 @@ local function layDown(mine, store, round)
         if frame then
             entry.origin, entry.frame = origins[entry.model] or entry.part.CFrame, frame
             origins[entry.model] = entry.origin
+            entry.unboxes = entry.model:FindFirstChild("GiftAutoUnbox") ~= nil
+            mine.laid[entry.model] = entry
             Items.place(entry.model, frame)
         else
             entry.want.left += 1
@@ -775,7 +887,9 @@ local function fill(mine)
             local origin = origins[model] or part.CFrame
             origins[model] = origin
             Items.place(model, frame)
-            table.insert(round, { model = model, part = part, want = want, origin = origin, frame = frame })
+            local entry = { model = model, part = part, want = want, origin = origin, frame = frame, unboxes = model:FindFirstChild("GiftAutoUnbox") ~= nil }
+            mine.laid[model] = entry
+            table.insert(round, entry)
             began = began or os.clock()
             want.left -= 1
             owed += want.item.price
@@ -828,10 +942,22 @@ local function quietly(mine, store, sold)
     end
 end
 
+-- More money gone than what was counted: something is paid that this does not see. Never again as with the gifts.
+local function overspent(mine)
+    if mine.money - money() > mine.cost then
+        finish(mine, "More money went than this order costs, so it stopped to be safe")
+        return true
+    end
+    return false
+end
+
 local function byHand(mine)
     while mine.going do
         if not mine.body.Alive() then
             finish(mine, "Your character died")
+            break
+        end
+        if overspent(mine) then
             break
         end
         local store, round, why, shut = fill(mine)
@@ -842,8 +968,10 @@ local function byHand(mine)
             end
             markSold(mine, round)
             giveBack(mine, round)
-            local load = {}
+            reborn(mine, round)
+            local load, sold = {}, 0
             for _, entry in ipairs(round) do
+                sold += entry.sold and 1 or 0
                 if entry.sold and entry.model.Parent then
                     table.insert(load, entry)
                 elseif not entry.sold then
@@ -855,7 +983,7 @@ local function byHand(mine)
                     deliver(mine, entry, load[index + 1])
                 end
             end
-            quietly(mine, store, #load)
+            quietly(mine, store, sold)
         else
             idle(mine, why, shut)
         end
@@ -870,9 +998,11 @@ local function checkout(mine, store, round)
         finish(mine, "Something went wrong, see the log", true)
     end
     markSold(mine, round)
-    local load, waiting, back = {}, {}, {}
+    reborn(mine, round)
+    local load, waiting, back, sold = {}, {}, {}, 0
     for _, entry in ipairs(round) do
         if entry.sold then
+            sold += 1
             if entry.model.Parent then
                 table.insert(load, entry)
             end
@@ -906,7 +1036,7 @@ local function checkout(mine, store, round)
             table.insert(mine.unpaid, entry)
         end
     end
-    quietly(mine, store, #load)
+    quietly(mine, store, sold)
     for _, entry in ipairs(round) do
         mine.taken[entry.model] = nil
         mine.owed -= entry.want.item.price
@@ -927,6 +1057,9 @@ local function byTruck(mine)
         elseif not mine.going or mine.blocked then
             task.wait()
         else
+            if overspent(mine) then
+                continue
+            end
             local store, round, why, shut = sweep(mine, mine.owed)
             if #round > 0 then
                 layDown(mine, store, round)
@@ -1172,8 +1305,14 @@ function AutoBuy.start(items, amount, options)
     local mine = {
         going = true, wants = wants, brought = {}, skip = {}, fails = 0, lost = 0, state = state, body = body,
         open = options.open == true, truck = truck, auto = options.truck == true and not seated and total >= FEW, target = start, pack = not place and newPack(WIDE, DEEP, HEAP) or nil, more = more, place = place, visited = {},
+        start = start, laid = setmetatable({}, { __mode = "k" }), born = {}, ids = {}, money = money(), cost = 0,
     }
+    for _, want in ipairs(wants) do
+        mine.ids[want.item.id] = true
+        mine.cost += want.count * want.item.price
+    end
     run, AutoBuy.state = mine, state
+    local link = ledger(mine)
     task.spawn(function()
         local ok, wrong = xpcall(carrier, debug.traceback, mine)
         if not ok then
@@ -1181,6 +1320,9 @@ function AutoBuy.start(items, amount, options)
             finish(mine, "Something went wrong, see the log")
         end
         body.Stop()
+        if link then
+            link:Disconnect()
+        end
         run = nil
         if mine.lost > 0 then
             local left = ("%d paid %s still at the shop"):format(mine.lost, mine.lost == 1 and "box is" or "boxes are")

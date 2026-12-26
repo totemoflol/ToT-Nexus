@@ -12,7 +12,8 @@
         ArrangeView.mode            nil, "grid", "teleport", "truck" or "buy"
         ArrangeView.rows()          true while width and length can be changed
         ArrangeView.ghosts()        true while there are ghosts to move
-        ArrangeView.wider(by) / .longer(by)      1 x 2, 1 x 3 ... and from the most back to 1; settings items.wide and items.long
+        ArrangeView.wider(by) / .longer(by)      X and Z: 1, 2, 3 ... and from the most back to 1; settings items.wide and items.long. How high (Y) follows
+        ArrangeView.higher(by)      Y: so many on each other; Z follows
         ArrangeView.turn()          an eighth of a turn
         ArrangeView.nudge(offset)   moves the ghosts by that much along the ground (UI/MoveStick.lua)
         ArrangeView.place()         "Done": puts the things where the ghosts are
@@ -36,9 +37,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
-local MOST = 20 -- things one way
-local MOST_BOUGHT = 40
-local TALLEST = 10 -- studs of boxes on each other: higher they topple
+local MOST = 99 -- things one way
 local FULL = 160 -- ghosts; more are shown as one box
 local GOOD, BAD = Color3.fromRGB(90, 220, 130), Color3.fromRGB(240, 90, 90)
 local TRUCK = Color3.fromRGB(90, 220, 130)
@@ -49,7 +48,7 @@ local UNEVEN = 0.4 -- studs
 local BESIDE = 3 -- studs between the player and what comes to them
 local ROUND = { 0, 45, -45, 90, -90, 135, -135, 180 } -- degrees from straight ahead
 
-local ArrangeView = { mode = nil, info = { wide = 1, long = 1, high = 1, count = 0, free = true, tall = false } }
+local ArrangeView = { mode = nil, info = { wide = 1, long = 1, high = 1, count = 0, free = true } }
 ArrangeView.MOST = MOST
 
 local listeners = {}
@@ -123,12 +122,14 @@ local function paint(free)
     end
 end
 
--- Nothing else there, and the ground even.
-local function freeAt(base, size)
+-- Nothing else there, and the ground even (`anyhow`: also when it is not).
+local function freeAt(base, size, anyhow)
     local look = OverlapParams.new()
     look.FilterDescendantsInstances = skip()
     if #Workspace:GetPartBoundsInBox(base * CFrame.new(0, size.Y / 2 + 0.35, 0), Vector3.new(size.X, math.max(size.Y - 0.3, 0.2), size.Z), look) > 0 then
         return false
+    elseif anyhow then
+        return true
     end
     for _, corner in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do
         local hit = ground((base * CFrame.new(corner[1] * (size.X / 2 - 0.1), 0, corner[2] * (size.Z / 2 - 0.1))).Position)
@@ -140,7 +141,7 @@ local function freeAt(base, size)
 end
 
 local function free()
-    return not ArrangeView.info.tall and freeAt(frameNow(), mine.plan.size)
+    return freeAt(frameNow(), mine.plan.size, mine.groups ~= nil)
 end
 
 local function across()
@@ -174,7 +175,7 @@ local function rebuild()
         local rows = math.min(long, math.ceil(group.count / columns))
         most = math.max(most, math.ceil(group.count / (columns * rows)))
     end
-    ArrangeView.info = { wide = wide, long = long, high = most, count = #plan.slots, free = true, tall = mine.groups ~= nil and most > 1 and plan.size.Y > TALLEST }
+    ArrangeView.info = { wide = wide, long = long, high = most, count = #plan.slots, free = true }
     if #plan.slots <= FULL then
         for _, slot in ipairs(plan.slots) do
             table.insert(mine.ghosts, { part = ghost(slot.size, mine.folder), at = CFrame.new(slot.at.Position) })
@@ -191,23 +192,53 @@ function ArrangeView.rows()
     return ArrangeView.mode == "grid" or ArrangeView.mode == "buy"
 end
 
-local function step(flag, by)
-    if not ArrangeView.rows() then
-        return
-    end
-    local buying = mine.groups ~= nil
-    local most = math.clamp(buying and mine.most or #mine.models, 1, buying and MOST_BOUGHT or MOST)
-    local wide, long = across()
-    local value = (flag == "items.wide" and wide or long) + by
-    value = value > most and 1 or value < 1 and most or value
-    if not buying then
+local function keep(flag, value)
+    if not mine.groups then
         Config.set(flag, value)
     elseif flag == "items.wide" then
         mine.wide = value
     else
         mine.long = value
     end
+end
+
+local function step(flag, by)
+    if not ArrangeView.rows() then
+        return
+    end
+    local buying = mine.groups ~= nil
+    local most = math.clamp(buying and mine.most or #mine.models, 1, MOST)
+    local wide, long = across()
+    local value = (flag == "items.wide" and wide or long) + by
+    value = value > most and 1 or value < 1 and most or value
+    keep(flag, value)
     rebuild()
+end
+
+-- One more on each other: as short as that needs. Not every number is possible (7 things, 3 wide: 1, 2 or 3 high), so on to the next one that is.
+function ArrangeView.higher(by)
+    if not ArrangeView.rows() then
+        return
+    end
+    by = by or 1
+    local count = 0
+    for _, group in ipairs(mine.plan.groups) do
+        count = math.max(count, group.count)
+    end
+    local wide = math.min((across()), count)
+    local now, most = ArrangeView.info.high, math.ceil(count / wide)
+    local wanted = now
+    for _ = 1, most do
+        wanted += by
+        wanted = wanted > most and math.ceil(count / (wide * math.min(MOST, count))) or wanted < 1 and most or wanted
+        local long = math.clamp(math.ceil(count / (wide * wanted)), 1, MOST)
+        local high = math.ceil(count / (wide * long))
+        if high ~= now then
+            keep("items.long", long)
+            rebuild()
+            return
+        end
+    end
 end
 
 function ArrangeView.wider(by)
@@ -326,10 +357,10 @@ local function ghosts(mode, groups)
         for _, group in ipairs(groups) do
             mine.most = math.max(mine.most, group.count)
         end
-        local layers = mine.most <= 25 and 1 or mine.most <= 100 and 2 or 3
+        local layers = mine.most <= 25 and 1 or math.ceil(mine.most ^ (1 / 3) / 2)
         local floor = math.ceil(mine.most / layers)
-        mine.wide = math.clamp(math.ceil(math.sqrt(floor)), 1, MOST_BOUGHT)
-        mine.long = math.clamp(math.ceil(floor / mine.wide), 1, MOST_BOUGHT)
+        mine.wide = math.clamp(math.ceil(math.sqrt(floor)), 1, MOST)
+        mine.long = math.clamp(math.ceil(floor / mine.wide), 1, MOST)
     end
     mine.at = before(from, START)
     rebuild()
@@ -452,7 +483,7 @@ function ArrangeView.place()
     end
     if not free() then
         paint(false)
-        window:Notify("Items", ArrangeView.info.tall and "Too high, they would topple. Make it wider or longer" or "No room there: something is in the way or the ground is not even", 4)
+        window:Notify("Items", mine.groups and "Something is in the way there" or "No room there: something is in the way or the ground is not even", 4)
         return
     end
     if mine.groups then
