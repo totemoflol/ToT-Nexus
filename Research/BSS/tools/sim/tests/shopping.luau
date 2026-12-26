@@ -259,15 +259,81 @@ local function button(wanted)
     return label and (label:IsA("TextButton") and label or label:FindFirstAncestorWhichIsA("TextButton"))
 end
 local set = hub.Config.set
-SIM.press(button("Items"), TOUCH)
-SIM.run(0.6)
-SIM.check("the list: names and prices, twins told apart, no blueprints", text("Basic Hatchet  $12") ~= nil and text("Straight Conveyor [Conveyor]  $80") ~= nil
-    and text("Straight Conveyor [ConveyorB]  $95") ~= nil and text("Basic Door  $100") == nil and text("Hauler  $90,000") ~= nil and text("Corrugated Wall") == nil)
-if PICTURE then
-    SIM.snap("buylist")
+do -- choosing: a mini window by group
+    local picker
+    local function find(name, wanted) -- a line of it by its text
+        for _, object in ipairs(picker:GetDescendants()) do
+            if object.Name == name and object:IsA("TextButton") and (not wanted or object.Label.Text == wanted) then
+                return object
+            end
+        end
+    end
+    local function lines()
+        local list = {}
+        for _, object in ipairs(picker.Items:GetChildren()) do
+            if object.Name == "Item" then
+                table.insert(list, object.Label.Text .. " " .. object.Price.Text)
+            end
+        end
+        return table.concat(list, ", ")
+    end
+    SIM.press(button("Items"), TOUCH)
+    SIM.run(0.6)
+    picker = hub.Window.Main:FindFirstChild("ItemPicker", true)
+    SIM.check("the items open in a mini window", picker ~= nil and hub.Window.OverlayPanel == picker)
+    local groups = {}
+    for _, object in ipairs(picker.Groups:GetChildren()) do
+        if object.Name == "Group" then
+            table.insert(groups, object.Label.Text .. " " .. object.Count.Text)
+        end
+    end
+    SIM.check("its groups: " .. table.concat(groups, ", "), table.concat(groups, ", ") == (GROUPS and table.concat(groups, ", ") or "Chosen 0, Axes 1, Trucks 1, Conveyors 2"))
+    SIM.check("the first group is open: " .. lines(), lines():find("Basic Hatchet $12", 1, true) == 1 or GROUPS)
+    SIM.press(find("Group", "Conveyors"), TOUCH)
+    SIM.run(0.3)
+    SIM.check("another group, twins told apart: " .. lines(), lines():find("Straight Conveyor [Conveyor] $80, Straight Conveyor [ConveyorB] $95", 1, true) ~= nil)
+    SIM.press(find("Item", "Straight Conveyor [Conveyor]"), TOUCH)
+    SIM.press(find("Group", "Trucks"), TOUCH)
+    SIM.run(0.3)
+    SIM.press(find("Item", "Hauler"), TOUCH)
+    SIM.run(0.3)
+    local chosen = hub.Config.get("buy.items")
+    SIM.check("two pressed, two chosen: " .. picker.Sum.Text, chosen["Straight Conveyor [Conveyor]  $80"] and chosen["Hauler  $90,000"] and picker.Sum.Text == "2 kinds, 2 in all, $90,080")
+    if PICTURE then
+        SIM.snap("buylist")
+    end
+    SIM.press(find("Group", "Chosen"), TOUCH)
+    SIM.run(0.3)
+    SIM.check("what is chosen, by group: " .. lines(), lines() == "Hauler $90,000, Straight Conveyor [Conveyor] $80")
+    SIM.press(find("Item", "Hauler"), TOUCH)
+    SIM.run(0.3)
+    SIM.check("taken off again", hub.Config.get("buy.items")["Hauler  $90,000"] == nil)
+    picker.Search.Text = "hatch"
+    SIM.run(0.3)
+    SIM.check("the search goes over all groups: " .. lines(), lines():find("Basic Hatchet $12", 1, true) ~= nil and not lines():find("Conveyor", 1, true))
+    picker.Search.Text = "corrugated"
+    SIM.run(0.3)
+    SIM.check("no blueprints", lines() == "")
+    if PICTURE then
+        picker.Search.Text = "con"
+        SIM.run(0.4)
+        SIM.snap("buysearch")
+    end
+    SIM.press(find("Group", "Axes"), TOUCH) -- ends the search
+    SIM.run(0.3)
+    SIM.check("a group ends the search: " .. lines(), picker.Search.Text == "" and lines():find("Basic Hatchet", 1, true) ~= nil)
+    SIM.press(find("Clear"), TOUCH)
+    SIM.run(0.3)
+    SIM.check("unselect all", next(hub.Config.get("buy.items")) == nil and picker.Sum.Text == "Nothing chosen")
+    for _, object in ipairs(picker:GetDescendants()) do
+        if object:IsA("TextLabel") and object.Text ~= "" and not object.TextFits then
+            SIM.check("cut off: " .. object.Text, false)
+        end
+    end
+    SIM.press(find("Done"), TOUCH)
+    SIM.run(0.4)
+    SIM.check("closed", hub.Window.OverlayPanel == nil and picker.Parent == nil)
 end
-SIM.press(button("Items"), TOUCH)
-SIM.run(0.6)
 
 if TRUCK then -- Truck Buy: the driver's client gets everything loose near the truck, all at once (GRAB s later), until the truck has been away for a second
     local function trucking()
@@ -404,9 +470,7 @@ set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]
 set("buy.amount", 3)
 SIM.run(0.5)
 SIM.check("the sum: " .. (text(" in all") and text(" in all").Text or "?"), text("3 kinds, 9 in all, $270,276") ~= nil)
-SIM.press(button("Unselect All"), TOUCH)
-SIM.run(0.5)
-SIM.check("unselect all", next(hub.Config.get("buy.items")) == nil and text("Nothing chosen") ~= nil)
+SIM.check("the row says how many", text("3 chosen") ~= nil)
 
 -- a round: 5 hatchets (3 on the shelf), 5 conveyors (2), a blueprint
 set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]  $80"] = true })

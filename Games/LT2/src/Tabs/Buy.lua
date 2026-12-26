@@ -1,6 +1,6 @@
 --[[
     Tabs/Buy.lua
-    left   Auto Buy: what (several), Unselect All, how many of each (slider and box, the same number), Purchase / Stop Purchasing, a progress bar
+    left   Auto Buy: what (a mini window by group, UI/ItemPicker), how many of each (slider and box, the same number), Purchase / Stop Purchasing, a progress bar
     right  Options: Open Boxes, Truck Buy; Extras: Buy All Blueprints
 ]]
 
@@ -10,6 +10,7 @@ local AutoBuy = require("Features/AutoBuy")
 local Bar = require("UI/Bar")
 local Config = require("Configuration/ConfigManager")
 local Create = require("UI/Create")
+local ItemPicker = require("UI/ItemPicker")
 local Shop = require("Game/Shop")
 
 local MOST = 200 -- of each
@@ -17,26 +18,28 @@ local MOST = 200 -- of each
 return function(window)
     local tab = window:AddTab({ Name = "Auto Buy", Split = true })
     local card = tab:AddCard("Auto Buy")
-    card:AddDropdown({
+    local picker
+    local items = card:AddFeature({
         Text = "Items",
-        Flag = "buy.items",
-        Multi = true,
-        Wide = true,
-        Options = function()
-            local labels = {}
-            for _, item in ipairs(Shop.list()) do
-                table.insert(labels, item.label)
+        Tooltip = "Everything the shops sell, by group. Choose as many as you like. Blueprints have their own button under Extras",
+        Detail = function()
+            local count, first = 0, nil
+            for label, on in pairs(Config.get("buy.items")) do
+                local item = on and Shop.byLabel(label)
+                if item then
+                    count, first = count + 1, item
+                end
             end
-            return labels
+            return count == 0 and "Choose" or count == 1 and first.title or count .. " chosen"
         end,
-        Tooltip = "Everything the shops sell, with its price. Choose as many as you like. Blueprints have their own button under Extras",
+        Settings = function() end, -- its mini window is UI/ItemPicker
     })
-    card:AddButton({
-        Text = "Unselect All",
-        Callback = function()
-            Config.set("buy.items", {})
-        end,
-    })
+    function items:Open()
+        picker:Open()
+    end
+    Config.watch("buy.items", function()
+        card:RefreshDetails()
+    end)
     card:AddSlider({ Text = "Amount Of Each", Flag = "buy.amount", Min = 1, Max = MOST, Step = 1 })
     card:AddTextbox({ Text = "Amount", Flag = "buy.amount", Numeric = true, Min = 1, Max = MOST, Wide = true })
 
@@ -111,6 +114,26 @@ return function(window)
     })
     local blueprints = extras:AddLabel({ Text = "", Sub = true })
 
+    local function sum()
+        local count, cost, kinds = 0, 0, 0
+        for _, item in ipairs(chosen()) do
+            local each = Config.get("buy.amount")
+            kinds, count, cost = kinds + 1, count + each, cost + each * item.price
+        end
+        return kinds == 0 and "Nothing chosen" or ("%d %s, %d in all, $%s"):format(kinds, kinds == 1 and "kind" or "kinds", count, Shop.commas(cost))
+    end
+    picker = ItemPicker.new(window, {
+        Title = "Items",
+        Items = Shop.list,
+        Get = function()
+            return Config.get("buy.items")
+        end,
+        Set = function(value)
+            Config.set("buy.items", value)
+        end,
+        Sum = sum,
+    })
+
     local looked = -math.huge
     local function refresh()
         if os.clock() - looked > 2 then
@@ -128,12 +151,7 @@ return function(window)
         if state.total > 0 then
             bar:Set(state.text, ("%d / %d"):format(state.done, state.total), state.done / state.total, not running and state.done >= state.total)
         end
-        local count, cost, kinds = 0, 0, 0
-        for _, item in ipairs(chosen()) do
-            local each = Config.get("buy.amount")
-            kinds, count, cost = kinds + 1, count + each, cost + each * item.price
-        end
-        total:Set(kinds == 0 and "Nothing chosen" or ("%d %s, %d in all, $%s"):format(kinds, kinds == 1 and "kind" or "kinds", count, Shop.commas(cost)))
+        total:Set(sum())
     end
     refresh()
     tab:Loop("buy.state", 0.2, refresh)

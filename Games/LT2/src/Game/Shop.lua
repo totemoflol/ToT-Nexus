@@ -124,7 +124,8 @@ function Shop.list()
         end
     end
     for _, item in ipairs(list) do -- several items share a name in the game: those show their own as well
-        item.label = ("%s%s  $%s"):format(item.name, times[item.name] > 1 and " [" .. item.id .. "]" or "", commas(item.price))
+        item.title = item.name .. (times[item.name] > 1 and " [" .. item.id .. "]" or "")
+        item.label = ("%s  $%s"):format(item.title, commas(item.price))
         labels[item.label] = item.id
     end
     table.sort(list, function(a, b)
