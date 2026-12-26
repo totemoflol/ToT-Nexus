@@ -60,6 +60,11 @@ local FAR = 90 -- studs from the truck that free ground for the boxes is looked 
 local FEW = 4 -- things: fewer are there sooner by hand
 local WIDE, DEEP, GAP = 16, 16, 0.4 -- studs: how the boxes are laid out before the player
 
+-- The player's own paid boxes in a shop are not in the way of the truck: one that jumped back there once kept it from the shelf (live).
+local OWN = setmetatable({}, { __index = function(_, model)
+    return model:FindFirstChild("PurchasedBoxItemName") ~= nil and Items.mine(model)
+end })
+
 local AutoBuy = { state = { text = "", done = 0, total = 0, spent = 0 }, OnEnd = nil }
 local run = nil
 local settle = SETTLE
@@ -779,7 +784,7 @@ local function carrier(mine)
         end
     end
     if mine.truck then
-        mine.pilot = Truck.pilot(mine.body, mine.truck)
+        mine.pilot = Truck.pilot(mine.body, mine.truck, { Mine = OWN })
         byTruck(mine)
         if mine.auto then
             mine.body.Leave()
