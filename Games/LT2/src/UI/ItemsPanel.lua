@@ -61,9 +61,9 @@ function ItemsPanel.build(window)
     local move = row(choosing, { { name = "Teleport", text = "Teleport", kind = "primary", tapped = function()
         say(ArrangeView.teleport())
     end }, { name = "UseTruck", text = "Truck: Off", kind = function()
-        return Config.get("items.truck") and "primary" or nil
+        return Config.get("items.fast") and "primary" or nil
     end, tapped = function()
-        Config.set("items.truck", not Config.get("items.truck"))
+        Config.set("items.fast", not Config.get("items.fast"))
     end } })
     local deselect = row(choosing, { { name = "Deselect", text = "Deselect All", tapped = Selection.clear } })
 
@@ -132,7 +132,7 @@ function ItemsPanel.build(window)
         if now == "Choose" then
             local count = Selection.count()
             title.Text = count == 0 and "Nothing selected" or count .. " selected"
-            set(move.UseTruck, Config.get("items.truck") and "Truck: On" or "Truck: Off")
+            set(move.UseTruck, Config.get("items.fast") and "Truck: On" or "Truck: Off")
             set(deselect.Deselect, "Deselect All" .. key("items.deselectkey"))
         elseif now == "Grid" then
             local info = ArrangeView.info
@@ -162,7 +162,7 @@ function ItemsPanel.build(window)
     end), Config.watch("items.double", function()
         Theme.restyle(layers.Double.button)
         refresh()
-    end), Config.watch("items.truck", function()
+    end), Config.watch("items.fast", function()
         Theme.restyle(move.UseTruck.button)
         refresh()
     end), Config.watch("items.select", refresh) }

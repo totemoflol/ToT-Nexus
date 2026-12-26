@@ -41,7 +41,7 @@ local DEFAULTS = {
     ["buy.items"] = {}, -- { [label] = true }
     ["buy.amount"] = 1,
     ["buy.open"] = false,
-    ["buy.truck"] = false,
+    ["buy.fast"] = true, -- with a truck (was buy.truck, for which the player had to sit in one)
     -- Items tab (Features/Selection.lua, UI/ArrangeView.lua, UI/ItemsPanel.lua)
     ["items.select"] = false, -- off at every start
     ["items.mode"] = "Single", -- Single, Group, Smart, Drag
@@ -50,7 +50,7 @@ local DEFAULTS = {
     ["items.wide"] = 5,
     ["items.long"] = 5,
     ["items.tome"] = false, -- Teleport brings them to the player at once, without asking where
-    ["items.truck"] = false, -- Teleport and Organise with the truck the player sits in
+    ["items.fast"] = true, -- Teleport, Organise and Load Truck with a truck (was items.truck)
     ["items.double"] = true, -- a truck is loaded in two layers, off: one
     ["items.higher"] = 0, -- studs above a truck's walls; more than 0: as many layers as fit up to there
     ["items.widekey"] = "Z", -- free in the game (it uses W A S D Q E R T F L B, the arrows, Shift and Backspace)

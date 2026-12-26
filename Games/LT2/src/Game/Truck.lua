@@ -8,15 +8,24 @@
     when the truck is somewhere else (a character alone, without a truck, gets nothing). 7 studs above the goods it was all of them within its length, 14 above nothing.
 
         Truck.current(name) -> truck, or nil and why (naming that switch)      truck = { model, seat, top, middle, home }
+        Truck.find(position, but) -> truck or nil      not `but`; one nobody sits in, for Phantom.Board
+        Truck.pilot(body, truck, options)                                       flies it, see there
         Truck.settle(truck)     back exactly as it stood, at rest
         Truck.above(truck, position) -> the pivot that has it upside down right over that position, the bed downwards
 ]]
 
-local _require = ... -- module loader passed in by Main.lua (see Main.lua)
+local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 
+local Things = require("Game/Things")
+
+local HIGH = 90 -- studs over the ground on the way
+local CORNER = 0.14 -- s at every corner: this client tells the server 15 times a second where things are, so it has been told twice by then
+local LOW = 90 -- studs that it may go low
+local SIDE = 3 -- studs free beside it where it comes down
+local ALONE, BESIDE = 3, 1 -- studs beside a parked one with nothing in them: best, and at least
 local CLEAR = 0.6 -- studs between the truck and what is under it
 local TIGHT = 1 -- studs round the truck with nothing loose
 
@@ -31,19 +40,8 @@ local function hitched(model)
     return false
 end
 
-function Truck.current(name)
-    local player = Players.LocalPlayer
-    local human = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-    local seat = human and human.Health > 0 and human.SeatPart
-    local model = seat and seat.Parent
-    local owner = model and model:FindFirstChild("Owner")
-    if type(isnetworkowner) ~= "function" then
-        return nil, "Your executor cannot do that, switch " .. name .. " off"
-    elseif not seat or seat.Name ~= "DriveSeat" or not model:IsA("Model") then
-        return nil, "Sit in the driver's seat of your truck first, or switch " .. name .. " off"
-    elseif not owner or owner.Value ~= player then
-        return nil, "This is not your truck"
-    elseif hitched(model) then
+local function build(model, seat)
+    if hitched(model) then
         return nil, "Unhitch the trailer first"
     end
     local pivot = model:GetPivot()
@@ -58,8 +56,12 @@ function Truck.current(name)
             least, most = least:Min(at.Position - half), most:Max(at.Position + half)
         end
     end
-    local items = Workspace:FindFirstChild("PlayerModels")
-    for _, item in ipairs(items and items:GetChildren() or {}) do -- it is turned over: a load would be lost
+    local items, logs = Workspace:FindFirstChild("PlayerModels"), Workspace:FindFirstChild("LogModels")
+    local all = items and items:GetChildren() or {}
+    for _, log in ipairs(logs and logs:GetChildren() or {}) do
+        table.insert(all, log)
+    end
+    for _, item in ipairs(all) do -- it is turned over: a load would be lost
         local part = item ~= model and (item:FindFirstChild("Main") or item:FindFirstChild("WoodSection"))
         if part and part:IsA("BasePart") and not part.Anchored then
             local at = pivot:PointToObjectSpace(part.Position)
@@ -77,6 +79,159 @@ function Truck.current(name)
         end
     end
     return { model = model, parts = parts, seat = seat, least = least, most = most, top = most.Y, middle = (least + most) / 2, home = pivot }
+end
+
+function Truck.current(name)
+    local player = Players.LocalPlayer
+    local human = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+    local seat = human and human.Health > 0 and human.SeatPart
+    local model = seat and seat.Parent
+    local owner = model and model:FindFirstChild("Owner")
+    if type(isnetworkowner) ~= "function" then
+        return nil, "Your executor cannot do that, switch " .. name .. " off"
+    elseif not seat or seat.Name ~= "DriveSeat" or not model:IsA("Model") then
+        return nil, "Sit in the driver's seat of your truck first, or switch " .. name .. " off"
+    elseif not owner or owner.Value ~= player then
+        return nil, "This is not your truck"
+    end
+    return build(model, seat)
+end
+
+-- Somebody's things, wood or a player in that space, but for `mine` (model -> true). Shop goods do not count.
+local function clear(least, most, ignore, mine)
+    local look = OverlapParams.new()
+    look.FilterDescendantsInstances = ignore
+    local items, logs = Workspace:FindFirstChild("PlayerModels"), Workspace:FindFirstChild("LogModels")
+    for _, part in ipairs(Workspace:GetPartBoundsInBox(CFrame.new((least + most) / 2), most - least, look)) do
+        if not part.Anchored then
+            if logs and part:IsDescendantOf(logs) then
+                return false
+            elseif items and part:IsDescendantOf(items) then
+                local model = Things.fromPart(part)
+                if not (model and mine and mine[model]) then
+                    return false
+                end
+            else
+                local body = part:FindFirstAncestorOfClass("Model")
+                if body and Players:GetPlayerFromCharacter(body) then
+                    return false
+                end
+            end
+        end
+    end
+    return true
+end
+
+-- One of the player's own, not `but`, that can be used without anybody sitting in it yet: empty, upright, at rest, nobody in it, and with nothing over or against it. Those that
+-- stand alone come first.
+function Truck.find(from, but)
+    if type(isnetworkowner) ~= "function" then
+        return nil
+    end
+    local items, found = Workspace:FindFirstChild("PlayerModels"), {}
+    for _, model in ipairs(items and items:GetChildren() or {}) do
+        local seat, owner, main = model:FindFirstChild("DriveSeat"), model:FindFirstChild("Owner"), model:FindFirstChild("Main")
+        if model ~= but and seat and owner and owner.Value == Players.LocalPlayer and main and main:IsA("BasePart") and not main.Anchored and seat:IsA("VehicleSeat") and not seat.Occupant
+            and model:GetPivot().UpVector.Y > 0.995 and main.AssemblyLinearVelocity.Magnitude < 0.5 then
+            table.insert(found, { model = model, seat = seat, away = (main.Position - from).Magnitude })
+        end
+    end
+    table.sort(found, function(a, b)
+        return a.away < b.away
+    end)
+    local second = nil
+    for index, one in ipairs(found) do
+        local truck = build(one.model, one.seat)
+        if truck then
+            local half = (truck.most - truck.least) / 2
+            local reach = math.sqrt(half.X ^ 2 + half.Z ^ 2) -- whichever way it stands
+            local middle = truck.home * truck.middle
+            local look = truck.home.LookVector
+            local along = math.max(math.abs(look.X), math.abs(look.Z)) > 0.99
+            local wide = not along and Vector3.new(reach, 0, reach) or math.abs(look.Z) > 0.5 and Vector3.new(half.X, 0, half.Z) or Vector3.new(half.Z, 0, half.X)
+            local ignore = { one.model, Players.LocalPlayer.Character }
+            local function free(side)
+                local room = wide + Vector3.new(side, 0, side)
+                return clear(middle - room - Vector3.new(0, half.Y - 1, 0), middle + room + Vector3.new(0, HIGH, 0), ignore)
+            end
+            if free(ALONE) then
+                return truck
+            elseif not second and free(BESIDE) then
+                second = truck
+            end
+        end
+        if index % 4 == 0 then
+            task.wait()
+        end
+    end
+    return second
+end
+
+--[[
+    Flying it. The server moves a truck along the straight line from one place that it is told of to the next, through whatever stands there: that pushed eight parked trucks
+    (live). So: straight up, across high above everything, straight down; low only when nothing of anybody's is between. wait(seconds) is called at every corner.
+
+        local pilot = Truck.pilot(body, truck, { Mine = { [model] = true }, Wait = fn })
+        pilot.Over(position) -> true        upside down right over that position; false: something of somebody's is in the way there, and it stays where it is
+        pilot.To(pivot)                     to any pivot, high
+        pilot.Home()
+]]
+function Truck.pilot(body, truck, options)
+    options = options or {}
+    local wait = options.Wait or task.wait
+    local half = (truck.most - truck.least) / 2
+    local room = Vector3.new(half.X + SIDE, 0, half.Z + SIDE)
+    local ignore = { truck.model, Players.LocalPlayer.Character, body.Copy }
+    local top = truck.home.Position.Y + HIGH
+    local at, frame = nil, truck.home -- over which position; the pivot it was put to last
+    local pilot = {}
+
+    local function put(pivot)
+        frame = pivot
+        body.Put(pivot)
+    end
+    local function high(pivot)
+        put(frame.Rotation + Vector3.new(frame.X, math.max(top, frame.Y), frame.Z))
+        wait(CORNER)
+        put(pivot.Rotation + Vector3.new(pivot.X, math.max(top, pivot.Y), pivot.Z))
+        wait(CORNER)
+        put(pivot)
+    end
+    function pilot.Over(position)
+        local pivot = Truck.above(truck, position)
+        if at and (at - position).Magnitude < 0.5 then
+            return true
+        elseif at and ((at - position) * Vector3.new(1, 0, 1)).Magnitude < 0.5 then
+            put(pivot)
+            at = position
+            return true
+        end
+        local lift = Vector3.new(0, 0.3, 0)
+        if not clear(position - room + lift, position + room + Vector3.new(0, HIGH, 0), ignore, options.Mine) then
+            return false
+        end
+        if at and (at - position).Magnitude < LOW and clear(at:Min(position) - room + lift, at:Max(position) + room + Vector3.new(0, half.Y * 2 + 2, 0), ignore, options.Mine) then
+            put(pivot)
+        else
+            high(pivot)
+        end
+        at = position
+        return true
+    end
+    function pilot.To(pivot)
+        high(pivot)
+        at = nil
+    end
+    function pilot.Home()
+        if frame ~= truck.home then
+            high(truck.home)
+            at = nil
+        end
+    end
+    function pilot.At()
+        return at
+    end
+    return pilot
 end
 
 -- Exactly as it stood, every wheel too, and at rest: between other trucks a jolt would throw their loads about (owner).

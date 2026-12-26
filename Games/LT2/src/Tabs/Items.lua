@@ -54,8 +54,8 @@ return function(window)
     })
     teleport:AddSwitch({
         Text = "Use My Truck",
-        Flag = "items.truck",
-        Tooltip = "Much faster for a pile. Sit in the driver's seat of an empty truck of yours first. It flies over the things, takes all of them at once and goes back to where it stood. Things right beside other vehicles stay where they are. Also for Organise Selected",
+        Flag = "items.fast",
+        Tooltip = "Much faster for 8 things and more, also for Organise and Load Truck. Your character gets into an empty truck of yours by itself, takes the whole pile at once, parks it exactly where it stood and gets out. What lies right beside vehicles is brought by hand. You can also sit in one yourself",
     })
 
     local organise = tab:AddCard("Organisers", true)

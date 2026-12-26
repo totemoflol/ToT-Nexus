@@ -10,7 +10,8 @@
 
     A truck gets only what is selected, wherever it comes from: which other trucks are left alone is decided when selecting. What lies in the bed and is not
     selected stays and is packed around.
-    With the setting items.truck, place() goes with the truck the player sits in (Features/TruckCarry.lua). Filling a truck is always done by hand.
+    With the setting items.fast, place() and load() go with a truck (Features/TruckCarry.lua): the one the player sits in, else the real character gets into an empty one of
+    the player's by itself, brings everything at once, parks it as it stood and gets out. What a truck cannot get to is brought by hand afterwards.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -33,6 +34,7 @@ local Workspace = game:GetService("Workspace")
 
 local ALIKE = 0.05 -- studs: things of one kind and nearly one size share a group
 local PARK_FROM, PARK_TO, PARK_STEP = 8, 90, 4 -- studs from the player
+local FEW = 8 -- things: fewer are there sooner by hand
 local HIGH = 14 -- studs over a bed that are looked at
 
 local Organiser = { state = { text = "", doing = "", done = 0, total = 0 } }
@@ -127,7 +129,7 @@ local function parking(home, ignore)
     end
 end
 
-local function start(slots, pool, text, ended, trucking)
+local function start(slots, pool, text, ended, trucking, target) -- target: a vehicle that is filled
     if run then
         return false, "Still moving things"
     elseif AutoBuy.running() then
@@ -141,7 +143,10 @@ local function start(slots, pool, text, ended, trucking)
         return false, "Your character is busy with something else"
     end
     local truck, beside, why = nil, nil, nil
-    if trucking then
+    local character = Players.LocalPlayer.Character
+    local human = character and character:FindFirstChildOfClass("Humanoid")
+    local seated = human and human.SeatPart ~= nil
+    if trucking and seated and not target then
         truck, why = Truck.current("Use My Truck")
         if not truck then
             return false, why
@@ -168,12 +173,29 @@ local function start(slots, pool, text, ended, trucking)
         park = parking(body.Home.Position, { Players.LocalPlayer.Character, body.Copy }),
     }
     task.spawn(function()
-        local ok, wrong
-        if truck then
-            ok, wrong = xpcall(TruckCarry.run, debug.traceback, body, truck, slots, pool, watch)
-        else
-            ok, wrong = xpcall(Carry.run, debug.traceback, body, slots, pool, watch)
-        end
+        local ok, wrong = xpcall(function()
+            local list, things, done = slots, pool, 0
+            if truck then
+                TruckCarry.run(body, truck, slots, pool, watch)
+                return
+            elseif trucking and #slots >= FEW then
+                local own = Truck.find(body.Home.Position, target)
+                if own and mine.going and body.Board(own) then
+                    done, list, things = TruckCarry.run(body, own, slots, pool, watch, body.Leave)
+                    body.Leave() -- if it is still in there
+                    if #list == 0 or not mine.going or not body.Alive() then
+                        return
+                    end
+                end
+            end
+            Carry.run(body, list, things, {
+                going = watch.going,
+                park = watch.park,
+                done = function(count)
+                    watch.done(done + count)
+                end,
+            })
+        end, debug.traceback)
         if not ok then
             Logger.error("Organiser: " .. tostring(wrong))
         end
@@ -197,7 +219,7 @@ end
 function Organiser.place(plan, frame, text)
     return start(finishSlots(plan.slots, plan.groups, function()
         return frame
-    end), plan.pool, text or "Putting them in rows", nil, Config.get("items.truck"))
+    end), plan.pool, text or "Putting them in rows", nil, Config.get("items.fast"))
 end
 
 function Organiser.load(models, vehicle)
@@ -247,7 +269,7 @@ function Organiser.load(models, vehicle)
             end
         end
         Selection.remove(loaded)
-    end)
+    end, Config.get("items.fast"), vehicle)
     return ok, ok and (left > 0 and ("%d fit, %d stay where they are"):format(#slots, left) or nil) or why
 end
 

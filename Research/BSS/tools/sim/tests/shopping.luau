@@ -227,7 +227,7 @@ SIM.invoke.ClientInteracted = function(box, action)
 end
 
 -- the script
-FILESYS["ToTHub/lumber-tycoon.json"] = game:GetService("HttpService"):JSONEncode({ ["ui.autoupdate"] = false, ["buy.open"] = OPEN })
+FILESYS["ToTHub/lumber-tycoon.json"] = game:GetService("HttpService"):JSONEncode({ ["ui.autoupdate"] = false, ["buy.open"] = OPEN, ["buy.fast"] = false })
 SIM.run(1)
 local root = body()
 root.CFrame = CFrame.new(0, 3, 0)
@@ -346,13 +346,9 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
         mk("ObjectValue", { Name = "Owner", Value = SIM.player }, truck)
         truck.PrimaryPart = main
         recOf(main).p.AssemblyRootPart = main
-        set("buy.truck", true)
+        set("buy.fast", true)
         set("buy.items", { ["Basic Hatchet  $12"] = true, ["Straight Conveyor [Conveyor]  $80"] = true, ["Hauler  $90,000"] = true })
         set("buy.amount", 2)
-        SIM.run(0.4)
-        SIM.press(button("Purchase"), TOUCH)
-        SIM.run(0.5)
-        SIM.check("not in a truck: nothing happens", not hub.AutoBuy.running() and count.sold == 0)
         recOf(human).p.SeatPart = seat
         local cargo = mk("Model", { Name = "Log" }, models)
         mk("Part", { Name = "WoodSection", Position = Vector3.new(0, 4, 10), Size = Vector3.new(1, 1, 4) }, cargo)
@@ -370,7 +366,12 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
         cargo:Destroy()
         local since, last = {}, {}
         game:GetService("RunService").Heartbeat:Connect(function()
-            root.CFrame = seat.CFrame * CFrame.new(0, 2, 0)
+            local human2 = SIM.player.Character:FindFirstChildOfClass("Humanoid")
+            if recOf(human2).p.SeatPart == seat then
+                root.CFrame = seat.CFrame * CFrame.new(0, 2, 0)
+            elseif ONFOOT then
+                since, last = {}, {}
+            end
             local middle = truck:GetPivot() * Vector3.new(0, 0, 8)
             for _, folder in ipairs({ shelves[1], shelves[2], models }) do
                 for _, box in ipairs(folder:GetChildren()) do
@@ -388,7 +389,7 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
             end
         end)
         isnetworkowner = function(part)
-            return part == main or since[part.Parent] ~= nil and os.clock() - since[part.Parent] > 0.28
+            return part == main and (not ONFOOT or recOf(human).p.SeatPart == seat) or since[part.Parent] ~= nil and os.clock() - since[part.Parent] > 0.28
         end
         getgenv().isnetworkowner = isnetworkowner
         for _, folder in ipairs(shelves) do -- the cashier does not ask who put it there
@@ -454,6 +455,40 @@ if TRUCK then -- Truck Buy: the driver's client gets everything loose near the t
             return not hub.AutoBuy.running()
         end, 20)
         SIM.check("out of the truck: " .. hub.AutoBuy.state.text, hub.AutoBuy.state.text == "You are not in the truck any more" and workspace:FindFirstChild("ToTPhantom") == nil)
+        -- on foot: it gets in by itself
+        ONFOOT = true
+        truck:PivotTo(CFrame.new(0, 2, 0))
+        root.CFrame = CFrame.new(40, 3, 40)
+        recOf(human).p.SeatPart, recOf(seat).p.Occupant = nil, nil
+        SIM.run(7)
+        for _, box in ipairs(shelves[1]:GetChildren()) do
+            touched[box] = 0
+        end
+        set("buy.amount", 4)
+        money.Value, before = 1000, 1000
+        local sat = false
+        local watch = game:GetService("RunService").Heartbeat:Connect(function()
+            for _, box in ipairs(shelves[1]:GetChildren()) do -- also what comes new
+                touched[box] = touched[box] or 0
+            end
+            sat = sat or recOf(human).p.SeatPart == seat
+        end)
+        began = os.clock()
+        SIM.press(button("Purchase"), TOUCH)
+        SIM.run(0.3)
+        SIM.runUntil(function()
+            return not hub.AutoBuy.running()
+        end, 40)
+        state = hub.AutoBuy.state
+        SIM.print(("RESULT by itself: %d of %d in %.1f s, truck used %s: %s"):format(state.done, state.total, os.clock() - began, tostring(sat), state.text))
+        SIM.check("on foot it takes the truck by itself", sat and state.done == 4 and before - money.Value == 48)
+        SIM.check("truck back, got out, the character where the player is", (truck:GetPivot().Position - Vector3.new(0, 2, 0)).Magnitude < 0.01 and recOf(human).p.SeatPart == nil and (root.Position - Vector3.new(40, 3, 40)).Magnitude < 6)
+        local close = 0
+        for _, box in ipairs(models:GetChildren()) do
+            close += box ~= truck and box.Name ~= "Load" and box:FindFirstChild("Main") and (box.Main.Position - Vector3.new(40, 0, 40)).Magnitude < 30 and 1 or 0
+        end
+        SIM.check("the boxes lie by the player, not by the truck: " .. close, close == 4)
+        watch:Disconnect()
         SIM.check("nothing was logged as an error", not SIM.logged("[Error]"))
     end
     trucking()

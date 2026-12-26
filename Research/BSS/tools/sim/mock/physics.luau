@@ -747,8 +747,21 @@ M("GetState", function(self)
     local ch = charOf(R(self, "GetState"))
     return Enum.HumanoidStateType[ch and ch.state or "Running"]
 end)
+M("Sit", function(self, human) -- the character goes along with the seat only in tests that move it
+    local seat, rec = R(self, "Sit"), recOf(human)
+    task.delay(0.1, function()
+        if rec.p.SeatPart == nil and seat.p.Occupant == nil then
+            rec.p.SeatPart, seat.p.Occupant = self, human
+        end
+    end)
+end)
 M("ChangeState", function(self, s)
-    local ch = charOf(R(self, "ChangeState"))
+    local human = R(self, "ChangeState")
+    if s == Enum.HumanoidStateType.Jumping and human.p.SeatPart then
+        recOf(human.p.SeatPart).p.Occupant = nil
+        human.p.SeatPart = nil
+    end
+    local ch = charOf(human)
     if typeof(s) ~= "EnumItem" then
         error("ChangeState: EnumItem expected", 2)
     end

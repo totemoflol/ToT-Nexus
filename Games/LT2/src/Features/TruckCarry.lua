@@ -1,13 +1,12 @@
 --[[
     Features/TruckCarry.lua
-    Brings things to their places with the truck the player sits in (Game/Truck.lua): everything loose under it is this client's at once, so a whole pile goes
-    in one moment. Same call as Features/Carry.lua:
+    Brings things to their places with a truck (Game/Truck.lua): everything loose under it is this client's at once, so a whole pile goes in one moment.
+    The player sits in it, or the real character got into it by itself (Phantom.Board).
 
-        TruckCarry.run(body, truck, slots, pool, watch) -> how many are in place
+        TruckCarry.run(body, truck, slots, pool, watch, leave) -> how many are in place, slots that are left, what is left for them (as Features/Carry.lua takes it)
 
-    The server moves a truck along the straight line to where it is next, through whatever stands there: that pushed eight parked trucks (live). So it only goes
-    straight up, across high above everything, and straight down, with a stop at each corner. It never comes down where a vehicle or anything loose that was not
-    selected is in the way: those things stay where they are.
+    leave: called when the truck is home again, for getting out. The game takes everything back in that moment, so it shows at once what stayed.
+    Where a vehicle or anything loose that was not selected is in the way it does not come down: those things are left.
     Measured with a Pickup1 (live): it gets what lies in a patch of about 17 x 19 studs under it, 0.36 s after it came and 0.04 s at the next patch beside it. So
     a pile is gone through in strips from one side, low over it, without climbing in between.
 ]]
@@ -16,27 +15,20 @@ local require = ... -- module loader passed in by Main.lua (see Main.lua)
 
 local Carry = require("Features/Carry")
 local Items = require("Game/Items")
-local Things = require("Game/Things")
 local Truck = require("Game/Truck")
 
-local Players = game:GetService("Players")
-local Workspace = game:GetService("Workspace")
-
-local HIGH = 90 -- studs over the ground on the way
-local CORNER = 0.2 -- s at every corner: the server has been told of it several times by then
 local WIDE, DEEP = 7.5, 8 -- studs from its middle, along X and Z, in which it surely gets hold of things
 local PILE = 32 -- studs from where it is: goes on there first
-local LOW = 16 -- studs over the things that it needs to go on without climbing
-local SIDE = 3 -- studs free beside it
 local FIRST, SWEEP, MORE = 2, 0.8, 0.15 -- s to get hold of the first things at all; of the next ones; without another one
 local KEEP = 0.3 -- s that they are held at their places
+local SHOWN = 0.35 -- s after that until one whose move got lost has jumped back
 local MINE = 2.6 -- s until the server has them back: only then it is certain where they are
 local ROUNDS = 3
 local TRIES = 2 -- for one thing in one round
 
 local TruckCarry = {}
 
-function TruckCarry.run(body, truck, slots, pool, watch)
+function TruckCarry.run(body, truck, slots, pool, watch, leave)
     local open, filled, under = {}, {}, Carry.supports(slots)
     for _, list in pairs(pool) do
         for _, entry in ipairs(list) do
@@ -45,8 +37,6 @@ function TruckCarry.run(body, truck, slots, pool, watch)
     end
     local kept = {} -- { slot, entry, till }: held at its place until then
     local half = (truck.most - truck.least) / 2
-    local look = OverlapParams.new()
-    look.FilterDescendantsInstances = { truck.model, Players.LocalPlayer.Character, body.Copy }
     local got = false -- it has had hold of something
 
     local function going()
@@ -64,49 +54,13 @@ function TruckCarry.run(body, truck, slots, pool, watch)
         until os.clock() >= over
     end
 
-    local at = nil -- over which spot it is; nil: at home
-    local function lift()
-        if at then
-            body.Put(Truck.above(truck, Vector3.new(at.X, truck.home.Position.Y + HIGH, at.Z)))
-        else
-            body.Put(truck.home + Vector3.new(0, HIGH, 0))
-        end
-        pause(CORNER)
-    end
     local wanted = {} -- model -> true
     for _, entry in ipairs(open) do
         wanted[entry.model] = true
     end
     local all = table.clone(open) -- also those that are in place already: they may lie under its next spot
-    -- Nothing loose but the selected things in that space.
-    local function clear(least, most)
-        for _, part in ipairs(Workspace:GetPartBoundsInBox(CFrame.new((least + most) / 2), most - least, look)) do
-            if not part.Anchored then
-                local model = Things.fromPart(part)
-                if not (model and wanted[model]) then
-                    return false
-                end
-            end
-        end
-        return true
-    end
-    local room = Vector3.new(half.X + SIDE, 0, half.Z + SIDE)
-
-    local function goTo(spot)
-        local least, most = at and at:Min(spot), at and at:Max(spot)
-        if at and (most - least).Magnitude < PILE and clear(least - room + Vector3.new(0, 0.3, 0), most + room + Vector3.new(0, LOW, 0)) then
-            at = spot
-            body.Put(Truck.above(truck, spot))
-            return
-        end
-        lift()
-        body.Put(Truck.above(truck, Vector3.new(spot.X, truck.home.Position.Y + HIGH, spot.Z)))
-        at = spot
-        pause(CORNER)
-        body.Put(Truck.above(truck, spot))
-    end
-
-    -- Where it would hover over that spot, or nil when something else is in the way.
+    local pilot = Truck.pilot(body, truck, { Mine = wanted, Wait = pause })
+    -- Where it would hover over that spot, or nil when they are piled too high there.
     local function above(x, z)
         local top, lowest = nil, nil
         for _, other in ipairs(all) do
@@ -119,18 +73,17 @@ function TruckCarry.run(body, truck, slots, pool, watch)
         if not top or top - lowest > 7 then
             return nil
         end
-        local spot = Vector3.new(x, top, z)
-        return clear(spot - room + Vector3.new(0, 0.3, 0), spot + room + Vector3.new(0, HIGH, 0)) and spot or nil
+        return Vector3.new(x, top, z)
     end
     local function beneath(entry, x, z)
         local p = entry.part.Parent and entry.part.Position
         return p and math.abs(p.X - x) <= WIDE and math.abs(p.Z - z) <= DEEP
     end
 
-    -- The next spot: at the edge of what is left, there with the most under it.
+    -- Goes to the next spot: at the edge of what is left, there with the most under it.
     local function best(tried)
         while true do
-            local first, near = nil, false
+            local first, near, at = nil, false, pilot.At()
             for index = #open, 1, -1 do
                 local entry = open[index]
                 if not entry.part.Parent or not Items.loose(entry.model) then
@@ -166,7 +119,7 @@ function TruckCarry.run(body, truck, slots, pool, watch)
             end)
             for _, one in ipairs(spots) do
                 local spot = above(one.x, one.z)
-                if spot then
+                if spot and pilot.Over(spot) then
                     return spot
                 end
             end
@@ -205,7 +158,6 @@ function TruckCarry.run(body, truck, slots, pool, watch)
             if not spot then
                 break
             end
-            goTo(spot)
             local near = {}
             for _, entry in ipairs(open) do
                 if beneath(entry, spot.X, spot.Z) then
@@ -263,12 +215,9 @@ function TruckCarry.run(body, truck, slots, pool, watch)
     local before = nil
     for _ = 1, ROUNDS do
         round()
-        if at then
-            lift()
-            body.Put(truck.home + Vector3.new(0, HIGH, 0))
-            at = nil
-            pause(CORNER)
-            body.Put(truck.home)
+        pilot.Home()
+        if leave then
+            leave()
         end
         local over = os.clock() + MINE
         local waiting
@@ -279,6 +228,7 @@ function TruckCarry.run(body, truck, slots, pool, watch)
                 waiting = waiting or os.clock() < one.till or one.entry.part.Parent and Items.held(one.entry.model)
             end
         until not waiting or os.clock() > over or not body.Alive()
+        pause(SHOWN)
         table.clear(kept)
         for slot, entry in pairs(filled) do
             if entry.part.Parent and Carry.away(entry, slot) > Carry.limit(entry) then
@@ -287,12 +237,24 @@ function TruckCarry.run(body, truck, slots, pool, watch)
             end
         end
         watch.done(count())
-        if #open == 0 or count() == before or not going() then
+        if leave or #open == 0 or count() == before or not going() then
             break
         end
         before = count()
     end
-    return count()
+    local rest, left = {}, {}
+    for _, slot in ipairs(slots) do
+        if not filled[slot] then
+            table.insert(rest, slot)
+        end
+    end
+    for _, entry in ipairs(open) do
+        if entry.part.Parent then
+            left[entry.key] = left[entry.key] or {}
+            table.insert(left[entry.key], entry)
+        end
+    end
+    return count(), rest, left
 end
 
 return TruckCarry

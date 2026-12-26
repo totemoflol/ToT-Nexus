@@ -8,6 +8,9 @@
         phantom.Put(cframe)                  where the real character is held from now on
         Phantom.start(truck, beside)         the character stays in that truck (Game/Truck.lua) and Put moves the truck; the phantom starts at `beside`
         phantom.PutBody(cframe)              so that the character is there, also in the truck
+        phantom.ForBody(cframe)              what Put needs for that
+        phantom.Board(truck) -> true         started on foot: the real character gets into that truck (Truck.find) in about 0.2 s, Put moves the truck from then on
+        phantom.Leave() -> true              puts it back exactly where it stood and gets out; Put moves the character again
         phantom.Alive() -> the real character is there and healthy
         phantom.Stop()                       the real character comes to where the phantom is; a truck goes back to where it stood
 
@@ -25,6 +28,9 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local SEE_THROUGH = 0.45
+local SEATED, UP = 2, 2 -- s to get into a truck and out of it
+local SIT_AGAIN = 0.25 -- s
+local PARKED = 0.2 -- s that a truck is held at its place before it is left: what the server knows last counts
 local LEAP = 25 -- studs in one frame that nobody walks
 local ANIMATIONS = { idle = "idle", walk = "walk", fall = "fall" } -- the values in the character's Animate script
 
@@ -104,6 +110,7 @@ function Phantom.start(truck, beside)
     local self = {}
     local held = truck and truck.home or root.CFrame
     local seated = truck and truck.home:ToObjectSpace(root.CFrame) -- the character in the truck
+    local changing, boarded = false, false -- getting in or out; in a truck that it got into by itself
     local jumping = human:GetStateEnabled(Enum.HumanoidStateType.Jumping)
     local solid = {} -- part of the real character -> it was solid
     local touching = {} -- ... -> it could touch
@@ -166,7 +173,9 @@ function Phantom.start(truck, beside)
         human:SetStateEnabled(Enum.HumanoidStateType.Jumping, false) -- a jump of the phantom would throw the real one out of its seat
     end
     local function hold()
-        if truck then
+        if changing then
+            return
+        elseif truck then
             if human.SeatPart == truck.seat then
                 if held == truck.home then
                     Truck.settle(truck)
@@ -193,7 +202,7 @@ function Phantom.start(truck, beside)
                     solid[part] = true
                     part.CanCollide = false
                 end
-                if part:IsA("BasePart") and part.CanTouch and not truck then
+                if part:IsA("BasePart") and part.CanTouch and not truck and not changing then
                     touching[part] = true
                     part.CanTouch = false
                 end
@@ -234,8 +243,79 @@ function Phantom.start(truck, beside)
         held = cframe
         hold()
     end
+    function self.ForBody(cframe)
+        return truck and cframe * seated:Inverse() or cframe
+    end
     function self.PutBody(cframe)
-        self.Put(truck and cframe * seated:Inverse() or cframe)
+        self.Put(self.ForBody(cframe))
+    end
+    local function stand()
+        human:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+        human.Sit = false
+        human:ChangeState(Enum.HumanoidStateType.Jumping)
+    end
+    function self.Board(other)
+        if truck or not links or not there() then
+            return false
+        end
+        changing = true
+        human:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+        root.CFrame = other.seat.CFrame * CFrame.new(0, 2.5, 0)
+        root.AssemblyLinearVelocity = Vector3.zero
+        other.seat:Sit(human)
+        local began, asked = os.clock(), os.clock()
+        local wheel = other.model.Main.AssemblyRootPart or other.model.Main
+        while links and there() and (human.SeatPart ~= other.seat or not isnetworkowner(wheel)) and os.clock() - began < SEATED do
+            if human.SeatPart == nil and os.clock() - asked > SIT_AGAIN then
+                asked = os.clock()
+                root.CFrame = other.seat.CFrame * CFrame.new(0, 2.5, 0)
+                other.seat:Sit(human)
+            end
+            task.wait()
+        end
+        if not links then
+            return false
+        elseif human.SeatPart ~= other.seat or not isnetworkowner(wheel) then
+            if human.SeatPart then
+                stand()
+                task.wait(SIT_AGAIN)
+            end
+            human:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+            changing = false
+            return false
+        end
+        human:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
+        truck, boarded, mover = other, true, wheel
+        seated = other.model:GetPivot():ToObjectSpace(root.CFrame)
+        held, changing = other.home, false
+        return true
+    end
+    function self.Leave()
+        if not (truck and boarded and links) then
+            return false
+        end
+        held = truck.home
+        task.wait(PARKED)
+        if not links then
+            return false
+        end
+        local was, began = truck, os.clock()
+        Truck.settle(was)
+        changing = true
+        repeat
+            stand()
+            task.wait()
+        until not human.SeatPart or os.clock() - began > UP or not links
+        if not links or human.SeatPart then
+            changing = false
+            return false
+        end
+        truck, boarded = nil, false
+        held = CFrame.new(was.home.Position + Vector3.new(0, 16, 0))
+        human:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+        changing = false
+        hold()
+        return true
     end
     function self.Alive()
         return links ~= nil and there()
@@ -265,9 +345,22 @@ function Phantom.start(truck, beside)
         -- Always, whatever it was before: with it off a player gets into a truck but not properly out again, SeatPart stays set (live). The game never switches it off.
         human:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
         if truck then
-            human:SetStateEnabled(Enum.HumanoidStateType.Jumping, jumping)
+            human:SetStateEnabled(Enum.HumanoidStateType.Jumping, jumping or boarded)
             if there() then
                 Truck.settle(truck)
+                if boarded then -- it was not the player who sat down there
+                    stand()
+                    task.spawn(function()
+                        local over = os.clock() + UP
+                        repeat
+                            task.wait()
+                        until not human.SeatPart or os.clock() > over
+                        if not human.SeatPart and root.Parent then -- earlier it would drag the truck along (live)
+                            root.CFrame = place
+                            root.AssemblyLinearVelocity = Vector3.zero
+                        end
+                    end)
+                end
             end
             camera.CameraSubject = human
         elseif there() then

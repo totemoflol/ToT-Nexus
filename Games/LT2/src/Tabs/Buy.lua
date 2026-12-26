@@ -72,7 +72,7 @@ return function(window)
             return
         end
         Config.set("fly.enabled", false)
-        local ok, why = AutoBuy.start(items, amount, { open = open, truck = Config.get("buy.truck") })
+        local ok, why = AutoBuy.start(items, amount, { open = open, truck = Config.get("buy.fast") })
         if not ok then
             window:Notify("Auto Buy", why, 4)
         end
@@ -103,8 +103,8 @@ return function(window)
     })
     options:AddSwitch({
         Text = "Truck Buy",
-        Flag = "buy.truck",
-        Tooltip = "Sit in the driver's seat of your own empty truck, then press Purchase. The truck empties the whole shelf at once instead of box after box and comes back to where it stood. The boxes land on the nearest free ground",
+        Flag = "buy.fast",
+        Tooltip = "Much faster for 4 things and more. Your character gets into an empty truck of yours by itself, empties whole shelves at once, parks it exactly where it stood and gets out. You walk on meanwhile. Without a free truck it goes by hand. You can also sit in one yourself",
     })
 
     local extras = tab:AddCard("Extras", true)

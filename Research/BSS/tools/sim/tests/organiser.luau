@@ -149,7 +149,7 @@ isnetworkowner = function(part) -- a global here, else the script does not see i
 end
 getgenv().isnetworkowner = isnetworkowner
 
-FILESYS["ToTHub/lumber-tycoon.json"] = game:GetService("HttpService"):JSONEncode({ ["ui.autoupdate"] = false, ["items.select"] = true, ["items.wide"] = 1, ["items.long"] = 1 })
+FILESYS["ToTHub/lumber-tycoon.json"] = game:GetService("HttpService"):JSONEncode({ ["ui.autoupdate"] = false, ["items.select"] = true, ["items.fast"] = false, ["items.wide"] = 1, ["items.long"] = 1 })
 SIM.run(1)
 SIM.player.Character.HumanoidRootPart.CFrame = CFrame.new(0, 3, 10)
 SIM.run(0.5)
@@ -166,17 +166,30 @@ if not hub then
 end
 local selection, view, organiser, get, set = hub.Selection, hub.ArrangeView, hub.Organiser, hub.Config.get, hub.Config.set
 SIM.check("selecting is off at the start", not get("items.select"))
-if HAUL then -- only this: a pile to an empty place with the truck the player sits in
+if HAUL then -- only this: a pile to an empty place with a truck: the one the player sits in, with AUTO = true one it gets into by itself
     hub.Window:SetVisible(false)
     local function hauling()
         local mine, human = truck("Pickup1_Vehicle", CFrame.new(60, 2, 60)), SIM.player.Character:FindFirstChildOfClass("Humanoid")
         local seat = mine.DriveSeat
-        for _, part in ipairs(mine:GetDescendants()) do -- one body in the game
-            if part:IsA("BasePart") then
-                recOf(part).p.AssemblyRootPart = mine.Main
+        local parked = truck("Pickup1_Vehicle", CFrame.new(72, 2, 60)) -- close beside it
+        for _, one in ipairs({ mine, parked, A, B, C }) do
+            for _, part in ipairs(one:GetDescendants()) do -- one body in the game
+                if part:IsA("BasePart") then
+                    recOf(part).p.AssemblyRootPart = one.Main
+                end
             end
         end
-        local parked = truck("Pickup1_Vehicle", CFrame.new(72, 2, 60)) -- close beside it
+        if AUTO then -- the lone one is the one to take
+            mine = truck("Pickup1_Vehicle", CFrame.new(60, 2, 130))
+            seat = mine.DriveSeat
+            for _, part in ipairs(mine:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    recOf(part).p.AssemblyRootPart = mine.Main
+                end
+            end
+            C:PivotTo(CFrame.new(0, 2, 400))
+            item("White", SMALL, CFrame.new(0, 3.6, 407)) -- loaded
+        end
         local far = messy("White", SMALL, Vector3.new(-90, 0, -60), Vector3.new(-80, 0, -50), 6)
         local by = item("White", SMALL, CFrame.new(82, 0.8, 5)) -- between the parked ones
         local list = { by }
@@ -201,7 +214,7 @@ if HAUL then -- only this: a pile to an empty place with the truck the player si
                     local gap = ((other:GetPivot().Position - now) * Vector3.new(1, 0, 1)).Magnitude
                     beside = beside or gap < 18
                 end
-                low += math.min(now.Y, was.Y) < 60 and (beside or ((now - was) * Vector3.new(1, 0, 1)).Magnitude > 32) and 1 or 0
+                low += math.min(now.Y, was.Y) < 60 and beside and 1 or 0
             end
             was = now
             local middle = mine:GetPivot() * Vector3.new(0, 0, 8)
@@ -209,7 +222,9 @@ if HAUL then -- only this: a pile to an empty place with the truck the player si
                 local part = model:FindFirstChild("Main")
                 if part then
                     local gap = part.Position - middle
-                    if (gap * Vector3.new(1, 0, 1)).Magnitude < 13 and math.abs(gap.Y) < 11 then
+                    if recOf(human).p.SeatPart ~= seat then -- got out: the game takes everything back at once
+                        since[model], last[model] = nil, nil
+                    elseif (gap * Vector3.new(1, 0, 1)).Magnitude < 13 and math.abs(gap.Y) < 11 then
                         since[model], last[model] = since[model] or os.clock(), os.clock()
                     elseif last[model] and os.clock() - last[model] > 1.7 then
                         since[model], last[model] = nil, nil
@@ -222,13 +237,16 @@ if HAUL then -- only this: a pile to an empty place with the truck the player si
         end)
         isnetworkowner = function(part)
             local model = part.Parent
-            return part == mine.Main or since[model] ~= nil and os.clock() - since[model] > 0.28
+            return part == mine.Main and recOf(human).p.SeatPart == seat or since[model] ~= nil and os.clock() - since[model] > 0.28 or holder ~= nil and holder == model
         end
         getgenv().isnetworkowner = isnetworkowner
-        set("items.truck", true)
-        local ok, why = organiser.place(organiser.plan(list), CFrame.new(0, 0, 160))
-        SIM.check("not in a truck: it says so", not ok and why:find("driver's seat") ~= nil)
-        recOf(human).p.SeatPart = seat
+        set("items.fast", true)
+        SIM.run(0.2)
+        local stood = SIM.player.Character.HumanoidRootPart.Position
+        local ok, why
+        if not AUTO then
+            recOf(human).p.SeatPart = seat
+        end
         local fixed = { [parked] = parked:GetPivot(), [A] = A:GetPivot(), [B] = B:GetPivot() }
         local began, brought = os.clock(), nil
         ok, why = organiser.place(organiser.plan(list), CFrame.new(0, 0, 160))
@@ -243,7 +261,13 @@ if HAUL then -- only this: a pile to an empty place with the truck the player si
             there += model ~= by and (real[model].Position - Vector3.new(0, 0, 160)).Magnitude < 22 and 1 or 0
         end
         SIM.print("RESULT", ("%d of %d, brought in %.1f s, done in %.1f s, %d ways across, %s"):format(there, #list, brought or -1, took, corners, organiser.state.text))
-        SIM.check("all but the one between parked trucks", there == #list - 1 and (by.Main.Position - Vector3.new(82, 0.8, 5)).Magnitude < 0.1)
+        if AUTO then
+            there += (real[by].Position - Vector3.new(0, 0, 160)).Magnitude < 22 and 1 or 0
+            SIM.check("all, the one between parked trucks by hand", there == #list and organiser.state.text == "Done")
+            SIM.check("got out, standing where the player is", recOf(human).p.SeatPart == nil and (SIM.player.Character.HumanoidRootPart.Position - stood).Magnitude < 8)
+        else
+            SIM.check("all but the one between parked trucks", there == #list - 1 and (by.Main.Position - Vector3.new(82, 0.8, 5)).Magnitude < 0.1)
+        end
         SIM.check("across only high up (" .. low .. " low)", low == 0 and corners > 1)
         SIM.check("the truck is back exactly", (mine:GetPivot().Position - home.Position).Magnitude < 0.001 and mine:GetPivot().UpVector.Y > 0.9999)
         for model, frame in pairs(fixed) do
