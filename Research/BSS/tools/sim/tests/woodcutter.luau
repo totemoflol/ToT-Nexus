@@ -125,7 +125,8 @@ local holder, path = nil, {}
 SIM.invoke.ClientIsDragging = function(model)
     carried = SIM.player.Character:FindFirstChildOfClass("Tool")
     task.delay(0.04, function()
-        holder = (root.Position - model.WoodSection.Position).Magnitude < 17 and model or nil
+        local part = model:FindFirstChild("WoodSection") -- burnt meanwhile: nothing to hand over
+        holder = part and (root.Position - part.Position).Magnitude < 17 and model or nil
         local mine = holder
         task.delay(1.75, function()
             if holder == mine then
@@ -150,11 +151,25 @@ task.spawn(function()
     while true do
         task.wait(0.8)
         for _, log in ipairs(logs:GetChildren()) do
+            local fed = 0
             for _, part in ipairs(log:GetChildren()) do
-                if part:IsA("BasePart") and math.abs(part.Position.X + 500) < 6 and math.abs(part.Position.Z - 83.5) < 6 and part.Position.Y < 8 then
+                if part:IsA("BasePart") and fed < 3 and math.abs(part.Position.X + 500) < 6 and math.abs(part.Position.Z - 83.5) < 6 and part.Position.Y < 8 then
                     burnt[log.Name] = (burnt[log.Name] or 0) + 1
                     money.Value += 1
+                    fed += 1
                     part:Destroy()
+                end
+            end
+            if fed > 0 then -- the rest snaps off: logs of their own beside the furnace (live)
+                for index, part in ipairs(log:GetChildren()) do
+                    if part:IsA("BasePart") then
+                        local piece = mk("Model", { Name = log.Name }, logs)
+                        mk("ObjectValue", { Name = "Owner", Value = log.Owner.Value }, piece)
+                        mk("StringValue", { Name = "TreeClass", Value = log.TreeClass.Value }, piece)
+                        part.Parent = piece
+                        part.Name = "WoodSection"
+                        part.CFrame = CFrame.new(-512 - index % 4 * 3, 1, 78 + index * 1.5)
+                    end
                 end
             end
             if not log:FindFirstChild("WoodSection") then
@@ -330,6 +345,13 @@ local function trade()
     local state = hub.WoodSeller.state
     SIM.check(("sold %d of %d in %.1f s for $%d: %s"):format(state.done, state.total, os.clock() - began, state.spent, state.text),
         state.done == 2 and state.text == "Done" and state.spent == money.Value - before and state.spent == pieces and not a.Parent and not b.Parent)
+    local left = 0
+    for _, log in ipairs(logs:GetChildren()) do
+        if log.Owner.Value == SIM.player and (log.WoodSection.Position - Vector3.new(-500, 0, 83)).Magnitude < 60 then
+            left += 1
+        end
+    end
+    SIM.check("no snapped off pieces are left beside the furnace (" .. left .. ")", left == 0)
     SIM.check("nobody else's wood was sold", somebodys.Parent == logs)
     SIM.check("nothing is selected any more, the character is back", select.count() == 0 and (root.Position - Vector3.new(0, 3, 0)).Magnitude < 4)
     set("wood.select", false)

@@ -4,7 +4,7 @@
 
         TreeSelect.build(window)        once
         TreeSelect.setEnabled(on)       switch wood.select; the way is the setting wood.mode: "Single" (one, again: not any more) or "Group" (all of that kind)
-        TreeSelect.list() -> models     TreeSelect.count()      TreeSelect.clear()      TreeSelect.remove(model)
+        TreeSelect.list() -> models     TreeSelect.count()      TreeSelect.clear()      TreeSelect.remove(model)     TreeSelect.add(models)
         TreeSelect.onChanged(fn)        TreeSelect.unload()
 
     Only the player's own wood in workspace.LogModels. The game starts dragging wood on every click; it leaves out what Mouse.TargetFilter names.
@@ -82,6 +82,13 @@ end
 
 function TreeSelect.remove(model)
     set(model, false)
+    changed()
+end
+
+function TreeSelect.add(models)
+    for _, model in ipairs(models) do
+        set(model, true)
+    end
     changed()
 end
 

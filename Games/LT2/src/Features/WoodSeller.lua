@@ -7,7 +7,8 @@
         WoodSeller.OnEnd = function(state, text)     WoodSeller.unload()
 
     Seen live 2026-12-26: the dropoff burns what is held in one of its two furnaces (the box between BoundsA and BoundsB of Stores.WoodRUs.Furnace),
-    about once a second, and pays at once. A big tree goes in pieces: the rest falls apart and is asked for again. No talking to anybody is needed.
+    about once a second, and pays at once. A tree goes in pieces: what does not burn at once snaps off and lies beside the furnace as logs of its own (up to
+    half the wood), so those are thrown in as well before a tree counts as sold. No talking to anybody is needed.
 ]]
 
 local require = ... -- module loader passed in by Main.lua (see Main.lua)
@@ -26,6 +27,10 @@ local HOLD = 0.1 -- s between two looks
 local BURN = 1.6 -- s a piece is held in the furnace; the game hands it over for 1.75
 local LONGEST = 45 -- s for one tree
 local REFUSED = 3 -- times in a row that nothing is handed over
+local TOSS = 0.15 -- s a snapped off piece is held in the furnace; it burns by itself afterwards
+local BESIDE = 45 -- studs round the furnace where such pieces lie
+local ROUNDS = 8 -- times that is looked for them
+local SETTLE = 0.8 -- s until what was thrown in is burnt
 local PAID = 1.2 -- s until the last money is there
 
 local WoodSeller = { state = { text = "", doing = "", done = 0, total = 0 } }
@@ -90,6 +95,38 @@ local function sell(mine, model)
     return gone(model)
 end
 
+-- The player's logs beside the furnace that were not there when the sale began.
+local function scraps(mine)
+    local list = {}
+    for _, model in ipairs(Trees.mine()) do
+        if not mine.before[model] and (Trees.sections(model)[1].Position - mine.furnace).Magnitude < BESIDE then
+            table.insert(list, model)
+        end
+    end
+    return list
+end
+
+local function sweep(mine)
+    local goal = CFrame.new(mine.furnace) * CFrame.Angles(0, 0, math.pi / 2)
+    for _ = 1, ROUNDS do
+        local list = scraps(mine)
+        if #list == 0 then
+            return true
+        end
+        for _, model in ipairs(list) do
+            if not mine.going or not mine.body.Alive() then
+                return false
+            end
+            local part = model.Parent and mine.carry.Take(model)
+            if part then
+                mine.carry.Keep(part, goal, TOSS)
+            end
+        end
+        task.wait(SETTLE)
+    end
+    return #scraps(mine) == 0
+end
+
 local function work(mine)
     local state = mine.state
     for _, model in ipairs(mine.models) do
@@ -98,7 +135,8 @@ local function work(mine)
         end
         if model.Parent and Trees.isMine(model) then
             state.doing = "Selling " .. Trees.nameOf(model)
-            if sell(mine, model) then
+            local sold = sell(mine, model)
+            if sweep(mine) and sold then
                 state.done += 1
                 TreeSelect.remove(model)
             elseif mine.going then
@@ -136,7 +174,10 @@ function WoodSeller.start(models)
     end)
     local money = Stats.money() or 0
     local state = { text = "Selling trees", doing = "Getting ready", done = 0, total = #list, spent = 0 }
-    local mine = { going = true, body = body, models = list, state = state, left = 0, furnace = furnace }
+    local mine = { going = true, body = body, models = list, state = state, left = 0, furnace = furnace, before = {} }
+    for _, model in ipairs(Trees.mine()) do
+        mine.before[model] = true
+    end
     mine.carry = WoodCarry.new(body, function()
         return mine.going and body.Alive()
     end)
@@ -155,6 +196,7 @@ function WoodSeller.start(models)
         if not ok then
             Logger.error("Selling trees: " .. tostring(wrong))
         end
+        TreeSelect.add(scraps(mine)) -- stopped halfway: pressing Sell again sells the rest
         local alive = body.Alive()
         if alive then
             mine.carry.Travel(body.Home)
@@ -164,7 +206,7 @@ function WoodSeller.start(models)
         count()
         run = nil
         local result = not ok and "Something went wrong, see the log" or not alive and "Your character died" or not mine.going and "Stopped"
-            or mine.left > 0 and ("%d would not go into the furnace"):format(mine.left) or "Done"
+            or mine.left > 0 and ("%d did not burn completely"):format(mine.left) or "Done"
         state.text, state.doing = result, result
         if WoodSeller.OnEnd then
             WoodSeller.OnEnd(state, result)
